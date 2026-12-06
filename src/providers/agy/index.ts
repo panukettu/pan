@@ -1,0 +1,120 @@
+import type { ListSessionsResponse } from "@agentclientprotocol/sdk";
+
+import { profileEnv } from "../../core/config.ts";
+import { run } from "../../core/proc.ts";
+import type { Driver, NativeSession, Profile, UsageReport, UsageWindow } from "../../types.ts";
+import { runningConversations } from "./busy.ts";
+import { AgyHistory } from "./history.ts";
+import { type AcpHost, AgyHost } from "./host.ts";
+import { AgySession } from "./session.ts";
+
+function usageWindow(line: string): UsageWindow[] {
+  const [group, label, remaining, reset] = line.split("\t");
+  if (!group || !label || !remaining?.endsWith("%")) {
+    return [];
+  }
+  const resetsAt = reset ? Date.parse(reset) : Number.NaN;
+  const groupName = group.replace(" Models", "").replace(" models", "");
+  const windowName = label.replace(" Limit Remaining", "").toLowerCase();
+  return [
+    {
+      label: `${groupName} · ${windowName}`,
+      usedPercent: 100 - Number(remaining.slice(0, -1)),
+      resetsAt: resetsAt > 0 ? resetsAt : null,
+    },
+  ];
+}
+
+export function parseAgyUsage(text: string): UsageWindow[] {
+  return text.split("\n").flatMap(usageWindow);
+}
+
+async function agyUsage(profile: Profile): Promise<UsageReport> {
+  const result = await run(["agy", "usage"], { env: profileEnv(profile), timeoutMs: 30_000 });
+  const windows = parseAgyUsage(result.stdout);
+  return {
+    source: "agy",
+    label: "Antigravity",
+    windows,
+    note: null,
+    error:
+      windows.length > 0
+        ? null
+        : (result.stderr || result.stdout).trim().slice(0, 300) || "no usage output",
+    fetchedAt: Date.now(),
+  };
+}
+
+/** Safety stop for `session/list` pagination. */
+const MAX_PAGES = 100;
+
+type Listed = ListSessionsResponse["sessions"][number];
+
+function nativeOf(s: Listed, busy: Set<string>): NativeSession {
+  return {
+    nativeId: s.sessionId,
+    title: s.title ?? "(untitled)",
+    cwd: s.cwd,
+    updatedAt: s.updatedAt ? Date.parse(s.updatedAt) : 0,
+    model: null,
+    effort: null,
+    context: null,
+    busyElsewhere: busy.has(s.sessionId),
+  };
+}
+
+/** Every saved conversation (following `nextCursor`), flagged busy when agy reports it running. */
+export async function listSessions(host: AcpHost, busy: Set<string>): Promise<NativeSession[]> {
+  const agent = await host.agent();
+  const sessions: NativeSession[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null | undefined = null;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const response: ListSessionsResponse = await agent.request(
+      "session/list",
+      cursor ? { cursor } : {},
+    );
+    sessions.push(...response.sessions.map((s) => nativeOf(s, busy)));
+    cursor = response.nextCursor;
+    if (!cursor || seen.has(cursor)) {
+      break;
+    }
+    seen.add(cursor);
+  }
+  return sessions;
+}
+
+export interface AgyDriverOptions {
+  /** builds the host for an env; tests pass a fake */
+  host?: (env: Record<string, string>) => AcpHost;
+  /** agy's conversation index, read for busyElsewhere */
+  summaries?: string;
+}
+
+export function agyDriver(options: AgyDriverOptions = {}): Driver {
+  const makeHost = options.host ?? ((env) => new AgyHost(env));
+  const hosts = new Map<string, AcpHost>();
+  const hostFor = (profile: Profile) => {
+    const host = hosts.get(profile.id) ?? makeHost(profileEnv(profile));
+    hosts.set(profile.id, host);
+    return host;
+  };
+  // Listing and history replay run on their own `agy acp`, apart from the hosts of live sessions.
+  const catalog = makeHost(profileEnv({ id: "agy", provider: "agy", label: "Antigravity" }));
+  const history = new AgyHistory(catalog);
+  return {
+    provider: "agy",
+    list: async () => listSessions(catalog, runningConversations(options.summaries)),
+    history: async (nativeId, cwd) => history.read(nativeId, cwd),
+    open: async (opts, sink) => {
+      const session = new AgySession(hostFor(opts.profile), sink);
+      await session.open(opts);
+      return session;
+    },
+    usage: agyUsage,
+    terminal: (nativeId, profile) => ["agy", "--conversation", nativeId, ...(profile.args ?? [])],
+    dispose: async () => {
+      await Promise.all([catalog, ...hosts.values()].map(async (h) => h.dispose()));
+    },
+  };
+}

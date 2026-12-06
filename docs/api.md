@@ -1,0 +1,125 @@
+# Core API
+
+Two ways to get a `PanClient` (same interface, `src/types.ts`):
+
+```ts
+import { connect, ensureHost, loadConfig, Pan } from "pan";
+
+const remote = await ensureHost(await loadConfig()); // starts `pan serve` in the background if needed
+const inproc = new Pan({ config: await loadConfig() }); // embed the core directly (no MCP bridge unless you pass one)
+const off = remote.subscribe((event) => console.log(event));
+```
+
+A browser or Electrobun view imports `pan/client` only (no Node/Bun APIs; it re-exports every domain type) and
+connects with the daemon's token, e.g. handed over by the app's main process from `daemon.json` (pass a lookup,
+`token: async () => …`, to keep reconnecting across host restarts):
+
+```ts
+import { connect, type PanEvent } from "pan/client";
+
+const client = await connect("ws://127.0.0.1:7433/ws", { token, events: [sessionId] }); // events: "all" | "none" | ids
+```
+
+| method                                                                      | does                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessions({limit, provider, cwd, search})`                                  | all providers' sessions, newest activity first                                                                                                                                                                                            |
+| `detail(id)`                                                                | `{session, items, prompts}`; live timeline or native history                                                                                                                                                                              |
+| `start({profiles, cwd, text, images, permissions, model, title, parentId})` | one session per profile; >1 makes a group; `errors` lists failures; `parentId` (a session id or `bridge:<token>`) is recorded, and without `permissions` the sessions take its mode                                                       |
+| `send({ids, text, images})`                                                 | follow-up to each id (resumes non-live ones in their stored mode)                                                                                                                                                                         |
+| `interrupt(id)` / `release(id)`                                             | stop the turn / stop pan's process for the session                                                                                                                                                                                        |
+| `answer({sessionId, promptId, optionId, text})`                             | answer a permission request or question; `optionId: "text"` + text                                                                                                                                                                        |
+| `handoff({from, to, instruction, permissions})`                             | continue the task in another profile with the transcript                                                                                                                                                                                  |
+| `consult({id, profiles, question, context, deliver, withTurn})`             | read-only peer opinions, with the source's conversation unless `context: false`; optionally posted back; `withTurn`: cancelled when the source's running turn ends or it detaches (`{ok: false, text: "cancelled with the asking turn"}`) |
+| `ask({profile, cwd, text, files, images})`                                  | one-shot read-only answer                                                                                                                                                                                                                 |
+| `img({prompt, models, dir, aspectRatio})`                                   | images via OpenRouter, saved to `img.dir`                                                                                                                                                                                                 |
+| `usage(refresh)`                                                            | per-source windows `{label, usedPercent, resetsAt}`; cached 60 s; concurrent reads of a source, refreshes included, share one fetch                                                                                                       |
+| `profiles()` · `groups()` · `pending()` · `terminal(id)` · `version()`      | config profiles · groups · waiting prompts · native resume command · host version                                                                                                                                                         |
+
+`start` is open + first message: a profile whose session fails to open or to take the first message (that session is
+released) is left out of `sessions` and the group and listed in `errors`.
+
+`terminal(id)` releases pan's process for the session first, so only the native CLI drives it, and returns
+`{argv, cwd, env, clearPrefixes}`: spawn it with your own env minus names starting with a `clearPrefixes` entry (an
+isolated Z.ai/OpenRouter profile's account vars), then `env` on top. `release(id)` keeps the session listed until its
+process has closed; a `send` meanwhile waits for the close and then resumes it. A session's permission mode is stored
+when pan starts it and reused when it is resumed. A live session is leased to one pan process (pid, in the
+shared db), which refreshes the lease every 10 s; resuming one another process holds fails, a lease whose holder is
+dead or hasn't refreshed it for 30 s is taken over. `answer` takes only one of the prompt's own option ids, or
+`"text"` with non-empty text for a question; anything else throws and the prompt stays pending.
+
+A `SessionInfo` carries `model`, `effort` (the reasoning effort, as the provider names it) and `context`
+(`{usedTokens, windowTokens}`: the latest request's prompt tokens and the model's window, `windowTokens` null when
+unknown); each is null when the provider doesn't report it, and a live session emits `session` when one changes.
+
+Events (`PanEvent`): `session`, `item`, `delta`, `prompt`, `prompt_resolved`, `turn`, `usage`, `group`.
+Ephemeral sessions (asks/consults) emit only `prompt`, `prompt_resolved` and `usage`.
+
+`connect(url, {token, events})` filters events on the server: `"all"` (default), `"none"`, or session ids (plus the
+global `usage` and `group` events). `token` is a string or a `() => Promise<string>` lookup run before every dial; a
+lookup that throws fails that dial (`connect` rejects, a redial backs off and retries). The remote client adds a
+local `{type: "connection", state, resync?}` event: `reconnecting` when the socket drops or misses three heartbeats
+(in-flight calls reject; calls fail fast until reconnected), `open` once it is back (backoff 0.2 s → 5 s; listeners
+stay subscribed), `closed` after `close()`. On `open`, `resync: false` means the missed events were replayed before
+any new ones; `resync: true` means they are gone (the host restarted, or more than 4096 events passed) and a UI must
+refetch its state.
+
+## Wire format
+
+- Daemon: `pan serve` writes `<home>/daemon.json` = `{port, pid, token, home}` (mode 0600, atomic rename) and
+  removes it on shutdown. The token is random per start. `ensureHost` reads it, checks `/health` answers with the
+  same pid, and otherwise starts the daemon under a SQLite `BEGIN IMMEDIATE` lock on `<home>/launch.db`, so
+  concurrent launchers start one daemon; a daemon that exits while starting fails the launcher at once with the
+  tail of `<home>/daemon.log`. SIGINT/SIGTERM (`pan kill` sends one and waits for the exit) shut down once (a repeated signal changes nothing): under the same
+  lock the daemon stops serving, releases its sessions, then removes `daemon.json`, so a launcher arriving
+  meanwhile waits and starts a fresh daemon. Its client re-reads the token before every redial, so it reconnects to a
+  restarted daemon (with `resync: true`).
+- Auth: everything but `GET /health` (→ `{ok, pid}`) needs `Authorization: Bearer <token>`; a WebSocket may instead
+  offer the subprotocols `["pan", "pan.bearer.<token>"]` (browsers can't set headers) and gets `pan` back.
+  Missing or wrong token → 401. A `Host` other than `127.0.0.1`, `localhost` or `[::1]` (any port) → 403.
+- WebSocket `ws://127.0.0.1:<port>/ws?events=all|none|<id>,<id>…[&epoch=E&since=N]`: the first frame is
+  `{hello: {epoch, seq, resync, heartbeatMs}}`; then send `{id, method, params: [...args]}`, receive `{id, result}` or
+  `{id, error}`, events as `{event, seq}` and `{heartbeat: seq}` every `heartbeatMs` (10 s). `epoch` and `seq` number
+  the core's events; reconnecting with the last `epoch` and `since=<seq>` replays the missed events right after the
+  hello, or answers `resync: true`. Frames that aren't JSON objects are ignored on both sides.
+- HTTP: `POST /rpc/<method>` with `content-type: application/json` and a JSON array of args → `{result}` /
+  `{error}`. Other methods → 405, other content types → 415.
+- Origins: requests without `Origin` (CLI, MCP bridge) and from loopback web origins (`http(s)://localhost`,
+  `127.0.0.1`, `[::1]`, any port) are served, plus `allowedOrigins` from the config (exact, or a bare `scheme://`
+  such as `views://` for any origin of that scheme). Anything else gets 403, WebSocket upgrades included. Allowed
+  origins get `Access-Control-Allow-Origin` and `OPTIONS` preflights (allowing `authorization`, `content-type`) are
+  answered.
+
+## Config (`~/.pan/config.json`, `PAN_HOME` to move it)
+
+```json
+{
+  "port": 7433,
+  "permissions": "ask",
+  "bridge": true,
+  "askProfile": "codex",
+  "claudeDirs": ["~/.claude"],
+  "handoffChars": 48000,
+  "allowedOrigins": ["views://"],
+  "img": {
+    "model": "google/gemini-3.1-flash-image",
+    "dir": "~/.pan/img",
+    "aspectRatio": "16:9"
+  },
+  "profiles": [
+    {
+      "id": "glm",
+      "provider": "claude",
+      "label": "GLM",
+      "model": "glm-5.4",
+      "env": {
+        "ANTHROPIC_BASE_URL": "https://api.z.ai/api/anthropic",
+        "ANTHROPIC_AUTH_TOKEN": "$ZAI_API_KEY",
+        "ANTHROPIC_API_KEY": ""
+      }
+    }
+  ]
+}
+```
+
+Built-in profiles: `claude`, `codex`, `agy`; `zai` and `openrouter` appear when `ZAI_API_KEY` / `OPENROUTER_API_KEY`
+are set. `claudeDirs` defaults to `$CLAUDE_CONFIG_DIR` or `~/.claude`. `"$NAME"` values read the environment.

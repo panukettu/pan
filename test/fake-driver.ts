@@ -1,0 +1,223 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import path from "node:path";
+
+import type {
+  Config,
+  Driver,
+  DriverSink,
+  Handle,
+  Input,
+  Item,
+  NativeSession,
+  OpenOptions,
+  ProviderId,
+  TextItem,
+} from "../src/types.ts";
+
+export interface FakeWorld {
+  opened: OpenOptions[];
+  sent: { provider: ProviderId; nativeId: string; text: string }[];
+  saved: Map<string, { session: NativeSession; items: Item[] }>;
+  /** `provider:nativeId` of every handle whose process has not closed or crashed */
+  alive: Set<string>;
+}
+
+const CLOSE_MS = 20;
+const SLOW_MS = 300;
+
+function item(kind: "user" | "assistant", text: string): TextItem {
+  return { id: crypto.randomUUID(), kind, text, at: Date.now() };
+}
+
+/**
+ * Replies "<provider> heard: <text>"; asks permission first when the text contains PERMIT, rejects the send on
+ * BADSEND, exits mid-turn on CRASH, finishes the turn before `send` resolves on FAST and replies after SLOW_MS on SLOW. Closing takes a moment and
+ * reports the exit itself, like a real process; a send into a closing handle fails.
+ */
+class FakeHandle implements Handle {
+  readonly nativeId: string;
+  private readonly provider: ProviderId;
+  private readonly sink: DriverSink;
+  private readonly world: FakeWorld;
+  private readonly cwd: string;
+  private permit: ((optionId: string) => void) | null = null;
+  private closing = false;
+
+  constructor(provider: ProviderId, opts: OpenOptions, sink: DriverSink, world: FakeWorld) {
+    this.provider = provider;
+    this.nativeId = opts.resume ?? crypto.randomUUID();
+    this.sink = sink;
+    this.world = world;
+    this.cwd = opts.cwd;
+    world.alive.add(this.key());
+  }
+
+  async send(input: Input) {
+    if (input.text.includes("BADSEND")) {
+      throw new Error("send failed");
+    }
+    if (this.closing) {
+      throw new Error("send into a closing handle");
+    }
+    this.world.sent.push({ provider: this.provider, nativeId: this.nativeId, text: input.text });
+    this.record(item("user", input.text));
+    this.sink({ type: "item", item: item("user", input.text) });
+    this.sink({ type: "turn", phase: "started", error: null });
+    if (input.text.includes("FAST")) {
+      this.finish(input.text, "");
+      return;
+    }
+    void this.reply(input.text);
+  }
+
+  async interrupt() {
+    this.sink({ type: "turn", phase: "ended", error: "interrupted" });
+  }
+
+  async answer(promptId: string, optionId: string) {
+    this.sink({ type: "prompt_resolved", promptId });
+    this.permit?.(optionId);
+  }
+
+  async close() {
+    this.closing = true;
+    await Bun.sleep(CLOSE_MS);
+    this.world.alive.delete(this.key());
+    this.sink({ type: "exit", error: null });
+  }
+
+  private async reply(text: string) {
+    await Bun.sleep(text.includes("SLOW") ? SLOW_MS : 5);
+    if (text.includes("CRASH")) {
+      this.world.alive.delete(this.key());
+      this.sink({ type: "exit", error: "crashed" });
+      return;
+    }
+    let suffix = "";
+    if (text.includes("PERMIT")) {
+      const optionId = await new Promise<string>((resolve) => {
+        this.permit = resolve;
+        this.sink({
+          type: "prompt",
+          prompt: {
+            id: "p1",
+            kind: "permission",
+            title: "Bash",
+            detail: "rm -rf build",
+            options: [
+              { id: "allow", label: "Allow", kind: "allow" },
+              { id: "deny", label: "Deny", kind: "deny" },
+            ],
+            at: Date.now(),
+          },
+        });
+      });
+      suffix = ` (${optionId})`;
+    }
+    this.finish(text, suffix);
+  }
+
+  private finish(text: string, suffix: string) {
+    const answer = item("assistant", "");
+    this.sink({ type: "item", item: answer });
+    this.sink({ type: "delta", itemId: answer.id, text: `${this.provider} heard: ` });
+    this.sink({ type: "delta", itemId: answer.id, text: `${text.slice(0, 40)}${suffix}` });
+    this.record({ ...answer, text: `${this.provider} heard: ${text.slice(0, 40)}${suffix}` });
+    this.sink({ type: "meta", title: `title ${this.provider}` });
+    this.sink({ type: "turn", phase: "ended", error: null });
+  }
+
+  private key() {
+    return `${this.provider}:${this.nativeId}`;
+  }
+
+  private record(entry: Item) {
+    const key = this.key();
+    const saved = this.world.saved.get(key) ?? {
+      session: {
+        nativeId: this.nativeId,
+        title: "saved",
+        cwd: this.cwd,
+        updatedAt: Date.now(),
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      items: [],
+    };
+    saved.items.push(entry);
+    saved.session.updatedAt = Date.now();
+    this.world.saved.set(key, saved);
+  }
+}
+
+function fakeDriver(provider: ProviderId, world: FakeWorld): Driver {
+  const mine = () => [...world.saved.entries()].filter(([k]) => k.startsWith(`${provider}:`));
+  return {
+    provider,
+    list: async () => mine().map(([, v]) => v.session),
+    history: async (nativeId) => world.saved.get(`${provider}:${nativeId}`)?.items ?? [],
+    open: async (opts, sink) => {
+      world.opened.push(opts);
+      return new FakeHandle(provider, opts, sink, world);
+    },
+    usage: async (profile) => ({
+      source: profile.provider,
+      label: profile.label,
+      windows: [{ label: "week", usedPercent: 42, resetsAt: null }],
+      note: null,
+      error: null,
+      fetchedAt: Date.now(),
+    }),
+    terminal: (nativeId) => [provider, "--resume", nativeId],
+    dispose: async () => {},
+  };
+}
+
+export function fakeDrivers() {
+  const world: FakeWorld = { opened: [], sent: [], saved: new Map(), alive: new Set() };
+  const drivers: Record<ProviderId, Driver> = {
+    claude: fakeDriver("claude", world),
+    codex: fakeDriver("codex", world),
+    agy: fakeDriver("agy", world),
+  };
+  return { world, drivers };
+}
+
+const TEMP_ROOT = path.join(import.meta.dir, "..", ".agent-temp");
+const homes: string[] = [];
+
+/** A fresh pan home under the repo's .agent-temp (never ~/.pan); test/setup.ts removes it after the run. */
+export function tempHome() {
+  mkdirSync(TEMP_ROOT, { recursive: true });
+  const home = mkdtempSync(path.join(TEMP_ROOT, "pan-test-"));
+  homes.push(home);
+  return home;
+}
+
+export function removeTempHomes() {
+  for (const home of homes.splice(0)) {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+export function testConfig(home: string, extra: Partial<Config> = {}): Config {
+  return {
+    home,
+    port: 0,
+    claudeDirs: [],
+    bridge: true,
+    permissions: "ask",
+    askProfile: "codex",
+    profiles: [
+      { id: "claude", provider: "claude", label: "Claude Code" },
+      { id: "codex", provider: "codex", label: "Codex" },
+      { id: "agy", provider: "agy", label: "Antigravity" },
+      { id: "work", provider: "claude", label: "Claude (work account)" },
+    ],
+    img: { model: "x", dir: home },
+    handoffChars: 10_000,
+    ...extra,
+  };
+}

@@ -1,0 +1,20 @@
+import { profileEnv } from "../../core/config.ts";
+import type { Driver, DriverSink, OpenOptions, Profile } from "../../types.ts";
+import { listClaude, readClaudeHistory } from "./catalog.ts";
+import { ClaudeSession } from "./session.ts";
+import { fetchClaudeUsage } from "./usage.ts";
+
+export function claudeDriver(dirs: string[]): Driver {
+  return {
+    provider: "claude",
+    list: async () => listClaude(dirs),
+    history: async (nativeId) => readClaudeHistory(dirs, nativeId),
+    open: async (opts: OpenOptions, sink: DriverSink) => {
+      const session = new ClaudeSession(opts, sink);
+      return Promise.resolve(session);
+    },
+    usage: async (profile: Profile) => fetchClaudeUsage(profileEnv(profile)),
+    terminal: (nativeId, profile) => ["claude", "--resume", nativeId, ...(profile.args ?? [])],
+    dispose: async () => Promise.resolve(),
+  };
+}

@@ -1,0 +1,70 @@
+import { afterAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { agyDriver } from "../src/providers/agy/index.ts";
+import type { OpenOptions, Profile } from "../src/types.ts";
+import { afterFirstTurn, fakeCli, isAlive, openOptions, panOn, Recorder } from "./fakes/harness.ts";
+
+const cli = fakeCli("agy");
+
+afterAll(cli.remove);
+
+async function open(extra: Partial<OpenOptions> = {}, env: Record<string, string> = {}) {
+  const profile: Profile = { id: "agy-fake", provider: "agy", label: "Antigravity", env };
+  const driver = agyDriver();
+  const rec = new Recorder();
+  const handle = await driver.open(openOptions(profile, extra), rec.sink);
+  return { driver, handle, rec };
+}
+
+test("agy streams a turn's text chunks into one assistant item", async () => {
+  const { driver, handle, rec } = await open();
+  await handle.send({ text: "hello" });
+  await rec.reply(1);
+  expect(rec.replies()).toEqual(["heard: hello"]);
+  expect(rec.deltas()).toBe(2);
+  await driver.dispose();
+});
+
+test("agy sessions show their model, thought level and context use", async () => {
+  const pan = panOn(agyDriver());
+  const session = await afterFirstTurn(pan, "agy", "hello");
+  expect(session).toMatchObject({
+    model: "gemini-fake",
+    effort: "high",
+    context: { usedTokens: 42_000, windowTokens: 1_000_000 },
+  });
+  await pan.dispose();
+});
+
+test("agy permission requests round-trip an allow and a reject, refusing unlisted options", async () => {
+  const { driver, handle, rec } = await open();
+  await handle.send({ text: "PERMIT" });
+  const first = await rec.prompt((p) => p.kind === "permission");
+  expect(first).toMatchObject({ title: "rm -rf build", detail: "rm -rf build" });
+  expect(first.options.map((o) => o.kind)).toEqual(["allow", "deny"]);
+  await expect(handle.answer(first.id, "text", "go ahead")).rejects.toThrow();
+  await handle.answer(first.id, "allow");
+  expect(await rec.reply(1)).toBe("allow");
+  await handle.send({ text: "PERMIT" });
+  const second = await rec.prompt((p) => p.id !== first.id);
+  await handle.answer(second.id, "reject");
+  expect(await rec.reply(2)).toBe("reject");
+  await driver.dispose();
+});
+
+test("agy read-only sessions cancel a permission request that offers no reject option", async () => {
+  const { driver, handle, rec } = await open({ readOnly: true });
+  await handle.send({ text: "PERMIT-NOREJECT" });
+  expect(await rec.reply(1)).toBe("cancelled");
+  expect(rec.prompts()).toEqual([]);
+  await driver.dispose();
+});
+
+test("agy acp that fails initialize is not left running", async () => {
+  const pidFile = path.join(cli.root, "init.pid");
+  const failing = { FAKE_INIT: "fail", FAKE_PID_FILE: pidFile };
+  await expect(open({}, failing)).rejects.toThrow();
+  expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+});

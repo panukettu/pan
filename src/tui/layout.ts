@@ -1,0 +1,129 @@
+import { wrapCells } from "./cells.ts";
+
+/** Column widths for one session row, each including its trailing space; 0 hides the column. */
+export interface Columns {
+  meta: number;
+  profile: number;
+  /** the model, filled by its context use */
+  model: number;
+  cwd: number;
+  title: number;
+}
+
+export interface Layout {
+  /** terminal width the layout was made for */
+  width: number;
+  /** usage panel width incl. border; 0 hides it and the status line carries a one-line summary */
+  usage: number;
+  /** cells inside the list box */
+  list: number;
+  columns: Columns;
+}
+
+const USAGE_FULL = 42;
+const USAGE_SHORT = 36;
+const FULL_FROM = 130;
+const SHORT_FROM = 100;
+/** a box's two borders */
+export const BORDER = 2;
+/** mark, state, space */
+const LEAD = 3;
+
+function usageWidth(width: number) {
+  if (width >= FULL_FROM) {
+    return USAGE_FULL;
+  }
+  return width >= SHORT_FROM ? USAGE_SHORT : 0;
+}
+
+/** Row columns for a list `inner` cells wide: cwd goes first, then the model, then age, then the profile shrinks. */
+export function columnsFor(inner: number): Columns {
+  const meta = inner >= 44 ? 5 : 0;
+  const profile = inner >= 36 ? 10 : 7;
+  const model = inner >= 60 ? 16 : 0;
+  const rest = inner - LEAD - meta - profile - model;
+  const cwd = inner >= 86 ? Math.min(28, Math.floor(rest / 3)) : 0;
+  return { meta, profile, model, cwd, title: Math.max(1, rest - cwd) };
+}
+
+export function layoutFor(width: number): Layout {
+  const usage = usageWidth(width);
+  const list = Math.max(1, width - usage - BORDER);
+  return { width, usage, list, columns: columnsFor(list) };
+}
+
+const PANE_MIN = 5;
+const PANE_SHARE = 0.42;
+/** the composer box with one text row */
+export const COMPOSER_ROWS = 3;
+/** text rows a multi-line draft may grow the composer to */
+const COMPOSER_LINES = 4;
+export const STATUS_ROWS = 1;
+/** transcript rows kept */
+const LOG_MIN = 3;
+/** terminals at least this tall get an empty row above the composer and one under its top border */
+const SPACED_FROM = 20;
+
+/** Rows of each of the composer's two spacer rows on a terminal `rows` tall: 1, or 0 on a short one. */
+export function spacing(rows: number) {
+  return rows >= SPACED_FROM ? 1 : 0;
+}
+
+/** The composer with one text row and its spacing, and the status line. */
+function foot(rows: number) {
+  return COMPOSER_ROWS + STATUS_ROWS + 2 * spacing(rows);
+}
+
+/** Rows under the top pane besides the prompt bar. */
+function below(rows: number) {
+  return LOG_MIN + foot(rows);
+}
+/** the top pane gives way to the prompt bar down to one list row */
+const PANE_FLOOR = BORDER + 1;
+
+/** The top pane's height incl. borders for `content` rows: at least PANE_MIN, at most PANE_SHARE of the terminal. */
+export function paneHeight(rows: number, content: number) {
+  return Math.max(PANE_MIN, Math.min(Math.floor(rows * PANE_SHARE), content + BORDER));
+}
+
+/**
+ * Rows for the prompt bar on a terminal `rows` tall: `spare` leaves the top pane its `pane` rows, `rows` shrinks it
+ * down to one list row, `most` is every row above the composer, for the prompt's header and options.
+ */
+export function barRows(rows: number, pane: number) {
+  return {
+    rows: Math.max(0, rows - below(rows) - PANE_FLOOR),
+    spare: Math.max(0, rows - below(rows) - pane),
+    most: Math.max(0, rows - foot(rows)),
+  };
+}
+
+/**
+ * The top pane's and the transcript's heights above a prompt bar `bar` rows tall: the pane gets `pane` while the
+ * transcript keeps LOG_MIN rows. With less room the transcript gives way down to one row, then goes while the list
+ * keeps a row. The list box under its borders' rows can't be drawn: the caller hides it.
+ */
+export function paneFit(rows: number, pane: number, bar: number) {
+  const free = Math.max(0, rows - foot(rows) - bar);
+  if (free >= PANE_FLOOR + LOG_MIN) {
+    const top = Math.min(pane, free - LOG_MIN);
+    return { top, log: free - top };
+  }
+  if (free > PANE_FLOOR) {
+    return { top: PANE_FLOOR, log: free - PANE_FLOOR };
+  }
+  return free >= PANE_FLOOR ? { top: free, log: 0 } : { top: 0, log: free };
+}
+
+/** Rows `text` takes in a composer `inner` cells wide that wraps by cell. */
+export function draftRows(text: string, inner: number) {
+  return text
+    .split("\n")
+    .reduce((sum, line) => sum + wrapCells(line, Math.max(1, inner)).length, 0);
+}
+
+/** The composer's text rows for a draft `lines` rows long: one, more while the transcript keeps LOG_MIN rows. */
+export function composerLines(rows: number, above: number, lines: number) {
+  const spare = rows - above - foot(rows) - LOG_MIN;
+  return Math.max(1, Math.min(lines, COMPOSER_LINES, 1 + spare));
+}

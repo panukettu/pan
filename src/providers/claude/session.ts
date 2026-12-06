@@ -1,0 +1,477 @@
+import type {
+  PermissionResult,
+  PermissionUpdate,
+  SDKControlRequest,
+  SDKControlResponse,
+  SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+
+import { profileEnv } from "../../core/config.ts";
+import { encodeImage } from "../../core/images.ts";
+import { notice, summarizeInput, textItem, toolItem } from "../../core/items.ts";
+import { type LineProc, spawnLines } from "../../core/proc.ts";
+import { clip } from "../../shared/text.ts";
+import { parseJson, wire } from "../../shared/wire.ts";
+import type {
+  ContextUse,
+  DriverPrompt,
+  DriverSink,
+  Handle,
+  Input,
+  OpenOptions,
+  PromptOption,
+  Question,
+  ToolItem,
+  ToolStatus,
+} from "../../types.ts";
+import { answerText, dropRequest, questionPrompt, requireOption } from "../questions.ts";
+import { compactNotice, type PromptUsage, promptTokens, resultText } from "./transcript.ts";
+import { rateLimitReport } from "./usage.ts";
+
+type ClaudeOut =
+  | SDKMessage
+  | SDKControlRequest
+  | SDKControlResponse
+  | { type: "control_cancel_request"; request_id: string };
+
+type UserBlock = Exclude<
+  Extract<SDKMessage, { type: "user" }>["message"]["content"],
+  string
+>[number];
+
+type AssistantBlock = Extract<SDKMessage, { type: "assistant" }>["message"]["content"][number];
+
+type PermissionRequest = Extract<SDKControlRequest["request"], { subtype: "can_use_tool" }>;
+
+type SystemMessage = Extract<SDKMessage, { type: "system" }>;
+
+interface AskedQuestion {
+  question: string;
+  header?: string;
+  options?: { label: string }[];
+}
+
+interface Waiting {
+  requestId: string;
+  request: PermissionRequest;
+  /** answers so far to an AskUserQuestion request's questions */
+  answers: string[];
+}
+
+const PERMISSION_FLAGS: Record<OpenOptions["permissions"], string[]> = {
+  ask: ["--permission-mode", "manual"],
+  auto: ["--permission-mode", "auto"],
+  full: ["--dangerously-skip-permissions"],
+};
+
+const READ_ONLY_FLAGS = ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"];
+
+export function claudeArgs(opts: OpenOptions, nativeId: string) {
+  const args = [
+    "claude",
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    ...(opts.readOnly ? READ_ONLY_FLAGS : PERMISSION_FLAGS[opts.permissions]),
+    ...(opts.resume ? ["--resume", opts.resume] : ["--session-id", nativeId]),
+  ];
+  const model = opts.model ?? opts.profile.model;
+  if (model) {
+    args.push("--model", model);
+  }
+  if (opts.ephemeral) {
+    args.push("--no-session-persistence");
+  }
+  if (opts.bridge) {
+    args.push("--mcp-config", JSON.stringify(bridgeConfig(opts.bridge)));
+  }
+  return [...args, ...(opts.profile.args ?? [])];
+}
+
+function bridgeConfig(bridge: NonNullable<OpenOptions["bridge"]>) {
+  return { mcpServers: { pan: { type: "stdio", command: bridge.command, args: bridge.args } } };
+}
+
+export async function userContent(input: Input) {
+  const images = await Promise.all((input.images ?? []).map(encodeImage));
+  return [
+    { type: "text", text: input.text },
+    ...images.map((img) => ({
+      type: "image",
+      source: { type: "base64", media_type: img.mediaType, data: img.data },
+    })),
+  ];
+}
+
+export class ClaudeSession implements Handle {
+  readonly nativeId: string;
+  private readonly profileId: string;
+  private readonly sink: DriverSink;
+  private readonly proc: LineProc;
+  private readonly tools = new Map<string, ToolItem>();
+  private readonly streamed = new Map<string, string[]>();
+  private readonly waiting = new Map<string, Waiting>();
+  private readonly texts = new Map<string, string>();
+  private messageId = "";
+  /** the model of the main thread's last reply, which keys its window in a result's `modelUsage` */
+  private replyModel = "";
+  private context: ContextUse | null = null;
+  private blockIds = new Map<number, string>();
+  private requestSeq = 0;
+
+  constructor(opts: OpenOptions, sink: DriverSink) {
+    this.nativeId = opts.resume ?? crypto.randomUUID();
+    this.profileId = opts.profile.id;
+    this.sink = sink;
+    this.proc = spawnLines({
+      argv: claudeArgs(opts, this.nativeId),
+      cwd: opts.cwd,
+      env: profileEnv(opts.profile),
+      onLine: (line) => this.onLine(line),
+      onExit: (code, stderr) => this.onExit(code, stderr),
+    });
+    this.control({ subtype: "initialize" });
+  }
+
+  async send(input: Input) {
+    this.proc.write({
+      type: "user",
+      message: { role: "user", content: await userContent(input) },
+      parent_tool_use_id: null,
+    });
+    this.sink({ type: "item", item: textItem("user", input.text) });
+    this.sink({ type: "turn", phase: "started", error: null });
+  }
+
+  async interrupt() {
+    this.control({ subtype: "interrupt" });
+    await Promise.resolve();
+  }
+
+  async answer(promptId: string, optionId: string, text?: string) {
+    const waiting = this.waiting.get(promptId);
+    if (!waiting) {
+      throw new Error(`no pending request ${promptId}`);
+    }
+    const questions = questionsOf(waiting.request);
+    if (questions.length > 0 && optionId !== "deny") {
+      const answer = answerText(questions[waiting.answers.length], optionId, text);
+      this.answerQuestion(waiting, questions, answer);
+    } else {
+      this.respond(waiting.requestId, decide(waiting.request, optionId, text));
+    }
+    this.waiting.delete(promptId);
+    this.sink({ type: "prompt_resolved", promptId });
+    await Promise.resolve();
+  }
+
+  async close() {
+    this.proc.end();
+    const timer = setTimeout(() => this.proc.proc.kill(), 3000);
+    await this.proc.proc.exited;
+    clearTimeout(timer);
+  }
+
+  /** Asks the next question, or replies with every answer once the last one is in. */
+  private answerQuestion(waiting: Waiting, questions: Question[], answer: string) {
+    const answers = [...waiting.answers, answer];
+    if (answers.length < questions.length) {
+      this.ask({ ...waiting, answers });
+      return;
+    }
+    const byQuestion = Object.fromEntries(questions.map((q, i) => [q.question, answers[i]]));
+    const input = { ...waiting.request.input, answers: byQuestion };
+    this.respond(waiting.requestId, { behavior: "allow", updatedInput: input });
+  }
+
+  private ask(waiting: Waiting) {
+    const prompt = promptFor(waiting);
+    this.waiting.set(prompt.id, waiting);
+    this.sink({ type: "prompt", prompt });
+  }
+
+  private respond(requestId: string, response: PermissionResult) {
+    this.proc.write({
+      type: "control_response",
+      response: { subtype: "success", request_id: requestId, response },
+    });
+  }
+
+  private control(request: Record<string, unknown>) {
+    this.requestSeq += 1;
+    this.proc.write({ type: "control_request", request_id: `p3-${this.requestSeq}`, request });
+  }
+
+  private onExit(code: number | null, stderr: string) {
+    const error = code ? clip(stderr || `claude exited with ${code}`, 400) : null;
+    this.sink({ type: "exit", error });
+  }
+
+  private onLine(line: string) {
+    const message = wire<ClaudeOut | null>(parseJson(line));
+    if (!message) {
+      return undefined;
+    }
+    if (message.type === "stream_event") {
+      return this.onStream(message);
+    }
+    if (message.type === "assistant") {
+      return this.onAssistant(message);
+    }
+    if (message.type === "user") {
+      return this.onUser(message);
+    }
+    if (message.type === "result") {
+      return this.onResult(message);
+    }
+    return this.onOther(message);
+  }
+
+  private onOther(message: ClaudeOut) {
+    if (message.type === "control_request") {
+      return this.onControl(message);
+    }
+    if (message.type === "control_cancel_request") {
+      return this.cancel(message.request_id);
+    }
+    if (message.type === "rate_limit_event") {
+      const usage = rateLimitReport(message.rate_limit_info, this.profileId);
+      return this.sink({ type: "usage", usage });
+    }
+    if (message.type === "system") {
+      return this.onSystem(message);
+    }
+    return undefined;
+  }
+
+  private onSystem(message: SystemMessage) {
+    if (message.subtype === "init") {
+      const effort = message.effort ? { effort: message.effort } : {};
+      return this.sink({ type: "meta", model: message.model, ...effort });
+    }
+    if (message.subtype === "compact_boundary") {
+      const { trigger, pre_tokens: preTokens } = message.compact_metadata;
+      return this.sink({ type: "item", item: compactNotice({ trigger, preTokens }) });
+    }
+    return undefined;
+  }
+
+  private onStream(message: Extract<SDKMessage, { type: "stream_event" }>) {
+    if (message.parent_tool_use_id) {
+      return;
+    }
+    const { event } = message;
+    if (event.type === "message_start") {
+      this.messageId = event.message.id;
+      this.blockIds = new Map();
+    }
+    if (event.type === "content_block_start") {
+      this.startBlock(event.index, event.content_block.type);
+    }
+    if (event.type === "content_block_delta") {
+      this.blockDelta(event.index, event.delta);
+    }
+  }
+
+  private startBlock(index: number, type: string) {
+    if (type !== "text" && type !== "thinking") {
+      return;
+    }
+    const id = `${this.messageId}:${index}`;
+    this.blockIds.set(index, id);
+    const queue = this.streamed.get(`${this.messageId}:${type}`) ?? [];
+    this.streamed.set(`${this.messageId}:${type}`, [...queue, id]);
+    this.texts.set(id, "");
+    this.sink({
+      type: "item",
+      item: textItem(type === "text" ? "assistant" : "reasoning", "", id),
+    });
+  }
+
+  private blockDelta(index: number, delta: { type: string; text?: string; thinking?: string }) {
+    const id = this.blockIds.get(index);
+    const text = delta.text ?? delta.thinking;
+    if (!id || !text) {
+      return;
+    }
+    this.texts.set(id, (this.texts.get(id) ?? "") + text);
+    this.sink({ type: "delta", itemId: id, text });
+  }
+
+  private takeStreamed(messageId: string, type: string) {
+    const queue = this.streamed.get(`${messageId}:${type}`) ?? [];
+    const id = queue.shift();
+    return id ?? crypto.randomUUID();
+  }
+
+  private onAssistant(message: Extract<SDKMessage, { type: "assistant" }>) {
+    if (message.parent_tool_use_id) {
+      return;
+    }
+    const msg = message.message;
+    this.onReplyUsage(msg.model, msg.usage);
+    for (const block of msg.content) {
+      this.replyBlock(msg.id, block);
+    }
+  }
+
+  private replyBlock(messageId: string, block: AssistantBlock) {
+    if (block.type === "text") {
+      const id = this.takeStreamed(messageId, "text");
+      this.sink({ type: "item", item: textItem("assistant", block.text, id) });
+    }
+    if (block.type === "thinking") {
+      const id = this.takeStreamed(messageId, "thinking");
+      this.sink({ type: "item", item: textItem("reasoning", block.thinking, id) });
+    }
+    if (block.type === "tool_use") {
+      this.startTool(block.id, block.name, block.input);
+    }
+  }
+
+  /**
+   * Main-thread replies only: a sub-agent's requests fill its own context, not the session's. A `<synthetic>` reply
+   * is the CLI's own text and made no request.
+   */
+  private onReplyUsage(model: string, usage: PromptUsage) {
+    if (model.startsWith("<")) {
+      return;
+    }
+    this.replyModel = model;
+    const windowTokens = this.context?.windowTokens ?? null;
+    this.setContext({ usedTokens: promptTokens(usage), windowTokens });
+  }
+
+  private setContext(context: ContextUse) {
+    this.context = context;
+    this.sink({ type: "meta", context });
+  }
+
+  private startTool(id: string, name: string, input: unknown) {
+    const item = toolItem({ id, name, input });
+    this.tools.set(id, item);
+    this.sink({ type: "item", item });
+  }
+
+  private onUser(message: Extract<SDKMessage, { type: "user" }>) {
+    const { content } = message.message;
+    if (message.parent_tool_use_id || typeof content === "string") {
+      return;
+    }
+    for (const block of content) {
+      this.finishTool(block);
+    }
+  }
+
+  private finishTool(block: UserBlock) {
+    if (block.type !== "tool_result") {
+      return;
+    }
+    const tool = this.tools.get(block.tool_use_id);
+    if (!tool) {
+      return;
+    }
+    const status: ToolStatus = block.is_error ? "failed" : "done";
+    const done: ToolItem = { ...tool, status, output: resultText(block.content) };
+    this.tools.set(tool.id, done);
+    this.sink({ type: "item", item: { ...done, output: done.output.slice(0, 4000) } });
+  }
+
+  private onResult(message: Extract<SDKMessage, { type: "result" }>) {
+    const error = message.subtype === "success" && !message.is_error ? null : resultError(message);
+    if (error) {
+      this.sink({ type: "item", item: notice(error, "error") });
+    }
+    const windowTokens = message.modelUsage[this.replyModel]?.contextWindow;
+    if (this.context && windowTokens) {
+      this.setContext({ ...this.context, windowTokens });
+    }
+    this.sink({ type: "turn", phase: "ended", error });
+  }
+
+  private onControl(message: SDKControlRequest) {
+    const { request } = message;
+    if (request.subtype !== "can_use_tool") {
+      this.proc.write({
+        type: "control_response",
+        response: {
+          subtype: "error",
+          request_id: message.request_id,
+          error: `pan does not handle ${request.subtype}`,
+        },
+      });
+      return;
+    }
+    this.ask({ requestId: message.request_id, request, answers: [] });
+  }
+
+  private cancel(requestId: string) {
+    const promptId = dropRequest(this.waiting, requestId);
+    if (promptId) {
+      this.sink({ type: "prompt_resolved", promptId });
+    }
+  }
+}
+
+function resultError(message: Extract<SDKMessage, { type: "result" }>) {
+  if ("errors" in message && message.errors.length > 0) {
+    return message.errors.join("; ");
+  }
+  if ("result" in message && message.result) {
+    return clip(message.result, 400);
+  }
+  return message.subtype;
+}
+
+function questionsOf(request: PermissionRequest): Question[] {
+  const { questions } = request.input;
+  if (request.tool_name !== "AskUserQuestion" || !Array.isArray(questions)) {
+    return [];
+  }
+  return wire<AskedQuestion[]>(questions).map((q) => ({
+    question: q.question,
+    header: q.header ?? "",
+    options: (q.options ?? []).map((o) => o.label),
+  }));
+}
+
+function promptFor({ requestId, request, answers }: Waiting): DriverPrompt {
+  const questions = questionsOf(request);
+  if (questions.length > 0) {
+    return questionPrompt(requestId, questions, answers.length);
+  }
+  const detail = [summarizeInput(request.input), request.decision_reason ?? ""].filter(Boolean);
+  return {
+    id: requestId,
+    kind: "permission",
+    title: request.tool_name,
+    detail: detail.join("\n"),
+    options: permissionOptions(request),
+    at: Date.now(),
+  };
+}
+
+function permissionOptions(request: PermissionRequest) {
+  const options: PromptOption[] = [{ id: "allow", label: "Allow", kind: "allow" }];
+  if (request.permission_suggestions?.length) {
+    options.push({ id: "always", label: "Always allow", kind: "allow_always" });
+  }
+  options.push({ id: "deny", label: "Deny", kind: "deny" });
+  return options;
+}
+
+function decide(request: PermissionRequest, optionId: string, text?: string): PermissionResult {
+  requireOption(permissionOptions(request), optionId);
+  if (optionId === "deny") {
+    return { behavior: "deny", message: text ?? "Denied by the user." };
+  }
+  const updatedPermissions: PermissionUpdate[] =
+    optionId === "always" ? (request.permission_suggestions ?? []) : [];
+  return { behavior: "allow", updatedInput: request.input, updatedPermissions };
+}

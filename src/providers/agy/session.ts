@@ -1,0 +1,274 @@
+import type {
+  ContentBlock,
+  McpServer,
+  NewSessionRequest,
+  NewSessionResponse,
+  PermissionOption,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
+  SessionConfigOption,
+} from "@agentclientprotocol/sdk";
+
+import { encodeImage } from "../../core/images.ts";
+import { notice, summarizeInput, textItem } from "../../core/items.ts";
+import type {
+  DriverSink,
+  Handle,
+  Input,
+  OpenOptions,
+  OptionKind,
+  PromptOption,
+} from "../../types.ts";
+import { requireOption } from "../questions.ts";
+import type { AcpHost } from "./host.ts";
+import { AcpTimeline, configMeta } from "./timeline.ts";
+
+const MODES: Record<OpenOptions["permissions"], string> = {
+  ask: "default",
+  auto: "auto",
+  full: "auto",
+};
+
+const OPTION_KINDS: Record<PermissionOption["kind"], OptionKind> = {
+  allow_once: "allow",
+  allow_always: "allow_always",
+  reject_once: "deny",
+  reject_always: "deny",
+};
+
+interface Waiting {
+  options: PromptOption[];
+  resolve: (response: RequestPermissionResponse) => void;
+}
+
+type Agent = Awaited<ReturnType<AcpHost["agent"]>>;
+
+export function mcpServers(opts: OpenOptions): McpServer[] {
+  if (!opts.bridge) {
+    return [];
+  }
+  return [{ name: "pan", command: opts.bridge.command, args: opts.bridge.args, env: [] }];
+}
+
+export async function promptBlocks(input: Input): Promise<ContentBlock[]> {
+  const images = await Promise.all((input.images ?? []).map(encodeImage));
+  return [
+    { type: "text", text: input.text },
+    ...images.map((img): ContentBlock => ({
+      type: "image",
+      data: img.data,
+      mimeType: img.mediaType,
+    })),
+  ];
+}
+
+function pickOption(request: RequestPermissionRequest, kinds: PermissionOption["kind"][]) {
+  return request.options.find((o) => kinds.includes(o.kind));
+}
+
+async function newOrResumed(
+  agent: Agent,
+  base: NewSessionRequest,
+  resume: string | null,
+): Promise<NewSessionResponse> {
+  if (resume) {
+    return { sessionId: resume };
+  }
+  return agent.request("session/new", base);
+}
+
+/** Sets the mode, and the model when one is asked for; returns the config options that leaves. */
+async function configure(agent: Agent, sessionId: string, opts: OpenOptions) {
+  const modeId = opts.readOnly ? "plan" : MODES[opts.permissions];
+  await agent.request("session/set_mode", { sessionId, modeId });
+  const model = opts.model ?? opts.profile.model;
+  if (!model) {
+    return null;
+  }
+  const response = await agent.request("session/set_config_option", {
+    sessionId,
+    configId: "model",
+    value: model,
+  });
+  return response.configOptions;
+}
+
+export class AgySession implements Handle {
+  nativeId = "";
+  private readonly host: AcpHost;
+  private readonly sink: DriverSink;
+  private readonly timeline: AcpTimeline;
+  private readonly waiting = new Map<string, Waiting>();
+  private readonly queue: Input[] = [];
+  private agentRef: Agent | null = null;
+  private opts: OpenOptions | null = null;
+  private running = false;
+  private unlisten: (() => void) | null = null;
+
+  constructor(host: AcpHost, sink: DriverSink) {
+    this.host = host;
+    this.sink = sink;
+    this.timeline = new AcpTimeline(sink, false);
+  }
+
+  async open(opts: OpenOptions) {
+    this.opts = opts;
+    const agent = await this.host.agent();
+    this.agentRef = agent;
+    const base: NewSessionRequest = { cwd: opts.cwd, mcpServers: mcpServers(opts) };
+    const opened = await newOrResumed(agent, base, opts.resume);
+    this.nativeId = opened.sessionId;
+    this.onConfig(opened.configOptions);
+    this.unlisten = this.host.listen(this.nativeId, {
+      update: (n) => this.timeline.apply(n.update),
+      permission: async (request, signal) => this.onPermission(request, signal),
+      exit: (error) => this.sink({ type: "exit", error }),
+    });
+    try {
+      await this.resumeAndConfigure(agent, base, opts);
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
+  }
+
+  async send(input: Input) {
+    this.sink({ type: "item", item: textItem("user", input.text) });
+    this.queue.push(input);
+    if (!this.running) {
+      void this.drain();
+    }
+    await Promise.resolve();
+  }
+
+  async interrupt() {
+    this.queue.length = 0;
+    await this.agent().notify("session/cancel", { sessionId: this.nativeId });
+    for (const id of this.waiting.keys()) {
+      this.cancelPrompt(id);
+    }
+  }
+
+  async answer(promptId: string, optionId: string) {
+    const waiting = this.waiting.get(promptId);
+    if (!waiting) {
+      throw new Error(`no pending request ${promptId}`);
+    }
+    requireOption(waiting.options, optionId);
+    this.waiting.delete(promptId);
+    waiting.resolve({ outcome: { outcome: "selected", optionId } });
+    this.sink({ type: "prompt_resolved", promptId });
+    await Promise.resolve();
+  }
+
+  async close() {
+    this.unlisten?.();
+    for (const waiting of this.waiting.values()) {
+      waiting.resolve({ outcome: { outcome: "cancelled" } });
+    }
+    this.waiting.clear();
+    await Promise.allSettled([this.agent().request("session/close", { sessionId: this.nativeId })]);
+  }
+
+  private async resumeAndConfigure(agent: Agent, base: NewSessionRequest, opts: OpenOptions) {
+    if (opts.resume) {
+      const resumed = await agent.request("session/resume", { ...base, sessionId: opts.resume });
+      this.onConfig(resumed.configOptions);
+    }
+    this.onConfig(await configure(agent, this.nativeId, opts));
+  }
+
+  private onConfig(options: SessionConfigOption[] | null | undefined) {
+    if (options) {
+      this.sink(configMeta(options));
+    }
+  }
+
+  private cancelPrompt(id: string) {
+    const waiting = this.waiting.get(id);
+    if (!waiting) {
+      return;
+    }
+    this.waiting.delete(id);
+    waiting.resolve({ outcome: { outcome: "cancelled" } });
+    this.sink({ type: "prompt_resolved", promptId: id });
+  }
+
+  private agent() {
+    if (!this.agentRef) {
+      throw new Error("agy session is not open");
+    }
+    return this.agentRef;
+  }
+
+  private async drain() {
+    this.running = true;
+    this.sink({ type: "turn", phase: "started", error: null });
+    let error: string | null = null;
+    for (let input = this.queue.shift(); input; input = this.queue.shift()) {
+      error = await this.prompt(input);
+      this.timeline.reset();
+    }
+    this.running = false;
+    this.sink({ type: "turn", phase: "ended", error });
+  }
+
+  private async prompt(input: Input) {
+    try {
+      const prompt = await promptBlocks(input);
+      const response = await this.agent().request("session/prompt", {
+        sessionId: this.nativeId,
+        prompt,
+      });
+      return response.stopReason === "refusal" ? "refused" : null;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.sink({ type: "item", item: notice(message, "error") });
+      return message;
+    }
+  }
+
+  private async onPermission(
+    request: RequestPermissionRequest,
+    signal: AbortSignal,
+  ): Promise<RequestPermissionResponse> {
+    const { opts } = this;
+    if (opts?.readOnly) {
+      return selected(pickOption(request, ["reject_once", "reject_always"]));
+    }
+    if (opts?.permissions === "full") {
+      return selected(pickOption(request, ["allow_always", "allow_once"]));
+    }
+    const id = crypto.randomUUID();
+    const options = request.options.map((o): PromptOption => ({
+      id: o.optionId,
+      label: o.name,
+      kind: OPTION_KINDS[o.kind],
+    }));
+    const tool = request.toolCall;
+    const detail = summarizeInput(tool.rawInput ?? tool.title ?? "");
+    const response = await new Promise<RequestPermissionResponse>((resolve) => {
+      this.waiting.set(id, { options, resolve });
+      signal.addEventListener("abort", () => this.cancelPrompt(id), { once: true });
+      this.sink({
+        type: "prompt",
+        prompt: {
+          id,
+          kind: "permission",
+          title: tool.title ?? "tool",
+          detail,
+          options,
+          at: Date.now(),
+        },
+      });
+    });
+    return response;
+  }
+}
+
+function selected(option: PermissionOption | undefined): RequestPermissionResponse {
+  if (!option) {
+    return { outcome: { outcome: "cancelled" } };
+  }
+  return { outcome: { outcome: "selected", optionId: option.optionId } };
+}

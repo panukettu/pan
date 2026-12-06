@@ -1,0 +1,36 @@
+{
+  "name": "pan",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "bin": {
+    "pan": "./src/cli/cli.ts"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client/client.ts"
+  },
+  "scripts": {
+    "pan": "bun src/cli/cli.ts",
+    "serve": "bun src/cli/cli.ts serve",
+    "build": "bun build --compile --minify --target=bun-darwin-arm64 src/cli/cli.ts --outfile dist/pan-darwin-arm64",
+    "fmt": "oxfmt --disable-nested-config --write",
+    "fmt:check": "oxfmt --disable-nested-config --check",
+    "lint": "oxlint --disable-nested-config --format=stylish",
+    "check": "tsgo --noEmit 2>/dev/null || bunx tsc --noEmit",
+    "gen:codex": "bun scripts/gen-codex.ts"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.12.1",
+    "@opentui/core": "^0.9.13"
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@types/bun": "1.4.4",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "typescript": "^7.0.2"
+  }
+}

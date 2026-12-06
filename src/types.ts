@@ -1,0 +1,455 @@
+export type ProviderId = "claude" | "codex" | "agy";
+
+/** ask: provider asks pan before acting. auto: provider's own auto/accept-edits mode. full: no prompts. */
+export type PermissionMode = "ask" | "auto" | "full";
+
+export type SessionState = "starting" | "idle" | "running" | "waiting" | "closed" | "error";
+
+export interface Profile {
+  id: string;
+  provider: ProviderId;
+  label: string;
+  model?: string;
+  env?: Record<string, string>;
+  args?: string[];
+}
+
+export interface SessionInfo {
+  /** `${provider}:${nativeId}` */
+  id: string;
+  provider: ProviderId;
+  profile: string;
+  nativeId: string;
+  title: string;
+  cwd: string;
+  updatedAt: number;
+  state: SessionState;
+  /** pan holds a live process for this session */
+  attached: boolean;
+  /** an interactive native CLI elsewhere has this session open */
+  busyElsewhere: boolean;
+  groupId: string | null;
+  parentId: string | null;
+  model: string | null;
+  /** the reasoning effort the session runs at, as its provider names it */
+  effort: string | null;
+  context: ContextUse | null;
+  ephemeral: boolean;
+}
+
+/** How full a session's context window is, as its provider last reported it. */
+export interface ContextUse {
+  usedTokens: number;
+  /** the model's window; null when the provider doesn't report it */
+  windowTokens: number | null;
+}
+
+interface ItemBase {
+  id: string;
+  at: number;
+}
+
+export interface TextItem extends ItemBase {
+  kind: "user" | "assistant" | "reasoning";
+  text: string;
+}
+
+export type ToolStatus = "running" | "done" | "failed";
+
+export interface ToolItem extends ItemBase {
+  kind: "tool";
+  name: string;
+  summary: string;
+  status: ToolStatus;
+  output: string;
+}
+
+export interface NoticeItem extends ItemBase {
+  kind: "notice";
+  level: "info" | "error";
+  text: string;
+}
+
+export type Item = TextItem | ToolItem | NoticeItem;
+
+/** Markdown-lite as agents write it, parsed for terminal rendering. */
+export type MdStyle = "plain" | "bold" | "italic" | "code" | "link";
+
+export interface MdSpan {
+  text: string;
+  style: MdStyle;
+}
+
+export type MdBlock =
+  | { kind: "paragraph"; spans: MdSpan[] }
+  | { kind: "heading"; level: number; spans: MdSpan[] }
+  /** marker: "•" for -, * and + bullets, the number as written ("1.") for ordered items */
+  | { kind: "item"; depth: number; marker: string; spans: MdSpan[] }
+  | { kind: "quote"; spans: MdSpan[] }
+  | { kind: "code"; lang: string; lines: string[] }
+  | { kind: "rule" }
+  | { kind: "blank" };
+
+export type CodeBlock = Extract<MdBlock, { kind: "code" }>;
+
+export type NamedStyle =
+  | "bold"
+  | "dim"
+  | "italic"
+  | "underline"
+  | "red"
+  | "green"
+  | "yellow"
+  | "magenta"
+  | "cyan";
+
+/** A 24-bit foreground, `#rrggbb`. */
+export type Hex = `#${string}`;
+
+/** How a terminal paints text; where colors conflict, the later one wins. */
+export type Style = NamedStyle | Hex;
+
+/** A run of styled text: the CLI paints it as ANSI, the TUI as a text chunk. */
+export interface Segment {
+  text: string;
+  styles: Style[];
+}
+
+/** The colors a terminal shows: none, the xterm 256-color palette, or 24-bit. */
+export type ColorMode = "none" | "256" | "truecolor";
+
+export type OptionKind = "allow" | "allow_always" | "deny" | "answer";
+
+export interface PromptOption {
+  id: string;
+  label: string;
+  kind: OptionKind;
+}
+
+/** Something a running session waits on: a permission request or a question. */
+export interface PendingPrompt {
+  id: string;
+  sessionId: string;
+  kind: "permission" | "question";
+  title: string;
+  detail: string;
+  options: PromptOption[];
+  at: number;
+}
+
+export interface UsageWindow {
+  label: string;
+  usedPercent: number;
+  resetsAt: number | null;
+}
+
+export interface UsageReport {
+  source: string;
+  label: string;
+  windows: UsageWindow[];
+  /** free-form extra line, e.g. credit balance */
+  note: string | null;
+  error: string | null;
+  fetchedAt: number;
+}
+
+export interface Group {
+  id: string;
+  sessionIds: string[];
+  createdAt: number;
+  title: string;
+}
+
+export interface TerminalCommand {
+  argv: string[];
+  cwd: string;
+  env: Record<string, string>;
+  /** names starting with these leave the spawner's own env before `env` is layered over it */
+  clearPrefixes: string[];
+}
+
+export type PanEvent =
+  | { type: "session"; session: SessionInfo }
+  | { type: "item"; sessionId: string; item: Item }
+  | { type: "delta"; sessionId: string; itemId: string; text: string }
+  | { type: "prompt"; prompt: PendingPrompt }
+  | { type: "prompt_resolved"; sessionId: string; promptId: string }
+  | { type: "turn"; sessionId: string; phase: "started" | "ended"; error: string | null }
+  | { type: "usage"; usage: UsageReport }
+  | { type: "group"; group: Group }
+  /**
+   * Emitted locally by the remote client when its socket drops, reconnects or is closed. On a reconnect's `open`,
+   * `resync` is true when events were lost (refetch state) and false when the missed ones were replayed.
+   */
+  | { type: "connection"; state: ConnectionState; resync?: boolean };
+
+/** open: connected. reconnecting: socket dropped, retrying with backoff. closed: `close()` was called. */
+export type ConnectionState = "open" | "reconnecting" | "closed";
+
+export interface Input {
+  text: string;
+  /** absolute image paths */
+  images?: string[];
+}
+
+export interface SessionQuery {
+  limit?: number;
+  provider?: ProviderId;
+  cwd?: string;
+  search?: string;
+}
+
+export interface StartRequest extends Input {
+  profiles: string[];
+  cwd: string;
+  /** default: the parent's mode when `parentId` is set, else the config's */
+  permissions?: PermissionMode;
+  model?: string;
+  title?: string;
+  /** the session starting these; a `bridge:<token>` id resolves to it */
+  parentId?: string;
+}
+
+export interface StartResult {
+  group: Group | null;
+  sessions: SessionInfo[];
+  /** one line per profile that failed to start */
+  errors: string[];
+}
+
+export interface SendRequest extends Input {
+  ids: string[];
+}
+
+export interface AnswerRequest {
+  sessionId: string;
+  promptId: string;
+  optionId: string;
+  text?: string;
+}
+
+export interface HandoffRequest {
+  from: string;
+  to: string;
+  instruction: string;
+  permissions?: PermissionMode;
+}
+
+export interface ConsultRequest {
+  id: string;
+  profiles: string[];
+  question: string;
+  /** share the source's conversation with them (default true); without it they get the bare question */
+  context?: boolean;
+  /** send the collected answers back into the source session as a user message */
+  deliver: boolean;
+  /** the source's running turn waits on it: cancel when that turn ends or the session detaches */
+  withTurn?: boolean;
+}
+
+export interface AskRequest extends Input {
+  profile: string;
+  cwd: string;
+  /** text files whose contents are appended to the prompt */
+  files?: string[];
+}
+
+export interface AskResult {
+  profile: string;
+  ok: boolean;
+  text: string;
+}
+
+export interface ImgRequest {
+  prompt: string;
+  /** OpenRouter model ids; defaults to the config's img.model */
+  models?: string[];
+  dir?: string;
+  aspectRatio?: string;
+}
+
+export interface ImgResult {
+  model: string;
+  path: string | null;
+  error: string | null;
+}
+
+export interface SessionDetail {
+  session: SessionInfo;
+  items: Item[];
+  prompts: PendingPrompt[];
+}
+
+/** The whole surface a UI needs. Implemented in-process by the core and remotely by the client. */
+export interface PanApi {
+  sessions: (query?: SessionQuery) => Promise<SessionInfo[]>;
+  detail: (id: string) => Promise<SessionDetail>;
+  start: (req: StartRequest) => Promise<StartResult>;
+  send: (req: SendRequest) => Promise<void>;
+  interrupt: (id: string) => Promise<void>;
+  answer: (req: AnswerRequest) => Promise<void>;
+  release: (id: string) => Promise<void>;
+  handoff: (req: HandoffRequest) => Promise<SessionInfo>;
+  consult: (req: ConsultRequest) => Promise<AskResult[]>;
+  ask: (req: AskRequest) => Promise<AskResult>;
+  img: (req: ImgRequest) => Promise<ImgResult[]>;
+  usage: (refresh?: boolean) => Promise<UsageReport[]>;
+  profiles: () => Promise<Profile[]>;
+  groups: () => Promise<Group[]>;
+  pending: () => Promise<PendingPrompt[]>;
+  terminal: (id: string) => Promise<TerminalCommand>;
+  version: () => Promise<string>;
+}
+
+export type PanMethod = keyof PanApi;
+
+export type Listener = (event: PanEvent) => void;
+
+export interface PanClient extends PanApi {
+  subscribe: (listener: Listener) => () => void;
+  close: () => void;
+}
+
+export interface RpcRequest<M extends PanMethod = PanMethod> {
+  id: number;
+  method: M;
+  params: Parameters<PanApi[M]>;
+}
+
+/** Which events a remote client receives: every one, none, or those of these session ids plus global ones. */
+export type EventFilter = "all" | "none" | string[];
+
+export interface ConnectOptions {
+  /** the server's token, or a lookup run before every dial (a restarted host has a new token) */
+  token: string | (() => Promise<string>);
+  /** default "all" */
+  events?: EventFilter;
+}
+
+export interface ServeOptions {
+  /** required as `Authorization: Bearer <token>` or the `pan.bearer.<token>` WebSocket subprotocol */
+  token: string;
+  /** app-level heartbeat period (default 10 s); clients drop a socket after three silent periods */
+  heartbeatMs?: number;
+}
+
+/** Position in the server's event stream: `epoch` changes when the core restarts, `seq` counts its events. */
+export interface StreamCursor {
+  epoch: string;
+  seq: number;
+}
+
+/** First frame on every socket. `seq` is where the client resumes; replayed events follow unless `resync`. */
+export interface StreamHello extends StreamCursor {
+  resync: boolean;
+  heartbeatMs: number;
+}
+
+export type RpcResponse =
+  | { id: number; result: unknown }
+  | { id: number; error: string }
+  | { event: PanEvent; seq: number }
+  | { hello: StreamHello }
+  /** the stream's current seq: every earlier event for this socket was already sent */
+  | { heartbeat: number };
+
+/** `<home>/daemon.json`, written by the serving process. */
+export interface DaemonInfo {
+  port: number;
+  pid: number;
+  token: string;
+  home: string;
+}
+
+/* ---------- core <-> driver ---------- */
+
+export interface NativeSession {
+  nativeId: string;
+  title: string;
+  cwd: string;
+  updatedAt: number;
+  model: string | null;
+  effort: string | null;
+  context: ContextUse | null;
+  busyElsewhere: boolean;
+  /** Claude only: the config dir holding the session, so sessions of isolated profiles map back to them. */
+  configDir?: string;
+}
+
+export type DriverEvent =
+  | { type: "item"; item: Item }
+  | { type: "delta"; itemId: string; text: string }
+  | { type: "prompt"; prompt: Omit<PendingPrompt, "sessionId"> }
+  | { type: "prompt_resolved"; promptId: string }
+  | { type: "turn"; phase: "started" | "ended"; error: string | null }
+  | { type: "meta"; title?: string; model?: string; effort?: string; context?: ContextUse }
+  | { type: "usage"; usage: UsageReport }
+  | { type: "exit"; error: string | null };
+
+export type DriverSink = (event: DriverEvent) => void;
+
+export type DriverPrompt = Omit<PendingPrompt, "sessionId">;
+
+/** One question of a provider's multi-question request; drivers ask them as one prompt each, in turn. */
+export interface Question {
+  question: string;
+  header: string;
+  /** option labels */
+  options: string[];
+}
+
+export interface McpBridge {
+  command: string;
+  args: string[];
+}
+
+export interface OpenOptions {
+  cwd: string;
+  profile: Profile;
+  resume: string | null;
+  permissions: PermissionMode;
+  bridge: McpBridge | null;
+  ephemeral: boolean;
+  readOnly: boolean;
+  model: string | null;
+}
+
+export interface Handle {
+  nativeId: string;
+  send: (input: Input) => Promise<void>;
+  interrupt: () => Promise<void>;
+  answer: (promptId: string, optionId: string, text?: string) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+export interface Driver {
+  provider: ProviderId;
+  list: () => Promise<NativeSession[]>;
+  history: (nativeId: string, cwd: string) => Promise<Item[]>;
+  open: (opts: OpenOptions, sink: DriverSink) => Promise<Handle>;
+  usage: (profile: Profile) => Promise<UsageReport>;
+  terminal: (nativeId: string, profile: Profile) => string[];
+  dispose: () => Promise<void>;
+}
+
+/* ---------- config ---------- */
+
+export interface ImgConfig {
+  model: string;
+  dir: string;
+  aspectRatio?: string;
+}
+
+export interface Config {
+  home: string;
+  port: number;
+  claudeDirs: string[];
+  bridge: boolean;
+  permissions: PermissionMode;
+  askProfile: string;
+  profiles: Profile[];
+  img: ImgConfig;
+  handoffChars: number;
+  /** extra browser origins the server accepts besides loopback, e.g. `views://` (a bare `scheme://` matches any) */
+  allowedOrigins?: string[];
+}

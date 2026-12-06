@@ -1,0 +1,1038 @@
+import {
+  BoxRenderable,
+  type CliRenderer,
+  CliRenderEvents,
+  createCliRenderer,
+  type KeyBinding,
+  type KeyEvent,
+  type MouseEvent,
+  type RenderContext,
+  ScrollBoxRenderable,
+  type StyledText,
+  TextareaRenderable,
+  TextRenderable,
+} from "@opentui/core";
+
+import { terminalEnv } from "../shared/env.ts";
+import { nextPermissionMode } from "../shared/modes.ts";
+import { wire } from "../shared/wire.ts";
+import type { PanClient, PanEvent, PendingPrompt, SessionInfo, TerminalCommand } from "../types.ts";
+import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
+import { clipCells } from "./cells.ts";
+import { answerPrompt, type CommandResult, runComposer } from "./commands.ts";
+import { gitInfo } from "./git.ts";
+import { keyName } from "./keys.ts";
+import {
+  barRows,
+  BORDER,
+  composerLines,
+  COMPOSER_ROWS,
+  draftRows,
+  type Layout,
+  layoutFor,
+  paneFit,
+  paneHeight,
+  STATUS_ROWS,
+  spacing,
+} from "./layout.ts";
+import { infoBorder, statusLine } from "./lines.ts";
+import { completeSlash } from "./slash.ts";
+import {
+  applyEvent,
+  cursorGroup,
+  type Focus,
+  initialState,
+  type ListView,
+  loadingTimeline,
+  moveGroupCursor,
+  nextWaiting,
+  type Output,
+  recall,
+  remember,
+  samePrompt,
+  setSessions,
+  toggleGroupMarks,
+  type TuiInit,
+  type TuiState,
+  visibleGroups,
+  visibleSessions,
+  withSnapshot,
+} from "./state.ts";
+import { TONE, type Tone } from "./theme.ts";
+import {
+  groupList,
+  listRowId,
+  sameKey,
+  sessionList,
+  transcript,
+  transcriptKey,
+  usagePanel,
+} from "./view.ts";
+
+type Actions = Record<string, () => unknown>;
+
+/** What the TUI tells the terminal besides the renderer's frames. */
+export interface Terminal {
+  bell: () => void;
+  title: (text: string) => void;
+}
+
+interface Widgets {
+  top: BoxRenderable;
+  list: TextRenderable;
+  listBox: BoxRenderable;
+  usageBox: BoxRenderable;
+  usage: TextRenderable;
+  scroll: ScrollBoxRenderable;
+  log: TextRenderable;
+  prompt: TextRenderable;
+  info: TextRenderable;
+  foot: BoxRenderable;
+  composerBox: BoxRenderable;
+  glyph: TextRenderable;
+  composer: TextareaRenderable;
+  status: TextRenderable;
+}
+
+const REDRAW_MS = 40;
+/** the transcript's left margin and scrollbar */
+const LOG_CHROME = 2;
+const USAGE_REFRESH_MS = 120_000;
+const GIT_REFRESH_MS = 10_000;
+const SPIN_MS = 120;
+const COMPOSER_GLYPH = "› ";
+/** the composer's borders and glyph */
+const COMPOSER_CHROME = BORDER + COMPOSER_GLYPH.length;
+const BEL = "\u0007";
+/** the composer's top border is the info line */
+const TOP_BORDER = 1;
+
+/** OpenTUI's CliRenderer is its RenderContext, but its declared types don't satisfy exactOptionalPropertyTypes. */
+function contextOf(renderer: CliRenderer) {
+  return wire<RenderContext>(renderer);
+}
+
+const PANEL = {
+  border: true,
+  borderStyle: "rounded",
+  borderColor: TONE.faint.color,
+  titleColor: TONE.subtle.color,
+} as const;
+
+/** The border and title of the box that has the keys, as the status line's mode chip. */
+const FOCUS_TONE: Record<ListView | "composer", Tone> = {
+  sessions: TONE.accent,
+  groups: TONE.cyan,
+  composer: TONE.green,
+};
+
+function topPane(ctx: RenderContext) {
+  const top = new BoxRenderable(ctx, { id: "top", flexDirection: "row", flexShrink: 0 });
+  const listBox = new BoxRenderable(ctx, {
+    ...PANEL,
+    id: "list-box",
+    title: " sessions ",
+    flexGrow: 1,
+  });
+  const list = new TextRenderable(ctx, { id: "list", content: "", wrapMode: "none" });
+  const usageBox = new BoxRenderable(ctx, {
+    ...PANEL,
+    id: "usage-box",
+    title: " usage ",
+    width: layoutFor(ctx.width).usage || 1,
+    flexShrink: 0,
+  });
+  const usage = new TextRenderable(ctx, { id: "usage", content: "" });
+  listBox.add(list);
+  usageBox.add(usage);
+  top.add(listBox);
+  top.add(usageBox);
+  return { top, list, listBox, usageBox, usage };
+}
+
+function transcriptPane(ctx: RenderContext) {
+  const scroll = new ScrollBoxRenderable(ctx, {
+    id: "log-box",
+    paddingLeft: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 0,
+    stickyScroll: true,
+    stickyStart: "bottom",
+    verticalScrollbarOptions: {
+      trackOptions: { foregroundColor: TONE.faint.color, backgroundColor: TONE.night.color },
+    },
+  });
+  const log = new TextRenderable(ctx, { id: "log", content: "" });
+  scroll.add(log);
+  return { scroll, log };
+}
+
+/** Enter sends; alt+enter (shift+enter where the terminal tells it apart) starts a new line. */
+const COMPOSER_KEYS: KeyBinding[] = [
+  { name: "return", action: "submit" },
+  { name: "kpenter", action: "submit" },
+  { name: "linefeed", action: "submit" },
+  { name: "return", meta: true, action: "newline" },
+  { name: "return", shift: true, action: "newline" },
+];
+
+/** A textarea, not an input: no length cap, and pasted lines stay lines. It wraps by cell, as `draftRows` counts. */
+function composerPane(ctx: RenderContext) {
+  const box = new BoxRenderable(ctx, {
+    ...PANEL,
+    id: "composer-box",
+    border: ["left", "right", "bottom"],
+    height: COMPOSER_ROWS - TOP_BORDER,
+    flexShrink: 0,
+    flexDirection: "row",
+  });
+  const glyph = new TextRenderable(ctx, {
+    id: "composer-glyph",
+    content: COMPOSER_GLYPH,
+    width: COMPOSER_GLYPH.length,
+    flexShrink: 0,
+    fg: TONE.faint.color,
+  });
+  const composer = new TextareaRenderable(ctx, {
+    id: "composer",
+    flexGrow: 1,
+    wrapMode: "char",
+    keyBindings: COMPOSER_KEYS,
+    placeholderColor: TONE.subtle.color,
+    cursorColor: TONE.cream.color,
+  });
+  box.add(glyph);
+  box.add(composer);
+  // the info line draws the box's top border, with the info in it
+  const info = new TextRenderable(ctx, { id: "info", content: "", height: 1, wrapMode: "none" });
+  const foot = new BoxRenderable(ctx, { id: "foot", flexShrink: 0 });
+  foot.add(info);
+  foot.add(box);
+  return { foot, box, glyph, composer, info };
+}
+
+/** The one-row texts around the composer: the prompt bar grows with a prompt, the status line stays. */
+function linePanes(ctx: RenderContext) {
+  const line = { content: "", flexShrink: 0, wrapMode: "none" } as const;
+  return {
+    prompt: new TextRenderable(ctx, { ...line, id: "prompt", height: 0 }),
+    status: new TextRenderable(ctx, { ...line, id: "status", height: STATUS_ROWS }),
+  };
+}
+
+function layout(renderer: CliRenderer): Widgets {
+  const ctx = contextOf(renderer);
+  const root = new BoxRenderable(ctx, {
+    id: "root",
+    flexDirection: "column",
+    // the composer and status line stay at the bottom when a hidden transcript leaves a row free
+    justifyContent: "flex-end",
+    width: "100%",
+    height: "100%",
+  });
+  const top = topPane(ctx);
+  const log = transcriptPane(ctx);
+  const input = composerPane(ctx);
+  const lines = linePanes(ctx);
+  for (const child of [top.top, log.scroll, lines.prompt, input.foot, lines.status]) {
+    root.add(child);
+  }
+  renderer.root.add(root);
+  return {
+    ...top,
+    ...log,
+    ...lines,
+    foot: input.foot,
+    composerBox: input.box,
+    glyph: input.glyph,
+    composer: input.composer,
+    info: input.info,
+  };
+}
+
+/** The pan terminal UI: one PanClient, rendered with OpenTUI. */
+export class TuiApp {
+  private readonly client: PanClient;
+  private readonly renderer: CliRenderer;
+  private readonly w: Widgets;
+  private readonly state: TuiState;
+  private redrawTimer: ReturnType<typeof setTimeout> | null = null;
+  /** counts animation frames while a session runs a turn */
+  private tick: ReturnType<typeof setInterval> | null = null;
+  private closed: (() => void) | null = null;
+  private unsubscribe: (() => void) | null = null;
+  private readonly terminal: Terminal;
+  private title = "";
+  /** a native CLI has the terminal */
+  private suspended = false;
+  /** what the transcript was last drawn from: a redraw that changes none of it (a keystroke) skips the markdown work */
+  private drawn: unknown[] = [];
+  /** the output drawn last, to scroll when it opens or closes */
+  private drawnOutput: Output | null = null;
+
+  constructor(client: PanClient, renderer: CliRenderer, init: TuiInit, terminal: Terminal) {
+    this.client = client;
+    this.renderer = renderer;
+    this.terminal = terminal;
+    this.state = initialState(init);
+    this.w = layout(renderer);
+    this.w.scroll.verticalScrollBar.onChange = () => this.onScrolled();
+    this.w.composer.onContentChange = () => this.onDraft();
+    this.w.listBox.onMouseDown = (event) => this.onListClick(event);
+    this.w.composerBox.onMouseDown = () => this.setFocus("composer");
+    this.w.info.onMouseDown = () => this.setFocus("composer");
+  }
+
+  async run() {
+    const closed = new Promise<void>((resolve) => {
+      this.closed = resolve;
+    });
+    this.unsubscribe = this.client.subscribe((event) => this.onEvent(event));
+    this.renderer.keyInput.on("keypress", (key: KeyEvent) => this.guard(this.onKey(key)));
+    this.renderer.on(CliRenderEvents.RESIZE, () => this.redraw());
+    this.w.composer.onSubmit = () => this.guard(this.submit());
+    this.setFocus("list");
+    this.redraw();
+    this.guard(this.refresh());
+    const timers = this.poll();
+    await closed;
+    for (const timer of timers) {
+      clearInterval(timer);
+    }
+  }
+
+  /** Usage and the cwd's git state are read now, then again on their own clocks. */
+  private poll() {
+    this.guard(this.refreshUsage(false));
+    this.guard(this.refreshGit());
+    return [
+      setInterval(() => this.guard(this.refreshUsage(false)), USAGE_REFRESH_MS),
+      setInterval(() => this.guard(this.refreshGit()), GIT_REFRESH_MS),
+    ];
+  }
+
+  /** A result for a cwd `/cd` has left since is dropped. */
+  private async refreshGit() {
+    const { cwd } = this.state;
+    const git = await gitInfo(cwd);
+    if (cwd === this.state.cwd) {
+      this.state.git = git;
+      this.scheduleRedraw();
+    }
+  }
+
+  /** Run async work from an event handler: failures become the notice, never an unhandled rejection. */
+  private guard(task: Promise<unknown>) {
+    void this.attempt(task);
+  }
+
+  private async attempt(task: Promise<unknown>) {
+    try {
+      await task;
+    } catch (error) {
+      this.state.notice = error instanceof Error ? error.message : String(error);
+      this.scheduleRedraw();
+    }
+  }
+
+  private onEvent(event: PanEvent) {
+    this.noteOutput(event);
+    if (event.type === "prompt" && this.wantsBell(event.prompt)) {
+      this.guard(this.ring());
+    }
+    applyEvent(this.state, event);
+    if (event.type === "connection" && event.state === "open") {
+      this.onReconnect(event.resync);
+    }
+    if (event.type === "turn" && event.phase === "ended") {
+      this.guard(this.refreshGit());
+    }
+    this.scheduleRedraw();
+  }
+
+  /** The client replays missed events when it can (resync false); otherwise every transcript is fetched again. */
+  private onReconnect(resync: boolean | undefined) {
+    if (resync !== false) {
+      this.state.timelines.clear();
+    }
+    this.guard(this.reload());
+  }
+
+  /** Calls made while the host was lost failed: reload the snapshots and the open transcript unless it is loaded. */
+  private async reload() {
+    await this.refresh();
+    const id = this.state.selected;
+    if (id && !this.state.timelines.has(id)) {
+      await this.loadTimeline(id);
+    }
+    this.state.notice = "reconnected";
+  }
+
+  /** Sequential so each snapshot lands before the events that follow it on the socket. */
+  private async refresh() {
+    this.state.groups = await this.client.groups();
+    this.state.prompts = await this.client.pending();
+    const sessions = await this.client.sessions({ limit: 300 });
+    setSessions(this.state, sessions);
+    if (!this.state.selected || !sessions.some((s) => s.id === this.state.selected)) {
+      await this.select(visibleSessions(this.state)[0]?.id ?? null);
+    }
+    this.scheduleRedraw();
+  }
+
+  private async refreshUsage(force: boolean) {
+    this.state.usage = await this.client.usage(force);
+    this.scheduleRedraw();
+  }
+
+  private async select(id: string | null) {
+    this.state.selected = id;
+    this.state.output = null;
+    this.toBottom();
+    this.scheduleRedraw();
+    if (!id) {
+      return;
+    }
+    const timeline = this.state.timelines.get(id);
+    const session = this.state.sessions.find((s) => s.id === id);
+    if (timeline?.loaded && session?.attached) {
+      return;
+    }
+    await this.loadTimeline(id);
+  }
+
+  /**
+   * Fetch a transcript; events keep landing in the loading timeline meanwhile and are merged into the snapshot.
+   * A response is dropped when a newer load (re-selection, resync) has replaced its loading timeline; a failed load
+   * leaves no timeline, so the next selection or reconnect fetches it again.
+   */
+  private async loadTimeline(id: string) {
+    const loading = loadingTimeline();
+    this.state.timelines.set(id, loading);
+    const items = await this.fetchItems(id);
+    const current = this.state.timelines.get(id) === loading;
+    if (current && items) {
+      this.state.timelines.set(id, withSnapshot(loading, items));
+    } else if (current) {
+      this.state.timelines.delete(id);
+    }
+    this.scheduleRedraw();
+  }
+
+  private async fetchItems(id: string) {
+    try {
+      const detail = await this.client.detail(id);
+      return detail.items;
+    } catch (error) {
+      this.state.notice = error instanceof Error ? error.message : String(error);
+      return null;
+    }
+  }
+
+  private move(delta: number) {
+    const sessions = visibleSessions(this.state);
+    const index = sessions.findIndex((s) => s.id === this.state.selected);
+    const next = sessions[Math.max(0, Math.min(sessions.length - 1, index + delta))];
+    if (next) {
+      this.guard(this.select(next.id));
+    }
+  }
+
+  private toggleMark() {
+    const id = this.state.selected;
+    if (!id) {
+      return;
+    }
+    if (this.state.marked.has(id)) {
+      this.state.marked.delete(id);
+    } else {
+      this.state.marked.add(id);
+    }
+    this.move(1);
+  }
+
+  private toggleToolOutput() {
+    const id = this.state.selected;
+    if (!id) {
+      return;
+    }
+    if (!this.state.expanded.delete(id)) {
+      this.state.expanded.add(id);
+    }
+  }
+
+  private markGroup() {
+    const session = this.state.sessions.find((s) => s.id === this.state.selected);
+    const group = this.state.groups.find((g) => g.id === session?.groupId);
+    if (!group) {
+      this.state.notice = "no group for this session";
+      return;
+    }
+    this.state.marked = new Set(group.sessionIds);
+    this.state.notice = `marked group (${group.sessionIds.length})`;
+  }
+
+  private setView(view: ListView) {
+    this.state.view = view;
+    if (view === "groups" && !this.state.groupCursor) {
+      this.state.groupCursor = visibleGroups(this.state)[0]?.id ?? null;
+    }
+  }
+
+  private markCursorGroup() {
+    const group = cursorGroup(this.state);
+    if (!group) {
+      this.state.notice = "no groups yet";
+      return;
+    }
+    const on = toggleGroupMarks(this.state, group);
+    this.state.notice = on
+      ? `marked group "${group.title}" (${group.sessionIds.length})`
+      : "marks cleared";
+  }
+
+  /** Mark the group under the cursor, show its first session and focus the composer. */
+  private async writeToGroup() {
+    const group = cursorGroup(this.state);
+    if (!group) {
+      this.state.notice = "no groups yet";
+      return;
+    }
+    this.state.marked = new Set(group.sessionIds);
+    this.setFocus("composer");
+    await this.select(group.sessionIds[0] ?? this.state.selected);
+  }
+
+  /** Select the next session waiting for an answer, leaving the groups view or filter if they hide it. */
+  private async jumpWaiting() {
+    const id = nextWaiting(this.state);
+    if (!id) {
+      this.state.notice = "no session is waiting for an answer";
+      return;
+    }
+    this.state.view = "sessions";
+    if (!visibleSessions(this.state).some((s) => s.id === id)) {
+      this.state.filter = "";
+    }
+    await this.select(id);
+  }
+
+  private async quickAnswer(name: "y" | "n") {
+    const kinds = name === "y" ? ["allow", "answer"] : ["deny"];
+    const pick = (options: { id: string; kind: string }[]) =>
+      options.find((o) => kinds.includes(o.kind))?.id;
+    await this.apply(answerPrompt(this.client, this.state, pick));
+  }
+
+  /** Global keys first (they work while the composer has focus), then focus-specific ones. */
+  private async onKey(key: KeyEvent) {
+    if (key.ctrl && key.name === "c") {
+      return this.quit();
+    }
+    if (key.ctrl && key.name in this.ctrlActions) {
+      key.preventDefault();
+      await this.ctrlActions[key.name]?.();
+      return this.scheduleRedraw();
+    }
+    if (key.shift && key.name === "tab") {
+      key.preventDefault();
+      return this.cyclePermissions();
+    }
+    return this.onPlainKey(key);
+  }
+
+  private readonly ctrlActions: Actions = {
+    g: async () => this.jumpWaiting(),
+    y: async () => this.quickAnswer("y"),
+    n: async () => this.quickAnswer("n"),
+    f: () => this.startFilter(),
+  };
+
+  /** The permission mode new sessions start in, as `/perm` sets it. */
+  private cyclePermissions() {
+    this.state.permissions = nextPermissionMode(this.state.permissions);
+    this.state.notice = `new sessions use ${this.state.permissions}`;
+    this.scheduleRedraw();
+  }
+
+  private async onPlainKey(key: KeyEvent) {
+    if (key.name === "escape") {
+      this.closeOutput();
+    }
+    if (this.state.focus === "composer") {
+      return this.onComposerKey(key);
+    }
+    if (key.name === "tab") {
+      return this.setFocus("composer");
+    }
+    return this.onListKey(key);
+  }
+
+  /**
+   * Keys the composer doesn't get: tab completes a command name (an empty composer leaves), ← leaves an empty
+   * composer, ↑ on the first line and ↓ on the last recall sent lines; elsewhere they move the cursor.
+   */
+  private onComposerKey(key: KeyEvent) {
+    const { row } = this.w.composer.logicalCursor;
+    const last = this.w.composer.lineCount - 1;
+    const empty = this.w.composer.plainText === "";
+    const actions: Actions = {
+      tab: () => this.complete(),
+      escape: () => this.setFocus("list"),
+      ...(empty ? { left: () => this.setFocus("list") } : {}),
+      ...(row === 0 ? { up: () => this.recallLine(-1) } : {}),
+      ...(row === last ? { down: () => this.recallLine(1) } : {}),
+    };
+    const action = actions[key.name];
+    if (action) {
+      key.preventDefault();
+      action();
+    }
+  }
+
+  private complete() {
+    const draft = this.w.composer.plainText;
+    if (!draft) {
+      this.setFocus("list");
+      return;
+    }
+    const completed = completeSlash(draft);
+    if (completed !== null) {
+      this.setDraft(completed);
+    }
+  }
+
+  private recallLine(delta: number) {
+    const line = recall(this.state.history, this.w.composer.plainText, delta);
+    if (line !== null) {
+      this.setDraft(line);
+    }
+  }
+
+  /** Replace the composer's text, the cursor at its end. */
+  private setDraft(text: string) {
+    this.w.composer.setText(text);
+    this.w.composer.gotoBufferEnd();
+    this.onDraft();
+  }
+
+  private onDraft() {
+    this.state.draft = this.w.composer.plainText;
+    this.scheduleRedraw();
+  }
+
+  private closeOutput() {
+    if (this.state.output !== null) {
+      this.state.output = null;
+      this.scheduleRedraw();
+    }
+  }
+
+  /** A new prompt the user may not be looking at: another session's, or the composer isn't in use. */
+  private wantsBell(prompt: PendingPrompt) {
+    const known = this.state.prompts.some((p) => samePrompt(p, prompt.sessionId, prompt.id));
+    const seen = prompt.sessionId === this.state.selected && this.state.focus === "composer";
+    return !known && !seen;
+  }
+
+  /** Between frames, so the bell never lands inside the renderer's output. */
+  private async ring() {
+    await this.renderer.idle();
+    if (!this.renderer.isDestroyed) {
+      this.terminal.bell();
+    }
+  }
+
+  private listActions(): Actions {
+    return {
+      j: () => this.move(1),
+      down: () => this.move(1),
+      k: () => this.move(-1),
+      up: () => this.move(-1),
+      pagedown: () => this.w.scroll.scrollBy(this.renderer.height / 2),
+      pageup: () => this.w.scroll.scrollBy(-this.renderer.height / 2),
+      end: () => this.toBottom(),
+      space: () => this.toggleMark(),
+      e: () => this.toggleToolOutput(),
+      g: () => this.markGroup(),
+      G: () => this.setView(this.state.view === "groups" ? "sessions" : "groups"),
+      w: async () => this.jumpWaiting(),
+      u: () => this.state.marked.clear(),
+      return: () => this.setFocus("composer"),
+      right: () => this.setFocus("composer"),
+      l: () => this.setFocus("composer"),
+      "/": () => this.startCommand(),
+      x: async () => this.withSelected(async (id) => this.client.interrupt(id)),
+      R: async () => this.withSelected(async (id) => this.client.release(id)),
+      o: async () => this.openNative(),
+      r: async () => Promise.all([this.refresh(), this.refreshUsage(true), this.refreshGit()]),
+      "?": async () =>
+        this.state.output === null
+          ? this.apply(runComposer(this.client, this.state, "/help"))
+          : this.closeOutput(),
+      q: () => this.quit(),
+    };
+  }
+
+  /** In the groups view the cursor keys move over groups and space/enter act on a whole group. */
+  private groupActions(): Actions {
+    return {
+      j: () => moveGroupCursor(this.state, 1),
+      down: () => moveGroupCursor(this.state, 1),
+      k: () => moveGroupCursor(this.state, -1),
+      up: () => moveGroupCursor(this.state, -1),
+      space: () => this.markCursorGroup(),
+      return: async () => this.writeToGroup(),
+      right: async () => this.writeToGroup(),
+      l: async () => this.writeToGroup(),
+      escape: () => this.setView("sessions"),
+    };
+  }
+
+  private async onListKey(key: KeyEvent) {
+    const actions =
+      this.state.view === "groups"
+        ? { ...this.listActions(), ...this.groupActions() }
+        : this.listActions();
+    const action = actions[keyName(key)];
+    if (!action) {
+      return;
+    }
+    key.preventDefault();
+    try {
+      await action();
+    } catch (error) {
+      this.state.notice = error instanceof Error ? error.message : String(error);
+    }
+    this.scheduleRedraw();
+  }
+
+  private startFilter() {
+    this.setDraft("/filter ");
+    this.setFocus("composer");
+  }
+
+  /** `/` on the list starts a command in the composer. */
+  private startCommand() {
+    this.setDraft("/");
+    this.setFocus("composer");
+  }
+
+  private async withSelected(fn: (id: string) => Promise<unknown>) {
+    if (this.state.selected) {
+      await fn(this.state.selected);
+    }
+  }
+
+  private async openNative() {
+    const id = this.state.selected;
+    if (!id) {
+      return;
+    }
+    await this.suspendFor(await this.client.terminal(id));
+    this.state.timelines.delete(id);
+    await this.refresh();
+    await this.select(id);
+  }
+
+  /** Hand the terminal to a native CLI until it exits; the CLI may have set its own title, so pan's is set again. */
+  private async suspendFor(command: TerminalCommand) {
+    this.suspended = true;
+    await this.renderer.suspend();
+    try {
+      const proc = Bun.spawn(command.argv, {
+        cwd: command.cwd,
+        env: terminalEnv(command, process.env),
+        stdio: ["inherit", "inherit", "inherit"],
+      });
+      await proc.exited;
+    } finally {
+      await this.renderer.resume();
+      this.suspended = false;
+      this.title = "";
+    }
+  }
+
+  private async submit() {
+    const text = this.w.composer.plainText.trim();
+    if (!text) {
+      return;
+    }
+    this.setDraft("");
+    this.closeOutput();
+    remember(this.state.history, text);
+    await this.apply(runComposer(this.client, this.state, text));
+    if (text.startsWith("/filter")) {
+      this.setFocus("list");
+    }
+    if (text.startsWith("/cd")) {
+      this.guard(this.refreshGit());
+    }
+  }
+
+  private async apply(pending: Promise<CommandResult>) {
+    try {
+      const result = await pending;
+      this.state.notice = result.notice ?? "";
+      if (result.output !== undefined) {
+        this.state.output = result.output;
+      }
+      if (result.select) {
+        await this.select(result.select);
+      }
+    } catch (error) {
+      this.state.notice = error instanceof Error ? error.message : String(error);
+    }
+    this.scheduleRedraw();
+  }
+
+  private setFocus(focus: Focus) {
+    this.state.focus = focus;
+    if (focus === "composer") {
+      this.w.composer.focus();
+    } else {
+      this.w.composer.blur();
+    }
+    this.scheduleRedraw();
+  }
+
+  private scheduleRedraw() {
+    if (this.renderer.isDestroyed) {
+      return;
+    }
+    this.redrawTimer ??= setTimeout(() => {
+      this.redrawTimer = null;
+      this.redraw();
+    }, REDRAW_MS);
+  }
+
+  /** Size-dependent parts: the usage panel shrinks, then hides below 100 columns. */
+  private applyLayout(): Layout {
+    const layout = layoutFor(this.renderer.width);
+    this.w.usageBox.visible = layout.usage > 0;
+    this.w.usageBox.width = Math.max(1, layout.usage);
+    return layout;
+  }
+
+  private redraw() {
+    if (this.renderer.isDestroyed) {
+      return;
+    }
+    const layout = this.applyLayout();
+    const pane = this.drawUsage(layout);
+    const bar = this.drawBar(layout, pane);
+    const { top, log } = paneFit(this.renderer.height, pane, bar);
+    this.drawList(layout, top);
+    this.drawComposer(layout, top + bar);
+    this.drawTranscript(layout.width - LOG_CHROME, log);
+    this.drawChrome(layout);
+    this.syncTick();
+  }
+
+  /** Around the panes: the focus colors, the info line in the composer's top border, the status line, the terminal title. */
+  private drawChrome(layout: Layout) {
+    const { w, state } = this;
+    const composing = state.focus === "composer";
+    paintFrame(w.listBox, composing ? null : FOCUS_TONE[state.view]);
+    paintFrame(w.composerBox, composing ? FOCUS_TONE.composer : null);
+    w.info.content = infoBorder(state, layout, composing ? FOCUS_TONE.composer : TONE.faint);
+    w.glyph.fg = (composing ? FOCUS_TONE.composer : TONE.faint).color;
+    w.status.content = statusLine(state, layout);
+    this.drawTitle();
+  }
+
+  /** Returns the top pane's height for its rows: the list's, or the usage panel's when it is taller. */
+  private drawUsage(layout: Layout) {
+    const { state } = this;
+    const usage = usagePanel(state.usage, layout.usage);
+    this.w.usage.content = usage;
+    const list = state.view === "groups" ? visibleGroups(state) : visibleSessions(state);
+    const rows = Math.max(1, list.length, layout.usage > 0 ? rowsOf(usage) : 0);
+    return paneHeight(this.renderer.height, rows);
+  }
+
+  /** The prompt bar under a top pane `pane` tall, and the composer's placeholder; returns the bar's rows. */
+  private drawBar(layout: Layout, pane: number) {
+    const room = { width: layout.width, ...barRows(this.renderer.height, pane) };
+    const bar = promptBar(this.state, room);
+    this.w.prompt.content = bar.content;
+    this.w.prompt.height = bar.lines;
+    this.w.composer.placeholder = composerPlaceholder(this.state, layout.width - COMPOSER_CHROME);
+    return bar.lines;
+  }
+
+  /** A multi-line draft grows the composer into rows the transcript can spare; a tall terminal spaces it out. */
+  private drawComposer(layout: Layout, above: number) {
+    const { height } = this.renderer;
+    const rows = draftRows(this.w.composer.plainText, layout.width - COMPOSER_CHROME);
+    const pad = spacing(height);
+    this.w.foot.paddingTop = pad;
+    this.w.composerBox.paddingTop = pad;
+    this.w.composerBox.height = BORDER - TOP_BORDER + pad + composerLines(height, above, rows);
+  }
+
+  /** The transcript box, hidden when `rows` can't hold its borders. */
+  private drawTranscript(width: number, rows: number) {
+    this.w.scroll.visible = rows > 0;
+    const key = transcriptKey(this.state, width);
+    if (sameKey(key, this.drawn)) {
+      return;
+    }
+    this.drawn = key;
+    this.w.log.content = transcript(this.state, width);
+    this.scrollForOutput();
+  }
+
+  /** Help and /ask output open at their top; the transcript goes back to its latest output when they close. */
+  private scrollForOutput() {
+    const { output } = this.state;
+    if (output === this.drawnOutput) {
+      return;
+    }
+    this.drawnOutput = output;
+    if (output) {
+      this.w.scroll.scrollTo(0);
+    } else {
+      this.toBottom();
+    }
+  }
+
+  private drawTitle() {
+    const title = terminalTitle(this.state);
+    if (title !== this.title && !this.suspended) {
+      this.title = title;
+      this.terminal.title(title);
+    }
+  }
+
+  /** The top pane, `height` rows incl. borders; hidden without room for a row. */
+  private drawList(layout: Layout, height: number) {
+    const { w, state } = this;
+    w.top.height = height;
+    w.top.visible = height > BORDER;
+    const rows = height - BORDER;
+    if (state.view === "groups") {
+      w.list.content = groupList(state, layout, rows);
+      w.listBox.title = clipCells(
+        ` groups (${visibleGroups(state).length}) · G sessions `,
+        layout.list,
+      );
+      return;
+    }
+    w.list.content = sessionList(state, layout, rows);
+    w.listBox.title = clipCells(` sessions (${visibleSessions(state).length}) `, layout.list);
+  }
+
+  /** Frames tick while a turn runs: the spinners turn and the info line's elapsed time counts. */
+  private syncTick() {
+    const live = this.state.turns.size > 0 || this.state.sessions.some(isRunning);
+    if (live && !this.tick) {
+      this.tick = setInterval(() => this.onTick(), SPIN_MS);
+    }
+    if (!live) {
+      this.stopTick();
+    }
+  }
+
+  private onTick() {
+    this.state.spin += 1;
+    this.scheduleRedraw();
+  }
+
+  private stopTick() {
+    if (this.tick) {
+      clearInterval(this.tick);
+      this.tick = null;
+    }
+  }
+
+  /** A click on a list row selects it (the group under it in the groups view) and gives the list the keys. */
+  private onListClick(event: MouseEvent) {
+    const rows = this.w.top.height - BORDER;
+    const id = listRowId(this.state, rows, event.y - this.w.listBox.y - 1);
+    this.setFocus("list");
+    if (id && this.state.view === "groups") {
+      this.state.groupCursor = id;
+    } else if (id) {
+      this.guard(this.select(id));
+    }
+  }
+
+  private atBottom() {
+    const bar = this.w.scroll.verticalScrollBar;
+    return bar.scrollPosition >= bar.scrollSize - bar.viewportSize - 1;
+  }
+
+  /**
+   * Read before the event lands, while the position reflects the transcript as drawn. A user message opens a turn:
+   * the view follows it.
+   */
+  private noteOutput(event: PanEvent) {
+    const output = event.type === "item" || event.type === "delta";
+    if (!output || event.sessionId !== this.state.selected) {
+      return;
+    }
+    if (event.type === "item" && event.item.kind === "user") {
+      this.toBottom();
+    } else if (!this.atBottom()) {
+      this.state.unseen = true;
+    }
+  }
+
+  private onScrolled() {
+    if (this.state.unseen && this.atBottom()) {
+      this.state.unseen = false;
+      this.scheduleRedraw();
+    }
+  }
+
+  private toBottom() {
+    this.w.scroll.scrollTo(Infinity);
+    this.state.unseen = false;
+  }
+
+  private quit() {
+    this.unsubscribe?.();
+    this.stopTick();
+    if (this.redrawTimer) {
+      clearTimeout(this.redrawTimer);
+      this.redrawTimer = null;
+    }
+    if (!this.renderer.isDestroyed) {
+      this.renderer.destroy();
+    }
+    this.closed?.();
+  }
+}
+
+function isRunning(session: SessionInfo) {
+  return session.attached && session.state === "running";
+}
+
+function paintFrame(box: BoxRenderable, tone: Tone | null) {
+  box.borderColor = (tone ?? TONE.faint).color;
+  box.titleColor = (tone ?? TONE.subtle).color;
+}
+
+function rowsOf(text: StyledText) {
+  return text.chunks
+    .map((c) => c.text)
+    .join("")
+    .replace(/\n$/u, "")
+    .split("\n").length;
+}
+
+function ringStdout() {
+  process.stdout.write(BEL);
+}
+
+/** The renderer resets the title when it is destroyed. */
+export async function runTui(client: PanClient, init: TuiInit) {
+  const renderer = await createCliRenderer({ exitOnCtrlC: false, autoFocus: false });
+  const terminal: Terminal = {
+    bell: ringStdout,
+    title: (text) => renderer.setTerminalTitle(text),
+  };
+  await new TuiApp(client, renderer, init, terminal).run();
+}

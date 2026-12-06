@@ -1,0 +1,24 @@
+/** Runs the real TUI in-process on a fake core; used by the PTY test. Env: PAN_HOME (a scratch dir). */
+import { runTui } from "../src/tui/app.ts";
+import { fakePan } from "./tui-harness.ts";
+
+const home = process.env["PAN_HOME"];
+if (!home || !home.includes(".agent-temp")) {
+  throw new Error("PAN_HOME must be a scratch dir under .agent-temp");
+}
+const { pan } = fakePan(home, [
+  {
+    provider: "codex",
+    session: { title: "日本語のレビュー 🚀 wide title", updatedAt: Date.now() - 60_000 },
+  },
+]);
+/** `o` runs this instead of a provider CLI: it only sets its own window title. */
+pan.terminal = async () => ({
+  argv: ["/bin/sh", "-c", String.raw`printf '\033]0;native\007'`],
+  cwd: home,
+  env: {},
+  clearPrefixes: [],
+});
+await runTui(pan, { cwd: home, permissions: "ask" });
+await pan.dispose();
+process.exit(0);

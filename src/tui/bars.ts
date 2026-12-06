@@ -1,0 +1,191 @@
+import { StyledText, type TextChunk, bold } from "@opentui/core";
+
+import { PROVIDER_COLOR } from "../shared/format.ts";
+import type { PendingPrompt } from "../types.ts";
+import { cells, clipCells } from "./cells.ts";
+import { completeSlash, slashMatches } from "./slash.ts";
+import {
+  type TuiState,
+  selectedPrompt,
+  sessionLabel,
+  waitingElsewhere,
+  waitingIds,
+} from "./state.ts";
+import { TONE, type Tone, chunk, painted } from "./theme.ts";
+
+/** One terminal row of chunks, no newline. */
+export type Row = TextChunk[];
+
+/**
+ * Where the prompt bar fits: cells across, rows down; the slash hints only get rows of `spare`, the prompt's header
+ * and options may take up to `most`.
+ */
+export interface BarRoom {
+  width: number;
+  rows: number;
+  spare: number;
+  most: number;
+}
+
+const NL = "\n";
+const GAP = "  ";
+const INDENT = "  ";
+/** the bar down the left of a prompt's rows */
+const RAIL = "▌ ";
+const LABEL_CELLS = 32;
+const DETAIL_ROWS = 3;
+
+const PROMPT_TEXT: Record<PendingPrompt["kind"], { mark: string; verb: string; keys: string }> = {
+  permission: { mark: "⚠ ", verb: " wants to run ", keys: "ctrl+y allow · ctrl+n deny" },
+  question: { mark: "? ", verb: " asks: ", keys: "/answer TEXT" },
+};
+
+export function widthOf(row: Row) {
+  return cells(row.map((c) => c.text).join(""));
+}
+
+/** Entries left to right, GAP apart; one that doesn't fit starts the next row. */
+function wrap(entries: Row[], width: number): Row[] {
+  const rows: Row[] = [];
+  let row: Row = [];
+  for (const entry of entries) {
+    const next = row.length > 0 ? [...row, chunk(GAP), ...entry] : entry;
+    if (row.length > 0 && widthOf(next) > width) {
+      rows.push(row);
+      row = entry;
+    } else {
+      row = next;
+    }
+  }
+  return row.length > 0 ? [...rows, row] : rows;
+}
+
+/** A session's label in its provider's color, at most `max` cells. */
+export function labelChunk(state: TuiState, id: string, max: number) {
+  const session = state.sessions.find((s) => s.id === id);
+  const label = clipCells(sessionLabel(state, id), max);
+  return session ? painted(label, PROVIDER_COLOR[session.provider]) : chunk(label);
+}
+
+function askerRow(state: TuiState, prompt: PendingPrompt, width: number): Row {
+  const text = PROMPT_TEXT[prompt.kind];
+  const who = labelChunk(state, prompt.sessionId, LABEL_CELLS);
+  const queued = state.prompts.filter((p) => p.sessionId === prompt.sessionId).length - 1;
+  const more = queued > 0 ? `  (+${queued} more)` : "";
+  const room = width - cells(text.mark + who.text + text.verb + more);
+  return [
+    TONE.yellow.fg(bold(text.mark)),
+    who,
+    chunk(text.verb),
+    bold(TONE.cream.fg(clipCells(prompt.title, room))),
+    TONE.yellow.fg(more),
+  ];
+}
+
+/** The first DETAIL_ROWS lines (`rows` when fewer), each clipped to a row; the last one counts the lines left out. */
+function detailRows(detail: string, width: number, rows: number): Row[] {
+  const lines = detail.split(NL).filter((line) => line.trim());
+  const shown = lines.slice(0, Math.max(0, Math.min(DETAIL_ROWS, rows)));
+  const hidden = lines.length - shown.length;
+  return shown.map((line, i) => {
+    const more = hidden > 0 && i === shown.length - 1 ? `  (+${hidden} lines)` : "";
+    return [
+      chunk(INDENT + clipCells(line, width - INDENT.length - cells(more))),
+      TONE.subtle.fg(more),
+    ];
+  });
+}
+
+/** `text` as a key cap: dark on the tone. */
+function cap(text: string, tone: Tone) {
+  return tone.bg(TONE.night.fg(` ${text} `));
+}
+
+function optionRows(prompt: PendingPrompt, width: number): Row[] {
+  const options = prompt.options.map((o, i): Row => [
+    cap(`/${i + 1}`, TONE.yellow),
+    chunk(` ${o.label}`),
+  ]);
+  const entries = [...options, [TONE.subtle.fg(PROMPT_TEXT[prompt.kind].keys)]];
+  return wrap(entries, width - INDENT.length).map((row) => [chunk(INDENT), ...row]);
+}
+
+/** The selected session's oldest prompt behind a rail: who asks what, the detail lines `rows` leaves room for, the options. */
+function promptBlock(state: TuiState, width: number, rows: number): Row[] {
+  const prompt = selectedPrompt(state);
+  if (!prompt) {
+    return [];
+  }
+  const inner = width - cells(RAIL);
+  const options = optionRows(prompt, inner);
+  const detail = detailRows(prompt.detail, inner, rows - 1 - options.length);
+  const block = [askerRow(state, prompt, inner), ...detail, ...options];
+  return block.map((row) => [TONE.yellow.fg(RAIL), ...row]);
+}
+
+/** While a slash command is typed: the matching commands and their usage; the typed one also says what it does. */
+function slashRows(state: TuiState, width: number): Row[] {
+  const matches = slashMatches(state.draft);
+  const about = matches.length === 1;
+  const entries = matches.map((m): Row => [
+    TONE.accent.fg(bold(`/${m.name}`)),
+    chunk(m.usage && ` ${m.usage}`),
+    TONE.subtle.fg(about ? ` — ${m.about}` : ""),
+  ]);
+  const tab = completeSlash(state.draft) === null ? [] : [[TONE.subtle.fg("tab completes")]];
+  return matches.length > 0 ? wrap([...entries, ...tab], width) : [];
+}
+
+function elsewhereRows(state: TuiState, width: number): Row[] {
+  const others = waitingElsewhere(state);
+  if (others.length === 0) {
+    return [];
+  }
+  const head = `⚑ ${others.length} waiting elsewhere: `;
+  const keys = "   ctrl+g / w jump";
+  const names = others
+    .map((w) => `${clipCells(sessionLabel(state, w.sessionId), LABEL_CELLS)} (${w.count})`)
+    .join(", ");
+  return [
+    [
+      TONE.orange.fg(bold(head)),
+      TONE.orange.fg(clipCells(names, width - cells(head + keys))),
+      TONE.subtle.fg(keys),
+    ],
+  ];
+}
+
+/**
+ * Above the composer: the selected session's prompt, slash command hints while composing, who else waits. At most
+ * `room.rows` rows: the hints only fill what `room.spare` leaves, the prompt's detail lines give way next; its header
+ * and options always show, up to `room.most`. Lines = rows to give it.
+ */
+export function promptBar(state: TuiState, room: BarRoom) {
+  const elsewhere = elsewhereRows(state, room.width);
+  const prompt = promptBlock(state, room.width, room.rows - elsewhere.length);
+  const slash = state.focus === "composer" ? slashRows(state, room.width) : [];
+  const hints = slash.slice(0, Math.max(0, room.spare - prompt.length - elsewhere.length));
+  const limit = Math.min(room.most, Math.max(room.rows, prompt.length));
+  const rows = [...prompt, ...hints, ...elsewhere].slice(0, limit);
+  const chunks = rows.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));
+  return { content: new StyledText(chunks), lines: rows.length };
+}
+
+/** Where Enter sends, as the empty composer's placeholder. */
+export function composerPlaceholder(state: TuiState, width: number) {
+  const marked = state.marked.size;
+  if (marked > 0) {
+    const plural = marked > 1 ? "s" : "";
+    return clipCells(`message ${marked} marked session${plural} — enter send, /help`, width);
+  }
+  if (!state.selected) {
+    return clipCells("/new claude,codex,agy PROMPT starts sessions here — /help", width);
+  }
+  const label = clipCells(sessionLabel(state, state.selected), LABEL_CELLS);
+  return clipCells(`message ${label} — enter send, /help`, width);
+}
+
+export function terminalTitle(state: TuiState) {
+  const waiting = waitingIds(state).length;
+  return waiting > 0 ? `pan · ${waiting} waiting` : "pan";
+}

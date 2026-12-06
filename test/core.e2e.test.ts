@@ -1,0 +1,354 @@
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+
+import { connect } from "../src/client/client.ts";
+import { Pan } from "../src/core/pan.ts";
+import { Store } from "../src/core/store.ts";
+import { serve } from "../src/server/server.ts";
+import type { PanClient, PanEvent } from "../src/types.ts";
+import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+
+const home = tempHome();
+const config = testConfig(home);
+
+const { world, drivers } = fakeDrivers();
+const pan = new Pan({
+  config,
+  drivers,
+  bridge: (token) => ({ command: "bridge", args: [token] }),
+});
+const token = "e2e-token";
+const server = serve(pan, 0, { token });
+let client: PanClient;
+const events: PanEvent[] = [];
+
+beforeAll(async () => {
+  client = await connect(`ws://127.0.0.1:${server.port}/ws`, { token });
+  client.subscribe((event) => events.push(event));
+});
+
+afterAll(async () => {
+  client.close();
+  await server.stop(true);
+  await pan.dispose();
+});
+
+async function turnsEnded(ids: string[]) {
+  const deadline = Date.now() + 3000;
+  const done = () =>
+    ids.every((id) =>
+      events.some((e) => e.type === "turn" && e.phase === "ended" && e.sessionId === id),
+    );
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`turns did not end for ${ids.join(",")}`);
+    await Bun.sleep(10);
+  }
+}
+
+async function lastAssistant(id: string) {
+  const detail = await client.detail(id);
+  return detail.items.findLast((i) => i.kind === "assistant");
+}
+
+async function startOne(text: string, profile = "claude") {
+  const result = await client.start({ profiles: [profile], cwd: "/work", text });
+  const id = result.sessions[0]?.id ?? "";
+  await turnsEnded([id]);
+  events.length = 0;
+  return id;
+}
+
+describe("pan core over the websocket API", () => {
+  test("launches all three agents as a group, streams their replies and lists them", async () => {
+    const result = await client.start({
+      profiles: ["all"],
+      cwd: "/work",
+      text: "hello all",
+    });
+    const ids = result.sessions.map((s) => s.id);
+    expect(result.group?.sessionIds).toEqual(ids);
+    expect(ids.map((id) => id.split(":")[0])).toEqual(["claude", "codex", "agy"]);
+    await turnsEnded(ids);
+    expect(events.some((e) => e.type === "delta" && e.text === "codex heard: ")).toBe(true);
+    expect(await lastAssistant(ids[2] ?? "")).toMatchObject({ text: "agy heard: hello all" });
+    const listed = await client.sessions();
+    expect(listed.filter((s) => ids.includes(s.id)).map((s) => s.title)).toContain("title claude");
+    expect(world.opened.every((o) => o.bridge?.command === "bridge")).toBe(true);
+
+    events.length = 0;
+    await client.send({ ids: ids.slice(0, 2), text: "only two" });
+    await turnsEnded(ids.slice(0, 2));
+    expect(world.sent.filter((s) => s.text === "only two").map((s) => s.provider)).toEqual([
+      "claude",
+      "codex",
+    ]);
+  });
+
+  test("a permission request waits for an answer from the client", async () => {
+    const result = await client.start({
+      profiles: ["codex"],
+      cwd: "/work",
+      text: "PERMIT delete build",
+    });
+    const id = result.sessions[0]?.id ?? "";
+    const deadline = Date.now() + 2000;
+    while (!events.some((e) => e.type === "prompt")) {
+      if (Date.now() > deadline) throw new Error("no prompt");
+      await Bun.sleep(10);
+    }
+    const [prompt] = await client.pending();
+    expect(prompt).toMatchObject({ sessionId: id, title: "Bash", detail: "rm -rf build" });
+    await client.answer({ sessionId: id, promptId: prompt?.id ?? "", optionId: "deny" });
+    await turnsEnded([id]);
+    expect(await lastAssistant(id)).toMatchObject({
+      text: "codex heard: PERMIT delete build (deny)",
+    });
+    expect(await client.pending()).toEqual([]);
+  });
+
+  test("releasing a session that waits on a prompt resolves the prompt", async () => {
+    const result = await client.start({ profiles: ["agy"], cwd: "/work", text: "PERMIT x" });
+    const id = result.sessions[0]?.id ?? "";
+    const deadline = Date.now() + 2000;
+    while (!events.some((e) => e.type === "prompt" && e.prompt.sessionId === id)) {
+      if (Date.now() > deadline) throw new Error("no prompt");
+      await Bun.sleep(10);
+    }
+    await client.release(id);
+    await Bun.sleep(50);
+    expect(events).toContainEqual({ type: "prompt_resolved", sessionId: id, promptId: "p1" });
+    expect(await client.pending()).toEqual([]);
+  });
+
+  test("handoff starts the target with the source transcript and instruction", async () => {
+    const source = await startOne("design the parser");
+    const target = await client.handoff({ from: source, to: "agy", instruction: "implement it" });
+    expect(target).toMatchObject({ profile: "agy", parentId: source, cwd: "/work" });
+    const brief = world.sent.findLast((s) => s.provider === "agy")?.text ?? "";
+    expect(brief).toContain("claude heard: design the parser");
+    expect(brief).toContain("Your task now: implement it");
+  });
+
+  test("consult asks peers read-only with context and delivers the answers back", async () => {
+    const source = await startOne("pick a database");
+    const results = await client.consult({
+      id: source,
+      profiles: ["codex", "agy"],
+      question: "sqlite ok?",
+      deliver: true,
+    });
+    expect(results.map((r) => [r.profile, r.ok])).toEqual([
+      ["codex", true],
+      ["agy", true],
+    ]);
+    expect(results[0]?.text).toContain("codex heard: Another coding agent (claude)");
+    const asks = world.opened.slice(-2);
+    expect(asks.every((o) => o.ephemeral && o.readOnly && o.bridge === null)).toBe(true);
+    const delivered = world.sent.findLast((s) => s.provider === "claude")?.text ?? "";
+    expect(delivered).toContain("Opinions from other agents on: sqlite ok?");
+    expect((await client.sessions()).some((s) => s.ephemeral)).toBe(false);
+  });
+
+  test("a released session resumes with its history when messaged again", async () => {
+    const id = await startOne("remember FOX");
+    const known = { effort: "high", context: { usedTokens: 1200, windowTokens: null } };
+    Object.assign(world.saved.get(id)?.session ?? {}, known);
+    await client.release(id);
+    const released = (await client.sessions()).find((s) => s.id === id);
+    expect(released).toMatchObject({ attached: false, ...known });
+    await client.send({ ids: [id], text: "what did I say?" });
+    await turnsEnded([id]);
+    expect(world.opened.at(-1)?.resume).toBe(id.split(":")[1]);
+    expect((await client.detail(id)).session).toMatchObject({ attached: true, ...known });
+    const texts = (await client.detail(id)).items.map((i) => (i.kind === "tool" ? "" : i.text));
+    expect(texts).toContain("remember FOX");
+    expect(texts).toContain("claude heard: what did I say?");
+  });
+
+  test("a session process dying mid-turn ends the turn and detaches it", async () => {
+    const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "CRASH now" });
+    const id = result.sessions[0]?.id ?? "";
+    await turnsEnded([id]);
+    expect(events).toContainEqual({
+      type: "turn",
+      sessionId: id,
+      phase: "ended",
+      error: "crashed",
+    });
+    expect((await client.sessions()).find((s) => s.id === id)?.attached).toBe(false);
+  });
+
+  test("a session whose first message failed is released and listed only in start errors", async () => {
+    events.length = 0;
+    const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "BADSEND" });
+    expect(result.sessions).toEqual([]);
+    expect(result.errors).toEqual(["claude: send failed"]);
+    const last = events.findLast((e) => e.type === "session");
+    expect(last).toMatchObject({ session: { attached: false, state: "closed" } });
+  });
+
+  test("concurrent messages to a released session resume it once", async () => {
+    const id = await startOne("count opens");
+    await client.release(id);
+    const before = world.opened.length;
+    await client.send({ ids: [id, id], text: "twice" });
+    expect(world.opened.length).toBe(before + 1);
+  });
+
+  test("releasing reports the exit once; a message sent meanwhile resumes the session after the close", async () => {
+    const id = await startOne("close me");
+    const released = pan.release(id);
+    await pan.send({ ids: [id], text: "during close" });
+    await released;
+    await turnsEnded([id]);
+    const closed = events.filter(
+      (e) => e.type === "session" && e.session.id === id && e.session.state === "closed",
+    );
+    expect(closed).toHaveLength(1);
+    expect(world.opened.at(-1)?.resume).toBe(id.split(":")[1]);
+    expect(await lastAssistant(id)).toMatchObject({ text: "claude heard: during close" });
+  });
+
+  test("a message waiting on a release fails once dispose started instead of resuming", async () => {
+    const fakes = fakeDrivers();
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    const started = await core.start({ profiles: ["claude"], cwd: "/work", text: "FAST" });
+    const id = started.sessions[0]?.id ?? "";
+    const released = core.release(id);
+    const sending = core.send({ ids: [id], text: "FAST late" });
+    const disposed = core.dispose();
+    await expect(sending).rejects.toThrow("pan is shutting down");
+    await Promise.all([released, disposed]);
+    expect(fakes.world.opened).toHaveLength(1);
+  });
+
+  test("calls on a closed connection reject instead of hanging", async () => {
+    const other = serve(pan, 0, { token });
+    const lost = await connect(`ws://127.0.0.1:${other.port}/ws`, { token });
+    await other.stop(true);
+    await Bun.sleep(100);
+    expect(await lost.profiles().catch(String)).toContain("pan connection closed");
+    lost.close();
+  });
+
+  test("a crashed session's bridge token stops resolving", async () => {
+    const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "CRASH bridge" });
+    const id = result.sessions[0]?.id ?? "";
+    await turnsEnded([id]);
+    const token = world.opened.at(-1)?.bridge?.args[0] ?? "";
+    const error = await client.detail(`bridge:${token}`).catch((e: unknown) => String(e));
+    expect(error).toContain("no longer attached");
+  });
+
+  test("a resumed session keeps the permission mode it was started with", async () => {
+    const result = await client.start({
+      profiles: ["codex"],
+      cwd: "/work",
+      text: "keep mode",
+      permissions: "full",
+    });
+    const id = result.sessions[0]?.id ?? "";
+    await turnsEnded([id]);
+    await client.release(id);
+    await client.send({ ids: [id], text: "again" });
+    expect(world.opened.at(-1)).toMatchObject({ resume: id.split(":")[1], permissions: "full" });
+  });
+
+  test("a live lease held by another process blocks resuming; a stale one does not", async () => {
+    const id = await startOne("leased");
+    await client.release(id);
+    const other = new Store(home);
+    expect(other.claim(id, process.ppid)).toBeNull();
+    const error = await client.send({ ids: [id], text: "x" }).catch((e: unknown) => String(e));
+    expect(error).toContain("open in another pan process");
+    other.unclaim(id, process.ppid);
+    expect(other.claim(id, 2 ** 22 + 7)).toBeNull();
+    other.close();
+    await client.send({ ids: [id], text: "taken over" });
+    expect(world.opened.at(-1)?.resume).toBe(id.split(":")[1]);
+  });
+
+  test("a lease its holder stopped refreshing is stale even when the pid is alive again (reused)", async () => {
+    const id = await startOne("reused pid");
+    await client.release(id);
+    const other = new Store(home);
+    setSystemTime(new Date(Date.now() - 60 * 60_000));
+    expect(other.claim(id, process.ppid)).toBeNull();
+    setSystemTime();
+    other.close();
+    await client.send({ ids: [id], text: "not blocked" });
+    expect(world.opened.at(-1)?.resume).toBe(id.split(":")[1]);
+  });
+
+  test("usage, profiles and the plain HTTP endpoint", async () => {
+    const usage = await client.usage();
+    expect(usage.map((u) => u.source).toSorted()).toEqual(["agy", "claude", "codex"]);
+    const response = await fetch(`http://127.0.0.1:${server.port}/rpc/profiles`, {
+      method: "POST",
+      body: "[]",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    });
+    const body = (await response.json()) as { result: { id: string }[] };
+    expect(body.result.map((p) => p.id)).toEqual(["claude", "codex", "agy", "work"]);
+    expect(await client.terminal("codex:abc")).toMatchObject({
+      argv: ["codex", "--resume", "abc"],
+    });
+  });
+
+  test("a session started from another records it as parent and inherits its permission mode", async () => {
+    const started = await client.start({
+      profiles: ["codex"],
+      cwd: "/work",
+      text: "parent",
+      permissions: "auto",
+    });
+    const parent = started.sessions[0]?.id ?? "";
+    const bridgeToken = world.opened.at(-1)?.bridge?.args[0] ?? "";
+    const child = await client.start({
+      profiles: ["agy"],
+      cwd: "/work",
+      text: "child",
+      parentId: `bridge:${bridgeToken}`,
+    });
+    expect(child.sessions[0]?.parentId).toBe(parent);
+    expect(world.opened.at(-1)).toMatchObject({ permissions: "auto" });
+    expect(config.permissions).toBe("ask");
+  });
+
+  test("concurrent usage refreshes share one fetch per source", async () => {
+    const fakes = fakeDrivers();
+    const { usage } = fakes.drivers.codex;
+    let reads = 0;
+    fakes.drivers.codex.usage = async (profile) => {
+      reads += 1;
+      return usage(profile);
+    };
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    await Promise.all([core.usage(true), core.usage(true)]);
+    expect(reads).toBe(1);
+    await core.usage(true);
+    expect(reads).toBe(2);
+    await core.dispose();
+  });
+
+  test("an interrupted turn cancels the consult it started; other consults keep running", async () => {
+    const fakes = fakeDrivers();
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    const started = await core.start({ profiles: ["claude"], cwd: "/work", text: "SLOW parent" });
+    const parent = started.sessions[0]?.id ?? "";
+    const consult = { id: parent, question: "which?", deliver: false };
+    const withTurn = core.consult({ ...consult, profiles: ["codex"], withTurn: true });
+    const plain = core.consult({ ...consult, profiles: ["agy"] });
+    const deadline = Date.now() + 2000;
+    while (fakes.world.sent.length < 3) {
+      if (Date.now() > deadline) throw new Error("consults did not start");
+      await Bun.sleep(5);
+    }
+    await core.interrupt(parent);
+    expect(await withTurn).toEqual([
+      { profile: "codex", ok: false, text: "cancelled with the asking turn" },
+    ]);
+    expect([...fakes.world.alive].filter((key) => key.startsWith("codex:"))).toEqual([]);
+    expect((await plain)[0]).toMatchObject({ profile: "agy", ok: true });
+    await core.dispose();
+  });
+});

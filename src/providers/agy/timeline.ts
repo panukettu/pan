@@ -1,0 +1,159 @@
+import type { SessionConfigOption, SessionUpdate, ToolCallContent } from "@agentclientprotocol/sdk";
+
+import { clipOutput, textItem, toolItem } from "../../core/items.ts";
+import type { DriverEvent, DriverSink, ToolItem, ToolStatus } from "../../types.ts";
+
+type TextKind = "assistant" | "reasoning" | "user";
+
+type ChunkKind = "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk";
+
+const STATUS: Record<string, ToolStatus> = {
+  pending: "running",
+  in_progress: "running",
+  completed: "done",
+  failed: "failed",
+};
+
+function contentText(content: ToolCallContent[] | null | undefined) {
+  const parts = (content ?? []).map((c) =>
+    c.type === "content" && c.content.type === "text" ? c.content.text : "",
+  );
+  return parts.filter(Boolean).join("\n");
+}
+
+function rawOutputText(raw: unknown) {
+  if (!raw) {
+    return "";
+  }
+  if (typeof raw === "string") {
+    return raw;
+  }
+  const { output } = raw as { output?: unknown };
+  return typeof output === "string" ? output : JSON.stringify(raw);
+}
+
+function currentValue(options: SessionConfigOption[], category: string) {
+  const option = options.find((o) => o.category === category);
+  return option?.type === "select" ? option.currentValue : undefined;
+}
+
+/** The session's model and effort from its config options (ACP categories `model` and `thought_level`). */
+export function configMeta(options: SessionConfigOption[]): DriverEvent {
+  const model = currentValue(options, "model");
+  const effort = currentValue(options, "thought_level");
+  return { type: "meta", ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+}
+
+/** Folds ACP session updates into timeline items; text chunks coalesce until something else happens. */
+export class AcpTimeline {
+  private current: { kind: TextKind; id: string; text: string } | null = null;
+  private readonly tools = new Map<string, ToolItem>();
+  private readonly sink: DriverSink;
+  private readonly includeUser: boolean;
+
+  constructor(sink: DriverSink, includeUser: boolean) {
+    this.sink = sink;
+    this.includeUser = includeUser;
+  }
+
+  apply(update: SessionUpdate) {
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk":
+      case "agent_thought_chunk":
+      case "user_message_chunk": {
+        this.onChunk(update);
+        break;
+      }
+      case "tool_call": {
+        this.onToolCall(update);
+        break;
+      }
+      case "tool_call_update": {
+        this.updateTool(update);
+        break;
+      }
+      default: {
+        this.onMeta(update);
+      }
+    }
+  }
+
+  /** What the timeline doesn't show: the title, config (model, effort) and context use. */
+  private onMeta(update: SessionUpdate) {
+    if (update.sessionUpdate === "session_info_update") {
+      this.onInfo(update.title);
+    }
+    if (update.sessionUpdate === "config_option_update") {
+      this.sink(configMeta(update.configOptions));
+    }
+    if (update.sessionUpdate === "usage_update") {
+      this.sink({ type: "meta", context: { usedTokens: update.used, windowTokens: update.size } });
+    }
+  }
+
+  reset() {
+    this.current = null;
+  }
+
+  private onChunk(update: Extract<SessionUpdate, { content: unknown; sessionUpdate: ChunkKind }>) {
+    if (update.content.type === "text") {
+      this.chunk(kindOf(update.sessionUpdate), update.content.text);
+    }
+  }
+
+  private onToolCall(update: Extract<SessionUpdate, { sessionUpdate: "tool_call" }>) {
+    this.current = null;
+    const item = toolItem({
+      id: update.toolCallId,
+      name: update.title,
+      input: update.rawInput ?? update.title,
+    });
+    this.setTool({ ...item, status: STATUS[update.status ?? "pending"] ?? "running" });
+  }
+
+  private onInfo(title: string | null | undefined) {
+    if (title) {
+      this.sink({ type: "meta", title });
+    }
+  }
+
+  private chunk(kind: TextKind, text: string) {
+    if (kind === "user" && !this.includeUser) {
+      return;
+    }
+    if (this.current?.kind !== kind) {
+      this.current = { kind, id: crypto.randomUUID(), text: "" };
+      this.sink({ type: "item", item: textItem(kind, "", this.current.id) });
+    }
+    this.current.text += text;
+    this.sink({ type: "delta", itemId: this.current.id, text });
+  }
+
+  private setTool(item: ToolItem) {
+    this.tools.set(item.id, item);
+    this.sink({ type: "item", item });
+  }
+
+  private updateTool(update: Extract<SessionUpdate, { sessionUpdate: "tool_call_update" }>) {
+    const existing = this.tools.get(update.toolCallId);
+    const base =
+      existing ??
+      toolItem({ id: update.toolCallId, name: update.title ?? "tool", input: update.rawInput });
+    const output = contentText(update.content) || rawOutputText(update.rawOutput);
+    this.setTool({
+      ...base,
+      status: STATUS[update.status ?? ""] ?? base.status,
+      output: output ? clipOutput(output) : base.output,
+    });
+  }
+}
+
+function kindOf(update: ChunkKind): TextKind {
+  if (update === "agent_message_chunk") {
+    return "assistant";
+  }
+  if (update === "agent_thought_chunk") {
+    return "reasoning";
+  }
+  return "user";
+}

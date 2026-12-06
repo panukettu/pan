@@ -1,0 +1,738 @@
+import nodePath from "node:path";
+import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
+
+import { connect } from "../client/client.ts";
+import { loadConfig } from "../core/config.ts";
+import { Pan } from "../core/pan.ts";
+import { runMcp } from "../mcp/server.ts";
+import { painter } from "../shared/ansi.ts";
+import { terminalEnv } from "../shared/env.ts";
+import { isPermissionMode, isProvider } from "../shared/modes.ts";
+import { VERSION } from "../shared/version.ts";
+import { runTui } from "../tui/app.ts";
+import type {
+  Config,
+  PanClient,
+  PermissionMode,
+  ProviderId,
+  SessionInfo,
+  StartRequest,
+  StartResult,
+} from "../types.ts";
+import {
+  NO_HOST,
+  ensureHost,
+  healthy,
+  type Host,
+  killHost,
+  readDaemonInfo,
+  startHost,
+  stopHost,
+  wsUrl,
+} from "./daemon.ts";
+import {
+  answerText,
+  groupRef,
+  groupTable,
+  markdown,
+  matchesPrefix,
+  pendingLines,
+  profileTable,
+  sessionTable,
+  transcriptLines,
+  usageLines,
+} from "./output.ts";
+import { COLOR, follow, out, startWatch, watch } from "./watch.ts";
+
+type CommandGroup = "sessions" | "multi-agent" | "one-shot" | "info" | "internal";
+
+const GROUPS: CommandGroup[] = ["sessions", "multi-agent", "one-shot", "info", "internal"];
+
+interface CommandInfo {
+  group: CommandGroup;
+  /** what follows the command name in its usage line */
+  args: string;
+  about: string;
+}
+
+export interface Command extends CommandInfo {
+  run: (argv: string[], config: Config) => Promise<void>;
+}
+
+/** Bad arguments: reported with the command's usage line. */
+class UsageError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "UsageError";
+  }
+}
+
+function parse<const T extends ParseArgsOptionsConfig>(argv: string[], options: T) {
+  try {
+    return parseArgs({ args: argv, options, allowPositionals: true, strict: true });
+  } catch (error) {
+    throw new UsageError(error instanceof Error ? error.message : String(error), { cause: error });
+  }
+}
+
+function list(value: unknown) {
+  if (Array.isArray(value)) {
+    return value.flatMap((v) => String(v).split(","));
+  }
+  return typeof value === "string" ? value.split(",") : [];
+}
+
+function text(positionals: string[]) {
+  const joined = positionals.join(" ").trim();
+  if (!joined) {
+    throw new UsageError("missing prompt text");
+  }
+  return joined;
+}
+
+/** A command's session-id argument, checked before any host is started. */
+function idArg(value: string | undefined) {
+  if (!value) {
+    throw new UsageError("missing session ID");
+  }
+  return value;
+}
+
+function outLines(lines: string[]) {
+  for (const line of lines) {
+    out(line);
+  }
+}
+
+/** Session commands go through the host so sessions outlive this process. */
+async function withHost(config: Config, fn: (client: PanClient) => Promise<void>) {
+  const client = await ensureHost(config);
+  try {
+    await fn(client);
+  } finally {
+    client.close();
+  }
+}
+
+/** One-shot commands use the host when it runs, otherwise an in-process core. */
+async function withAny(config: Config, fn: (client: PanClient) => Promise<void>) {
+  if (await healthy(config)) {
+    return withHost(config, fn);
+  }
+  const pan = new Pan({ config: { ...config, bridge: false } });
+  try {
+    await fn(pan);
+  } finally {
+    await pan.dispose();
+  }
+  return undefined;
+}
+
+const FULL_ID = /^[a-z]+:.{20,}$/u;
+/** How many sessions id prefixes resolve against. */
+const ID_LOOKUP = 2000;
+
+async function allSessions(client: PanClient) {
+  return client.sessions({ limit: ID_LOOKUP });
+}
+
+function onlyMatch(id: string, matches: SessionInfo[]) {
+  const [match, ...more] = matches;
+  if (!match) {
+    throw new Error(`no session id starts with "${id}"; \`pan ls\` lists them`);
+  }
+  if (more.length > 0) {
+    const sample = matches.slice(0, 5).map((s) => s.id);
+    throw new Error(
+      `"${id}" matches ${matches.length} sessions (${sample.join(", ")}); type more of the id`,
+    );
+  }
+  return match.id;
+}
+
+/** A full session id, or a unique prefix of one (with or without the `provider:` part). */
+async function resolveId(client: PanClient, id: string) {
+  if (FULL_ID.test(id)) {
+    return id;
+  }
+  const sessions = await allSessions(client);
+  return onlyMatch(
+    id,
+    sessions.filter((s) => matchesPrefix(s, id)),
+  );
+}
+
+async function expandIds(client: PanClient, ids: string[]) {
+  const groups = await client.groups();
+  const expanded = ids.flatMap((id) => {
+    if (!id.startsWith("g:")) {
+      return [id];
+    }
+    const group = groups.find((g) => g.id.startsWith(id.slice(2)));
+    if (!group) {
+      throw new Error(`no group "${id}"; \`pan groups\` lists them`);
+    }
+    return group.sessionIds;
+  });
+  return Promise.all(expanded.map(async (id) => resolveId(client, id)));
+}
+
+const DEFAULT_WIDTH = 140;
+
+interface LsFlags {
+  n?: string | undefined;
+  p?: string | undefined;
+  s?: string | undefined;
+}
+
+function sessionQuery(values: LsFlags) {
+  return {
+    limit: Number(values.n ?? 40),
+    ...(values.p ? { provider: providerOf(values.p) } : {}),
+    ...(values.s ? { search: values.s } : {}),
+  };
+}
+
+const ls: Command = {
+  group: "sessions",
+  args: "[-n N] [-p provider] [-s search] [--json]",
+  about: "sessions, most recent first",
+  run: async (argv, config) => {
+    const { values } = parse(argv, {
+      n: { type: "string" },
+      p: { type: "string" },
+      s: { type: "string" },
+      json: { type: "boolean" },
+    });
+    const query = sessionQuery(values);
+    await withAny(config, async (client) => {
+      const sessions = await client.sessions(query);
+      if (values.json) {
+        out(JSON.stringify(sessions, null, 2));
+        return;
+      }
+      const all = await allSessions(client);
+      const width = process.stdout.columns || DEFAULT_WIDTH;
+      outLines(sessionTable({ items: sessions, all, width, color: COLOR }));
+    });
+  },
+};
+
+interface StartFlags {
+  p?: string[] | undefined;
+  C?: string | undefined;
+  perm?: string | undefined;
+  m?: string | undefined;
+  i?: string[] | undefined;
+}
+
+function providerOf(value: string): ProviderId {
+  if (!isProvider(value)) {
+    throw new UsageError(`unknown provider "${value}" (claude, codex, agy)`);
+  }
+  return value;
+}
+
+function permissionOf(value: string): PermissionMode {
+  if (!isPermissionMode(value)) {
+    throw new UsageError(`unknown permission mode "${value}" (ask, auto, full)`);
+  }
+  return value;
+}
+
+function startRequest(values: StartFlags, positionals: string[]): StartRequest {
+  const profiles = list(values.p);
+  return {
+    profiles: profiles.length > 0 ? profiles : ["claude"],
+    cwd: nodePath.resolve(values.C ?? process.cwd()),
+    text: text(positionals),
+    images: list(values.i).map((p) => nodePath.resolve(p)),
+    ...(values.perm ? { permissions: permissionOf(values.perm) } : {}),
+    ...(values.m ? { model: values.m } : {}),
+  };
+}
+
+function printStart(result: StartResult) {
+  if (result.group) {
+    out(`group ${groupRef(result.group)}`);
+  }
+  for (const s of result.sessions) {
+    out(`${s.profile}\t${s.id}`);
+  }
+  for (const e of result.errors) {
+    out(`failed\t${e}`);
+  }
+  if (result.errors.length > 0) {
+    process.exitCode = 1;
+  }
+}
+
+const start: Command = {
+  group: "sessions",
+  args: "[-p claude,codex,agy|all] [-C dir] [--perm ask|auto|full] [-m model] [-i image] [-w] PROMPT",
+  about: "start sessions; several profiles make a group",
+  run: async (argv, config) => {
+    const { values, positionals } = parse(argv, {
+      p: { type: "string", multiple: true },
+      C: { type: "string" },
+      perm: { type: "string" },
+      m: { type: "string" },
+      i: { type: "string", multiple: true },
+      w: { type: "boolean" },
+    });
+    const request = startRequest(values, positionals);
+    await withHost(config, async (client) => {
+      const watcher = values.w ? startWatch(client, false) : null;
+      const result = await client.start(request);
+      printStart(result);
+      if (watcher) {
+        watcher.track(result.sessions.map((s) => s.id));
+        await watcher.done;
+      }
+    });
+  },
+};
+
+const send: Command = {
+  group: "sessions",
+  args: "ID[,ID|g:GROUP] [-i image] [-w] TEXT",
+  about: "message one or more sessions",
+  run: async (argv, config) => {
+    const { values, positionals } = parse(argv, {
+      i: { type: "string", multiple: true },
+      w: { type: "boolean" },
+    });
+    const [first, ...rest] = positionals;
+    const target = idArg(first);
+    const message = { text: text(rest), images: list(values.i).map((p) => nodePath.resolve(p)) };
+    await withHost(config, async (client) => {
+      const ids = await expandIds(client, list(target));
+      const watching = values.w ? watch(client, ids, false) : Promise.resolve();
+      await client.send({ ids, ...message });
+      await watching;
+    });
+  },
+};
+
+const show: Command = {
+  group: "sessions",
+  args: "ID [-f]",
+  about: "print a transcript; -f keeps following live events",
+  run: async (argv, config) => {
+    const { values, positionals } = parse(argv, { f: { type: "boolean" } });
+    const id = idArg(positionals[0]);
+    if (values.f && !(await healthy(config))) {
+      throw new Error("show -f follows live events through the host; start it with `pan serve`");
+    }
+    await withAny(config, async (client) => {
+      const resolved = await resolveId(client, id);
+      if (values.f) {
+        await follow(client, resolved);
+        return;
+      }
+      outLines(transcriptLines(await client.detail(resolved), COLOR));
+    });
+  },
+};
+
+/** Whether a command takes a session id as its first argument. */
+export function takesId(command: CommandInfo) {
+  return command.args.split(" ")[0] === "ID";
+}
+
+/** A host command that prints the string it returns; an `ID` first argument may be a unique id prefix. */
+function simple(
+  info: CommandInfo,
+  fn: (client: PanClient, args: string[]) => Promise<unknown>,
+): Command {
+  return {
+    ...info,
+    run: async (argv, config) => {
+      const [first, ...rest] = argv;
+      const id = takesId(info) ? idArg(first) : "";
+      await withHost(config, async (client) => {
+        const args = id ? [await resolveId(client, id), ...rest] : argv;
+        const result = await fn(client, args);
+        if (typeof result === "string") {
+          out(result);
+        }
+      });
+    },
+  };
+}
+
+interface Listing<T> extends Omit<CommandInfo, "args"> {
+  load: (client: PanClient) => Promise<T>;
+  lines: (data: T, client: PanClient) => Promise<string[]>;
+}
+
+/** A read-only command: aligned text, or with `--json` what the API returns. */
+function listing<T>({ load, lines, ...info }: Listing<T>): Command {
+  return {
+    ...info,
+    args: "[--json]",
+    run: async (argv, config) => {
+      const { values } = parse(argv, { json: { type: "boolean" } });
+      await withAny(config, async (client) => {
+        const data = await load(client);
+        outLines(values.json ? [JSON.stringify(data, null, 2)] : await lines(data, client));
+      });
+    },
+  };
+}
+
+const usage: Command = {
+  group: "info",
+  args: "[-r] [--json]",
+  about: "provider limits; -r refreshes them",
+  run: async (argv, config) => {
+    const { values } = parse(argv, { r: { type: "boolean" }, json: { type: "boolean" } });
+    await withAny(config, async (client) => {
+      const reports = await client.usage(Boolean(values.r));
+      outLines(
+        values.json
+          ? [JSON.stringify(reports, null, 2)]
+          : reports.flatMap((r) => usageLines(r, COLOR)),
+      );
+    });
+  },
+};
+
+const ask: Command = {
+  group: "one-shot",
+  args: "[-p profile,…] [-f file] [-i image] [-C dir] PROMPT",
+  about: "one read-only answer per agent",
+  run: async (argv, config) => {
+    const { values, positionals } = parse(argv, {
+      p: { type: "string", multiple: true },
+      f: { type: "string", multiple: true },
+      i: { type: "string", multiple: true },
+      C: { type: "string" },
+    });
+    const profiles = list(values.p);
+    const req = {
+      cwd: nodePath.resolve(values.C ?? process.cwd()),
+      text: text(positionals),
+      files: list(values.f).map((p) => nodePath.resolve(p)),
+      images: list(values.i).map((p) => nodePath.resolve(p)),
+    };
+    await withAny(config, async (client) => {
+      const targets = profiles.length > 0 ? profiles : [config.askProfile];
+      const results = await Promise.all(
+        targets.map(async (profile) => client.ask({ ...req, profile })),
+      );
+      for (const r of results) {
+        out(targets.length > 1 ? `${answerText(r, COLOR)}\n` : markdown(r.text, COLOR));
+      }
+      if (results.some((r) => !r.ok)) {
+        process.exitCode = 1;
+      }
+    });
+  },
+};
+
+const img: Command = {
+  group: "one-shot",
+  args: "[-m model]… [-o dir] [-a aspect] PROMPT",
+  about: "generate images (OpenRouter)",
+  run: async (argv, config) => {
+    const { values, positionals } = parse(argv, {
+      m: { type: "string", multiple: true },
+      o: { type: "string" },
+      a: { type: "string" },
+    });
+    const prompt = text(positionals);
+    await withAny(config, async (client) => {
+      const results = await client.img({
+        prompt,
+        models: list(values.m),
+        ...(values.o ? { dir: nodePath.resolve(values.o) } : {}),
+        ...(values.a ? { aspectRatio: values.a } : {}),
+      });
+      for (const r of results) {
+        out(r.path ?? `${r.model}: ${r.error}`);
+      }
+      if (results.some((r) => !r.path)) {
+        process.exitCode = 1;
+      }
+    });
+  },
+};
+
+const open: Command = {
+  group: "sessions",
+  args: "ID",
+  about: "continue a session in its own CLI, interactively",
+  run: async (argv, config) => {
+    const id = idArg(argv[0]);
+    const command = await (async () => {
+      let result = null as Awaited<ReturnType<PanClient["terminal"]>> | null;
+      await withAny(config, async (client) => {
+        result = await client.terminal(await resolveId(client, id));
+      });
+      return result;
+    })();
+    if (!command) {
+      return;
+    }
+    const proc = Bun.spawn(command.argv, {
+      cwd: command.cwd,
+      env: terminalEnv(command, process.env),
+      stdio: ["inherit", "inherit", "inherit"],
+    });
+    process.exitCode = await proc.exited;
+  },
+};
+
+/** Stop the host, then let the signal terminate the process as it would have without a handler. */
+async function shutdown(host: Host, signal: NodeJS.Signals) {
+  await stopHost(host);
+  process.removeAllListeners(signal);
+  process.kill(process.pid, signal);
+}
+
+const serveCmd: Command = {
+  group: "internal",
+  args: "",
+  about: "run the host in the foreground",
+  run: async (_argv, config) => {
+    const host = startHost(config);
+    out(`pan listening on ${host.server.url.href} (ws: ${wsUrl(host.info.port)})`);
+    /** the first signal's shutdown: a repeated one while it drains changes nothing */
+    let stopping: Promise<void> | null = null;
+    const onSignal = (signal: NodeJS.Signals) => {
+      stopping ??= shutdown(host, signal);
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+    await new Promise(() => undefined);
+  },
+};
+
+const mcp: Command = {
+  group: "internal",
+  args: "--session TOKEN [--home DIR]",
+  about: "MCP bridge for agent sessions",
+  run: async (argv, config) => {
+    const { values } = parse(argv, { session: { type: "string" }, home: { type: "string" } });
+    const info = await readDaemonInfo(values.home ?? config.home);
+    if (!info) {
+      throw new Error(NO_HOST);
+    }
+    const client = await connect(wsUrl(info.port), { token: info.token, events: "none" });
+    await runMcp(client, `bridge:${String(values.session)}`, {
+      input: Bun.stdin.stream(),
+      write: (line) => process.stdout.write(line),
+    });
+  },
+};
+
+const tui: Command = {
+  group: "sessions",
+  args: "",
+  about: "the terminal UI (the default)",
+  run: async (_argv, config) => {
+    const client = await ensureHost(config);
+    try {
+      await runTui(client, { cwd: process.cwd(), permissions: config.permissions });
+    } finally {
+      client.close();
+    }
+  },
+};
+
+const kill: Command = {
+  group: "internal",
+  args: "",
+  about: "stop the host and its sessions",
+  run: async (_argv, config) => {
+    const info = await killHost(config);
+    out(info ? `pan host stopped (pid ${info.pid})` : "no pan host is running");
+  },
+};
+
+const version: Command = {
+  group: "info",
+  args: "",
+  about: "this CLI's version and the running host's",
+  run: async (_argv, config) => {
+    out(`pan ${VERSION}`);
+    if (!(await healthy(config))) {
+      out("host not running");
+      return;
+    }
+    await withHost(config, async (client) => {
+      out(`host ${await client.version()}`);
+    });
+  },
+};
+
+const TAGLINE = "pan — Claude Code, Codex and Antigravity sessions in one place";
+
+function commandOf(name: string) {
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+  if (!command) {
+    throw new Error(`unknown command "${name}"; \`pan help\` lists them`);
+  }
+  return command;
+}
+
+function usageLine(name: string, command: Command) {
+  return `usage: pan ${name}${command.args ? ` ${command.args}` : ""}`;
+}
+
+function commandHelp(name: string) {
+  const command = commandOf(name);
+  return `${usageLine(name, command)}\n\n${command.about}`;
+}
+
+function helpText() {
+  const paint = painter(COLOR);
+  const entries = Object.entries(COMMANDS);
+  const width = Math.max(...entries.map(([name]) => name.length));
+  const sections = GROUPS.flatMap((group) => [
+    "",
+    paint(group, "bold"),
+    ...entries
+      .filter(([, c]) => c.group === group)
+      .map(([name, c]) => `  ${name.padEnd(width)}  ${c.about}`),
+  ]);
+  return [TAGLINE, ...sections, "", "`pan COMMAND --help` prints its usage."].join("\n");
+}
+
+const help: Command = {
+  group: "info",
+  args: "[COMMAND]",
+  about: "this list, or one command's usage",
+  run: async (argv) => {
+    out(argv[0] ? commandHelp(argv[0]) : helpText());
+    return Promise.resolve();
+  },
+};
+
+export const COMMANDS: Record<string, Command> = {
+  tui,
+  ls,
+  new: start,
+  send,
+  show,
+  open,
+  stop: simple(
+    { group: "sessions", args: "ID", about: "interrupt the current turn" },
+    async (c, a) => c.interrupt(a[0] ?? ""),
+  ),
+  release: simple(
+    { group: "sessions", args: "ID", about: "stop pan's process for a session" },
+    async (c, a) => c.release(a[0] ?? ""),
+  ),
+  pending: listing({
+    group: "sessions",
+    about: "permission requests and questions waiting for you",
+    load: async (c) => c.pending(),
+    lines: async (prompts, c) =>
+      prompts.length > 0
+        ? pendingLines({ items: prompts, all: await allSessions(c), color: COLOR })
+        : [],
+  }),
+  answer: simple(
+    {
+      group: "sessions",
+      args: "ID PROMPT_ID OPTION_ID [TEXT]",
+      about: "answer a permission request or question (`pan pending` lists them)",
+    },
+    async (c, a) =>
+      c.answer({
+        sessionId: a[0] ?? "",
+        promptId: a[1] ?? "",
+        optionId: a[2] ?? "",
+        ...(a[3] ? { text: a.slice(3).join(" ") } : {}),
+      }),
+  ),
+  groups: listing({
+    group: "multi-agent",
+    about: "multi-agent launches",
+    load: async (c) => c.groups(),
+    lines: async (groups, c) =>
+      groupTable({ items: groups, all: await allSessions(c), color: COLOR }),
+  }),
+  handoff: simple(
+    {
+      group: "multi-agent",
+      args: "ID PROFILE [INSTRUCTION]",
+      about: "continue a session's task in another agent",
+    },
+    async (c, a) => {
+      const session = await c.handoff({
+        from: a[0] ?? "",
+        to: a[1] ?? "",
+        instruction: a.slice(2).join(" "),
+      });
+      return `${session.profile}\t${session.id}`;
+    },
+  ),
+  consult: simple(
+    {
+      group: "multi-agent",
+      args: "ID PROFILE[,PROFILE] [QUESTION]",
+      about: "ask other agents about a session; answers go back to it",
+    },
+    async (c, a) => {
+      const results = await c.consult({
+        id: a[0] ?? "",
+        profiles: list(a[1]),
+        question: a.slice(2).join(" "),
+        deliver: true,
+      });
+      return results.map((r) => answerText(r, COLOR)).join("\n\n");
+    },
+  ),
+  ask,
+  img,
+  usage,
+  profiles: listing({
+    group: "info",
+    about: "configured agent profiles",
+    load: async (c) => c.profiles(),
+    lines: async (profiles) => Promise.resolve(profileTable(profiles, COLOR)),
+  }),
+  version,
+  help,
+  serve: serveCmd,
+  kill,
+  mcp,
+};
+
+const HELP_FLAGS = new Set(["--help", "-h"]);
+const VERSION_FLAGS = new Set(["--version", "-v"]);
+
+/** `--help` or `-h` among a command's options (before a `--`). */
+function wantsHelp(argv: string[]) {
+  const end = argv.indexOf("--");
+  return (end === -1 ? argv : argv.slice(0, end)).some((arg) => HELP_FLAGS.has(arg));
+}
+
+function withUsage(error: unknown, name: string, command: Command) {
+  if (!(error instanceof UsageError)) {
+    return error;
+  }
+  return new Error(`${error.message}\n${usageLine(name, command)}`, { cause: error });
+}
+
+export async function main(argv: string[]) {
+  const [arg = "tui", ...rest] = argv;
+  if (HELP_FLAGS.has(arg)) {
+    out(helpText());
+    return;
+  }
+  const name = VERSION_FLAGS.has(arg) ? "version" : arg;
+  const command = commandOf(name);
+  if (wantsHelp(rest)) {
+    out(commandHelp(name));
+    return;
+  }
+  try {
+    await command.run(rest, await loadConfig());
+  } catch (error) {
+    throw withUsage(error, name, command);
+  }
+}

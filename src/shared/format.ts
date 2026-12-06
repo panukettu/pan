@@ -1,0 +1,134 @@
+import type {
+  ContextUse,
+  Hex,
+  NoticeItem,
+  ProviderId,
+  Segment,
+  SessionInfo,
+  SessionState,
+  Style,
+  ToolStatus,
+} from "../types.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const BAR_WIDTH = 10;
+
+export function ago(at: number, now = Date.now()) {
+  const diff = Math.max(0, now - at);
+  if (diff < MINUTE) {
+    return "now";
+  }
+  if (diff < HOUR) {
+    return `${Math.floor(diff / MINUTE)}m`;
+  }
+  if (diff < DAY) {
+    return `${Math.floor(diff / HOUR)}h`;
+  }
+  return `${Math.floor(diff / DAY)}d`;
+}
+
+export function until(at: number | null, now = Date.now()) {
+  if (!at) {
+    return "";
+  }
+  const diff = at - now;
+  if (diff <= 0) {
+    return "now";
+  }
+  if (diff < HOUR) {
+    return `${Math.ceil(diff / MINUTE)}m`;
+  }
+  if (diff < DAY) {
+    return `${Math.floor(diff / HOUR)}h${Math.floor((diff % HOUR) / MINUTE)}m`;
+  }
+  return `${Math.floor(diff / DAY)}d${Math.floor((diff % DAY) / HOUR)}h`;
+}
+
+export function twoDigits(n: number) {
+  return String(n).padStart(2, "0");
+}
+
+const HOME_DIR = /^\/(?:Users|home)\/[^/]+(?=\/|$)/u;
+
+/** `~` for a home-directory prefix; plain string work, since a browser can't know the host's home dir. */
+export function tildify(path: string) {
+  return path.replace(HOME_DIR, "~");
+}
+
+export function bar(percent: number, width = BAR_WIDTH) {
+  const filled = Math.max(0, Math.min(width, Math.round((percent / 100) * width)));
+  return `${"█".repeat(filled)}${"░".repeat(width - filled)}`;
+}
+
+const VENDOR_PREFIX = /^claude-/u;
+const DATE_SUFFIX = /-\d{8}(?=$|\[)/u;
+const DASHED_VERSION = /-(?<major>\d+)-(?<minor>\d+)(?=$|\[)/u;
+
+/** A model id as a short name: `claude-opus-5-5-20260101` is `opus 5.5`; other vendors' ids stay as they are. */
+export function modelName(model: string) {
+  return model
+    .replace(VENDOR_PREFIX, "")
+    .replace(DATE_SUFFIX, "")
+    .replace(DASHED_VERSION, " $<major>.$<minor>");
+}
+
+/** How full the context window is, 0–100; null when the window's size is unknown. */
+export function contextPercent(context: ContextUse | null) {
+  if (!context?.windowTokens) {
+    return null;
+  }
+  return Math.min(100, (context.usedTokens / context.windowTokens) * 100);
+}
+
+export const PROVIDER_COLOR: Record<ProviderId, Hex> = {
+  claude: "#d97757",
+  codex: "#7aa2f7",
+  agy: "#9ece6a",
+};
+
+export function isHex(style: Style): style is Hex {
+  return style.startsWith("#");
+}
+
+export const STATE_MARK: Record<SessionState, Segment> = {
+  starting: { text: "…", styles: ["yellow"] },
+  idle: { text: "●", styles: ["green"] },
+  running: { text: "▶", styles: ["cyan"] },
+  waiting: { text: "?", styles: ["yellow", "bold"] },
+  closed: { text: "○", styles: ["dim"] },
+  error: { text: "!", styles: ["red"] },
+};
+
+/** A session an interactive CLI has open elsewhere. */
+export const BUSY_MARK: Segment = { text: "◆", styles: ["magenta"] };
+const DETACHED_MARK: Segment = { text: "·", styles: ["dim"] };
+
+/** A session's state as a list shows it: busy elsewhere, not attached, or its live state. */
+export function sessionMark(session: SessionInfo) {
+  if (session.busyElsewhere) {
+    return BUSY_MARK;
+  }
+  return session.attached ? STATE_MARK[session.state] : DETACHED_MARK;
+}
+
+export const TOOL_MARK: Record<ToolStatus, Segment> = {
+  done: { text: "✓", styles: ["green"] },
+  failed: { text: "✗", styles: ["red"] },
+  running: { text: "…", styles: ["yellow"] },
+};
+
+/** A notice's glyph and the style of its line. */
+export const NOTICE_MARK: Record<NoticeItem["level"], Segment> = {
+  error: { text: "✗", styles: ["red"] },
+  info: { text: "ℹ", styles: ["dim"] },
+};
+
+/** A usage window's color: red from 80% used, yellow from 50%. */
+export function levelStyle(percent: number): Style {
+  if (percent >= 80) {
+    return "red";
+  }
+  return percent >= 50 ? "yellow" : "green";
+}

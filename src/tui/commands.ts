@@ -1,0 +1,276 @@
+import { homedir } from "node:os";
+import path from "node:path";
+
+import { isPermissionMode } from "../shared/modes.ts";
+import { VERSION } from "../shared/version.ts";
+import type { PanClient, StartResult } from "../types.ts";
+import { clipCells } from "./cells.ts";
+import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slash.ts";
+import {
+  type Output,
+  type TuiState,
+  selectedPrompt,
+  sessionLabel,
+  targets,
+  visibleSessions,
+  waitingElsewhere,
+} from "./state.ts";
+
+export interface CommandResult {
+  notice?: string;
+  output?: Output;
+  select?: string;
+}
+
+type Handler = (client: PanClient, state: TuiState, arg: string) => Promise<CommandResult>;
+
+/** The option id that carries a free-text answer to a question. */
+const TEXT_OPTION = "text";
+const NOTICE_LABEL = 40;
+
+type HelpRow = [keys: string, about: string];
+
+const LIST_HELP: HelpRow[] = [
+  ["↑ ↓  j k", "move"],
+  ["→  enter  l", "write to the selection (or the marked sessions)"],
+  ["space", "mark / unmark for a shared message"],
+  ["g  u", "mark the selected session's group; clear marks"],
+  ["G", "groups view: space marks a group, → writes to it"],
+  ["w  ctrl+g", "jump to the next session waiting for an answer (? in the list)"],
+  ["/  ctrl+f", "start a command; filter the list (ctrl+f works in the composer too)"],
+  [
+    "shift+tab",
+    "the permission mode for new sessions: ask, auto, full (works in the composer too)",
+  ],
+  ["e", "expand / collapse tool output and thinking"],
+  ["pgup pgdn  end", "scroll the transcript; end: latest"],
+  ["o", "open in its own CLI (interactive)"],
+  ["x  R", "interrupt the turn; release pan's process"],
+  ["r", "refresh list, usage and git state"],
+  ["click", "a row selects it, the composer writes"],
+  ["q  ctrl+c", "quit (sessions keep running in the host)"],
+];
+
+const COMPOSER_HELP: HelpRow[] = [
+  ["enter", "send to the marked sessions, else the selected one"],
+  ["alt+enter", "new line (a pasted text keeps its lines)"],
+  ["esc  ←  tab", "back to the list (← and tab in an empty composer)"],
+  ["↑ ↓", "recall lines sent this run (on the first / last line)"],
+  ["/", "list matching commands; tab completes a unique name"],
+];
+
+const PROMPT_HELP: HelpRow[] = [
+  ["/1 /2 …", "pick the option labelled /1 /2 …"],
+  ["ctrl+y  ctrl+n", "allow / deny"],
+  ["ctrl+g", "jump to the next waiting session (works in the composer too)"],
+];
+
+function helpSection(title: string, rows: HelpRow[]) {
+  return [title, ...rows.map(([keys, about]) => helpRow(keys, about))].join("\n");
+}
+
+const HELP = [
+  "pan · keys and commands (esc or ? closes this)",
+  helpSection("List", LIST_HELP),
+  helpSection("Composer (the placeholder names where enter sends)", COMPOSER_HELP),
+  `Commands\n${commandHelp()}`,
+  helpSection("Prompts (the selected session's, above the composer)", PROMPT_HELP),
+].join("\n\n");
+
+function splitFirst(text: string) {
+  const trimmed = text.trim();
+  const space = trimmed.indexOf(" ");
+  if (space === -1) {
+    return { head: trimmed, rest: "" };
+  }
+  return { head: trimmed.slice(0, space), rest: trimmed.slice(space + 1).trim() };
+}
+
+function selectedOrThrow(state: TuiState) {
+  if (!state.selected) {
+    throw new Error("select a session first");
+  }
+  return state.selected;
+}
+
+const startCmd: Handler = async (client, state, arg) => {
+  const { head, rest } = splitFirst(arg);
+  if (!rest) {
+    throw new Error(usage("new"));
+  }
+  const result = await client.start({
+    profiles: head.split(","),
+    cwd: state.cwd,
+    text: rest,
+    permissions: state.permissions,
+  });
+  state.marked = new Set(result.sessions.length > 1 ? result.sessions.map((s) => s.id) : []);
+  return {
+    notice: startNotice(result),
+    ...(result.sessions[0] ? { select: result.sessions[0].id } : {}),
+  };
+};
+
+function startNotice({ sessions, errors }: StartResult) {
+  const failed = errors.join("; ");
+  if (sessions.length === 0) {
+    return `failed to start: ${failed}`;
+  }
+  const started = `started ${sessions.map((s) => s.profile).join(", ")}`;
+  return errors.length > 0 ? `${started} · failed: ${failed}` : started;
+}
+
+const handoffCmd: Handler = async (client, state, arg) => {
+  const { head, rest } = splitFirst(arg);
+  const session = await client.handoff({
+    from: selectedOrThrow(state),
+    to: head,
+    instruction: rest,
+    permissions: state.permissions,
+  });
+  return { notice: `handed off to ${session.profile}`, select: session.id };
+};
+
+const consultCmd: Handler = async (client, state, arg) => {
+  const { head, rest } = splitFirst(arg);
+  const id = selectedOrThrow(state);
+  const results = await client.consult({
+    id,
+    profiles: head.split(","),
+    question: rest,
+    deliver: true,
+  });
+  return {
+    notice: `${results.filter((r) => r.ok).length}/${results.length} peers answered; sent to the session`,
+  };
+};
+
+const askCmd: Handler = async (client, state, arg) => {
+  const { head, rest } = splitFirst(arg);
+  const results = await Promise.all(
+    head.split(",").map(async (profile) => client.ask({ profile, cwd: state.cwd, text: rest })),
+  );
+  const text = results
+    .map((r) => `## ${r.profile}${r.ok ? "" : " (failed)"}\n\n${r.text}`)
+    .join("\n\n");
+  return { output: { text, kind: "answer" } };
+};
+
+const imgCmd: Handler = async (client, _state, arg) => {
+  const results = await client.img({ prompt: arg });
+  return { notice: results.map((r) => r.path ?? `${r.model}: ${r.error}`).join(" · ") };
+};
+
+const cdCmd: Handler = async (_client, state, arg) => {
+  state.cwd = path.resolve(state.cwd, (arg || "~").replace(/^~(?=\/|$)/u, homedir()));
+  return Promise.resolve({ notice: `cwd ${state.cwd}` });
+};
+
+const permCmd: Handler = async (_client, state, arg) => {
+  if (!isPermissionMode(arg)) {
+    throw new Error(usage("perm"));
+  }
+  state.permissions = arg;
+  return Promise.resolve({ notice: `new sessions use ${arg}` });
+};
+
+const filterCmd: Handler = async (_client, state, arg) => {
+  state.filter = arg;
+  const [first] = visibleSessions(state);
+  const hidden = !visibleSessions(state).some((s) => s.id === state.selected);
+  return Promise.resolve(hidden && first ? { select: first.id } : {});
+};
+
+const helpCmd: Handler = async () => Promise.resolve({ output: { text: HELP, kind: "help" } });
+
+const versionCmd: Handler = async (client) => ({
+  notice: `pan ${VERSION} · host ${await client.version()}`,
+});
+
+/** Free-text answer to the selected session's question. */
+const answerCmd: Handler = async (client, state, arg) => {
+  const prompt = selectedPrompt(state);
+  if (!prompt) {
+    return { notice: nothingWaiting(state) };
+  }
+  if (prompt.kind !== "question" || !arg) {
+    throw new Error(`${usage("answer")}, for questions`);
+  }
+  await client.answer({
+    sessionId: prompt.sessionId,
+    promptId: prompt.id,
+    optionId: TEXT_OPTION,
+    text: arg,
+  });
+  return {};
+};
+
+const HANDLERS: Record<CommandName, Handler> = {
+  new: startCmd,
+  handoff: handoffCmd,
+  consult: consultCmd,
+  ask: askCmd,
+  img: imgCmd,
+  cd: cdCmd,
+  perm: permCmd,
+  filter: filterCmd,
+  version: versionCmd,
+  help: helpCmd,
+  answer: answerCmd,
+};
+
+/** Answer the selected session's pending prompt; prompts of other sessions are never touched. */
+export async function answerPrompt(
+  client: PanClient,
+  state: TuiState,
+  pick: (options: { id: string; kind: string }[]) => string | undefined,
+): Promise<CommandResult> {
+  const prompt = selectedPrompt(state);
+  if (!prompt) {
+    return { notice: nothingWaiting(state) };
+  }
+  const optionId = pick(prompt.options);
+  if (!optionId) {
+    return { notice: "no such option" };
+  }
+  await client.answer({ sessionId: prompt.sessionId, promptId: prompt.id, optionId });
+  return {};
+}
+
+function nothingWaiting(state: TuiState) {
+  const others = waitingElsewhere(state).length;
+  if (others === 0) {
+    return "nothing is waiting for an answer";
+  }
+  return `nothing waiting here · ${others} other session${others > 1 ? "s" : ""} waiting (ctrl+g jumps)`;
+}
+
+async function sendPlain(client: PanClient, state: TuiState, text: string): Promise<CommandResult> {
+  const ids = targets(state);
+  if (ids.length === 0) {
+    throw new Error("no session selected — use /new to start one");
+  }
+  await client.send({ ids, text });
+  const [first = ""] = ids;
+  const to = ids.length > 1 ? `${ids.length} sessions` : sessionLabel(state, first);
+  return { notice: `sent to ${clipCells(to, NOTICE_LABEL)}` };
+}
+
+export async function runComposer(
+  client: PanClient,
+  state: TuiState,
+  text: string,
+): Promise<CommandResult> {
+  const answer = /^\/(?<n>\d+)$/u.exec(text)?.groups?.["n"];
+  if (answer) {
+    return answerPrompt(client, state, (options) => options[Number(answer) - 1]?.id);
+  }
+  if (!text.startsWith("/")) {
+    return sendPlain(client, state, text);
+  }
+  const { head, rest } = splitFirst(text.slice(1));
+  if (!isCommand(head)) {
+    throw new Error(`unknown command /${head} — /help`);
+  }
+  return HANDLERS[head](client, state, rest);
+}

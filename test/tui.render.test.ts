@@ -1,0 +1,675 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+
+import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
+
+import { TuiApp } from "../src/tui/app.ts";
+import { TONE } from "../src/tui/theme.ts";
+import type { Item, Listener, PanClient, PanEvent, PermissionMode } from "../src/types.ts";
+import { fakePan, tempHome } from "./tui-harness.ts";
+
+const WIDE = "日本語のレビュー 🚀 wide title";
+
+type Fake = ReturnType<typeof fakePan>;
+
+interface Rig {
+  home: string;
+  t: TestRendererSetup;
+  pan: Fake["pan"];
+  world: Fake["world"];
+  done: Promise<void>;
+  frame: () => Promise<string>;
+  until: (check: (frame: string) => boolean, what: string) => Promise<string>;
+  /** times the TUI rang the terminal bell */
+  bells: () => number;
+  /** the terminal title the TUI set last */
+  title: () => string;
+}
+
+interface RigOptions {
+  height?: number;
+  wrap?: (client: PanClient) => PanClient;
+  permissions?: PermissionMode;
+  /** the seeded codex session's saved transcript */
+  items?: Item[];
+}
+
+/** When a held-back detail() takes its snapshot: before or after the events that arrive while it is held. */
+type Hold = "none" | "snapshot-first" | "events-first";
+
+/** Sits between the TUI and the core: records the TUI's listeners, counts detail() calls, can hold the first back. */
+class Spy {
+  readonly listeners: Listener[] = [];
+  details = 0;
+  /** detail() rejects like a call made while the host is unreachable */
+  down = false;
+  release = () => {};
+  private readonly gate = new Promise<void>((resolve) => {
+    this.release = resolve;
+  });
+  private readonly hold: Hold;
+
+  constructor(hold: Hold = "none") {
+    this.hold = hold;
+  }
+
+  wrap = (client: PanClient) =>
+    new Proxy(client, {
+      get: (target, key, receiver) => {
+        if (key === "subscribe") {
+          return (listener: Listener) => {
+            this.listeners.push(listener);
+            return target.subscribe(listener);
+          };
+        }
+        return key === "detail"
+          ? async (id: string) => this.detail(target, id)
+          : Reflect.get(target, key, receiver);
+      },
+    });
+
+  emit(event: PanEvent) {
+    for (const listener of this.listeners) listener(event);
+  }
+
+  private async detail(client: PanClient, id: string) {
+    this.details += 1;
+    if (this.down) throw new Error("host lost");
+    if (this.details > 1 || this.hold === "none") return client.detail(id);
+    if (this.hold === "events-first") {
+      await this.gate;
+      return structuredClone(await client.detail(id));
+    }
+    const snapshot = structuredClone(await client.detail(id));
+    await this.gate;
+    return snapshot;
+  }
+}
+
+const rigs: Rig[] = [];
+
+afterEach(async () => {
+  for (const rig of rigs.splice(0)) {
+    rig.t.renderer.destroy();
+    await rig.pan.dispose();
+    rmSync(rig.home, { recursive: true, force: true });
+  }
+});
+
+async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
+  const { height = 30, wrap = (c: PanClient) => c, permissions = "ask", items = [] } = options;
+  const home = tempHome();
+  const { pan, world } = fakePan(home, [
+    { provider: "codex", session: { title: WIDE, updatedAt: Date.now() - 60_000 }, items },
+  ]);
+  const t = await createTestRenderer({ width, height });
+  let bells = 0;
+  let title = "";
+  const terminal = {
+    bell: () => {
+      bells += 1;
+    },
+    title: (text: string) => {
+      title = text;
+    },
+  };
+  const app = new TuiApp(wrap(pan), t.renderer, { cwd: home, permissions }, terminal);
+  const done = app.run();
+  const frame = async () => {
+    await Bun.sleep(50);
+    await t.renderOnce();
+    return t.captureCharFrame();
+  };
+  const until = async (check: (frame: string) => boolean, what: string) => {
+    const deadline = Date.now() + 3000;
+    let last = "";
+    while (Date.now() < deadline) {
+      last = await frame();
+      if (check(last)) return last;
+    }
+    throw new Error(`timed out waiting for ${what}:\n${last}`);
+  };
+  const r = { home, t, pan, world, done, frame, until, bells: () => bells, title: () => title };
+  rigs.push(r);
+  await until((f) => f.includes("sessions (1)"), "the session list");
+  return r;
+}
+
+function numbered(prefix: string, count: number) {
+  return Array.from({ length: count }, (_, i) => `${prefix}-${i + 1}`).join("\n");
+}
+
+function assistant(text: string): Item {
+  return { id: "a1", kind: "assistant", text, at: 1 };
+}
+
+function linesOf(frame: string) {
+  return frame.split("\n").filter((l) => l.length > 0);
+}
+
+async function startPermit(r: Rig) {
+  const result = await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "PERMIT rm" });
+  await r.until((f) => f.includes("waiting elsewhere") || f.includes("wants to run"), "the prompt");
+  return result.sessions[0]!.id;
+}
+
+describe("layout at different widths", () => {
+  test.each([50, 80, 140])(
+    "%i cols: nothing overflows, wide titles keep the border aligned",
+    async (width) => {
+      const r = await rig(width);
+      const frame = await r.until((f) => f.includes("42%"), "usage");
+      for (const line of linesOf(frame)) {
+        expect(Bun.stringWidth(line)).toBeLessThanOrEqual(width);
+      }
+      const row = linesOf(frame).find((l) => l.includes("codex") && l.includes("日本"))!;
+      expect(row).toBeDefined();
+      const listRight = width >= 130 ? width - 42 : width;
+      expect(Bun.stringWidth(row.slice(0, row.indexOf("│", 1) + 1))).toBe(listRight);
+      if (width >= 130) {
+        expect(frame).toContain("usage");
+        expect(frame).toContain("week");
+      } else {
+        expect(frame).not.toContain(" usage ");
+        expect(linesOf(frame).at(-1)).toContain("Claude Code 42%");
+      }
+    },
+  );
+
+  test("redraws on resize: the usage panel goes away and comes back", async () => {
+    const r = await rig(140);
+    await r.until((f) => f.includes(" usage ") && f.includes("week"), "usage panel");
+    r.t.resize(60, 24);
+    const narrow = await r.until((f) => !f.includes(" usage "), "narrow layout");
+    expect(linesOf(narrow).at(-1)).toContain("Claude Code 42%");
+    for (const line of linesOf(narrow)) {
+      expect(Bun.stringWidth(line)).toBeLessThanOrEqual(60);
+    }
+    r.t.resize(140, 30);
+    await r.until((f) => f.includes(" usage "), "wide layout again");
+  });
+});
+
+describe("prompts", () => {
+  test("ctrl+y never answers a background session; ctrl+g jumps to it", async () => {
+    const r = await rig(100);
+    const claude = await startPermit(r);
+    r.t.mockInput.pressKey("j");
+    r.t.mockInput.pressKey("j");
+    const elsewhere = await r.until(
+      (f) => f.includes("1 waiting elsewhere: claude"),
+      "elsewhere line",
+    );
+    expect(elsewhere).not.toContain("Allow");
+    expect(elsewhere).toMatch(/ \? now +claude/u);
+    expect(elsewhere).toContain("⚑ 1 waiting");
+    expect(r.bells()).toBe(1);
+    expect(r.title()).toBe("pan · 1 waiting");
+    r.t.mockInput.pressKey("y", { ctrl: true });
+    await r.until((f) => f.includes("nothing waiting here"), "refusal notice");
+    expect(await r.pan.pending()).toHaveLength(1);
+    r.t.mockInput.pressKey("g", { ctrl: true });
+    await r.until((f) => f.includes("/1  Allow   /2  Deny"), "own prompt");
+    r.t.mockInput.pressKey("y", { ctrl: true });
+    await r.until((f) => f.includes("(allow)"), "the allowed reply");
+    expect(await r.pan.pending()).toHaveLength(0);
+    expect((await r.pan.detail(claude)).items.at(-1)).toMatchObject({ kind: "assistant" });
+  });
+
+  test("prompts with the same id in two sessions each ring and resolve apart", async () => {
+    const r = await rig(100);
+    await r.pan.start({ profiles: ["claude", "agy"], cwd: "/work", text: "PERMIT rm" });
+    await r.until((f) => f.includes("⚑ 2 waiting"), "both prompts");
+    expect(r.bells()).toBe(2);
+    r.t.mockInput.pressKey("g", { ctrl: true });
+    await r.until((f) => f.includes("/1  Allow"), "a prompt");
+    r.t.mockInput.pressKey("y", { ctrl: true });
+    const after = await r.until((f) => f.includes("(allow)"), "the allowed reply");
+    expect(after).toContain("1 waiting elsewhere");
+    expect(r.title()).toBe("pan · 1 waiting");
+  });
+});
+
+describe("model and context", () => {
+  test("a row's model fills with its context use; the status line brackets it with the effort and the account's limits", async () => {
+    const spy = new Spy();
+    const r = await rig(120, { wrap: spy.wrap });
+    const [codex] = await r.pan.sessions();
+    const context = { usedTokens: 100_000, windowTokens: 200_000 };
+    const session = { ...codex!, model: "claude-opus-5-5", effort: "high", context };
+    spy.emit({ type: "session", session });
+    const frame = await r.until((f) => f.includes("opus 5.5"), "the model");
+    expect(linesOf(frame).at(-1)).toContain("[ opus 5.5  · high · 42%]");
+    const row = r.t.captureSpans().lines.find((l) => l.spans.some((s) => s.text.includes("日本")))!;
+    const filled = row.spans.filter((s) => s.bg.equals(TONE.yellow.color));
+    const track = row.spans.filter((s) => s.bg.equals(TONE.faint.color));
+    const cellsOf = (spans: typeof filled) => spans.reduce((sum, s) => sum + s.width, 0);
+    expect(cellsOf(filled)).toBe(cellsOf(track) + 1);
+    expect(filled.map((s) => s.text).join("")).toContain("opus");
+  });
+});
+
+describe("mouse", () => {
+  test("a click on a list row selects it; a click on the composer writes there", async () => {
+    const r = await rig(100);
+    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "hello" });
+    await r.until((f) => f.includes("sessions (2)"), "two sessions");
+    const row = (f: string, text: string) => linesOf(f).findIndex((l) => l.includes(text));
+    const frame = await r.frame();
+    await r.t.mockMouse.click(10, row(frame, "日本"));
+    await r.until((f) => f.includes("→ codex"), "the clicked row selected");
+    await r.t.mockMouse.click(10, row(frame, "claude"));
+    await r.until((f) => f.includes("→ claude"), "the other row selected");
+    await r.t.mockMouse.click(10, linesOf(frame).length - 3);
+    await r.until((f) => linesOf(f).at(-1)!.includes(" write "), "the composer has the keys");
+  });
+});
+
+describe("keys", () => {
+  test("ctrl+c quits while the composer has focus and a turn is running", async () => {
+    const r = await rig(80);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("PERMIT half typed");
+    void r.pan.start({ profiles: ["claude"], cwd: "/work", text: "PERMIT x" });
+    r.t.mockInput.pressCtrlC();
+    await r.done;
+    expect(r.t.renderer.isDestroyed).toBe(true);
+  });
+
+  test("→ on the list writes to the selection; ← in an empty composer goes back to the list", async () => {
+    const r = await rig(100);
+    r.t.mockInput.pressArrow("right");
+    await r.t.mockInput.typeText("ab");
+    r.t.mockInput.pressArrow("left");
+    await r.t.mockInput.typeText("q");
+    await r.until((f) => composerRow(f).includes("aqb"), "← moved the cursor in a draft");
+    for (const _ of "aqb") {
+      r.t.mockInput.pressBackspace();
+      r.t.mockInput.pressKey("DELETE");
+    }
+    await r.until((f) => composerRow(f).includes("message codex"), "the empty composer");
+    r.t.mockInput.pressArrow("left");
+    r.t.mockInput.pressKey("q");
+    await r.done;
+    expect(r.t.renderer.isDestroyed).toBe(true);
+  });
+
+  test("shift+tab steps the permission mode; / starts a command, ctrl+f the filter", async () => {
+    const r = await rig(120);
+    r.t.mockInput.pressTab({ shift: true });
+    await r.until((f) => f.includes("perm auto"), "the next mode");
+    r.t.mockInput.pressTab({ shift: true });
+    r.t.mockInput.pressTab({ shift: true });
+    const asking = await r.until((f) => f.includes("perm ask"), "the first mode again");
+    expect(linesOf(asking).at(-1)).toContain(" list ");
+    r.t.mockInput.pressKey("/");
+    await r.t.mockInput.typeText("perm full");
+    await r.until((f) => composerRow(f).includes("│› /perm full"), "the command typed after /");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("perm full"), "the command's mode");
+    r.t.mockInput.pressKey("f", { ctrl: true });
+    await r.until((f) => composerRow(f).includes("│› /filter "), "the filter started");
+    await r.t.mockInput.typeText("zzz");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('no sessions match "zzz"'), "the filtered list");
+  });
+
+  test("shift+G opens the groups view; space marks a group as send targets", async () => {
+    const r = await rig(120);
+    await r.pan.start({ profiles: ["claude", "agy"], cwd: "/work", text: "hello both" });
+    await r.until((f) => f.includes("sessions (3)"), "group sessions");
+    r.t.mockInput.pressKey("G");
+    await r.until((f) => f.includes("groups (1)"), "groups view");
+    r.t.mockInput.pressKey("u");
+    r.t.mockInput.pressKey(" ");
+    const marked = await r.until((f) => f.includes("2 marked"), "marked group");
+    expect(marked).toMatch(/2× hello both +(agy,claude|claude,agy)/u);
+    r.t.mockInput.pressKey("G");
+    await r.until((f) => f.includes("sessions (3)"), "sessions view");
+  });
+
+  test("failing client calls become a notice, not an unhandled rejection", async () => {
+    const r = await rig(100, {
+      wrap: (client) =>
+        new Proxy(client, {
+          get: (target, key, receiver) =>
+            key === "interrupt"
+              ? async () => Promise.reject(new Error("boom interrupt"))
+              : Reflect.get(target, key, receiver),
+        }),
+    });
+    r.t.mockInput.pressKey("x");
+    await r.until((f) => f.includes("boom interrupt"), "error notice");
+  });
+
+  test("connection events: reconnecting shows a warning, open resyncs", async () => {
+    const spy = new Spy();
+    const r = await rig(100, { wrap: spy.wrap });
+    spy.emit({ type: "connection", state: "reconnecting" });
+    await r.until((f) => f.includes("host lost, reconnecting"), "reconnect warning");
+    spy.emit({ type: "connection", state: "open", resync: true });
+    const after = await r.until((f) => f.includes("reconnected"), "resync notice");
+    expect(after).not.toContain("host lost");
+    expect(after).toContain("日本語");
+    expect(spy.details).toBe(2);
+  });
+
+  test("a reconnect whose missed events were replayed fetches nothing again", async () => {
+    const spy = new Spy();
+    const r = await rig(100, { wrap: spy.wrap });
+    spy.emit({ type: "connection", state: "reconnecting" });
+    await r.until((f) => f.includes("host lost, reconnecting"), "reconnect warning");
+    spy.emit({ type: "connection", state: "open", resync: false });
+    await r.until((f) => f.includes("reconnected") && !f.includes("host lost"), "warning cleared");
+    expect(spy.details).toBe(1);
+  });
+
+  test("a transcript that failed to load while the host was lost loads on reconnect", async () => {
+    const spy = new Spy();
+    const r = await rig(100, { wrap: spy.wrap });
+    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "before the drop" });
+    await r.until((f) => f.includes("sessions (2)"), "the attached session");
+    spy.down = true;
+    spy.emit({ type: "connection", state: "reconnecting" });
+    r.t.mockInput.pressKey("k");
+    await r.until((f) => f.includes("host lost") && f.includes("claude ·"), "the failed load");
+    spy.down = false;
+    spy.emit({ type: "connection", state: "open", resync: false });
+    await r.until((f) => f.includes("claude heard: before the drop"), "the history");
+  });
+
+  test("the configured permission mode reaches sessions started from the TUI", async () => {
+    const r = await rig(100, { permissions: "full" });
+    await r.until((f) => f.includes("perm full"), "the mode in the status line");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/new claude hello");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("claude heard: hello"), "the reply");
+    expect(r.world.opened.at(-1)?.permissions).toBe("full");
+  });
+
+  test("e expands tool output; a failed tool's output shows either way", async () => {
+    const tool = { kind: "tool", name: "Bash", at: 1 } as const;
+    const r = await rig(100, {
+      height: 44,
+      items: [
+        { ...tool, id: "t1", summary: "make", status: "failed", output: numbered("err", 10) },
+        { ...tool, id: "t2", summary: "ls", status: "done", output: numbered("file", 8) },
+      ],
+    });
+    const collapsed = await r.until((f) => f.includes("ls · 8 lines"), "collapsed output");
+    expect(collapsed).toContain("err-3");
+    expect(collapsed).toContain("… 4 more lines");
+    expect(collapsed).not.toContain("err-5");
+    expect(collapsed).not.toContain("file-5");
+    r.t.mockInput.pressKey("e");
+    const expanded = await r.until((f) => f.includes("file-5"), "expanded output");
+    expect(expanded).not.toContain("8 lines");
+    r.t.mockInput.pressKey("e");
+    await r.until((f) => f.includes("ls · 8 lines") && f.includes("err-3"), "collapsed again");
+  });
+});
+
+/** Rows of the list box, borders included. */
+function listBoxRows(frame: string) {
+  const lines = frame.split("\n");
+  const top = lines.findIndex((l) => l.includes(" sessions ("));
+  return lines.findIndex((l, i) => i > top && l.startsWith("╰")) - top + 1;
+}
+
+/** Rows of the transcript: from below the list box down to the line with `below`, the composer's border title with the target if not given. */
+function transcriptRows(frame: string, below = "→ ") {
+  const lines = frame.split("\n");
+  const listTop = lines.findIndex((l) => l.includes(" sessions ("));
+  const top = listTop + listBoxRows(frame);
+  return lines.findIndex((l, i) => i >= top && l.includes(below)) - top;
+}
+
+/** The composer's text row: the status line is last, the composer box's bottom border above it. */
+function composerRow(frame: string) {
+  return linesOf(frame).at(-3) ?? "";
+}
+
+describe("composer and list pane", () => {
+  test("the list pane follows its row count; the transcript gets the rest", async () => {
+    const r = await rig(80, { height: 40 });
+    const first = await r.frame();
+    expect(listBoxRows(first)).toBe(5);
+    // a tall terminal spaces the composer: the empty row above it is counted here, its padded box is 4 rows
+    expect(transcriptRows(first)).toBe(40 - 5 - 4 - 1);
+    const lines = linesOf(first);
+    const border = lines.findLastIndex((l) => l.startsWith("╭─ "));
+    expect(lines[border - 1]?.trim()).toBe("");
+    expect(lines[border + 1]).toMatch(/^│ +│$/u);
+    for (const text of ["one", "two", "three", "four", "five"]) {
+      await r.pan.start({ profiles: ["claude"], cwd: "/work", text });
+    }
+    const grown = await r.until((f) => f.includes("sessions (6)"), "six sessions");
+    expect(listBoxRows(grown)).toBe(8);
+    expect(transcriptRows(grown)).toBe(40 - 8 - 4 - 1);
+  });
+
+  test("a small terminal keeps the composer and status line; slash hints give way first", async () => {
+    const r = await rig(70, { height: 15 });
+    await startPermit(r);
+    r.t.mockInput.pressKey("g", { ctrl: true });
+    await r.until((f) => f.includes("wants to run"), "the own prompt");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/");
+    const frame = await r.until((f) => composerRow(f).includes("│› /"), "the slash");
+    const lines = linesOf(frame);
+    expect(lines).toHaveLength(15);
+    expect(lines.at(-1)).toContain(" write ");
+    expect(lines.at(-2)).toMatch(/^╰─+╯$/u);
+    expect(frame).toContain("rm -rf build");
+    expect(frame).toContain("/1  Allow");
+    expect(frame).not.toContain("/handoff");
+    expect(transcriptRows(frame, "wants to run")).toBeGreaterThanOrEqual(3);
+  });
+
+  test.each([8, 10, 12])(
+    "%i rows: the selected prompt keeps its header and options",
+    async (height) => {
+      const r = await rig(80, { height });
+      await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "PERMIT rm" });
+      await r.until((f) => f.includes("⚑ 1 waiting"), "the prompt");
+      r.t.mockInput.pressKey("g", { ctrl: true });
+      const frame = await r.until(
+        (f) => f.includes("wants to run Bash") && f.includes("/1  Allow   /2  Deny"),
+        "the own prompt",
+      );
+      const lines = linesOf(frame);
+      expect(lines).toHaveLength(height);
+      expect(lines.at(-2)).toMatch(/^╰─+╯$/u);
+      expect(frame).not.toContain("no sessions");
+      for (const line of lines) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(80);
+    },
+  );
+
+  test("a pasted text keeps its lines and length; ↑ moves up a line before it recalls", async () => {
+    const r = await rig(80);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("earlier");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("codex heard: earlier"), "the first reply");
+    await r.t.mockInput.pasteBracketedText("first line\nsecond line");
+    const pasted = await r.until((f) => f.includes("│  second line"), "the second line");
+    expect(pasted).toContain("│› first line");
+    r.t.mockInput.pressArrow("up");
+    expect(await r.frame()).toContain("│  second line");
+    r.t.mockInput.pressArrow("up");
+    await r.until((f) => composerRow(f).includes("│› earlier"), "the recalled line");
+    r.t.mockInput.pressArrow("down");
+    await r.until((f) => f.includes("│  second line"), "the draft again");
+    r.t.mockInput.pressEnter({ meta: true });
+    const long = "x".repeat(1500);
+    await r.t.mockInput.pasteBracketedText(long);
+    r.t.mockInput.pressEnter();
+    await r.until(() => r.world.sent.length === 2, "the send");
+    expect(r.world.sent[1]?.text).toBe(`first line\nsecond line\n${long}`);
+  });
+
+  test("? opens help at its top; ?, esc and sending close it", async () => {
+    const r = await rig(100, { height: 24, items: [assistant(numbered("line", 40))] });
+    await r.until((f) => f.includes("line-40"), "the transcript");
+    const closed = (f: string) => f.includes("line-40") && !f.includes("closes this");
+    r.t.mockInput.pressKey("?");
+    expect(await r.until((f) => f.includes("esc or ? closes this"), "help")).not.toContain(
+      "line-40",
+    );
+    r.t.mockInput.pressKey("?");
+    await r.until(closed, "help closed by ?");
+    r.t.mockInput.pressKey("?");
+    await r.until((f) => f.includes("closes this"), "help again");
+    r.t.mockInput.pressEscape();
+    await r.until(closed, "help closed by esc");
+    r.t.mockInput.pressKey("?");
+    await r.until((f) => f.includes("closes this"), "help again");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("hello");
+    r.t.mockInput.pressEnter();
+    await r.until(
+      (f) => f.includes("codex heard: hello") && !f.includes("closes this"),
+      "help closed by sending",
+    );
+  });
+
+  test("↑ / ↓ recall sent lines; the placeholder names where enter sends", async () => {
+    const r = await rig(100);
+    await r.until((f) => composerRow(f).includes("message codex · 日本語"), "the placeholder");
+    r.t.mockInput.pressTab();
+    for (const text of ["first note", "second note"]) {
+      await r.t.mockInput.typeText(text);
+      r.t.mockInput.pressEnter();
+      await r.until((f) => f.includes(`codex heard: ${text}`), "the reply");
+    }
+    await r.t.mockInput.typeText("draft");
+    const recalled = [];
+    for (const key of ["up", "up", "up", "down", "down"] as const) {
+      r.t.mockInput.pressArrow(key);
+      recalled.push(
+        composerRow(await r.frame())
+          .slice(3)
+          .trim()
+          .split("  ")[0],
+      );
+    }
+    expect(recalled).toEqual(["second note", "first note", "first note", "second note", "draft"]);
+  });
+
+  test("a slash shows matching commands with usage; tab completes a unique one", async () => {
+    const r = await rig(100);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/");
+    const all = await r.until((f) => f.includes("/handoff PROFILE TEXT"), "the command list");
+    expect(all).toContain("/new P1,P2 TEXT");
+    await r.t.mockInput.typeText("ha");
+    r.t.mockInput.pressTab();
+    const done = await r.until((f) => composerRow(f).includes("/handoff "), "the completion");
+    expect(done).toContain("continue the selected session's task in another agent");
+    expect(done).not.toContain("/new P1,P2 TEXT");
+    r.t.mockInput.pressEscape();
+    await r.until((f) => !f.includes("continue the selected session's task"), "hints gone");
+  });
+
+  test("tab with a message typed keeps the composer focused", async () => {
+    const r = await rig(100);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("hello");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("q");
+    await r.until((f) => composerRow(f).includes("helloq"), "the typed text");
+    expect(r.t.renderer.isDestroyed).toBe(false);
+  });
+});
+
+describe("transcript loading", () => {
+  test("text streamed while the transcript loads shows once", async () => {
+    const spy = new Spy("events-first");
+    const items = [assistant("hello")];
+    const r = await rig(100, { wrap: spy.wrap, items });
+    await r.until((f) => f.includes("loading…"), "the pending load");
+    const [codex] = await r.pan.sessions();
+    spy.emit({ type: "delta", sessionId: codex!.id, itemId: "a1", text: " world" });
+    // the core's transcript has the streamed text too
+    items[0] = assistant("hello world");
+    spy.release();
+    const shown = await r.until((f) => f.includes("hello world"), "the streamed text");
+    expect(shown).not.toContain("world world");
+  });
+
+  test("a slow older transcript response doesn't replace a newer one", async () => {
+    const spy = new Spy("snapshot-first");
+    const items = [assistant("first snapshot")];
+    const r = await rig(100, { wrap: spy.wrap, items });
+    await r.until((f) => f.includes("loading…"), "the held first load");
+    items[0] = assistant("second snapshot");
+    spy.emit({ type: "connection", state: "open", resync: true });
+    await r.until((f) => f.includes("second snapshot"), "the newer transcript");
+    spy.release();
+    await r.frame();
+    expect(await r.frame()).toContain("second snapshot");
+    expect(spy.details).toBe(2);
+  });
+});
+
+describe("transcript", () => {
+  test("markdown without fences, a timed block per turn, thinking collapsed until e", async () => {
+    const at = new Date().setHours(14, 5, 0, 0);
+    const thinking = `${"step ".repeat(30)}TAIL`;
+    const r = await rig(100, {
+      height: 40,
+      items: [
+        { id: "u1", kind: "user", text: "stream the parser", at },
+        { id: "r1", kind: "reasoning", text: `**Planning** ${thinking}`, at },
+        {
+          id: "a1",
+          kind: "assistant",
+          text: "## Plan\n```ts\nconst x = 1;\n```\n- **lex** chunks",
+          at,
+        },
+      ],
+    });
+    const collapsed = await r.until((f) => f.includes("● Plan"), "the reply");
+    expect(collapsed).toMatch(/▌ stream the parser +14:05 /u);
+    expect(collapsed).toContain("thinking · Planning step step");
+    expect(collapsed).not.toContain("TAIL");
+    expect(collapsed).toContain("╭ ts");
+    expect(collapsed).toContain("│ const x = 1;");
+    expect(collapsed).toContain("• lex chunks");
+    expect(collapsed).not.toMatch(/```|##|\*\*/u);
+    r.t.mockInput.pressKey("e");
+    await r.until((f) => f.includes("TAIL"), "the whole thinking");
+  });
+
+  test("the info line shows the selection's state; a running turn's elapsed time ticks", async () => {
+    const spy = new Spy();
+    const r = await rig(100, { wrap: spy.wrap });
+    const [codex] = await r.pan.sessions();
+    const id = codex!.id;
+    await r.until((f) => f.includes("· saved"), "a saved session's state");
+    spy.emit({ type: "session", session: { ...codex!, attached: true, state: "running" } });
+    spy.emit({ type: "turn", sessionId: id, phase: "started", error: null });
+    await r.until((f) => /[⠋-⠿] running 0s/u.test(f), "the running indicator");
+    await r.until((f) => /[⠋-⠿] running 1s/u.test(f), "a tick");
+    spy.emit({ type: "turn", sessionId: id, phase: "ended", error: null });
+    spy.emit({ type: "session", session: { ...codex!, attached: true, state: "idle" } });
+    const idle = await r.until((f) => f.includes("● idle"), "the idle state");
+    expect(idle).not.toContain("running");
+  });
+
+  test("output arriving while scrolled up shows a hint until end", async () => {
+    const spy = new Spy();
+    const r = await rig(100, { wrap: spy.wrap, items: [assistant(numbered("line", 60))] });
+    await r.until((f) => f.includes("line-60"), "the bottom of the transcript");
+    r.t.mockInput.pressKey("\u001B[5~");
+    await r.until((f) => !f.includes("line-60"), "scrolled up");
+    const [codex] = await r.pan.sessions();
+    spy.emit({ type: "delta", sessionId: codex!.id, itemId: "a1", text: "\nNEWEST" });
+    const hinted = await r.until((f) => f.includes("↓ new output"), "the hint");
+    expect(hinted).not.toContain("NEWEST");
+    r.t.mockInput.pressKey("END");
+    const bottom = await r.until((f) => f.includes("NEWEST"), "the new output");
+    expect(bottom).not.toContain("new output");
+  });
+});

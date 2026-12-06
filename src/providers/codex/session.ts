@@ -1,0 +1,352 @@
+import { notice, textItem } from "../../core/items.ts";
+import { clip } from "../../shared/text.ts";
+import type {
+  DriverPrompt,
+  DriverSink,
+  Handle,
+  Input,
+  OpenOptions,
+  PromptOption,
+  Question,
+} from "../../types.ts";
+import { answerText, dropRequest, questionPrompt, requireOption } from "../questions.ts";
+import type { CodexHost } from "./host.ts";
+import { mapItem } from "./items.ts";
+import type { ServerNotification } from "./protocol/ServerNotification.ts";
+import type { ServerRequest } from "./protocol/ServerRequest.ts";
+import type { AskForApproval } from "./protocol/v2/AskForApproval.ts";
+import type { SandboxMode } from "./protocol/v2/SandboxMode.ts";
+import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.ts";
+import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.ts";
+import type { ToolRequestUserInputAnswer } from "./protocol/v2/ToolRequestUserInputAnswer.ts";
+import type { ToolRequestUserInputQuestion } from "./protocol/v2/ToolRequestUserInputQuestion.ts";
+import type { ToolRequestUserInputResponse } from "./protocol/v2/ToolRequestUserInputResponse.ts";
+import type { UserInput } from "./protocol/v2/UserInput.ts";
+
+interface Policy {
+  approvalPolicy: AskForApproval;
+  sandbox: SandboxMode;
+}
+
+const POLICIES: Record<OpenOptions["permissions"], Policy> = {
+  ask: { approvalPolicy: "untrusted", sandbox: "workspace-write" },
+  auto: { approvalPolicy: "on-request", sandbox: "workspace-write" },
+  full: { approvalPolicy: "never", sandbox: "danger-full-access" },
+};
+
+const BRIDGE_TIMEOUT_SEC = 3600;
+
+const READ_ONLY: Policy = { approvalPolicy: "never", sandbox: "read-only" };
+
+const APPROVAL_OPTIONS: PromptOption[] = [
+  { id: "accept", label: "Allow", kind: "allow" },
+  { id: "acceptForSession", label: "Allow for session", kind: "allow_always" },
+  { id: "decline", label: "Deny", kind: "deny" },
+];
+
+interface Waiting {
+  requestId: string;
+  request: ServerRequest;
+  /** answers so far to a requestUserInput request's questions */
+  answers: string[];
+  respond: (result: unknown) => void;
+}
+
+function threadParams(opts: OpenOptions) {
+  const config: Record<string, unknown> = {};
+  if (opts.bridge) {
+    config["mcp_servers.pan.command"] = opts.bridge.command;
+    config["mcp_servers.pan.args"] = opts.bridge.args;
+    config["mcp_servers.pan.tool_timeout_sec"] = BRIDGE_TIMEOUT_SEC;
+  }
+  return {
+    cwd: opts.cwd,
+    model: opts.model ?? opts.profile.model ?? null,
+    ...(opts.readOnly ? READ_ONLY : POLICIES[opts.permissions]),
+    config,
+  };
+}
+
+export function toUserInput(input: Input): UserInput[] {
+  const images = (input.images ?? []).map((path): UserInput => ({ type: "localImage", path }));
+  return [{ type: "text", text: input.text, text_elements: [] }, ...images];
+}
+
+export class CodexSession implements Handle {
+  nativeId = "";
+  private readonly host: CodexHost;
+  private readonly sink: DriverSink;
+  private readonly waiting = new Map<string, Waiting>();
+  private turnId: string | null = null;
+  private unlisten: (() => void) | null = null;
+
+  constructor(host: CodexHost, sink: DriverSink) {
+    this.host = host;
+    this.sink = sink;
+  }
+
+  async open(opts: OpenOptions) {
+    const params = threadParams(opts);
+    const response = opts.resume
+      ? await this.host.request<ThreadStartResponse>("thread/resume", {
+          threadId: opts.resume,
+          ...params,
+          excludeTurns: true,
+        })
+      : await this.host.request<ThreadStartResponse>("thread/start", {
+          ...params,
+          ephemeral: opts.ephemeral,
+        });
+    this.nativeId = response.thread.id;
+    const effort = response.reasoningEffort ? { effort: response.reasoningEffort } : {};
+    this.sink({ type: "meta", model: response.model, ...effort });
+    this.unlisten = this.host.listen(this.nativeId, {
+      notify: (message) => this.onNotification(message),
+      request: (message, respond) => {
+        this.ask({ requestId: String(message.id), request: message, answers: [], respond });
+      },
+      exit: (error) => this.sink({ type: "exit", error }),
+    });
+  }
+
+  async send(input: Input) {
+    const params = { threadId: this.nativeId, input: toUserInput(input) };
+    this.sink({ type: "item", item: textItem("user", input.text) });
+    if (this.turnId) {
+      await this.host.request("turn/steer", { ...params, expectedTurnId: this.turnId });
+      return;
+    }
+    this.sink({ type: "turn", phase: "started", error: null });
+    try {
+      await this.host.request("turn/start", params);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.sink({ type: "turn", phase: "ended", error: message });
+      throw error;
+    }
+  }
+
+  async interrupt() {
+    if (!this.turnId) {
+      return;
+    }
+    await this.host.request("turn/interrupt", { threadId: this.nativeId, turnId: this.turnId });
+  }
+
+  async answer(promptId: string, optionId: string, text?: string) {
+    const waiting = this.waiting.get(promptId);
+    if (!waiting) {
+      throw new Error(`no pending request ${promptId}`);
+    }
+    const questions = questionsOf(waiting.request);
+    if (questions.length > 0) {
+      const answer = answerText(questions[waiting.answers.length], optionId, text);
+      this.answerQuestion(waiting, questions, answer);
+    } else {
+      requireOption(APPROVAL_OPTIONS, optionId);
+      waiting.respond(reply(waiting.request, optionId));
+    }
+    this.waiting.delete(promptId);
+    this.sink({ type: "prompt_resolved", promptId });
+    await Promise.resolve();
+  }
+
+  async close() {
+    this.unlisten?.();
+    for (const waiting of this.waiting.values()) {
+      waiting.respond(reply(waiting.request, "decline"));
+    }
+    this.waiting.clear();
+    if (this.turnId) {
+      await Promise.allSettled([this.interrupt()]);
+    }
+  }
+
+  private onNotification(message: ServerNotification) {
+    switch (message.method) {
+      case "item/started":
+      case "item/completed": {
+        const item = mapItem(message.params.item);
+        if (item && item.kind !== "user") {
+          this.sink({ type: "item", item });
+        }
+        break;
+      }
+      case "item/agentMessage/delta":
+      case "item/reasoning/summaryTextDelta":
+      case "item/reasoning/textDelta": {
+        this.sink({ type: "delta", itemId: message.params.itemId, text: message.params.delta });
+        break;
+      }
+      default: {
+        this.onLifecycle(message);
+      }
+    }
+  }
+
+  private onLifecycle(message: ServerNotification) {
+    if (message.method === "turn/started") {
+      this.turnId = message.params.turn.id;
+    }
+    if (message.method === "turn/completed") {
+      this.onTurnCompleted(message.params.turn.error?.message ?? null);
+    }
+    if (message.method === "error" && !message.params.willRetry) {
+      this.sink({ type: "item", item: notice(message.params.error.message, "error") });
+    }
+    this.onThreadEvent(message);
+  }
+
+  private onThreadEvent(message: ServerNotification) {
+    if (message.method === "serverRequest/resolved") {
+      this.onResolved(String(message.params.requestId));
+    }
+    if (message.method === "thread/name/updated") {
+      this.onName(message.params.threadName);
+    }
+    if (message.method === "thread/tokenUsage/updated") {
+      this.onTokenUsage(message.params.tokenUsage);
+    }
+  }
+
+  /** `last` is the latest request: its input is what the context holds now; `total` sums every request. */
+  private onTokenUsage(usage: ThreadTokenUsage) {
+    const context = { usedTokens: usage.last.inputTokens, windowTokens: usage.modelContextWindow };
+    this.sink({ type: "meta", context });
+  }
+
+  private onResolved(requestId: string) {
+    const promptId = dropRequest(this.waiting, requestId);
+    if (promptId) {
+      this.sink({ type: "prompt_resolved", promptId });
+    }
+  }
+
+  private onName(title: string | undefined) {
+    if (title) {
+      this.sink({ type: "meta", title });
+    }
+  }
+
+  private onTurnCompleted(error: string | null) {
+    this.turnId = null;
+    if (error) {
+      this.sink({ type: "item", item: notice(error, "error") });
+    }
+    this.sink({ type: "turn", phase: "ended", error });
+  }
+
+  /** Shows the request's prompt (its next question for requestUserInput); declines what has none. */
+  private ask(waiting: Waiting) {
+    const { request, answers } = waiting;
+    const prompt = labelled(promptFor(request, answers.length), request, this.nativeId);
+    if (!prompt) {
+      waiting.respond(reply(request, "decline"));
+      return;
+    }
+    this.waiting.set(prompt.id, waiting);
+    this.sink({ type: "prompt", prompt });
+  }
+
+  /** Asks the next question, or replies with every answer once the last one is in. */
+  private answerQuestion(waiting: Waiting, questions: Question[], answer: string) {
+    const answers = [...waiting.answers, answer];
+    if (answers.length < questions.length) {
+      this.ask({ ...waiting, answers });
+      return;
+    }
+    waiting.respond(inputReply(waiting.request, answers));
+  }
+}
+
+type RequestOf<M extends ServerRequest["method"]> = Extract<ServerRequest, { method: M }>;
+
+function permissionPrompt(
+  id: string,
+  title: string,
+  parts: (string | null | undefined)[],
+): DriverPrompt {
+  const detail = parts.filter(Boolean).join("\n");
+  return { id, at: Date.now(), kind: "permission", title, detail, options: APPROVAL_OPTIONS };
+}
+
+function toQuestion(q: ToolRequestUserInputQuestion): Question {
+  return { question: q.question, header: q.header, options: (q.options ?? []).map((o) => o.label) };
+}
+
+function questionsOf(message: ServerRequest): Question[] {
+  return message.method === "item/tool/requestUserInput"
+    ? message.params.questions.map(toQuestion)
+    : [];
+}
+
+function promptFor(message: ServerRequest, index: number): DriverPrompt | null {
+  const id = String(message.id);
+  switch (message.method) {
+    case "item/commandExecution/requestApproval": {
+      return permissionPrompt(id, "shell", [message.params.command, message.params.reason]);
+    }
+    case "item/fileChange/requestApproval": {
+      return permissionPrompt(id, "edit files", [message.params.grantRoot, message.params.reason]);
+    }
+    case "item/permissions/requestApproval": {
+      const permissions = clip(JSON.stringify(message.params.permissions), 300);
+      return permissionPrompt(id, "permissions", [message.params.reason, permissions]);
+    }
+    case "item/tool/requestUserInput": {
+      return questionPrompt(id, questionsOf(message), index);
+    }
+    default: {
+      return null;
+    }
+  }
+}
+
+/** Requests from a sub-agent (collab) thread reach the parent's session; say whose they are. */
+export function labelled(prompt: DriverPrompt | null, message: ServerRequest, nativeId: string) {
+  const from = "threadId" in message.params ? message.params.threadId : nativeId;
+  if (!prompt || from === nativeId) {
+    return prompt;
+  }
+  return { ...prompt, title: `sub-agent ${from.slice(0, 8)}: ${prompt.title}` };
+}
+
+function permissionsReply(
+  params: RequestOf<"item/permissions/requestApproval">["params"],
+  optionId: string,
+) {
+  const granted = optionId === "decline" ? {} : params.permissions;
+  return { permissions: granted, scope: optionId === "acceptForSession" ? "session" : "turn" };
+}
+
+/** Answers keyed by question id; none at all when the request is cancelled. */
+function inputReply(message: ServerRequest, answers: string[]): ToolRequestUserInputResponse {
+  const questions = message.method === "item/tool/requestUserInput" ? message.params.questions : [];
+  const answered = questions.slice(0, answers.length);
+  const entries = answered.map((q, i): [string, ToolRequestUserInputAnswer] => [
+    q.id,
+    { answers: answers.slice(i, i + 1) },
+  ]);
+  return { answers: Object.fromEntries(entries) };
+}
+
+function reply(message: ServerRequest, optionId: string): unknown {
+  switch (message.method) {
+    case "item/commandExecution/requestApproval":
+    case "item/fileChange/requestApproval": {
+      return { decision: optionId };
+    }
+    case "item/permissions/requestApproval": {
+      return permissionsReply(message.params, optionId);
+    }
+    case "item/tool/requestUserInput": {
+      return inputReply(message, []);
+    }
+    case "mcpServer/elicitation/request": {
+      return { action: "decline", content: null, _meta: null };
+    }
+    default: {
+      return { decision: "decline" };
+    }
+  }
+}

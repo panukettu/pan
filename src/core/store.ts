@@ -1,0 +1,203 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import nodePath from "node:path";
+
+import { wire } from "../shared/wire.ts";
+import type { Group, PermissionMode } from "../types.ts";
+
+export interface SessionMeta {
+  id: string;
+  profile: string;
+  groupId: string | null;
+  parentId: string | null;
+  ephemeral: boolean;
+  createdAt: number;
+  /** the mode pan last ran the session with; null for sessions it never ran */
+  permissions: PermissionMode | null;
+}
+
+interface MetaRow {
+  id: string;
+  profile: string;
+  group_id: string | null;
+  parent_id: string | null;
+  ephemeral: number;
+  created_at: number;
+  permissions: PermissionMode | null;
+}
+
+interface LeaseRow {
+  pid: number;
+  at: number;
+}
+
+interface GroupRow {
+  id: string;
+  title: string;
+  created_at: number;
+  session_ids: string;
+}
+
+const SCHEMA = `
+create table if not exists sessions (
+  id text primary key,
+  profile text not null,
+  group_id text,
+  parent_id text,
+  ephemeral integer not null default 0,
+  created_at integer not null
+);
+create table if not exists groups (
+  id text primary key,
+  title text not null,
+  created_at integer not null,
+  session_ids text not null
+);
+create table if not exists leases (
+  id text primary key,
+  pid integer not null,
+  at integer not null
+);
+`;
+
+const BUSY_TIMEOUT_MS = 5000;
+const LEASE_REFRESH_MS = 10_000;
+const LEASE_STALE_MS = 3 * LEASE_REFRESH_MS;
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
+
+/** Holders refresh their leases; one that stopped (or whose pid now belongs to another process) is stale. */
+function held(lease: LeaseRow) {
+  return Date.now() - lease.at < LEASE_STALE_MS && alive(lease.pid);
+}
+
+function toMeta(r: MetaRow): SessionMeta {
+  return {
+    id: r.id,
+    profile: r.profile,
+    groupId: r.group_id,
+    parentId: r.parent_id,
+    ephemeral: r.ephemeral === 1,
+    createdAt: r.created_at,
+    permissions: r.permissions,
+  };
+}
+
+/**
+ * pan's own bookkeeping: which profile, group, parent and permission mode a session has, and which pan
+ * process holds it live (leases). Transcripts stay native. Shared by the daemon and in-process CLI runs.
+ */
+export class Store {
+  private readonly db: Database;
+  private readonly heartbeat: Timer;
+
+  constructor(home: string) {
+    mkdirSync(home, { recursive: true });
+    this.db = new Database(nodePath.join(home, "pan.db"), { create: true });
+    this.db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT_MS};`);
+    this.db.exec("pragma journal_mode = wal;");
+    this.db.exec(SCHEMA);
+    this.migrate();
+    this.heartbeat = setInterval(() => this.refreshLeases(), LEASE_REFRESH_MS);
+    this.heartbeat.unref();
+  }
+
+  private migrate() {
+    const columns = this.db.query<{ name: string }, []>("pragma table_info(sessions)").all();
+    if (!columns.some((c) => c.name === "permissions")) {
+      this.db.exec("alter table sessions add column permissions text");
+    }
+  }
+
+  putMeta(meta: SessionMeta) {
+    this.db
+      .query(
+        `insert into sessions (id, profile, group_id, parent_id, ephemeral, created_at, permissions)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         on conflict(id) do update set profile = ?2, group_id = coalesce(?3, group_id),
+           parent_id = coalesce(?4, parent_id), ephemeral = ?5, permissions = coalesce(?7, permissions)`,
+      )
+      .run(
+        meta.id,
+        meta.profile,
+        meta.groupId,
+        meta.parentId,
+        meta.ephemeral ? 1 : 0,
+        meta.createdAt,
+        meta.permissions,
+      );
+  }
+
+  allMeta() {
+    const rows = this.db.query<MetaRow, []>("select * from sessions").all();
+    return new Map(rows.map((r) => [r.id, toMeta(r)]));
+  }
+
+  meta(id: string) {
+    const row = this.db.query<MetaRow, [string]>("select * from sessions where id = ?1").get(id);
+    return row ? toMeta(row) : undefined;
+  }
+
+  /**
+   * Take the live lease on a session for `pid`. Fails (returns the holder's pid) while another process holds it;
+   * a stale lease (see `held`) is taken over.
+   */
+  claim(id: string, pid = process.pid): number | null {
+    const take = this.db.transaction(() => {
+      const row = this.db
+        .query<LeaseRow, [string]>("select pid, at from leases where id = ?1")
+        .get(id);
+      if (row && row.pid !== pid && held(row)) {
+        return row.pid;
+      }
+      this.db
+        .query("insert or replace into leases (id, pid, at) values (?1, ?2, ?3)")
+        .run(id, pid, Date.now());
+      return null;
+    });
+    return take.immediate();
+  }
+
+  unclaim(id: string, pid = process.pid) {
+    this.db.query("delete from leases where id = ?1 and pid = ?2").run(id, pid);
+  }
+
+  private refreshLeases() {
+    this.db.query("update leases set at = ?1 where pid = ?2").run(Date.now(), process.pid);
+  }
+
+  unclaimAll(pid = process.pid) {
+    this.db.query("delete from leases where pid = ?1").run(pid);
+  }
+
+  putGroup(group: Group) {
+    this.db
+      .query(
+        `insert into groups (id, title, created_at, session_ids) values (?1, ?2, ?3, ?4)
+         on conflict(id) do update set title = ?2, session_ids = ?4`,
+      )
+      .run(group.id, group.title, group.createdAt, JSON.stringify(group.sessionIds));
+  }
+
+  groups(): Group[] {
+    const rows = this.db.query<GroupRow, []>("select * from groups order by created_at desc").all();
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      createdAt: r.created_at,
+      sessionIds: wire<string[]>(JSON.parse(r.session_ids)),
+    }));
+  }
+
+  close() {
+    clearInterval(this.heartbeat);
+    this.db.close();
+  }
+}

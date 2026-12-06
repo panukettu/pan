@@ -1,0 +1,37 @@
+import type { PanMethod } from "../types.ts";
+import { parseJson, wire } from "./wire.ts";
+
+const METHOD_SET = {
+  sessions: true,
+  detail: true,
+  start: true,
+  send: true,
+  interrupt: true,
+  answer: true,
+  release: true,
+  handoff: true,
+  consult: true,
+  ask: true,
+  img: true,
+  usage: true,
+  profiles: true,
+  groups: true,
+  pending: true,
+  terminal: true,
+  version: true,
+} satisfies Record<PanMethod, true>;
+
+export const METHODS: PanMethod[] = Object.keys(METHOD_SET).filter(isMethod);
+
+export function isMethod(value: unknown): value is PanMethod {
+  return typeof value === "string" && Object.hasOwn(METHOD_SET, value);
+}
+
+/** A WebSocket frame as a JSON object; malformed JSON, arrays and scalars are null. */
+export function parseFrame(raw: string): Record<string, unknown> | null {
+  const value = parseJson(raw);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  return wire<Record<string, unknown>>(value);
+}

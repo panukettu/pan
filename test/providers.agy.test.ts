@@ -1,0 +1,159 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import path from "node:path";
+
+import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
+
+import { runningConversations } from "../src/providers/agy/busy.ts";
+import { collector } from "../src/providers/agy/history.ts";
+import type { AcpHost, AcpListener } from "../src/providers/agy/host.ts";
+import { agyDriver, listSessions } from "../src/providers/agy/index.ts";
+import { AcpTimeline } from "../src/providers/agy/timeline.ts";
+import type { DriverEvent, Profile } from "../src/types.ts";
+import { tempHome } from "./fake-driver.ts";
+import { openOptions } from "./fakes/harness.ts";
+
+const fixture = path.join(import.meta.dir, "fixtures", "agy-updates.json");
+const updates = (await Bun.file(fixture).json()) as SessionUpdate[];
+
+type Respond = (method: string, params: Record<string, unknown>) => unknown;
+
+/** An in-memory stand-in for one `agy acp` process. */
+function fakeHost(respond: Respond = () => ({})) {
+  const calls: { method: string; params: Record<string, unknown> }[] = [];
+  const listeners = new Map<string, AcpListener>();
+  const agent = {
+    request: async (method: string, params: Record<string, unknown>) => {
+      calls.push({ method, params });
+      return Promise.resolve(respond(method, params));
+    },
+    notify: async () => Promise.resolve(),
+  };
+  const host = {
+    agent: async () => Promise.resolve(agent),
+    listen: (id: string, listener: AcpListener) => {
+      listeners.set(id, listener);
+      return () => {
+        if (listeners.get(id) === listener) {
+          listeners.delete(id);
+        }
+      };
+    },
+    dispose: async () => Promise.resolve(),
+  } as unknown as AcpHost;
+  return { host, calls, listeners };
+}
+
+test("agy timeline coalesces chunks and folds tool updates", () => {
+  const { collect, items } = collector();
+  const meta: DriverEvent[] = [];
+  const timeline = new AcpTimeline((e) => (e.type === "meta" ? meta.push(e) : collect(e)), true);
+  for (const update of updates) {
+    timeline.apply(update);
+  }
+  const shown = items().map((i) =>
+    i.kind === "tool"
+      ? `tool ${i.summary} ${i.status} ${i.output}`
+      : `${i.kind} ${i.kind === "notice" ? "" : i.text}`,
+  );
+  expect(shown).toEqual([
+    "user List the files",
+    "reasoning Use ls.",
+    "tool ls -1 done a.ts\nb.ts",
+    "assistant Two files: a.ts and b.ts.",
+  ]);
+  expect(meta).toEqual([{ type: "meta", title: "List files" }]);
+});
+
+test("agy history read leaves a live session's listener and process alone", async () => {
+  const hosts: ReturnType<typeof fakeHost>[] = [];
+  const replay: Respond = () => ({ sessionId: "live-1" });
+  const driver = agyDriver({
+    host: () => {
+      const made = fakeHost(replay);
+      hosts.push(made);
+      return made.host;
+    },
+    summaries: "/nonexistent",
+  });
+  const profile: Profile = { id: "agy", provider: "agy", label: "Antigravity" };
+  const events: DriverEvent[] = [];
+  const opts = {
+    cwd: "/w",
+    profile,
+    resume: "live-1",
+    permissions: "ask" as const,
+    bridge: null,
+    ephemeral: false,
+    readOnly: false,
+    model: null,
+  };
+  await driver.open(opts, (e) => events.push(e));
+  const [catalog, live] = hosts;
+  const liveListener = live?.listeners.get("live-1");
+  expect(liveListener).toBeDefined();
+
+  await driver.history("live-1", "/w");
+
+  expect(live?.listeners.get("live-1")).toBe(liveListener);
+  expect(live?.calls.map((c) => c.method)).toEqual(["session/resume", "session/set_mode"]);
+  expect(catalog?.calls.map((c) => c.method)).toEqual(["session/load", "session/close"]);
+  const note = { sessionId: "live-1", update: updates[5] } as SessionNotification;
+  liveListener?.update(note);
+  expect(events.some((e) => e.type === "delta" && e.text === "Two files: ")).toBe(true);
+});
+
+test("agy open that fails after session/new closes the new session on the shared agy acp", async () => {
+  const respond: Respond = (method) => {
+    if (method === "session/set_mode") {
+      throw new Error("mode refused");
+    }
+    return { sessionId: "new-1" };
+  };
+  const { host, calls, listeners } = fakeHost(respond);
+  const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
+  const profile: Profile = { id: "agy", provider: "agy", label: "Antigravity" };
+  await expect(driver.open(openOptions(profile), () => undefined)).rejects.toThrow("mode refused");
+  expect(calls.map((c) => [c.method, c.params["sessionId"]])).toEqual([
+    ["session/new", undefined],
+    ["session/set_mode", "new-1"],
+    ["session/close", "new-1"],
+  ]);
+  expect(listeners.size).toBe(0);
+});
+
+function summariesDb() {
+  const file = path.join(tempHome(), "conversation_summaries.db");
+  const db = new Database(file);
+  db.run(
+    `CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, status text NOT NULL DEFAULT "", not_fully_idle numeric NOT NULL DEFAULT false)`,
+  );
+  const insert = db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?)");
+  insert.run("running", "CASCADE_RUN_STATUS_RUNNING", 0);
+  insert.run("open", "CASCADE_RUN_STATUS_IDLE", 1);
+  insert.run("idle", "CASCADE_RUN_STATUS_IDLE", 0);
+  db.close();
+  return file;
+}
+
+test("agy listing pages through session/list and flags conversations agy reports running", async () => {
+  const busy = runningConversations(summariesDb());
+  expect([...busy].toSorted()).toEqual(["open", "running"]);
+  const pages: Record<string, unknown> = {
+    first: { sessions: [{ sessionId: "running", cwd: "/a", title: "A" }], nextCursor: "p2" },
+    p2: {
+      sessions: [{ sessionId: "idle", cwd: "/b", updatedAt: "2026-12-01T10:00:00Z" }],
+      nextCursor: null,
+    },
+  };
+  const { host } = fakeHost((_m, params) => pages[String(params["cursor"] ?? "first")]);
+  const sessions = await listSessions(host, busy);
+  expect(sessions.map((s) => [s.nativeId, s.busyElsewhere])).toEqual([
+    ["running", true],
+    ["idle", false],
+  ]);
+  expect(sessions[1]).toMatchObject({
+    title: "(untitled)",
+    updatedAt: Date.parse("2026-12-01T10:00:00Z"),
+  });
+});

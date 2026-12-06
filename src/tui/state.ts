@@ -1,0 +1,359 @@
+import type {
+  ConnectionState,
+  Group,
+  Item,
+  PanEvent,
+  PendingPrompt,
+  PermissionMode,
+  SessionInfo,
+  UsageReport,
+} from "../types.ts";
+
+export interface Timeline {
+  items: Item[];
+  loaded: boolean;
+}
+
+export type ListView = "sessions" | "groups";
+
+/** Where keys go: the list (and groups view) or the composer. */
+export type Focus = "list" | "composer";
+
+/** A working tree as `git status` reports it. */
+export interface GitInfo {
+  /** the branch, or a short commit id when detached */
+  branch: string;
+  dirty: boolean;
+  upstream: boolean;
+  ahead: number;
+  behind: number;
+}
+
+/** Lines sent from the composer this run, oldest first. */
+export interface History {
+  lines: string[];
+  /** the recalled line; lines.length while editing a new one */
+  at: number;
+  /** the unsent text, kept while older lines are recalled */
+  draft: string;
+}
+
+/** Text shown instead of the transcript: help as rows of keys, an /ask answer as markdown. */
+export interface Output {
+  text: string;
+  kind: "help" | "answer";
+}
+
+export interface TuiState {
+  sessions: SessionInfo[];
+  selected: string | null;
+  /** what the top list shows */
+  view: ListView;
+  /** highlighted row in the groups view */
+  groupCursor: string | null;
+  /** the client's link to the host; anything but open means events may be missed */
+  connection: ConnectionState;
+  marked: Set<string>;
+  filter: string;
+  timelines: Map<string, Timeline>;
+  prompts: PendingPrompt[];
+  usage: UsageReport[];
+  groups: Group[];
+  cwd: string;
+  permissions: PermissionMode;
+  /** sessions whose tool output is shown in full */
+  expanded: Set<string>;
+  /** sessions with a turn running → when the TUI saw it start */
+  turns: Map<string, number>;
+  notice: string;
+  /** shown instead of the transcript; cleared on selection change, esc, ? and sending */
+  output: Output | null;
+  /** the composer's text */
+  draft: string;
+  history: History;
+  focus: Focus;
+  /** animation frame, counted up while a session runs a turn */
+  spin: number;
+  /** the cwd's repository; null outside one */
+  git: GitInfo | null;
+  /** output arrived for the transcript while it was scrolled up */
+  unseen: boolean;
+}
+
+export type TuiInit = Pick<TuiState, "cwd" | "permissions">;
+
+export function initialState({ cwd, permissions }: TuiInit): TuiState {
+  return {
+    sessions: [],
+    selected: null,
+    view: "sessions",
+    groupCursor: null,
+    connection: "open",
+    marked: new Set(),
+    filter: "",
+    timelines: new Map(),
+    prompts: [],
+    usage: [],
+    groups: [],
+    cwd,
+    permissions,
+    expanded: new Set(),
+    turns: new Map(),
+    notice: "",
+    output: null,
+    draft: "",
+    history: { lines: [], at: 0, draft: "" },
+    focus: "list",
+    spin: 0,
+    git: null,
+    unseen: false,
+  };
+}
+
+export function visibleSessions(state: TuiState) {
+  const filter = state.filter.toLowerCase();
+  return state.sessions.filter(
+    (s) =>
+      !s.ephemeral &&
+      (!filter || `${s.title} ${s.cwd} ${s.profile}`.toLowerCase().includes(filter)),
+  );
+}
+
+function upsertSession(state: TuiState, session: SessionInfo) {
+  if (session.ephemeral) {
+    return;
+  }
+  const rest = state.sessions.filter((s) => s.id !== session.id);
+  state.sessions = [session, ...rest].toSorted((a, b) => b.updatedAt - a.updatedAt);
+}
+
+function upsertItem(state: TuiState, sessionId: string, item: Item) {
+  const timeline = state.timelines.get(sessionId);
+  if (!timeline) {
+    return;
+  }
+  const at = timeline.items.findIndex((i) => i.id === item.id);
+  if (at === -1) {
+    timeline.items.push(item);
+  } else {
+    timeline.items[at] = item;
+  }
+}
+
+function appendDelta(state: TuiState, sessionId: string, itemId: string, text: string) {
+  const timeline = state.timelines.get(sessionId);
+  if (!timeline) {
+    return;
+  }
+  const at = timeline.items.findIndex((i) => i.id === itemId);
+  const item = timeline.items[at];
+  if (!item || item.kind === "tool" || item.kind === "notice") {
+    return;
+  }
+  timeline.items[at] = { ...item, text: item.text + text };
+}
+
+export function loadingTimeline(): Timeline {
+  return { items: [], loaded: false };
+}
+
+/**
+ * The loaded timeline from a snapshot fetched while events kept arriving. Deltas to items only the snapshot has are
+ * already in it; items that arrived meanwhile are at least as new as the snapshot's.
+ */
+export function withSnapshot(loading: Timeline, snapshot: Item[]): Timeline {
+  const live = new Map(loading.items.map((i) => [i.id, i]));
+  const known = new Set(snapshot.map((i) => i.id));
+  const items = snapshot.map((i) => live.get(i.id) ?? i);
+  return { items: [...items, ...loading.items.filter((i) => !known.has(i.id))], loaded: true };
+}
+
+function markTurn(state: TuiState, sessionId: string, phase: "started" | "ended") {
+  if (phase === "started") {
+    state.turns.set(sessionId, Date.now());
+  } else {
+    state.turns.delete(sessionId);
+  }
+}
+
+/** Fold one core event into the TUI state. Returns true when something visible changed. */
+export function applyEvent(state: TuiState, event: PanEvent) {
+  switch (event.type) {
+    case "session": {
+      upsertSession(state, event.session);
+      break;
+    }
+    case "item": {
+      upsertItem(state, event.sessionId, event.item);
+      break;
+    }
+    case "delta": {
+      appendDelta(state, event.sessionId, event.itemId, event.text);
+      break;
+    }
+    case "turn": {
+      markTurn(state, event.sessionId, event.phase);
+      break;
+    }
+    default: {
+      applyOther(state, event);
+    }
+  }
+}
+
+function applyOther(state: TuiState, event: PanEvent) {
+  if (event.type === "prompt") {
+    addPrompt(state, event.prompt);
+  }
+  if (event.type === "prompt_resolved") {
+    state.prompts = state.prompts.filter((p) => !samePrompt(p, event.sessionId, event.promptId));
+  }
+  if (event.type === "usage") {
+    const at = state.usage.findIndex((u) => u.source === event.usage.source);
+    state.usage = at === -1 ? [...state.usage, event.usage] : state.usage.with(at, event.usage);
+  }
+  if (event.type === "group") {
+    state.groups = [event.group, ...state.groups.filter((g) => g.id !== event.group.id)];
+  }
+  if (event.type === "connection") {
+    state.connection = event.state;
+  }
+}
+
+/** A prompt already held (a replayed event) is replaced in place, never added twice. */
+function addPrompt(state: TuiState, prompt: PendingPrompt) {
+  const at = state.prompts.findIndex((p) => samePrompt(p, prompt.sessionId, prompt.id));
+  state.prompts = at === -1 ? [...state.prompts, prompt] : state.prompts.with(at, prompt);
+}
+
+/** Prompt ids are unique within a session only. */
+export function samePrompt(prompt: PendingPrompt, sessionId: string, promptId: string) {
+  return prompt.sessionId === sessionId && prompt.id === promptId;
+}
+
+/** Take a sessions snapshot; turns of sessions that no longer run lost their `ended` event. */
+export function setSessions(state: TuiState, sessions: SessionInfo[]) {
+  state.sessions = sessions;
+  const live = new Set(
+    sessions.filter((s) => s.state === "running" || s.state === "waiting").map((s) => s.id),
+  );
+  for (const id of state.turns.keys()) {
+    if (!live.has(id)) {
+      state.turns.delete(id);
+    }
+  }
+}
+
+/** Sessions a plain message goes to: the marked ones, else the selected one. */
+export function targets(state: TuiState) {
+  if (state.marked.size > 0) {
+    return [...state.marked];
+  }
+  return state.selected ? [state.selected] : [];
+}
+
+/** The prompt answers apply to: only ever the selected session's oldest one. */
+export function selectedPrompt(state: TuiState) {
+  return state.selected ? state.prompts.find((p) => p.sessionId === state.selected) : undefined;
+}
+
+/** Session ids with prompts waiting, each once, oldest prompt first. */
+export function waitingIds(state: TuiState) {
+  return [...new Set(state.prompts.map((p) => p.sessionId))];
+}
+
+export interface Waiting {
+  sessionId: string;
+  count: number;
+}
+
+/** Sessions other than the selected one that wait for an answer. */
+export function waitingElsewhere(state: TuiState): Waiting[] {
+  return waitingIds(state)
+    .filter((id) => id !== state.selected)
+    .map((sessionId) => ({
+      sessionId,
+      count: state.prompts.filter((p) => p.sessionId === sessionId).length,
+    }));
+}
+
+/**
+ * The next waiting session after the selected one, wrapping around: listed ones in list order, then waiting sessions
+ * the list hides (filtered out or not loaded), so every waiting session is reachable.
+ */
+export function nextWaiting(state: TuiState) {
+  const listed = visibleSessions(state).map((s) => s.id);
+  const waiting = waitingIds(state);
+  const hidden = waiting.filter((id) => !listed.includes(id));
+  const rank = (id: string) => {
+    const at = listed.indexOf(id);
+    if (at !== -1) {
+      return at;
+    }
+    const off = hidden.indexOf(id);
+    return off === -1 ? -1 : listed.length + off;
+  };
+  const order = waiting.toSorted((a, b) => rank(a) - rank(b));
+  const here = rank(state.selected ?? "");
+  return order.find((id) => rank(id) > here) ?? order.find((id) => id !== state.selected) ?? null;
+}
+
+/** Groups newest first, filtered like sessions. */
+export function visibleGroups(state: TuiState) {
+  const filter = state.filter.toLowerCase();
+  return state.groups
+    .filter((g) => !filter || g.title.toLowerCase().includes(filter))
+    .toSorted((a, b) => b.createdAt - a.createdAt);
+}
+
+export function cursorGroup(state: TuiState) {
+  const groups = visibleGroups(state);
+  return groups.find((g) => g.id === state.groupCursor) ?? groups[0];
+}
+
+export function moveGroupCursor(state: TuiState, delta: number) {
+  const groups = visibleGroups(state);
+  const index = groups.findIndex((g) => g.id === cursorGroup(state)?.id);
+  const next = groups[Math.max(0, Math.min(groups.length - 1, index + delta))];
+  state.groupCursor = next?.id ?? null;
+}
+
+/** A group is marked when all of its sessions are. */
+export function groupMarked(state: TuiState, group: Group) {
+  return group.sessionIds.length > 0 && group.sessionIds.every((id) => state.marked.has(id));
+}
+
+/** Mark the group's sessions as send targets; a fully marked group is unmarked instead. */
+export function toggleGroupMarks(state: TuiState, group: Group) {
+  const all = groupMarked(state, group);
+  state.marked = all ? new Set() : new Set(group.sessionIds);
+  return !all;
+}
+
+/** Keep a sent line for recall; a repeat of the last one is kept once. */
+export function remember(history: History, line: string) {
+  if (history.lines.at(-1) !== line) {
+    history.lines.push(line);
+  }
+  history.at = history.lines.length;
+  history.draft = "";
+}
+
+/** The composer text `delta` lines away in the history (past the newest: the unsent draft); null at either end. */
+export function recall(history: History, current: string, delta: number) {
+  const at = Math.max(0, Math.min(history.lines.length, history.at + delta));
+  if (at === history.at) {
+    return null;
+  }
+  if (history.at === history.lines.length) {
+    history.draft = current;
+  }
+  history.at = at;
+  return history.lines[at] ?? history.draft;
+}
+
+/** "profile · title" of a session; the id when it is not listed. */
+export function sessionLabel(state: TuiState, id: string) {
+  const session = state.sessions.find((s) => s.id === id);
+  return session ? `${session.profile} · ${session.title || session.nativeId}` : id;
+}

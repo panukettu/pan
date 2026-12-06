@@ -1,0 +1,776 @@
+import { agyDriver } from "../providers/agy/index.ts";
+import { claudeDriver } from "../providers/claude/index.ts";
+import { codexDriver } from "../providers/codex/index.ts";
+import { expandAll, isProvider } from "../shared/modes.ts";
+import { clip } from "../shared/text.ts";
+import { VERSION } from "../shared/version.ts";
+import type {
+  AnswerRequest,
+  AskRequest,
+  AskResult,
+  Config,
+  ConsultRequest,
+  Driver,
+  Group,
+  Handle,
+  HandoffRequest,
+  ImgRequest,
+  Input,
+  Listener,
+  McpBridge,
+  NativeSession,
+  PanClient,
+  PanEvent,
+  PermissionMode,
+  Profile,
+  ProviderId,
+  SendRequest,
+  SessionDetail,
+  SessionInfo,
+  SessionQuery,
+  StartRequest,
+  StartResult,
+  TerminalCommand,
+} from "../types.ts";
+import { isIsolated, profileDir, profileEnv, scrubbedPrefixes } from "./config.ts";
+import { generateImages } from "./img.ts";
+import { LiveSession } from "./live.ts";
+import {
+  type ContextSource,
+  consultPrompt,
+  deliveryMessage,
+  gitSnapshot,
+  handoffPrompt,
+  withFiles,
+} from "./prompts.ts";
+import { type SessionMeta, Store } from "./store.ts";
+import { UsageBoard } from "./usage.ts";
+
+const LIST_TTL_MS = 3000;
+const DEFAULT_LIMIT = 200;
+const BRIDGE_PREFIX = "bridge:";
+/** Asks and consults stay off the event stream except their prompts and usage. */
+const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>(["item", "delta", "session", "turn"]);
+const ASK_CANCELLED = "cancelled with the asking turn";
+
+export interface PanOptions {
+  config: Config;
+  /** how a session reaches pan's MCP bridge; null disables it */
+  bridge?: ((token: string) => McpBridge) | null;
+  drivers?: Record<ProviderId, Driver>;
+}
+
+interface OpenSpec {
+  profile: Profile;
+  cwd: string;
+  resume: string | null;
+  permissions: PermissionMode;
+  model: string | null;
+  ephemeral: boolean;
+  readOnly: boolean;
+  groupId: string | null;
+  parentId: string | null;
+  /** what the native listing showed of a resumed session */
+  known?: Known;
+}
+
+type Known = Pick<SessionInfo, "title" | "effort" | "context">;
+
+const UNKNOWN: Known = { title: "", effort: null, context: null };
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** A failed close still ends pan's hold on the session; the failure becomes its exit error. */
+async function closeQuietly(handle: Handle | null) {
+  try {
+    await handle?.close();
+    return null;
+  } catch (error) {
+    return errorText(error);
+  }
+}
+
+/** Rejects with the signal's reason once it aborts; never settles without a signal. */
+async function abortOf(signal: AbortSignal | undefined): Promise<never> {
+  return new Promise<never>((_resolve, reject) => {
+    const stop = () => {
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) {
+      stop();
+    }
+  });
+}
+
+/** Sends the prompt and waits for the turn it starts; resolves to that turn's error. */
+async function replyOf(live: LiveSession, input: Input) {
+  const done = live.nextTurnEnd();
+  await live.handle?.send(input);
+  return done;
+}
+
+/** A provider CLI that is missing or fails lists (or replays) nothing rather than failing the caller. */
+async function orEmpty<T>(load: () => Promise<T[]>): Promise<T[]> {
+  try {
+    return await load();
+  } catch {
+    return [];
+  }
+}
+
+function splitId(id: string) {
+  const at = id.indexOf(":");
+  if (at === -1) {
+    throw new Error(`bad session id ${id}`);
+  }
+  const provider = id.slice(0, at);
+  if (!isProvider(provider)) {
+    throw new Error(`bad session id ${id}`);
+  }
+  return { provider, nativeId: id.slice(at + 1) };
+}
+
+function matches(info: SessionInfo, query: SessionQuery) {
+  if (info.ephemeral) {
+    return false;
+  }
+  if (query.provider && info.provider !== query.provider) {
+    return false;
+  }
+  if (query.cwd && info.cwd !== query.cwd) {
+    return false;
+  }
+  const search = query.search?.toLowerCase();
+  return !search || `${info.title} ${info.cwd} ${info.profile}`.toLowerCase().includes(search);
+}
+
+type MetaFields = Pick<SessionMeta, "profile" | "groupId" | "parentId" | "ephemeral">;
+
+function metaOrDefault(provider: ProviderId, meta: MetaFields | undefined): MetaFields {
+  return meta ?? { profile: provider, groupId: null, parentId: null, ephemeral: false };
+}
+
+function nativeInfo(
+  provider: ProviderId,
+  session: NativeSession,
+  found: MetaFields | undefined,
+): SessionInfo {
+  const meta = metaOrDefault(provider, found);
+  return {
+    id: `${provider}:${session.nativeId}`,
+    provider,
+    profile: meta.profile,
+    nativeId: session.nativeId,
+    title: session.title,
+    cwd: session.cwd,
+    updatedAt: session.updatedAt,
+    state: "idle",
+    attached: false,
+    busyElsewhere: session.busyElsewhere,
+    groupId: meta.groupId,
+    parentId: meta.parentId,
+    model: session.model,
+    effort: session.effort,
+    context: session.context,
+    ephemeral: meta.ephemeral,
+  };
+}
+
+function newGroup(req: StartRequest): Group {
+  return {
+    id: crypto.randomUUID(),
+    title: req.title ?? clip(req.text, 60),
+    createdAt: Date.now(),
+    sessionIds: [],
+  };
+}
+
+function placeholder(spec: OpenSpec): SessionInfo {
+  const known = spec.known ?? UNKNOWN;
+  return {
+    id: "",
+    provider: spec.profile.provider,
+    profile: spec.profile.id,
+    nativeId: spec.resume ?? "",
+    title: known.title,
+    cwd: spec.cwd,
+    updatedAt: Date.now(),
+    state: "starting",
+    attached: true,
+    busyElsewhere: false,
+    groupId: spec.groupId,
+    parentId: spec.parentId,
+    model: spec.model ?? spec.profile.model ?? null,
+    effort: known.effort,
+    context: known.context,
+    ephemeral: spec.ephemeral,
+  };
+}
+
+/** The core service. Every UI talks to this, in-process or through the server. */
+export class Pan implements PanClient {
+  readonly config: Config;
+  private readonly store: Store;
+  private readonly drivers: Record<ProviderId, Driver>;
+  private readonly live = new Map<string, LiveSession>();
+  private readonly opening = new Map<string, Promise<LiveSession>>();
+  private readonly closing = new Map<string, Promise<void>>();
+  private readonly byToken = new Map<string, LiveSession>();
+  /** per source session id: the consults its running turn waits on (`withTurn`) */
+  private readonly turnConsults = new Map<string, Set<AbortController>>();
+  private readonly listeners = new Set<Listener>();
+  private readonly board: UsageBoard;
+  private readonly bridge: ((token: string) => McpBridge) | null;
+  private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
+  private disposed = false;
+
+  constructor(options: PanOptions) {
+    this.config = options.config;
+    this.store = new Store(options.config.home);
+    this.drivers = options.drivers ?? {
+      claude: claudeDriver(options.config.claudeDirs),
+      codex: codexDriver(),
+      agy: agyDriver(),
+    };
+    this.board = new UsageBoard(options.config.profiles, this.drivers);
+    this.bridge = options.config.bridge ? (options.bridge ?? null) : null;
+  }
+
+  subscribe(listener: Listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async sessions(query: SessionQuery = {}) {
+    const native = await this.nativeSessions();
+    const merged = new Map(native.map((s) => [s.id, s]));
+    for (const live of this.live.values()) {
+      const title = live.info.title || (merged.get(live.info.id)?.title ?? "");
+      merged.set(live.info.id, { ...live.info, title });
+    }
+    return [...merged.values()]
+      .filter((s) => matches(s, query))
+      .toSorted((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, query.limit ?? DEFAULT_LIMIT);
+  }
+
+  async detail(id: string): Promise<SessionDetail> {
+    const live = this.liveOf(id);
+    if (live) {
+      return { session: live.info, items: live.timeline(), prompts: live.pending() };
+    }
+    const session = await this.findInfo(id);
+    const items = await this.drivers[session.provider].history(session.nativeId, session.cwd);
+    return { session, items, prompts: [] };
+  }
+
+  async start(req: StartRequest): Promise<StartResult> {
+    const profiles = expandAll(req.profiles).map((p) => this.profile(p));
+    const group = profiles.length > 1 ? newGroup(req) : null;
+    const spec = { cwd: req.cwd, resume: null, ...this.lineage(req) };
+    const opened = await Promise.allSettled(
+      profiles.map(async (profile) =>
+        this.open({
+          ...spec,
+          profile,
+          model: req.model ?? null,
+          ephemeral: false,
+          readOnly: false,
+          groupId: group?.id ?? null,
+        }),
+      ),
+    );
+    const lives = opened.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    const errors = opened.flatMap((r, i) =>
+      r.status === "rejected" ? [`${profiles[i]?.id}: ${errorText(r.reason)}`] : [],
+    );
+    const first = await this.sendFirst(lives, req);
+    const saved = group ? { ...group, sessionIds: first.started.map((l) => l.info.id) } : null;
+    if (saved) {
+      this.saveGroup(saved);
+    }
+    const sessions = first.started.map((l) => l.info);
+    return { group: saved, sessions, errors: [...errors, ...first.errors] };
+  }
+
+  async send(req: SendRequest) {
+    const input: Input = { text: req.text, ...(req.images ? { images: req.images } : {}) };
+    const results = await Promise.allSettled(
+      req.ids.map(async (id) => {
+        const live = await this.ensureLive(id);
+        await live.handle?.send(input);
+      }),
+    );
+    const failed = results.flatMap((r, i) =>
+      r.status === "rejected" ? [`${req.ids[i]}: ${errorText(r.reason)}`] : [],
+    );
+    if (failed.length > 0) {
+      throw new Error(failed.join("\n"));
+    }
+  }
+
+  async interrupt(id: string) {
+    await this.requireLive(id).handle?.interrupt();
+  }
+
+  async answer(req: AnswerRequest) {
+    await this.requireLive(req.sessionId).handle?.answer(req.promptId, req.optionId, req.text);
+  }
+
+  async release(id: string) {
+    await this.releaseLive(this.requireLive(id));
+  }
+
+  async handoff(req: HandoffRequest) {
+    const source = await this.contextOf(req.from);
+    const git = await gitSnapshot(source.session.cwd);
+    const target = this.profile(req.to);
+    const live = await this.open({
+      profile: target,
+      cwd: source.session.cwd,
+      resume: null,
+      permissions: req.permissions ?? this.config.permissions,
+      model: null,
+      ephemeral: false,
+      readOnly: false,
+      groupId: null,
+      parentId: source.session.id,
+    });
+    await live.handle?.send({
+      text: handoffPrompt({ ...source, git }, target.label, req.instruction),
+    });
+    return live.info;
+  }
+
+  async consult(req: ConsultRequest) {
+    const source = await this.contextOf(req.id);
+    const { id, cwd } = source.session;
+    const text = req.context === false ? req.question : consultPrompt(source, req.question);
+    const turn = req.withTurn ? this.joinTurn(id) : null;
+    try {
+      const results = await Promise.all(
+        expandAll(req.profiles).map(async (p) => this.askOne(p, cwd, { text }, turn?.signal)),
+      );
+      if (req.deliver) {
+        await this.send({ ids: [id], text: deliveryMessage(req.question, results) });
+      }
+      return results;
+    } finally {
+      if (turn) {
+        this.leaveTurn(id, turn);
+      }
+    }
+  }
+
+  async ask(req: AskRequest) {
+    const text = await withFiles(req.text, req.files ?? []);
+    return this.askOne(req.profile, req.cwd, {
+      text,
+      ...(req.images ? { images: req.images } : {}),
+    });
+  }
+
+  async img(req: ImgRequest) {
+    return generateImages(this.config.img, req);
+  }
+
+  async usage(refresh = false) {
+    return this.board.all(refresh);
+  }
+
+  async profiles() {
+    return Promise.resolve(this.config.profiles);
+  }
+
+  async groups() {
+    return Promise.resolve(this.store.groups());
+  }
+
+  // oxlint-disable-next-line class-methods-use-this -- PanApi method; the version is this process's
+  async version() {
+    return Promise.resolve(VERSION);
+  }
+
+  async pending() {
+    return Promise.resolve([...this.live.values()].flatMap((l) => l.pending()));
+  }
+
+  /** The native CLI command to continue a session; releases pan's process first so only one drives it. */
+  async terminal(id: string): Promise<TerminalCommand> {
+    const info = await this.findInfo(id);
+    if (this.live.has(info.id)) {
+      await this.release(info.id);
+    }
+    const profile = this.profile(info.profile);
+    const argv = this.drivers[info.provider].terminal(info.nativeId, profile);
+    return {
+      argv,
+      cwd: info.cwd,
+      env: profileEnv(profile),
+      clearPrefixes: scrubbedPrefixes(profile),
+    };
+  }
+
+  close() {
+    void this.dispose();
+  }
+
+  async dispose() {
+    this.disposed = true;
+    await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));
+    await Promise.allSettled(Object.values(this.drivers).map(async (d) => d.dispose()));
+    this.store.unclaimAll();
+    this.store.close();
+  }
+
+  private emit(event: PanEvent) {
+    for (const listener of this.listeners) {
+      listener(event);
+    }
+  }
+
+  private profile(id: string) {
+    const profile = this.config.profiles.find((p) => p.id === id);
+    if (!profile) {
+      throw new Error(
+        `unknown profile "${id}" (have: ${this.config.profiles.map((p) => p.id).join(", ")})`,
+      );
+    }
+    return profile;
+  }
+
+  private saveGroup(group: Group) {
+    this.store.putGroup(group);
+    this.emit({ type: "group", group });
+  }
+
+  private async nativeSessions() {
+    if (!this.listCache || Date.now() - this.listCache.at > LIST_TTL_MS) {
+      this.listCache = { at: Date.now(), list: this.loadNative() };
+    }
+    return this.listCache.list;
+  }
+
+  private async loadNative() {
+    const meta = this.store.allMeta();
+    const lists = await Promise.all(
+      Object.values(this.drivers).map(async (driver) => {
+        const sessions = await orEmpty(async () => driver.list());
+        return sessions.map((s) =>
+          nativeInfo(
+            driver.provider,
+            s,
+            meta.get(`${driver.provider}:${s.nativeId}`) ?? this.isolatedMeta(s),
+          ),
+        );
+      }),
+    );
+    return lists.flat();
+  }
+
+  /** A session found in an isolated profile's config dir belongs to that profile even if pan didn't start it. */
+  private isolatedMeta(session: NativeSession): MetaFields | undefined {
+    const profile = this.config.profiles.find(
+      (p) => isIsolated(p) && session.configDir === profileDir(p),
+    );
+    return profile
+      ? { profile: profile.id, groupId: null, parentId: null, ephemeral: false }
+      : undefined;
+  }
+
+  /** A session started from another (start_sessions) records it as parent and runs in its mode by default. */
+  private lineage(req: StartRequest) {
+    const parentId = req.parentId ? this.resolveId(req.parentId) : null;
+    const inherited = parentId ? this.store.meta(parentId)?.permissions : null;
+    return { parentId, permissions: req.permissions ?? inherited ?? this.config.permissions };
+  }
+
+  private resolveId(id: string) {
+    if (!id.startsWith(BRIDGE_PREFIX)) {
+      return id;
+    }
+    const live = this.byToken.get(id.slice(BRIDGE_PREFIX.length));
+    if (!live) {
+      throw new Error("the calling session is no longer attached to pan");
+    }
+    return live.info.id;
+  }
+
+  private liveOf(id: string) {
+    return this.live.get(this.resolveId(id));
+  }
+
+  private requireLive(id: string) {
+    const live = this.liveOf(id);
+    if (!live) {
+      throw new Error(`session ${id} is not attached`);
+    }
+    return live;
+  }
+
+  private async findInfo(id: string): Promise<SessionInfo> {
+    const resolved = this.resolveId(id);
+    const live = this.live.get(resolved);
+    if (live) {
+      return live.info;
+    }
+    const native = await this.nativeSessions();
+    const found = native.find((s) => s.id === resolved);
+    if (found) {
+      return found;
+    }
+    const { provider, nativeId } = splitId(resolved);
+    const meta = this.store.allMeta().get(resolved);
+    return nativeInfo(
+      provider,
+      {
+        nativeId,
+        title: "",
+        cwd: "",
+        updatedAt: 0,
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      meta,
+    );
+  }
+
+  private async ensureLive(id: string) {
+    const resolved = this.resolveId(id);
+    await this.closing.get(resolved);
+    this.refuseDisposed();
+    const live = this.live.get(resolved);
+    if (live?.handle) {
+      return live;
+    }
+    const opening = this.opening.get(resolved) ?? this.resume(resolved);
+    this.opening.set(resolved, opening);
+    try {
+      return await opening;
+    } finally {
+      this.opening.delete(resolved);
+    }
+  }
+
+  private async resume(id: string) {
+    const info = await this.findInfo(id);
+    if (!info.cwd) {
+      throw new Error(`unknown session ${id}`);
+    }
+    return this.open({
+      profile: this.profile(info.profile),
+      cwd: info.cwd,
+      resume: info.nativeId,
+      permissions: this.store.meta(id)?.permissions ?? this.config.permissions,
+      model: null,
+      ephemeral: false,
+      readOnly: false,
+      groupId: info.groupId,
+      parentId: info.parentId,
+      known: info,
+    });
+  }
+
+  private refuseDisposed() {
+    if (this.disposed) {
+      throw new Error("pan is shutting down");
+    }
+  }
+
+  private newLive(spec: OpenSpec) {
+    const live = new LiveSession(placeholder(spec), (event) => this.fromLive(live, event));
+    live.usageHandler((event) => {
+      const usage = this.board.merge(event.usage);
+      if (usage) {
+        this.emit({ type: "usage", usage });
+      }
+    });
+    return live;
+  }
+
+  private async open(spec: OpenSpec) {
+    this.refuseDisposed();
+    const live = this.newLive(spec);
+    const leaseId = spec.resume ? `${spec.profile.provider}:${spec.resume}` : null;
+    if (leaseId) {
+      this.lease(leaseId);
+    }
+    try {
+      await this.attach(live, spec);
+    } catch (error) {
+      if (leaseId) {
+        this.store.unclaim(leaseId);
+      }
+      throw error;
+    }
+    this.adopt(live, spec);
+    return live;
+  }
+
+  private async attach(live: LiveSession, spec: OpenSpec) {
+    const driver = this.drivers[spec.profile.provider];
+    const bridge = this.bridge && !spec.ephemeral ? this.bridge(live.token) : null;
+    const { resume } = spec;
+    const seed = resume ? await orEmpty(async () => driver.history(resume, spec.cwd)) : [];
+    const handle = await driver.open({ ...spec, bridge }, (event) => live.apply(event));
+    live.activate(handle, seed);
+  }
+
+  /** Cross-process guard: the daemon and an in-process CLI run must not both drive one session. */
+  private lease(id: string) {
+    const holder = this.store.claim(id);
+    if (holder !== null) {
+      throw new Error(`session ${id} is open in another pan process (pid ${holder})`);
+    }
+  }
+
+  private adopt(live: LiveSession, spec: OpenSpec) {
+    this.live.set(live.info.id, live);
+    this.byToken.set(live.token, live);
+    this.listCache = null;
+    if (!spec.ephemeral) {
+      this.store.claim(live.info.id);
+    }
+    this.store.putMeta({
+      id: live.info.id,
+      profile: spec.profile.id,
+      groupId: spec.groupId,
+      parentId: spec.parentId,
+      ephemeral: spec.ephemeral,
+      createdAt: Date.now(),
+      permissions: spec.readOnly ? null : spec.permissions,
+    });
+  }
+
+  private fromLive(live: LiveSession, event: PanEvent) {
+    if (event.type === "session" && !event.session.attached) {
+      this.detach(live);
+    }
+    if (event.type === "turn" && event.phase === "ended") {
+      this.cancelTurn(event.sessionId);
+    }
+    if (!live.info.ephemeral || !EPHEMERAL_HIDDEN.has(event.type)) {
+      this.emit(event);
+    }
+  }
+
+  /** The session's process exited or was released: forget it and drop its bridge token and lease. */
+  private detach(live: LiveSession) {
+    const { id } = live.info;
+    if (this.closing.has(id)) {
+      return;
+    }
+    if (this.live.get(id) === live) {
+      this.live.delete(id);
+      this.cancelTurn(id);
+    }
+    this.byToken.delete(live.token);
+    // A reopen of the same session in flight already holds (or is taking) the lease: keep it.
+    if (!this.disposed && !live.info.ephemeral && !this.live.has(id) && !this.opening.has(id)) {
+      this.store.unclaim(id);
+    }
+  }
+
+  /** The session stays listed (and leased) until its process is closed; a send meanwhile waits, then resumes it. */
+  private async releaseLive(live: LiveSession) {
+    const { id } = live.info;
+    const closing = this.closing.get(id) ?? this.closeLive(live);
+    this.closing.set(id, closing);
+    await closing;
+  }
+
+  /** Start = open + first message: a session whose first message failed is released and reported as an error. */
+  private async sendFirst(lives: LiveSession[], input: Input) {
+    const sent = await Promise.allSettled(lives.map(async (l) => l.handle?.send(input)));
+    const failed = lives.filter((_, i) => sent[i]?.status === "rejected");
+    await Promise.allSettled(failed.map(async (l) => this.releaseLive(l)));
+    const errors = sent.flatMap((r, i) =>
+      r.status === "rejected" ? [`${lives[i]?.info.profile}: ${errorText(r.reason)}`] : [],
+    );
+    return { started: lives.filter((l) => !failed.includes(l)), errors };
+  }
+
+  private async closeLive(live: LiveSession) {
+    const error = await closeQuietly(live.handle);
+    live.apply({ type: "exit", error });
+    this.closing.delete(live.info.id);
+    this.detach(live);
+  }
+
+  private async contextOf(id: string): Promise<ContextSource> {
+    const detail = await this.detail(id);
+    return { session: detail.session, items: detail.items, budget: this.config.handoffChars };
+  }
+
+  private joinTurn(id: string) {
+    const controller = new AbortController();
+    const consults = this.turnConsults.get(id) ?? new Set();
+    consults.add(controller);
+    this.turnConsults.set(id, consults);
+    return controller;
+  }
+
+  private leaveTurn(id: string, controller: AbortController) {
+    const consults = this.turnConsults.get(id);
+    consults?.delete(controller);
+    if (consults?.size === 0) {
+      this.turnConsults.delete(id);
+    }
+  }
+
+  /** The session's turn ended or it detached: the consults that turn waited on stop. */
+  private cancelTurn(id: string) {
+    const consults = this.turnConsults.get(id) ?? new Set();
+    this.turnConsults.delete(id);
+    for (const controller of consults) {
+      controller.abort(new Error(ASK_CANCELLED));
+    }
+  }
+
+  private async openAsk(profileId: string, cwd: string) {
+    return this.open({
+      profile: this.profile(profileId),
+      cwd,
+      resume: null,
+      permissions: "auto",
+      model: null,
+      ephemeral: true,
+      readOnly: true,
+      groupId: null,
+      parentId: null,
+    });
+  }
+
+  /** An abort releases the ephemeral session at once: the race keeps a send or turn wait in flight from holding it. */
+  private async askOne(
+    profileId: string,
+    cwd: string,
+    input: Input,
+    signal?: AbortSignal,
+  ): Promise<AskResult> {
+    let live: LiveSession | null = null;
+    try {
+      signal?.throwIfAborted();
+      live = await this.openAsk(profileId, cwd);
+      signal?.throwIfAborted();
+      const error = await Promise.race([replyOf(live, input), abortOf(signal)]);
+      const text = live.lastReply();
+      return {
+        profile: profileId,
+        ok: !error,
+        text: error ? `${text}\n\n[error: ${error}]`.trim() : text,
+      };
+    } catch (error) {
+      return { profile: profileId, ok: false, text: errorText(error) };
+    } finally {
+      if (live?.handle) {
+        await this.releaseLive(live);
+      }
+    }
+  }
+}

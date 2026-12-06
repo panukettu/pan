@@ -1,0 +1,141 @@
+import { afterAll, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+import { Pan } from "../src/core/pan.ts";
+import { claudeDriver } from "../src/providers/claude/index.ts";
+import type { OpenOptions, PanEvent, Profile } from "../src/types.ts";
+import { fakeDrivers, testConfig } from "./fake-driver.ts";
+import { afterFirstTurn, fakeCli, openOptions, panOn, Recorder, until } from "./fakes/harness.ts";
+
+const cli = fakeCli("claude");
+const profile: Profile = { id: "claude", provider: "claude", label: "Claude Code" };
+const driver = claudeDriver([]);
+
+afterAll(cli.remove);
+
+async function open(extra: Partial<OpenOptions> = {}) {
+  const rec = new Recorder();
+  const handle = await driver.open(openOptions(profile, extra), rec.sink);
+  return { handle, rec };
+}
+
+test("claude streams a turn's text deltas into one assistant item", async () => {
+  const { handle, rec } = await open();
+  await handle.send({ text: "hello" });
+  await rec.reply(1);
+  expect(rec.replies()).toEqual(["heard: hello"]);
+  expect(rec.deltas()).toBe(2);
+  await handle.close();
+});
+
+test("claude permission requests round-trip an allow and a deny, refusing unlisted options", async () => {
+  const { handle, rec } = await open();
+  await handle.send({ text: "PERMIT" });
+  const first = await rec.prompt((p) => p.kind === "permission");
+  expect(first).toMatchObject({ title: "Bash", detail: "rm -rf build" });
+  await expect(handle.answer(first.id, "text", "go ahead")).rejects.toThrow();
+  await handle.answer(first.id, "allow");
+  expect(await rec.reply(1)).toBe("allow");
+  await handle.send({ text: "PERMIT" });
+  const second = await rec.prompt((p) => p.id !== first.id);
+  await handle.answer(second.id, "deny");
+  expect(await rec.reply(2)).toBe("deny");
+  await handle.close();
+});
+
+test("claude read-only sessions get only the Read, Grep and Glob tools", async () => {
+  const { handle, rec } = await open({ readOnly: true });
+  await handle.send({ text: "ARGS" });
+  expect(await rec.reply(1)).toContain("--permission-mode dontAsk --tools Read,Grep,Glob ");
+  await handle.close();
+});
+
+test("claude asks several questions one prompt at a time and replies with every answer", async () => {
+  const { handle, rec } = await open();
+  await handle.send({ text: "ASK" });
+  const color = await rec.prompt((p) => p.id.endsWith("#0"));
+  expect(color).toMatchObject({ kind: "question", title: "Which color?", detail: "1/3 · Color" });
+  expect(color.options.map((o) => o.label)).toEqual(["red", "blue"]);
+  await handle.answer(color.id, "0");
+  const size = await rec.prompt((p) => p.id.endsWith("#1"));
+  expect(size).toMatchObject({ title: "Which size?", detail: "2/3 · Size" });
+  await expect(handle.answer(size.id, "text", "")).rejects.toThrow();
+  await handle.answer(size.id, "text", "extra large");
+  const ship = await rec.prompt((p) => p.id.endsWith("#2"));
+  await handle.answer(ship.id, "1");
+  expect(JSON.parse(await rec.reply(1))).toEqual({
+    "Which color?": "red",
+    "Which size?": "extra large",
+    "Ship it?": "no",
+  });
+  expect(rec.resolved()).toEqual([color.id, size.id, ship.id]);
+  await handle.close();
+});
+
+test("claude sessions show their model, effort and the main thread's context use, not a sub-agent's or a synthetic reply's", async () => {
+  const pan = panOn(driver);
+  const session = await afterFirstTurn(pan, "claude", "SUBAGENT");
+  expect(session).toMatchObject({
+    model: "fake-sonnet",
+    effort: "high",
+    context: { usedTokens: 20_503, windowTokens: 200_000 },
+  });
+  await pan.dispose();
+});
+
+test("claude shows a compaction notice as soon as the stream reports one", async () => {
+  const { handle, rec } = await open();
+  await handle.send({ text: "COMPACT" });
+  await rec.reply(1);
+  const notices = rec.events.flatMap((e) =>
+    e.type === "item" && e.item.kind === "notice" ? [e.item.text] : [],
+  );
+  expect(notices).toEqual(["Conversation compacted (auto, 96k tokens)"]);
+  await handle.close();
+});
+
+test("rate limits from another account's session leave the Claude subscription report alone", async () => {
+  const home = path.join(cli.root, "home");
+  mkdirSync(home);
+  const saved = process.env["PAN_HOME"];
+  process.env["PAN_HOME"] = home;
+  const keyed: Profile = {
+    id: "keyed",
+    provider: "claude",
+    label: "Keyed",
+    env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" },
+  };
+  const other: Profile = {
+    id: "other",
+    provider: "claude",
+    label: "Other account",
+    env: { CLAUDE_CONFIG_DIR: path.join(home, "other") },
+  };
+  const config = testConfig(home, { profiles: [profile, keyed, other] });
+  const pan = new Pan({ config, drivers: { ...fakeDrivers().drivers, claude: driver } });
+  const events: PanEvent[] = [];
+  pan.subscribe((e) => events.push(e));
+  const turnsEnded = (n: number) =>
+    until(() => events.filter((e) => e.type === "turn" && e.phase === "ended").length >= n);
+  const usageEvents = () => events.flatMap((e) => (e.type === "usage" ? [e.usage] : []));
+  try {
+    await pan.start({ profiles: ["keyed", "other"], cwd: home, text: "hello" });
+    await turnsEnded(2);
+    expect(usageEvents()).toEqual([]);
+    const report = (await pan.usage()).find((u) => u.source === "claude");
+    expect(report?.windows.map((w) => [w.label, w.usedPercent])).toEqual([["session", 24]]);
+    await pan.start({ profiles: ["claude"], cwd: home, text: "hello" });
+    await turnsEnded(3);
+    expect(usageEvents().map((u) => [u.source, u.windows])).toEqual([
+      ["claude", [{ label: "session", usedPercent: 90, resetsAt: 1_900_000_000_000 }]],
+    ]);
+  } finally {
+    await pan.dispose();
+    if (saved === undefined) {
+      delete process.env["PAN_HOME"];
+    } else {
+      process.env["PAN_HOME"] = saved;
+    }
+  }
+});

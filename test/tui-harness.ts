@@ -1,0 +1,62 @@
+import { mkdirSync, mkdtempSync } from "node:fs";
+import path from "node:path";
+
+import { Pan } from "../src/core/pan.ts";
+import type { Config, Item, NativeSession } from "../src/types.ts";
+import { fakeDrivers } from "./fake-driver.ts";
+
+/** Scratch homes live in the repo's .agent-temp, never in ~/.pan. */
+export function tempHome(prefix = "tui-") {
+  const root = path.join(import.meta.dir, "..", ".agent-temp");
+  mkdirSync(root, { recursive: true });
+  return mkdtempSync(path.join(root, prefix));
+}
+
+export function testConfig(home: string): Config {
+  return {
+    home,
+    port: 0,
+    claudeDirs: [],
+    bridge: false,
+    permissions: "ask",
+    askProfile: "codex",
+    profiles: [
+      { id: "claude", provider: "claude", label: "Claude Code" },
+      { id: "codex", provider: "codex", label: "Codex" },
+      { id: "agy", provider: "agy", label: "Antigravity" },
+    ],
+    img: { model: "x", dir: home },
+    handoffChars: 10_000,
+  };
+}
+
+export interface Seed {
+  provider: string;
+  session: Partial<NativeSession>;
+  /** the saved transcript, shared: changing it changes what the core reads */
+  items?: Item[];
+}
+
+/** A core with fake drivers (offline, no provider CLIs); `seed` adds saved native sessions. */
+export function fakePan(home: string, seed: Seed[] = []) {
+  const { world, drivers } = fakeDrivers();
+  for (const { provider, session, items = [] } of seed) {
+    const nativeId = session.nativeId ?? crypto.randomUUID();
+    world.saved.set(`${provider}:${nativeId}`, {
+      session: {
+        nativeId,
+        title: "saved",
+        cwd: home,
+        updatedAt: Date.now(),
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+        ...session,
+      },
+      items,
+    });
+  }
+  const pan = new Pan({ config: testConfig(home), drivers });
+  return { pan, world };
+}

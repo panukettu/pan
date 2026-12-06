@@ -1,0 +1,511 @@
+import { describe, expect, mock, test } from "bun:test";
+
+import type { StyledText } from "@opentui/core";
+
+import { bar } from "../src/shared/format.ts";
+import { promptBar } from "../src/tui/bars.ts";
+import { cells, clipCells, fit } from "../src/tui/cells.ts";
+import { answerPrompt, runComposer } from "../src/tui/commands.ts";
+import { parseStatus } from "../src/tui/git.ts";
+import { keyName } from "../src/tui/keys.ts";
+import { type Layout, layoutFor } from "../src/tui/layout.ts";
+import { infoBorder, statusLine } from "../src/tui/lines.ts";
+import {
+  applyEvent,
+  initialState,
+  nextWaiting,
+  selectedPrompt,
+  toggleGroupMarks,
+  type TuiState,
+} from "../src/tui/state.ts";
+import { TONE } from "../src/tui/theme.ts";
+import {
+  groupList,
+  sameKey,
+  sessionList,
+  transcript,
+  transcriptKey,
+  usagePanel,
+} from "../src/tui/view.ts";
+import type {
+  AskResult,
+  Item,
+  PanClient,
+  PendingPrompt,
+  SessionInfo,
+  StartResult,
+  UsageReport,
+} from "../src/types.ts";
+
+function session(id: string, title: string, updatedAt = Date.now()): SessionInfo {
+  return {
+    id,
+    provider: "claude",
+    profile: "claude",
+    nativeId: id,
+    title,
+    cwd: "/work/project",
+    updatedAt,
+    state: "idle",
+    attached: true,
+    busyElsewhere: false,
+    groupId: null,
+    parentId: null,
+    model: null,
+    effort: null,
+    context: null,
+    ephemeral: false,
+  };
+}
+
+function prompt(sessionId: string, id = `p-${sessionId}`): PendingPrompt {
+  return {
+    id,
+    sessionId,
+    kind: "permission",
+    title: "Bash",
+    detail: "rm -rf build",
+    options: [
+      { id: "allow", label: "Allow", kind: "allow" },
+      { id: "deny", label: "Deny", kind: "deny" },
+    ],
+    at: Date.now(),
+  };
+}
+
+const usage: UsageReport = {
+  source: "claude",
+  label: "Claude Code",
+  windows: [{ label: "week", usedPercent: 42, resetsAt: null }],
+  note: null,
+  error: null,
+  fetchedAt: Date.now(),
+};
+
+function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState {
+  const state = initialState({ cwd: "/work", permissions: "ask" });
+  state.sessions = [session("a", "alpha", 3), session("b", "beta", 2), session("c", "gamma", 1)];
+  state.selected = selected;
+  state.prompts = prompts;
+  return state;
+}
+
+function stubClient() {
+  const answer = mock(async () => {});
+  return { client: { answer } as unknown as PanClient, answer };
+}
+
+/** prompt bar rows enough for everything */
+const TALL = { rows: 20, spare: 20, most: 20 };
+
+const allow = (options: { id: string; kind: string }[]) =>
+  options.find((o) => o.kind === "allow")?.id;
+
+function plain(text: StyledText) {
+  return text.chunks.map((c) => c.text).join("");
+}
+
+describe("answers apply only to the selected session", () => {
+  test("a background session's prompt is not answered", async () => {
+    const state = stateWith("a", [prompt("b")]);
+    const { client, answer } = stubClient();
+    const result = await answerPrompt(client, state, allow);
+    expect(answer).not.toHaveBeenCalled();
+    expect(result.notice).toContain("1 other session waiting");
+    expect(selectedPrompt(state)).toBeUndefined();
+  });
+
+  test("/1 from the composer answers the selected session's prompt", async () => {
+    const state = stateWith("b", [prompt("a"), prompt("b")]);
+    const { client, answer } = stubClient();
+    await runComposer(client, state, "/1");
+    expect(answer).toHaveBeenCalledWith({ sessionId: "b", promptId: "p-b", optionId: "allow" });
+  });
+
+  test("/answer TEXT answers the selected question in free text", async () => {
+    const state = stateWith("a", [{ ...prompt("a"), kind: "question" }]);
+    const { client, answer } = stubClient();
+    await runComposer(client, state, "/answer use the staging db");
+    expect(answer).toHaveBeenCalledWith({
+      sessionId: "a",
+      promptId: "p-a",
+      optionId: "text",
+      text: "use the staging db",
+    });
+  });
+
+  test("/10 picks the tenth option", async () => {
+    const options = Array.from({ length: 12 }, (_, i) => ({
+      id: `o${i + 1}`,
+      label: `option ${i + 1}`,
+      kind: "answer" as const,
+    }));
+    const state = stateWith("a", [{ ...prompt("a"), kind: "question", options }]);
+    const { client, answer } = stubClient();
+    await runComposer(client, state, "/10");
+    expect(answer).toHaveBeenCalledWith({ sessionId: "a", promptId: "p-a", optionId: "o10" });
+  });
+
+  test("nothing selected answers nothing", async () => {
+    const state = stateWith(null, [prompt("a")]);
+    const { client, answer } = stubClient();
+    await answerPrompt(client, state, allow);
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  test("the prompt bar shows only the selected prompt and names the others", () => {
+    const state = stateWith("a", [prompt("b"), prompt("c"), prompt("c", "p2")]);
+    const bar = promptBar(state, { width: 100, ...TALL });
+    expect(bar.lines).toBe(1);
+    expect(plain(bar.content)).toContain(
+      "2 waiting elsewhere: claude · beta (1), claude · gamma (2)",
+    );
+    expect(plain(bar.content)).not.toContain("Allow");
+    state.selected = "b";
+    const own = plain(promptBar(state, { width: 100, ...TALL }).content);
+    expect(own).toContain("/1  Allow   /2  Deny");
+    expect(own).toContain("claude · gamma (2)");
+  });
+
+  test("the prompt block names the asker, shows the detail and numbered options", () => {
+    const detail = ["rm -rf build", "cd dist", "make clean", "make all", "make install"].join("\n");
+    const options = [
+      { id: "allow", label: "Allow", kind: "allow" as const },
+      { id: "always", label: "Always allow", kind: "allow_always" as const },
+      { id: "deny", label: "Deny", kind: "deny" as const },
+    ];
+    const state = stateWith("a", [{ ...prompt("a"), detail, options }]);
+    const bar = promptBar(state, { width: 60, ...TALL });
+    const rows = plain(bar.content).split("\n");
+    expect(rows[0]).toBe("▌ ⚠ claude · alpha wants to run Bash");
+    expect(rows.slice(1, 4).map((r) => r.slice(1).trim())).toEqual([
+      "rm -rf build",
+      "cd dist",
+      "make clean  (+2 lines)",
+    ]);
+    expect(rows[4]).toContain("/1  Allow   /2  Always allow   /3  Deny");
+    expect(plain(bar.content)).toContain("ctrl+y allow");
+    expect(bar.lines).toBe(rows.length);
+    for (const row of rows) expect(cells(row)).toBeLessThanOrEqual(60);
+    state.prompts = [{ ...prompt("a"), kind: "question", title: "Which database?", detail: "" }];
+    const question = plain(promptBar(state, { width: 60, ...TALL }).content);
+    expect(question).toContain("? claude · alpha asks: Which database?");
+    expect(question).toContain("/answer TEXT");
+  });
+
+  test("next waiting goes down the list and wraps", () => {
+    const state = stateWith("b", [prompt("a"), prompt("c")]);
+    expect(nextWaiting(state)).toBe("c");
+    state.selected = "c";
+    expect(nextWaiting(state)).toBe("a");
+    state.prompts = [prompt("c")];
+    expect(nextWaiting(state)).toBeNull();
+  });
+
+  test("next waiting reaches a waiting session the list hides, then wraps", () => {
+    const state = stateWith("a", [prompt("a"), prompt("b"), prompt("zz")]);
+    expect(nextWaiting(state)).toBe("b");
+    state.selected = "b";
+    expect(nextWaiting(state)).toBe("zz");
+    state.selected = "zz";
+    expect(nextWaiting(state)).toBe("a");
+    state.selected = "nowhere";
+    expect(nextWaiting(state)).toBe("a");
+  });
+
+  test("a replayed prompt event is held once; the same id in another session is another prompt", () => {
+    const state = stateWith("a", []);
+    applyEvent(state, { type: "prompt", prompt: prompt("a") });
+    applyEvent(state, { type: "prompt", prompt: prompt("a") });
+    applyEvent(state, { type: "prompt", prompt: prompt("b", "p-a") });
+    expect(state.prompts.map((p) => p.sessionId)).toEqual(["a", "b"]);
+  });
+
+  test("waiting sessions are marked in the list", () => {
+    const state = stateWith("a", [prompt("b")]);
+    const rows = plain(sessionList(state, layoutFor(80), 10)).split("\n");
+    expect(rows[1]?.startsWith(" ?")).toBe(true);
+    expect(rows[0]?.startsWith("▌●")).toBe(true);
+  });
+});
+
+describe("layout", () => {
+  test.each([
+    [50, 0, 48],
+    [80, 0, 78],
+    [110, 36, 72],
+    [140, 42, 96],
+  ])("%i cols: usage %i, list %i", (width, usageWidth, list) => {
+    const layout = layoutFor(width);
+    expect(layout.usage).toBe(usageWidth);
+    expect(layout.list).toBe(list);
+    const { meta, profile, model, cwd, title } = layout.columns;
+    expect(3 + meta + profile + model + cwd + title).toBe(list);
+  });
+
+  test("narrow lists drop the cwd column, very narrow ones the age too", () => {
+    expect(layoutFor(50).columns.cwd).toBe(0);
+    expect(layoutFor(140).columns.cwd).toBeGreaterThan(0);
+    expect(layoutFor(40).columns.meta).toBe(0);
+  });
+
+  test.each([30, 50, 80, 140])(
+    "rows are exactly the list width at %i cols, wide chars included",
+    (width) => {
+      const state = stateWith("a", []);
+      state.sessions.push(session("w", "日本語のタイトル 🚀 emoji and more text that is long"));
+      state.sessions.push(session("z", "é combining\nnewline\ttab"));
+      const layout = layoutFor(width);
+      const rows = plain(sessionList(state, layout, 10))
+        .split("\n")
+        .filter(Boolean);
+      expect(rows).toHaveLength(5);
+      for (const row of rows) {
+        expect(cells(row)).toBe(layout.list);
+      }
+    },
+  );
+
+  test("a list with no room for rows never claims there are no sessions", () => {
+    const state = stateWith("a", []);
+    expect(plain(sessionList(state, layoutFor(80), 0))).not.toContain("no sessions");
+    state.filter = "zzz";
+    expect(plain(sessionList(state, layoutFor(80), 5))).toContain('no sessions match "zzz"');
+  });
+
+  test("the usage panel's rows fit inside its box at 100-129 columns", () => {
+    const resetsAt = Date.now() + (23 * 60 + 45) * 60_000 + 30_000;
+    const report = {
+      ...usage,
+      windows: [{ label: "five hour window", usedPercent: 100, resetsAt }],
+    };
+    const { usage: width } = layoutFor(110);
+    const text = plain(usagePanel([report], width));
+    expect(text).toContain("↻23h45m");
+    for (const row of text.split("\n")) expect(cells(row)).toBeLessThanOrEqual(width - 2);
+  });
+
+  test("narrow status line carries a usage summary and the first key hints", () => {
+    const state = stateWith("b", []);
+    state.usage = [{ ...usage, source: "codex", label: "Codex" }];
+    const narrow = plain(statusLine(state, layoutFor(80)));
+    expect(narrow).toContain("Codex 42%");
+    expect(narrow).toContain("enter write · ? help");
+    expect(cells(narrow)).toBeLessThanOrEqual(80);
+    expect(plain(statusLine(state, layoutFor(140)))).not.toContain("42%");
+  });
+
+  test("status line: the selection's model, effort and its account's limits in one bracket", () => {
+    const at = new Date(2026, 0, 5, 12, 0).getTime();
+    const state = stateWith("a", [prompt("b"), prompt("c"), prompt("c", "p2")]);
+    state.sessions[0] = {
+      ...session("a", "alpha"),
+      model: "claude-opus-5-5",
+      effort: "high",
+      context: { usedTokens: 50_000, windowTokens: 200_000 },
+    };
+    state.usage = [
+      {
+        ...usage,
+        windows: [
+          { label: "session", usedPercent: 31, resetsAt: at + 200 * 60_000 },
+          { label: "week", usedPercent: 4, resetsAt: at + 5 * 86_400_000 },
+          { label: "week (opus)", usedPercent: 9, resetsAt: null },
+        ],
+      },
+    ];
+    const line = plain(statusLine(state, layoutFor(140), at));
+    expect(line).toContain("[ opus 5.5  · high · 31%:15:20 · 4%]");
+    expect(line).toContain("⚑ 2 waiting");
+    expect(line).toContain("perm ask");
+    expect(line).not.toContain("/work");
+    state.marked = new Set(["a", "b"]);
+    expect(plain(statusLine(state, layoutFor(140), at))).not.toContain("opus");
+  });
+
+  function info(state: TuiState, layout: Layout) {
+    return plain(infoBorder(state, layout, TONE.faint));
+  }
+
+  test("info line: folder, branch state, a short target with its state, the notice", () => {
+    const id = "claude:f134c41b-a579-4016-83df-135ea118e8de";
+    const state = stateWith(id, []);
+    state.sessions.push(session(id, "Streaming parser refactor that goes on and on"));
+    state.cwd = "/work/repo/.claude/worktrees/ui";
+    state.git = { branch: "feat/ui", dirty: true, upstream: true, ahead: 2, behind: 1 };
+    state.notice = "sent to claude";
+    const line = info(state, layoutFor(120));
+    expect(line).toContain("repo/ui  feat/ui ● ↑2 ↓1  → claude · Streaming parser");
+    expect(line).toContain("· ● idle");
+    expect(line).toContain("sent to claude");
+    expect(line).not.toContain("f134c41b");
+    expect(cells(line)).toBeLessThanOrEqual(120);
+    state.git = { branch: "main", dirty: false, upstream: false, ahead: 0, behind: 0 };
+    state.marked = new Set(["a", "b", "c"]);
+    state.unseen = true;
+    const marked = info(state, layoutFor(120));
+    expect(marked).toContain("main  (no upstream)  → 3 marked");
+    expect(marked).toMatch(/^╭─ \S.*─ ↓ new output · end ─╮$/u);
+    expect(cells(marked)).toBe(120);
+  });
+
+  test("a narrow info line drops the branch with what is said about it; the target and notice stay", () => {
+    const state = stateWith("a", []);
+    state.git = {
+      branch: "feat/a-long-branch/06-12/23-55",
+      dirty: true,
+      upstream: false,
+      ahead: 0,
+      behind: 0,
+    };
+    state.notice = "failed to start: claude: not installed; agy: no login";
+    const line = info(state, layoutFor(44));
+    expect(line).toContain("→ claude · alpha");
+    expect(line).toContain("fail");
+    expect(line).not.toContain("upstream");
+    expect(cells(line)).toBeLessThanOrEqual(44);
+    expect(cells(info(state, layoutFor(20)))).toBeLessThanOrEqual(20);
+    expect(cells(plain(statusLine(state, layoutFor(20))))).toBeLessThanOrEqual(20);
+  });
+
+  test("git status: branch, dirt, upstream and how far it is ahead and behind", () => {
+    const tracked = parseStatus(
+      "# branch.oid 1234567890abcdef\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b src/x.ts\n",
+    );
+    expect(tracked).toEqual({ branch: "main", dirty: true, upstream: true, ahead: 2, behind: 1 });
+    const detached = parseStatus("# branch.oid 1234567890abcdef\n# branch.head (detached)\n");
+    expect(detached).toEqual({
+      branch: "1234567",
+      dirty: false,
+      upstream: false,
+      ahead: 0,
+      behind: 0,
+    });
+  });
+});
+
+describe("display width", () => {
+  test("fit pads and clips by cells, never splitting wide chars", () => {
+    expect(fit("日本語", 5)).toBe("日本…");
+    expect(cells(fit("日本語", 4))).toBe(4);
+    expect(fit("日本語", 4)).toBe("日… ");
+    expect(fit("ab", 4)).toBe("ab  ");
+    expect(clipCells("👩‍👩‍👧‍👦 family", 3)).toBe("👩‍👩‍👧‍👦…");
+    expect(clipCells("anything", 0)).toBe("");
+  });
+});
+
+describe("keys and groups", () => {
+  test("shift letters and symbols resolve to their character", () => {
+    const base = { ctrl: false, meta: false, shift: false };
+    expect(keyName({ ...base, name: "r", sequence: "R", shift: true })).toBe("R");
+    expect(keyName({ ...base, name: "G", sequence: "G" })).toBe("G");
+    expect(keyName({ ...base, name: "/", sequence: "?", shift: true })).toBe("?");
+    expect(keyName({ ...base, name: "space", sequence: " " })).toBe("space");
+    expect(keyName({ ...base, name: "g", sequence: "\u0007", ctrl: true })).toBe("g");
+  });
+
+  test("a group shows ✓ only when all of its sessions are marked", () => {
+    const state = stateWith("c", []);
+    state.groups = [{ id: "g1", sessionIds: ["a", "b"], createdAt: 1, title: "pair" }];
+    state.marked = new Set(["a"]);
+    expect(plain(groupList(state, layoutFor(80), 5)).startsWith("✓")).toBe(false);
+    state.marked.add("b");
+    expect(plain(groupList(state, layoutFor(80), 5)).startsWith("✓")).toBe(true);
+  });
+
+  test("a group toggles its sessions as send targets and lists them", () => {
+    const state = stateWith("a", [prompt("b")]);
+    const group = { id: "g1", sessionIds: ["a", "b"], createdAt: 1, title: "review 日本" };
+    state.groups = [group];
+    expect(toggleGroupMarks(state, group)).toBe(true);
+    expect([...state.marked]).toEqual(["a", "b"]);
+    const row = plain(groupList(state, layoutFor(80), 5));
+    expect(row).toContain("2× review 日本");
+    expect(row.startsWith("✓?")).toBe(true);
+    expect(cells(row.trimEnd().split("\n")[0] ?? "")).toBeLessThanOrEqual(78);
+    expect(toggleGroupMarks(state, group)).toBe(false);
+    expect(state.marked.size).toBe(0);
+  });
+});
+
+describe("/new", () => {
+  function starting(result: Pick<StartResult, "sessions" | "errors">) {
+    const start = mock(async () => ({ group: null, ...result }));
+    return { start } as unknown as PanClient;
+  }
+
+  test("names what started and what failed; only failures read as a failure", async () => {
+    const state = stateWith("a", []);
+    const failed = await runComposer(
+      starting({ sessions: [], errors: ["claude: not installed", "agy: no login"] }),
+      state,
+      "/new claude,agy hi",
+    );
+    expect(failed.notice).toBe("failed to start: claude: not installed; agy: no login");
+    const mixed = await runComposer(
+      starting({ sessions: [session("x", "hi")], errors: ["agy: no login"] }),
+      state,
+      "/new claude,agy hi",
+    );
+    expect(mixed.notice).toBe("started claude · failed: agy: no login");
+  });
+});
+
+describe("transcript", () => {
+  function withItems(items: Item[]) {
+    const state = stateWith("a", []);
+    state.timelines.set("a", { items, loaded: true });
+    return state;
+  }
+
+  test("/ask output renders as markdown", async () => {
+    const answer: AskResult = { profile: "codex", ok: true, text: "```ts\nconst x = 1;\n```" };
+    const client = { ask: mock(async () => answer) } as unknown as PanClient;
+    const state = stateWith("a", []);
+    state.output = (await runComposer(client, state, "/ask codex why")).output ?? null;
+    const shown = plain(transcript(state, 60));
+    expect(shown).toContain("codex");
+    expect(shown).toContain("│ const x = 1;");
+    expect(shown).not.toMatch(/##|```/u);
+  });
+
+  test("a user message without a time shows no 1970 date", () => {
+    const state = withItems([{ id: "u1", kind: "user", text: "hi", at: 0 }]);
+    const shown = plain(transcript(state, 40));
+    expect(shown).toContain("▌ hi");
+    expect(shown).not.toMatch(/19[67]\d/u);
+  });
+
+  test("an expanded failed tool keeps its output red", () => {
+    const tool: Item = {
+      id: "t1",
+      kind: "tool",
+      name: "Bash",
+      summary: "make",
+      status: "failed",
+      output: "err-1\nerr-2",
+      at: 1,
+    };
+    const state = withItems([tool]);
+    state.expanded.add("a");
+    const output = transcript(state, 60).chunks.find((c) => c.text.includes("err-2"));
+    expect(output?.fg).toEqual(TONE.red.color);
+  });
+
+  test("the transcript's key changes with its items, not with the draft", () => {
+    const state = withItems([{ id: "a1", kind: "assistant", text: "hello", at: 1 }]);
+    const before = transcriptKey(state, 80);
+    state.draft = "typing";
+    state.notice = "sent";
+    expect(sameKey(before, transcriptKey(state, 80))).toBe(true);
+    applyEvent(state, { type: "delta", sessionId: "a", itemId: "a1", text: " world" });
+    expect(sameKey(before, transcriptKey(state, 80))).toBe(false);
+  });
+});
+
+describe("edge cases", () => {
+  test("a usage bar below 0% is empty, not a RangeError", () => {
+    expect(bar(-20, 4)).toBe("░░░░");
+  });
+});

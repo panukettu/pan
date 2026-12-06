@@ -1,0 +1,122 @@
+import { afterAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { codexDriver } from "../src/providers/codex/index.ts";
+import type { Profile } from "../src/types.ts";
+import {
+  afterFirstTurn,
+  fakeCli,
+  isAlive,
+  openOptions,
+  panOn,
+  Recorder,
+  until,
+} from "./fakes/harness.ts";
+
+const cli = fakeCli("codex");
+
+afterAll(cli.remove);
+
+async function open(env: Record<string, string> = {}) {
+  const profile: Profile = { id: "codex-fake", provider: "codex", label: "Codex", env };
+  const driver = codexDriver();
+  const rec = new Recorder();
+  const handle = await driver.open(openOptions(profile), rec.sink);
+  return { driver, handle, rec };
+}
+
+test("codex streams a turn's text deltas into one assistant item", async () => {
+  const { driver, handle, rec } = await open();
+  await handle.send({ text: "hello" });
+  await rec.reply(1);
+  expect(rec.replies()).toEqual(["heard: hello"]);
+  expect(rec.deltas()).toBe(2);
+  await driver.dispose();
+});
+
+test("codex sessions show their model, effort and the last request's context use", async () => {
+  const pan = panOn(codexDriver());
+  const session = await afterFirstTurn(pan, "codex", "hello");
+  expect(session).toMatchObject({
+    model: "gpt-fake",
+    effort: "high",
+    context: { usedTokens: 30_000, windowTokens: 258_000 },
+  });
+  await pan.dispose();
+});
+
+test("codex approval requests round-trip an allow and a deny, refusing unlisted options", async () => {
+  const { driver, handle, rec } = await open();
+  await handle.send({ text: "PERMIT" });
+  const first = await rec.prompt((p) => p.kind === "permission");
+  expect(first).toMatchObject({ title: "shell", detail: "rm -rf build" });
+  await expect(handle.answer(first.id, "text", "go ahead")).rejects.toThrow();
+  await handle.answer(first.id, "accept");
+  expect(await rec.reply(1)).toBe("accept");
+  await handle.send({ text: "PERMIT" });
+  const second = await rec.prompt((p) => p.id !== first.id);
+  await handle.answer(second.id, "decline");
+  expect(await rec.reply(2)).toBe("decline");
+  await driver.dispose();
+});
+
+test("codex asks several questions one prompt at a time and replies with every answer", async () => {
+  const { driver, handle, rec } = await open();
+  await handle.send({ text: "ASK" });
+  const color = await rec.prompt((p) => p.id.endsWith("#0"));
+  expect(color).toMatchObject({ kind: "question", title: "Which color?", detail: "1/3 · Color" });
+  await handle.answer(color.id, "0");
+  const size = await rec.prompt((p) => p.id.endsWith("#1"));
+  expect(size).toMatchObject({ title: "Which size?", detail: "2/3 · Size" });
+  await handle.answer(size.id, "text", "extra large");
+  const ship = await rec.prompt((p) => p.id.endsWith("#2"));
+  await handle.answer(ship.id, "1");
+  expect(JSON.parse(await rec.reply(1))).toEqual({
+    answers: {
+      color: { answers: ["red"] },
+      size: { answers: ["extra large"] },
+      ship: { answers: ["no"] },
+    },
+  });
+  expect(rec.resolved()).toEqual([color.id, size.id, ship.id]);
+  await driver.dispose();
+});
+
+interface Logged {
+  id?: number;
+  method?: string;
+  result?: unknown;
+}
+
+function logged(log: string): Logged[] {
+  return readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Logged);
+}
+
+test("codex close() answers a pending question with no answers before interrupting the turn", async () => {
+  const log = path.join(cli.root, "close.log");
+  const { driver, handle, rec } = await open({ FAKE_LOG: log });
+  await handle.send({ text: "ASK" });
+  const prompt = await rec.prompt((p) => p.kind === "question");
+  await handle.close();
+  const requestId = Number(prompt.id.split("#")[0]);
+  const received = await until(() => {
+    const lines = logged(log);
+    return lines.some((m) => m.id === requestId && !m.method) && lines;
+  });
+  const replied = received.findIndex((m) => m.id === requestId && !m.method);
+  expect(received[replied]?.result).toEqual({ answers: {} });
+  expect(replied).toBeLessThan(received.findIndex((m) => m.method === "turn/interrupt"));
+  await driver.dispose();
+});
+
+test("codex app-server that fails initialize is not left running", async () => {
+  const pidFile = path.join(cli.root, "init.pid");
+  await expect(open({ FAKE_INIT: "fail", FAKE_PID_FILE: pidFile })).rejects.toThrow(
+    "initialize refused",
+  );
+  expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+});

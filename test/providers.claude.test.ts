@@ -1,0 +1,71 @@
+import { expect, test } from "bun:test";
+import { copyFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
+
+import { listClaude } from "../src/providers/claude/catalog.ts";
+import {
+  firstPrompt,
+  linesToItems,
+  parseLines,
+  titleOf,
+} from "../src/providers/claude/transcript.ts";
+import { parseReset } from "../src/providers/claude/usage.ts";
+import { tempHome } from "./fake-driver.ts";
+
+const fixture = path.join(import.meta.dir, "fixtures", "claude-compacted.jsonl");
+const lines = parseLines(await Bun.file(fixture).text());
+const items = linesToItems(lines);
+
+test("claude transcript maps prompts, replies, reasoning and tool results", () => {
+  const texts = items.flatMap((i) => (i.kind === "tool" ? [] : [`${i.kind}: ${i.text}`]));
+  expect(texts).toContain("user: Find why the build fails");
+  expect(texts).toContain("assistant: Running the build.");
+  expect(texts).toContain("reasoning: Add a test for foo.");
+  const tool = items.find((i) => i.kind === "tool");
+  expect(tool).toMatchObject({ name: "Bash", summary: "bun run build", status: "failed" });
+  expect(tool?.kind === "tool" && tool.output).toBe("error: missing export foo");
+  expect(titleOf(lines)).toBe("Fix failing build");
+});
+
+test("claude compaction: boundary is a notice, summary and /compact noise are hidden", () => {
+  const users = items
+    .filter((i) => i.kind === "user")
+    .map((i) => (i.kind === "user" ? i.text : ""));
+  expect(users).toEqual(["Find why the build fails", "Now add a regression test"]);
+  const notices = items.filter((i) => i.kind === "notice");
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toMatchObject({
+    level: "info",
+    text: "Conversation compacted (manual, 96k tokens)",
+  });
+  const order = items.map((i) => i.kind);
+  expect(order.indexOf("notice")).toBeLessThan(order.lastIndexOf("user"));
+  const summaryOnly = lines.filter((l) => l.isCompactSummary);
+  expect(firstPrompt(summaryOnly)).toBe("");
+});
+
+test("claude listing shows the main thread's last model, effort and context use, with no window", async () => {
+  const dir = tempHome();
+  mkdirSync(path.join(dir, "projects", "app"), { recursive: true });
+  copyFileSync(fixture, path.join(dir, "projects", "app", "s1.jsonl"));
+  const [session] = await listClaude([dir]);
+  expect(session).toMatchObject({
+    model: "claude-opus-4-5",
+    effort: "high",
+    context: { usedTokens: 11_904, windowTokens: null },
+  });
+});
+
+test("claude usage reset times are read in the zone they name, not the machine's", () => {
+  const now = new Date("2026-12-06T10:00:00Z");
+  expect(parseReset("3pm (Asia/Tokyo)", now)).toBe(Date.parse("2026-12-07T06:00:00Z"));
+  expect(parseReset("Jul 1 at 9am (Europe/Helsinki)", now)).toBe(
+    Date.parse("2027-07-01T06:00:00Z"),
+  );
+});
+
+test("claude usage reset times in a zone Intl rejects are read in the machine's zone", () => {
+  const now = new Date("2026-12-06T10:00:00Z");
+  expect(parseReset("3pm (PST)", now)).toBe(parseReset("3pm", now));
+  expect(parseReset("Jul 1 at 9am (GMT+2)", now)).toBe(parseReset("Jul 1 at 9am", now));
+});
