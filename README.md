@@ -1,18 +1,18 @@
 # pan
 
-my **claude** / **codex** / **antigravity** entrypoint.   
+my **claude** / **codex** / **antigravity** entrypoint.  
 view/group/steer sessions, cross-agent handoffs, usage etc.
+
 ## install
+
 ```sh
 curl -fsSL https://2p.gs/pan.sh | bash
 ```
 
-
-
 ### requirements
-- [Bun](https://bun.sh)
-- `claude`, `codex`, `agy` (signed-in)  
 
+- [Bun](https://bun.sh)
+- `claude`, `codex`, `agy` (signed-in)
 
 pan drives ToS-compliant vendor interfaces:
 
@@ -20,7 +20,7 @@ pan drives ToS-compliant vendor interfaces:
 - openai-codex: app-server
 - antigravity: acp
 
-the MCP server `pan` provides:  
+the MCP server `pan` provides:
 
 `ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`.
 
