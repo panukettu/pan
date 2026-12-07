@@ -124,10 +124,19 @@ export class CodexHost {
     this.settle(message);
   }
 
-  /** A sub-agent's `serverRequest/resolved` goes to the ancestor that got its request. */
+  /**
+   * A sub-agent's `serverRequest/resolved` goes to the ancestor that got its request; one about no thread (e.g.
+   * `skills/changed`) to every thread.
+   */
   private onNotification(message: Incoming) {
     this.router.learn(message);
     const threadId = message.params?.threadId;
+    if (!threadId) {
+      for (const listener of this.router.all()) {
+        listener.notify(wire<ServerNotification>(message));
+      }
+      return;
+    }
     const listener =
       message.method === "serverRequest/resolved"
         ? this.router.owner(threadId)

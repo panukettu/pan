@@ -163,6 +163,7 @@ describe("show -f", () => {
       model: null,
       effort: null,
       context: null,
+      permissions: "ask",
       ephemeral: false,
     } satisfies SessionInfo;
     const printed = captureStdout();
@@ -174,6 +175,7 @@ describe("show -f", () => {
         session,
         items: [{ id: "m1", kind: "assistant", text: "Hello", at: 1 }],
         prompts: [],
+        commands: [],
       };
     });
     void follow(client, A);
@@ -258,6 +260,18 @@ describe("id prefixes", () => {
     const withId = Object.entries(COMMANDS)
       .filter(([, c]) => takesId(c))
       .map(([name]) => name);
-    expect(withId).toEqual(["show", "open", "stop", "release", "answer", "handoff", "consult"]);
+    expect(withId).toEqual([
+      "show",
+      "open",
+      "stop",
+      "model",
+      "effort",
+      "perm",
+      "run",
+      "release",
+      "answer",
+      "handoff",
+      "consult",
+    ]);
   });
 });

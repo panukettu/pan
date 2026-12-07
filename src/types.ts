@@ -34,7 +34,17 @@ export interface SessionInfo {
   /** the reasoning effort the session runs at, as its provider names it */
   effort: string | null;
   context: ContextUse | null;
+  /** the mode pan runs the session in; null for sessions pan never ran */
+  permissions: PermissionMode | null;
   ephemeral: boolean;
+}
+
+/** A command or skill a running session's agent offers; `runCommand` runs it as a turn. */
+export interface SessionCommand {
+  name: string;
+  description: string;
+  /** what to type after the name; empty when it takes nothing */
+  hint: string;
 }
 
 /** How full a session's context window is, as its provider last reported it. */
@@ -177,6 +187,8 @@ export type PanEvent =
   | { type: "turn"; sessionId: string; phase: "started" | "ended"; error: string | null }
   | { type: "usage"; usage: UsageReport }
   | { type: "group"; group: Group }
+  /** the commands a running session offers now, replacing those it offered before */
+  | { type: "commands"; sessionId: string; commands: SessionCommand[] }
   /**
    * Emitted locally by the remote client when its socket drops, reconnects or is closed. On a reconnect's `open`,
    * `resync` is true when events were lost (refetch state) and false when the missed ones were replayed.
@@ -221,10 +233,18 @@ export interface SendRequest extends Input {
   ids: string[];
 }
 
-/** A session's model and reasoning effort for its next turns; a field left out stays as it is. */
+/** A session's model, reasoning effort and permission mode for its next turns; a field left out stays as it is. */
 export interface SessionSettings {
   model?: string;
   effort?: string;
+  permissions?: PermissionMode;
+}
+
+export interface CommandRequest {
+  id: string;
+  /** a name from the session's commands, without the slash */
+  name: string;
+  args?: string;
 }
 
 export interface ConfigureRequest extends SessionSettings {
@@ -288,6 +308,8 @@ export interface SessionDetail {
   session: SessionInfo;
   items: Item[];
   prompts: PendingPrompt[];
+  /** what the session offers while pan runs it; empty otherwise */
+  commands: SessionCommand[];
 }
 
 /** The whole surface a UI needs. Implemented in-process by the core and remotely by the client. */
@@ -298,6 +320,7 @@ export interface PanApi {
   send: (req: SendRequest) => Promise<void>;
   interrupt: (id: string) => Promise<void>;
   configure: (req: ConfigureRequest) => Promise<void>;
+  runCommand: (req: CommandRequest) => Promise<void>;
   answer: (req: AnswerRequest) => Promise<void>;
   release: (id: string) => Promise<void>;
   handoff: (req: HandoffRequest) => Promise<SessionInfo>;
@@ -393,7 +416,15 @@ export type DriverEvent =
   | { type: "prompt"; prompt: Omit<PendingPrompt, "sessionId"> }
   | { type: "prompt_resolved"; promptId: string }
   | { type: "turn"; phase: "started" | "ended"; error: string | null }
-  | { type: "meta"; title?: string; model?: string; effort?: string; context?: ContextUse }
+  | {
+      type: "meta";
+      title?: string;
+      model?: string;
+      effort?: string;
+      context?: ContextUse;
+      permissions?: PermissionMode;
+    }
+  | { type: "commands"; commands: SessionCommand[] }
   | { type: "usage"; usage: UsageReport }
   | { type: "exit"; error: string | null };
 
@@ -430,6 +461,8 @@ export interface Handle {
   send: (input: Input) => Promise<void>;
   interrupt: () => Promise<void>;
   configure: (settings: SessionSettings) => Promise<void>;
+  /** runs one of the commands the driver reported, as a turn */
+  runCommand: (name: string, args: string) => Promise<void>;
   answer: (promptId: string, optionId: string, text?: string) => Promise<void>;
   close: () => Promise<void>;
 }

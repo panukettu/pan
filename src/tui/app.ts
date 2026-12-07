@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type RenderContext,
   ScrollBoxRenderable,
+  type Selection,
   type StyledText,
   TextareaRenderable,
   TextRenderable,
@@ -19,7 +20,7 @@ import { wire } from "../shared/wire.ts";
 import type { PanClient, PanEvent, PendingPrompt, SessionInfo, TerminalCommand } from "../types.ts";
 import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
-import { answerPrompt, type CommandResult, runComposer } from "./commands.ts";
+import { answerPrompt, type CommandResult, runComposer, setPermissions } from "./commands.ts";
 import { gitInfo } from "./git.ts";
 import { keyName } from "./keys.ts";
 import {
@@ -46,11 +47,13 @@ import {
   loadingTimeline,
   moveGroupCursor,
   nextWaiting,
+  offeredCommands,
   type Output,
   recall,
   remember,
   samePrompt,
   setSessions,
+  shownPermissions,
   toggleGroupMarks,
   type TuiInit,
   type TuiState,
@@ -168,8 +171,12 @@ function transcriptPane(ctx: RenderContext) {
   return { scroll, log };
 }
 
-/** Enter sends; alt+enter (shift+enter where the terminal tells it apart) starts a new line. */
+/**
+ * Enter sends; alt+enter (shift+enter where the terminal tells it apart) starts a new line; ctrl+a selects the
+ * whole draft (home moves to the line start).
+ */
 const COMPOSER_KEYS: KeyBinding[] = [
+  { name: "a", ctrl: true, action: "select-all" },
   { name: "return", action: "submit" },
   { name: "kpenter", action: "submit" },
   { name: "linefeed", action: "submit" },
@@ -288,10 +295,7 @@ export class TuiApp {
     const closed = new Promise<void>((resolve) => {
       this.closed = resolve;
     });
-    this.unsubscribe = this.client.subscribe((event) => this.onEvent(event));
-    this.renderer.keyInput.on("keypress", (key: KeyEvent) => this.guard(this.onKey(key)));
-    this.renderer.on(CliRenderEvents.RESIZE, () => this.redraw());
-    this.w.composer.onSubmit = () => this.guard(this.submit());
+    this.listen();
     this.setFocus("list");
     this.redraw();
     this.guard(this.refresh());
@@ -300,6 +304,16 @@ export class TuiApp {
     for (const timer of timers) {
       clearInterval(timer);
     }
+  }
+
+  private listen() {
+    this.unsubscribe = this.client.subscribe((event) => this.onEvent(event));
+    this.renderer.keyInput.on("keypress", (key: KeyEvent) => this.guard(this.onKey(key)));
+    this.renderer.on(CliRenderEvents.RESIZE, () => this.redraw());
+    this.renderer.on(CliRenderEvents.SELECTION, (selection: Selection) =>
+      this.copySelection(selection),
+    );
+    this.w.composer.onSubmit = () => this.guard(this.submit());
   }
 
   /** Usage and the cwd's git state are read now, then again on their own clocks. */
@@ -420,9 +434,13 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
+  /** The items; also what the session offers when it is running (a stopped one's list is unknown). */
   private async fetchItems(id: string) {
     try {
       const detail = await this.client.detail(id);
+      if (detail.session.attached) {
+        this.state.commands.set(id, detail.commands);
+      }
       return detail.items;
     } catch (error) {
       this.state.notice = error instanceof Error ? error.message : String(error);
@@ -528,7 +546,8 @@ export class TuiApp {
   /** Global keys first (they work while the composer has focus), then focus-specific ones. */
   private async onKey(key: KeyEvent) {
     if (key.ctrl && key.name === "c") {
-      return this.quit();
+      key.preventDefault();
+      return this.copyOrQuit();
     }
     if (key.ctrl && key.name in this.ctrlActions) {
       key.preventDefault();
@@ -549,10 +568,38 @@ export class TuiApp {
     f: () => this.startFilter(),
   };
 
-  /** The permission mode new sessions start in, as `/perm` sets it. */
-  private cyclePermissions() {
-    this.state.permissions = nextPermissionMode(this.state.permissions);
-    this.state.notice = `new sessions use ${this.state.permissions}`;
+  /** The next permission mode for the selected session and new sessions, as `/perm` sets it. */
+  private async cyclePermissions() {
+    const mode = nextPermissionMode(shownPermissions(this.state));
+    await this.apply(setPermissions(this.client, this.state, mode));
+  }
+
+  /** ctrl+c copies the composer's selection or the screen's; with nothing selected it quits. */
+  private copyOrQuit() {
+    const draft = this.w.composer.hasSelection() ? this.w.composer.getSelectedText() : "";
+    const selection = this.renderer.getSelection()?.getSelectedText() ?? "";
+    const text = draft || selection;
+    if (!text) {
+      this.quit();
+      return;
+    }
+    this.copy(text);
+    this.renderer.clearSelection();
+  }
+
+  /** A finished drag (over the transcript, say) copies what it selected. */
+  private copySelection(selection: Selection) {
+    const text = selection.getSelectedText();
+    if (text) {
+      this.copy(text);
+    }
+  }
+
+  private copy(text: string) {
+    const copied = this.renderer.copyToClipboardOSC52(text);
+    this.state.notice = copied
+      ? `copied ${text.length} chars`
+      : "this terminal takes no clipboard writes";
     this.scheduleRedraw();
   }
 
@@ -597,7 +644,7 @@ export class TuiApp {
       this.setFocus("list");
       return;
     }
-    const completed = completeSlash(draft);
+    const completed = completeSlash(draft, offeredCommands(this.state));
     if (completed !== null) {
       this.setDraft(completed);
     }

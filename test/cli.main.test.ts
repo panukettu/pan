@@ -66,5 +66,10 @@ describe("pan CLI", () => {
     const effort = await cli(["effort", "abc123"]);
     expect(effort.stderr).toBe("pan: missing LEVEL\nusage: pan effort ID LEVEL\n");
     expect(existsSync(path.join(effort.home, "daemon.json"))).toBe(false);
+    const perm = await cli(["perm", "abc123", "sometimes"]);
+    expect(perm.stderr).toBe(
+      'pan: unknown permission mode "sometimes" (ask, auto, full)\nusage: pan perm ID MODE\n',
+    );
+    expect(existsSync(path.join(perm.home, "daemon.json"))).toBe(false);
   });
 });

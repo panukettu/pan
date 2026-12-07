@@ -1,8 +1,9 @@
 /**
  * Just enough of `claude -p --input-format stream-json --output-format stream-json` for the driver tests.
  * User texts: PERMIT asks to run Bash, ASK asks three questions, ARGS replies with argv, COMPACT reports a
- * compaction first, SUBAGENT has a sub-agent reply and a synthetic one after the main one, SETTINGS replies with the model and
- * effort that `set_model` / `apply_flag_settings` left (model "unknown" is refused); anything else is echoed. Every turn reports
+ * compaction first, SUBAGENT has a sub-agent reply and a synthetic one after the main one, SETTINGS replies with the model,
+ * effort and permission mode the control requests left (model "unknown" is refused, and bypassPermissions without
+ * --allow-dangerously-skip-permissions, as the real CLI does), SKILLS reports one more command; anything else is echoed. Every turn reports
  * a rate limit, and every reply its usage.
  */
 import { argv as processArgv, stdout } from "node:process";
@@ -14,6 +15,24 @@ const replies = new Map<string, (response: Json) => void>();
 let seq = 0;
 let model = "fake-sonnet";
 let effort = "high";
+let mode = startMode();
+
+const COMMANDS = [
+  {
+    name: "compact",
+    description: "Clear history but keep a summary",
+    argumentHint: "<instructions>",
+  },
+  { name: "review", description: "Review a pull request", argumentHint: "" },
+];
+
+function startMode() {
+  if (argv.includes("--dangerously-skip-permissions")) {
+    return "bypassPermissions";
+  }
+  const flag = argv[argv.indexOf("--permission-mode") + 1];
+  return flag === "manual" ? "default" : (flag ?? "default");
+}
 
 const MAIN_USAGE = {
   input_tokens: 3,
@@ -119,7 +138,11 @@ function onUser(text: string) {
     return say(argv.join(" "));
   }
   if (text === "SETTINGS") {
-    return say(`${model} ${effort}`);
+    return say(`${model} ${effort} ${mode}`);
+  }
+  if (text === "SKILLS") {
+    const fresh = { name: "fresh-skill", description: "Just added", argumentHint: "" };
+    out({ type: "system", subtype: "commands_changed", commands: [...COMMANDS, fresh] });
   }
   if (text === "COMPACT") {
     out({
@@ -138,9 +161,21 @@ function settle(requestId: string, error: string | null, response: Json = {}) {
   out({ type: "control_response", response: body });
 }
 
+function setMode(requestId: string, next: string) {
+  if (next === "bypassPermissions" && !argv.includes("--allow-dangerously-skip-permissions")) {
+    return settle(requestId, "session was not launched with --dangerously-skip-permissions");
+  }
+  mode = next;
+  return settle(requestId, null, { mode });
+}
+
 function onControl(requestId: string, request: Json) {
   if (request["subtype"] === "initialize") {
     out({ type: "system", subtype: "init", model, effort });
+    return settle(requestId, null, { commands: COMMANDS });
+  }
+  if (request["subtype"] === "set_permission_mode") {
+    return setMode(requestId, request["mode"]);
   }
   if (request["subtype"] === "set_model") {
     if (request["model"] === "unknown") {

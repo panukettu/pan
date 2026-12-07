@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
 
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
@@ -102,7 +102,8 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const { pan, world } = fakePan(home, [
     { provider: "codex", session: { title: WIDE, updatedAt: Date.now() - 60_000 }, items },
   ]);
-  const t = await createTestRenderer({ width, height });
+  // as runTui's renderer: ctrl+c is the app's to handle
+  const t = await createTestRenderer({ width, height, exitOnCtrlC: false });
   let bells = 0;
   let title = "";
   const terminal = {
@@ -145,6 +146,14 @@ function assistant(text: string): Item {
 
 function linesOf(frame: string) {
   return frame.split("\n").filter((l) => l.length > 0);
+}
+
+function composerRow(frame: string) {
+  return linesOf(frame).at(-3) ?? "";
+}
+
+function statusRow(frame: string) {
+  return linesOf(frame).at(-1) ?? "";
 }
 
 async function startPermit(r: Rig) {
@@ -294,19 +303,62 @@ describe("keys", () => {
     expect(r.t.renderer.isDestroyed).toBe(true);
   });
 
-  test("shift+tab steps the permission mode; / starts a command, ctrl+f the filter", async () => {
+  test("a drag over the transcript copies its text; ctrl+c copies a selection instead of quitting", async () => {
+    const r = await rig(100, { items: [assistant("copy this line please")] });
+    const copied: string[] = [];
+    spyOn(r.t.renderer, "copyToClipboardOSC52").mockImplementation((text: string) => {
+      copied.push(text);
+      return true;
+    });
+    const frame = await r.until((f) => f.includes("copy this line please"), "the transcript");
+    const y = linesOf(frame).findIndex((l) => l.includes("copy this line"));
+    const x = linesOf(frame)[y]!.indexOf("copy");
+    await r.t.mockMouse.drag(x, y, x + 13, y);
+    await r.until((f) => f.includes("copied"), "the copy notice");
+    expect(copied).toEqual(["copy this line"]);
+    r.t.mockInput.pressCtrlC();
+    await r.frame();
+    expect(r.t.renderer.isDestroyed).toBe(false);
+    expect(copied).toEqual(["copy this line", "copy this line"]);
+    r.t.mockInput.pressCtrlC();
+    await r.done;
+  });
+
+  test("ctrl+a selects the whole draft: ctrl+c copies it, backspace clears it", async () => {
+    const r = await rig(100);
+    const copied: string[] = [];
+    spyOn(r.t.renderer, "copyToClipboardOSC52").mockImplementation((text: string) => {
+      copied.push(text);
+      return true;
+    });
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("first line");
+    r.t.mockInput.pressKey("a", { ctrl: true });
+    r.t.mockInput.pressCtrlC();
+    await r.until((f) => f.includes("copied"), "the copy notice");
+    expect(copied).toEqual(["first line"]);
+    expect(r.t.renderer.isDestroyed).toBe(false);
+    r.t.mockInput.pressKey("a", { ctrl: true });
+    r.t.mockInput.pressBackspace();
+    await r.until((f) => composerRow(f).includes("message codex"), "the empty composer");
+  });
+
+  test("shift+tab steps the selected session's permission mode, next to the mode chip; / starts a command, ctrl+f the filter", async () => {
     const r = await rig(120);
+    const id = (await r.pan.sessions())[0]!.id;
     r.t.mockInput.pressTab({ shift: true });
-    await r.until((f) => f.includes("perm auto"), "the next mode");
+    await r.until((f) => / list +auto /u.test(statusRow(f)), "the next mode");
+    expect((await r.pan.detail(id)).session.permissions).toBe("auto");
     r.t.mockInput.pressTab({ shift: true });
     r.t.mockInput.pressTab({ shift: true });
-    const asking = await r.until((f) => f.includes("perm ask"), "the first mode again");
-    expect(linesOf(asking).at(-1)).toContain(" list ");
+    const asking = await r.until((f) => / list +ask /u.test(statusRow(f)), "the first mode again");
+    expect(statusRow(asking)).not.toContain("perm");
     r.t.mockInput.pressKey("/");
     await r.t.mockInput.typeText("perm full");
     await r.until((f) => composerRow(f).includes("│› /perm full"), "the command typed after /");
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes("perm full"), "the command's mode");
+    await r.until((f) => / write +full /u.test(statusRow(f)), "the command's mode");
+    expect((await r.pan.detail(id)).session.permissions).toBe("full");
     r.t.mockInput.pressKey("f", { ctrl: true });
     await r.until((f) => composerRow(f).includes("│› /filter "), "the filter started");
     await r.t.mockInput.typeText("zzz");
@@ -380,7 +432,7 @@ describe("keys", () => {
 
   test("the configured permission mode reaches sessions started from the TUI", async () => {
     const r = await rig(100, { permissions: "full" });
-    await r.until((f) => f.includes("perm full"), "the mode in the status line");
+    await r.until((f) => / list +full /u.test(statusRow(f)), "the mode in the status line");
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("/new claude hello");
     r.t.mockInput.pressEnter();
@@ -426,9 +478,6 @@ function transcriptRows(frame: string, below = "→ ") {
 }
 
 /** The composer's text row: the status line is last, the composer box's bottom border above it. */
-function composerRow(frame: string) {
-  return linesOf(frame).at(-3) ?? "";
-}
 
 describe("composer and list pane", () => {
   test("the list pane follows its row count; the transcript gets the rest", async () => {
@@ -570,6 +619,27 @@ describe("composer and list pane", () => {
     expect(done).not.toContain("/new P1,P2 TEXT");
     r.t.mockInput.pressEscape();
     await r.until((f) => !f.includes("continue the selected session's task"), "hints gone");
+  });
+
+  test("the selected session's own commands follow pan's in the hints; enter runs one, // forces one", async () => {
+    const r = await rig(100);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/new claude hello");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("claude heard: hello"), "the claude session");
+    await r.t.mockInput.typeText("/re");
+    const hints = await r.until((f) => f.includes("/review"), "the session's command");
+    expect(hints).toContain("/review — review the changes");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("now");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("claude heard: /review now"), "the command's turn");
+    await r.t.mockInput.typeText("/nope");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("unknown command /nope"), "the unknown command");
+    await r.t.mockInput.typeText("//nope x");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("claude heard: /nope x"), "the forced command");
   });
 
   test("tab with a message typed keeps the composer focused", async () => {

@@ -5,6 +5,7 @@ import type {
   Item,
   PanEvent,
   PendingPrompt,
+  SessionCommand,
   SessionInfo,
   SessionState,
 } from "../types.ts";
@@ -28,6 +29,7 @@ export class LiveSession {
   private readonly index = new Map<string, number>();
   private readonly prompts = new Map<string, PendingPrompt>();
   private readonly waiters: TurnWaiter[] = [];
+  private offered: SessionCommand[] = [];
   private readonly emit: Emit;
   private ready = false;
   private running = false;
@@ -63,6 +65,10 @@ export class LiveSession {
 
   pending() {
     return [...this.prompts.values()];
+  }
+
+  commands() {
+    return this.offered;
   }
 
   /** Text the assistant produced after the most recent user message. */
@@ -117,11 +123,20 @@ export class LiveSession {
     if (event.type === "meta") {
       this.onMeta(event);
     }
+    if (event.type === "exit") {
+      this.onExit(event.error);
+    }
+    this.applyReport(event);
+  }
+
+  /** What the session reports beside its own state: usage, the commands it offers. */
+  private applyReport(event: DriverEvent) {
     if (event.type === "usage") {
       this.onUsage?.(event);
     }
-    if (event.type === "exit") {
-      this.onExit(event.error);
+    if (event.type === "commands") {
+      this.offered = event.commands;
+      this.publish({ type: "commands", sessionId: this.info.id, commands: event.commands });
     }
   }
 
@@ -149,13 +164,14 @@ export class LiveSession {
     return undefined;
   }
 
-  private onMeta({ title, model, effort, context }: MetaEvent) {
+  private onMeta({ title, model, effort, context, permissions }: MetaEvent) {
     this.info = {
       ...this.info,
       ...(title ? { title } : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(context ? { context } : {}),
+      ...(permissions ? { permissions } : {}),
     };
     this.publishInfo();
   }

@@ -11,6 +11,7 @@ import type {
   NativeSession,
   OpenOptions,
   ProviderId,
+  SessionCommand,
   SessionSettings,
   TextItem,
 } from "../src/types.ts";
@@ -31,10 +32,15 @@ function item(kind: "user" | "assistant", text: string): TextItem {
 }
 
 /**
- * Replies "<provider> heard: <text>"; asks permission first when the text contains PERMIT, rejects the send on
+ * Offers /compact and /review, which run like a message of their text. Replies "<provider> heard: <text>"; asks permission first when the text contains PERMIT, rejects the send on
  * BADSEND, exits mid-turn on CRASH, finishes the turn before `send` resolves on FAST and replies after SLOW_MS on SLOW. Closing takes a moment and
  * reports the exit itself, like a real process; a send into a closing handle fails.
  */
+const FAKE_COMMANDS: SessionCommand[] = [
+  { name: "compact", description: "summarize the conversation", hint: "[focus]" },
+  { name: "review", description: "review the changes", hint: "" },
+];
+
 class FakeHandle implements Handle {
   readonly nativeId: string;
   private readonly provider: ProviderId;
@@ -51,6 +57,7 @@ class FakeHandle implements Handle {
     this.world = world;
     this.cwd = opts.cwd;
     world.alive.add(this.key());
+    sink({ type: "commands", commands: FAKE_COMMANDS });
   }
 
   async send(input: Input) {
@@ -77,6 +84,10 @@ class FakeHandle implements Handle {
 
   async configure(settings: SessionSettings) {
     this.sink({ type: "meta", ...settings });
+  }
+
+  async runCommand(name: string, args: string) {
+    await this.send({ text: `/${name} ${args}`.trim() });
   }
 
   async answer(promptId: string, optionId: string) {

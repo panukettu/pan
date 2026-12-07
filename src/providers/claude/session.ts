@@ -5,6 +5,7 @@ import type {
   SDKControlRequest,
   SDKControlResponse,
   SDKMessage,
+  SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
 
 import { profileEnv } from "../../core/config.ts";
@@ -21,6 +22,7 @@ import type {
   Input,
   OpenOptions,
   PromptOption,
+  PermissionMode,
   Question,
   SessionSettings,
   ToolItem,
@@ -72,6 +74,16 @@ interface ControlWait {
   reject: (error: Error) => void;
 }
 
+/**
+ * What `set_permission_mode` takes per pan mode. Every session pan runs is launched with
+ * `--allow-dangerously-skip-permissions`, without which the CLI refuses to switch to bypassPermissions later.
+ */
+const RUNTIME_MODES: Record<PermissionMode, string> = {
+  ask: "default",
+  auto: "auto",
+  full: "bypassPermissions",
+};
+
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] satisfies EffortLevel[];
 
 function isEffort(value: string): value is EffortLevel {
@@ -92,7 +104,9 @@ export function claudeArgs(opts: OpenOptions, nativeId: string) {
     "--include-partial-messages",
     "--permission-prompt-tool",
     "stdio",
-    ...(opts.readOnly ? READ_ONLY_FLAGS : PERMISSION_FLAGS[opts.permissions]),
+    ...(opts.readOnly
+      ? READ_ONLY_FLAGS
+      : [...PERMISSION_FLAGS[opts.permissions], "--allow-dangerously-skip-permissions"]),
     ...(opts.resume ? ["--resume", opts.resume] : ["--session-id", nativeId]),
   ];
   const model = opts.model ?? opts.profile.model;
@@ -151,7 +165,7 @@ export class ClaudeSession implements Handle {
       onLine: (line) => this.onLine(line),
       onExit: (code, stderr) => this.onExit(code, stderr),
     });
-    this.control({ subtype: "initialize" });
+    void this.initialize();
   }
 
   async send(input: Input) {
@@ -170,9 +184,13 @@ export class ClaudeSession implements Handle {
   }
 
   /** `apply_flag_settings` takes any effort, so pan checks it; the CLI checks the model. */
-  async configure({ model, effort }: SessionSettings) {
+  async configure({ model, effort, permissions }: SessionSettings) {
     if (effort && !isEffort(effort)) {
       throw new Error(`claude has no effort ${effort} (has: ${EFFORTS.join(", ")})`);
+    }
+    if (permissions) {
+      await this.request({ subtype: "set_permission_mode", mode: RUNTIME_MODES[permissions] });
+      this.sink({ type: "meta", permissions });
     }
     if (model) {
       const response = await this.request({ subtype: "set_model", model });
@@ -183,6 +201,11 @@ export class ClaudeSession implements Handle {
       await this.request({ subtype: "apply_flag_settings", settings: { effortLevel: effort } });
       this.sink({ type: "meta", effort });
     }
+  }
+
+  /** The CLI expands `/name args` itself, as it does typed in its own terminal. */
+  async runCommand(name: string, args: string) {
+    await this.send({ text: `/${name} ${args}`.trim() });
   }
 
   async answer(promptId: string, optionId: string, text?: string) {
@@ -232,6 +255,25 @@ export class ClaudeSession implements Handle {
       type: "control_response",
       response: { subtype: "success", request_id: requestId, response },
     });
+  }
+
+  /** The reply lists the commands; a process that exits first reports that through its exit. */
+  private async initialize() {
+    try {
+      const response = await this.request({ subtype: "initialize" });
+      this.offer(wire<SlashCommand[]>(response["commands"] ?? []));
+    } catch {
+      // the exit event carries the failure
+    }
+  }
+
+  private offer(commands: SlashCommand[]) {
+    const offered = commands.map((c) => ({
+      name: c.name,
+      description: c.description,
+      hint: c.argumentHint,
+    }));
+    this.sink({ type: "commands", commands: offered });
   }
 
   private control(request: Record<string, unknown>) {
@@ -311,6 +353,9 @@ export class ClaudeSession implements Handle {
     if (message.subtype === "init") {
       const effort = message.effort ? { effort: message.effort } : {};
       return this.sink({ type: "meta", model: message.model, ...effort });
+    }
+    if (message.subtype === "commands_changed") {
+      return this.offer(message.commands);
     }
     if (message.subtype === "compact_boundary") {
       const { trigger, pre_tokens: preTokens } = message.compact_metadata;

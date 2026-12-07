@@ -13,6 +13,7 @@ import {
   panOn,
   Recorder,
   replyTo,
+  afterTurnOf,
   until,
 } from "./fakes/harness.ts";
 
@@ -98,9 +99,41 @@ test("claude switches a session's model and effort for its next turns, refusing 
   await pan.configure({ id, model: "fake-opus" });
   await pan.configure({ id, effort: "low" });
   expect((await pan.detail(id)).session).toMatchObject({ model: "fake-opus", effort: "low" });
-  expect(await replyTo(pan, id, "SETTINGS")).toBe("fake-opus low");
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("fake-opus low default");
   await expect(pan.configure({ id, model: "unknown" })).rejects.toThrow("unknown model");
   expect((await pan.detail(id)).session.model).toBe("fake-opus");
+  await pan.dispose();
+});
+
+test("claude offers its CLI's commands, follows their changes and runs one as a turn", async () => {
+  const pan = panOn(driver);
+  const { id } = await afterFirstTurn(pan, "claude", "hello");
+  expect((await pan.detail(id)).commands).toEqual([
+    { name: "compact", description: "Clear history but keep a summary", hint: "<instructions>" },
+    { name: "review", description: "Review a pull request", hint: "" },
+  ]);
+  await replyTo(pan, id, "SKILLS");
+  expect((await pan.detail(id)).commands.map((c) => c.name)).toEqual([
+    "compact",
+    "review",
+    "fresh-skill",
+  ]);
+  const ran = await afterTurnOf(pan, id, async () =>
+    pan.runCommand({ id, name: "compact", args: "keep the plan" }),
+  );
+  expect(ran).toBe("heard: /compact keep the plan");
+  await pan.dispose();
+});
+
+test("claude switches a session started in ask to auto and to full", async () => {
+  const pan = panOn(driver);
+  const { id } = await afterFirstTurn(pan, "claude", "hello");
+  expect((await pan.detail(id)).session.permissions).toBe("ask");
+  await pan.configure({ id, permissions: "auto" });
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("fake-sonnet high auto");
+  await pan.configure({ id, permissions: "full" });
+  expect((await pan.detail(id)).session.permissions).toBe("full");
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("fake-sonnet high bypassPermissions");
   await pan.dispose();
 });
 

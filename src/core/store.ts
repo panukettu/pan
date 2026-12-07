@@ -135,6 +135,10 @@ export class Store {
       );
   }
 
+  setPermissions(id: string, permissions: PermissionMode) {
+    this.db.query("update sessions set permissions = ?2 where id = ?1").run(id, permissions);
+  }
+
   allMeta() {
     const rows = this.db.query<MetaRow, []>("select * from sessions").all();
     return new Map(rows.map((r) => [r.id, toMeta(r)]));

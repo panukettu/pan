@@ -12,6 +12,7 @@ import {
   panOn,
   Recorder,
   replyTo,
+  afterTurnOf,
   until,
 } from "./fakes/harness.ts";
 
@@ -53,7 +54,36 @@ test("codex switches a session's model and effort from its next turn on", async 
   await pan.configure({ id, model: "gpt-other" });
   await pan.configure({ id, effort: "low" });
   expect((await pan.detail(id)).session).toMatchObject({ model: "gpt-other", effort: "low" });
-  expect(await replyTo(pan, id, "SETTINGS")).toBe("gpt-other low");
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("gpt-other low untrusted workspace-write");
+  await pan.dispose();
+});
+
+test("codex offers its enabled skills and compaction; a skill runs as a turn with its skill item", async () => {
+  const pan = panOn(codexDriver());
+  const { id } = await afterFirstTurn(pan, "codex", "hello");
+  expect((await pan.detail(id)).commands).toEqual([
+    { name: "compact", description: "Compact the conversation", hint: "" },
+    { name: "plan-work", description: "Plan the work", hint: "" },
+  ]);
+  const ran = await afterTurnOf(pan, id, async () =>
+    pan.runCommand({ id, name: "plan-work", args: "the parser" }),
+  );
+  expect(ran).toBe("skill plan-work /skills/plan-work/SKILL.md: $plan-work the parser");
+  await afterTurnOf(pan, id, async () => pan.runCommand({ id, name: "compact" }));
+  const notices = (await pan.detail(id)).items.flatMap((i) =>
+    i.kind === "notice" ? [i.text] : [],
+  );
+  expect(notices).toContain("Conversation compacted");
+  await expect(pan.runCommand({ id, name: "nope" })).rejects.toThrow("codex has no command nope");
+  await pan.dispose();
+});
+
+test("codex switches a session's permission mode from its next turn on", async () => {
+  const pan = panOn(codexDriver());
+  const { id } = await afterFirstTurn(pan, "codex", "hello");
+  await pan.configure({ id, permissions: "full" });
+  expect((await pan.detail(id)).session.permissions).toBe("full");
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("gpt-fake high never dangerFullAccess");
   await pan.dispose();
 });
 

@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { isPermissionMode } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
-import type { PanClient, SessionSettings, StartResult } from "../types.ts";
+import type { PanClient, PermissionMode, SessionSettings, StartResult } from "../types.ts";
 import { clipCells } from "./cells.ts";
 import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slash.ts";
 import {
@@ -40,7 +40,7 @@ const LIST_HELP: HelpRow[] = [
   ["/  ctrl+f", "start a command; filter the list (ctrl+f works in the composer too)"],
   [
     "shift+tab",
-    "the permission mode for new sessions: ask, auto, full (works in the composer too)",
+    "the selected session's permission mode, and new sessions': ask, auto, full (composer too)",
   ],
   ["e", "expand / collapse tool output and thinking"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
@@ -48,7 +48,8 @@ const LIST_HELP: HelpRow[] = [
   ["x  R", "interrupt the turn; release pan's process"],
   ["r", "refresh list, usage and git state"],
   ["click", "a row selects it, the composer writes"],
-  ["q  ctrl+c", "quit (sessions keep running in the host)"],
+  ["drag", "select text, e.g. in the transcript: copied when you let go"],
+  ["q  ctrl+c", "quit (sessions keep running in the host); ctrl+c copies a selection first"],
 ];
 
 const COMPOSER_HELP: HelpRow[] = [
@@ -56,7 +57,8 @@ const COMPOSER_HELP: HelpRow[] = [
   ["alt+enter", "new line (a pasted text keeps its lines)"],
   ["esc  ←  tab", "back to the list (← and tab in an empty composer)"],
   ["↑ ↓", "recall lines sent this run (on the first / last line)"],
-  ["/", "list matching commands; tab completes a unique name"],
+  ["ctrl+a", "select the whole draft: ctrl+c copies it, backspace clears it"],
+  ["/", "pan's commands, then the session's own (//name: only its own); tab completes"],
 ];
 
 const PROMPT_HELP: HelpRow[] = [
@@ -166,13 +168,39 @@ const cdCmd: Handler = async (_client, state, arg) => {
   return Promise.resolve({ notice: `cwd ${state.cwd}` });
 };
 
-const permCmd: Handler = async (_client, state, arg) => {
+const permCmd: Handler = async (client, state, arg) => {
   if (!isPermissionMode(arg)) {
     throw new Error(usage("perm"));
   }
-  state.permissions = arg;
-  return Promise.resolve({ notice: `new sessions use ${arg}` });
+  return setPermissions(client, state, arg);
 };
+
+/** The selected session's mode, and the one new sessions start in. */
+export async function setPermissions(
+  client: PanClient,
+  state: TuiState,
+  mode: PermissionMode,
+): Promise<CommandResult> {
+  state.permissions = mode;
+  const session = state.sessions.find((s) => s.id === state.selected);
+  if (!session) {
+    return { notice: `new sessions use ${mode}` };
+  }
+  const label = clipCells(sessionLabel(state, session.id), NOTICE_LABEL);
+  showPermissions(state, session.id, mode);
+  try {
+    await client.configure({ id: session.id, permissions: mode });
+  } catch (error) {
+    showPermissions(state, session.id, session.permissions);
+    throw error;
+  }
+  return { notice: `${mode} · ${label} and new sessions` };
+}
+
+/** Shown at once, so a second step builds on the first before the host confirms it. */
+function showPermissions(state: TuiState, id: string, mode: PermissionMode | null) {
+  state.sessions = state.sessions.map((s) => (s.id === id ? { ...s, permissions: mode } : s));
+}
 
 const filterCmd: Handler = async (_client, state, arg) => {
   state.filter = arg;
@@ -206,7 +234,7 @@ const answerCmd: Handler = async (client, state, arg) => {
 };
 
 /** `/model NAME`, `/effort LEVEL`: one setting of the selected session. */
-function settingCmd(name: keyof SessionSettings): Handler {
+function settingCmd(name: "model" | "effort"): Handler {
   return async (client, state, arg) => {
     if (!arg) {
       throw new Error(usage(name));
@@ -283,9 +311,37 @@ export async function runComposer(
   if (!text.startsWith("/")) {
     return sendPlain(client, state, text);
   }
+  return runSlash(client, state, text);
+}
+
+/** pan's command, else the selected session's (`//name`: always the session's). */
+async function runSlash(client: PanClient, state: TuiState, text: string) {
   const { head, rest } = splitFirst(text.slice(1));
-  if (!isCommand(head)) {
-    throw new Error(`unknown command /${head} — /help`);
+  if (head.startsWith("/")) {
+    return runSessionCommand(client, state, head.slice(1), rest);
   }
-  return HANDLERS[head](client, state, rest);
+  if (isCommand(head)) {
+    return HANDLERS[head](client, state, rest);
+  }
+  if (!mayOffer(state, head)) {
+    throw new Error(`unknown command /${head} — /help, or //${head} sends it to the session`);
+  }
+  return runSessionCommand(client, state, head, rest);
+}
+
+/** The selected session offers the command, or pan doesn't know yet what it offers. */
+function mayOffer(state: TuiState, name: string) {
+  const offered = state.commands.get(state.selected ?? "");
+  return !offered || offered.some((c) => c.name === name);
+}
+
+async function runSessionCommand(
+  client: PanClient,
+  state: TuiState,
+  name: string,
+  args: string,
+): Promise<CommandResult> {
+  const id = selectedOrThrow(state);
+  await client.runCommand({ id, name, args });
+  return { notice: `/${name} · ${clipCells(sessionLabel(state, id), NOTICE_LABEL)}` };
 }

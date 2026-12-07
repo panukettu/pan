@@ -12,7 +12,13 @@ import type { PermissionMode, SessionInfo, UsageReport, UsageWindow } from "../t
 import { type Row, labelChunk, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart } from "./cells.ts";
 import type { Layout } from "./layout.ts";
-import { type GitInfo, type ListView, type TuiState, waitingIds } from "./state.ts";
+import {
+  type GitInfo,
+  type ListView,
+  shownPermissions,
+  type TuiState,
+  waitingIds,
+} from "./state.ts";
 import { TONE, type Tone, chunk, levelTone, pill } from "./theme.ts";
 import { spinner, usageSummary } from "./view.ts";
 
@@ -350,7 +356,7 @@ const PERM_TONE: Record<PermissionMode, Tone> = {
 };
 
 function permChunks(mode: PermissionMode): TextChunk[] {
-  return [TONE.subtle.fg("perm "), PERM_TONE[mode].fg(mode)];
+  return [PERM_TONE[mode].fg(mode)];
 }
 
 function statusSegments(state: TuiState, layout: Layout, now: number): Segment[] {
@@ -359,10 +365,10 @@ function statusSegments(state: TuiState, layout: Layout, now: number): Segment[]
   const flag = waiting > 0 ? `⚑ ${waiting} waiting` : "";
   return [
     { chunks: [mode.tone.bg(TONE.night.fg(bold(` ${mode.label} `)))], rank: 0 },
+    { chunks: permChunks(shownPermissions(state)), rank: RANK.perm },
     { chunks: [connectionChunk(state)], rank: 0 },
     { chunks: [TONE.yellow.fg(bold(flag))], rank: 0 },
     { chunks: sessionChunks(state, now), rank: RANK.session },
-    { chunks: permChunks(state.permissions), rank: RANK.perm },
     ...usageSegments(state, layout),
   ];
 }

@@ -6,8 +6,10 @@ import type {
   Handle,
   Input,
   OpenOptions,
+  PermissionMode,
   PromptOption,
   Question,
+  SessionCommand,
   SessionSettings,
 } from "../../types.ts";
 import { answerText, dropRequest, questionPrompt, requireOption } from "../questions.ts";
@@ -19,11 +21,15 @@ import type { AskForApproval } from "./protocol/v2/AskForApproval.ts";
 import type { Model } from "./protocol/v2/Model.ts";
 import type { ModelListResponse } from "./protocol/v2/ModelListResponse.ts";
 import type { SandboxMode } from "./protocol/v2/SandboxMode.ts";
+import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.ts";
+import type { SkillMetadata } from "./protocol/v2/SkillMetadata.ts";
+import type { SkillsListResponse } from "./protocol/v2/SkillsListResponse.ts";
 import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.ts";
 import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.ts";
 import type { ToolRequestUserInputAnswer } from "./protocol/v2/ToolRequestUserInputAnswer.ts";
 import type { ToolRequestUserInputQuestion } from "./protocol/v2/ToolRequestUserInputQuestion.ts";
 import type { ToolRequestUserInputResponse } from "./protocol/v2/ToolRequestUserInputResponse.ts";
+import type { TurnStartParams } from "./protocol/v2/TurnStartParams.ts";
 import type { UserInput } from "./protocol/v2/UserInput.ts";
 
 interface Policy {
@@ -35,6 +41,35 @@ const POLICIES: Record<OpenOptions["permissions"], Policy> = {
   ask: { approvalPolicy: "untrusted", sandbox: "workspace-write" },
   auto: { approvalPolicy: "on-request", sandbox: "workspace-write" },
   full: { approvalPolicy: "never", sandbox: "danger-full-access" },
+};
+
+/** What `turn/start` carries for each mode, the thread's start policy from then on. */
+const TURN_POLICIES: Record<
+  PermissionMode,
+  Pick<TurnStartParams, "approvalPolicy" | "sandboxPolicy">
+> = {
+  ask: { approvalPolicy: "untrusted", sandboxPolicy: workspaceWrite() },
+  auto: { approvalPolicy: "on-request", sandboxPolicy: workspaceWrite() },
+  full: { approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } },
+};
+
+function workspaceWrite(): SandboxPolicy {
+  return {
+    type: "workspaceWrite",
+    writableRoots: [],
+    networkAccess: false,
+    excludeTmpdirEnvVar: false,
+    excludeSlashTmp: false,
+  };
+}
+
+/** what a turn overrides from then on: codex keeps them as the thread's defaults */
+type TurnOverrides = Pick<TurnStartParams, "model" | "effort" | "approvalPolicy" | "sandboxPolicy">;
+
+const COMPACT: SessionCommand = {
+  name: "compact",
+  description: "Compact the conversation",
+  hint: "",
 };
 
 const BRIDGE_TIMEOUT_SEC = 3600;
@@ -109,8 +144,10 @@ export class CodexSession implements Handle {
   private readonly waiting = new Map<string, Waiting>();
   private turnId: string | null = null;
   private model = "";
+  private cwd = "";
   /** what `configure` asked for; every `turn/start` carries it */
-  private settings: SessionSettings = {};
+  private overrides: TurnOverrides = {};
+  private skills: SkillMetadata[] = [];
   private unlisten: (() => void) | null = null;
 
   constructor(host: CodexHost, sink: DriverSink) {
@@ -132,6 +169,7 @@ export class CodexSession implements Handle {
         });
     this.nativeId = response.thread.id;
     this.model = response.model;
+    this.cwd = opts.cwd;
     const effort = response.reasoningEffort ? { effort: response.reasoningEffort } : {};
     this.sink({ type: "meta", model: response.model, ...effort });
     this.unlisten = this.host.listen(this.nativeId, {
@@ -141,23 +179,26 @@ export class CodexSession implements Handle {
       },
       exit: (error) => this.sink({ type: "exit", error }),
     });
+    void this.loadSkills();
   }
 
   async send(input: Input) {
-    const params = { threadId: this.nativeId, input: toUserInput(input) };
-    this.sink({ type: "item", item: textItem("user", input.text) });
-    if (this.turnId) {
-      await this.host.request("turn/steer", { ...params, expectedTurnId: this.turnId });
+    await this.turn(input.text, toUserInput(input));
+  }
+
+  /** `compact` compacts the thread; a skill runs as a turn that names it, as the Codex TUI's `$skill` does. */
+  async runCommand(name: string, args: string) {
+    if (name === COMPACT.name) {
+      await this.compact();
       return;
     }
-    this.sink({ type: "turn", phase: "started", error: null });
-    try {
-      await this.host.request("turn/start", { ...params, ...this.settings });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.sink({ type: "turn", phase: "ended", error: message });
-      throw error;
+    const skill = this.skills.find((s) => s.name === name);
+    if (!skill) {
+      throw new Error(`codex has no command ${name}`);
     }
+    const text = `$${name} ${args}`.trim();
+    const item: UserInput = { type: "skill", name, path: skill.path };
+    await this.turn(text, [...toUserInput({ text }), item]);
   }
 
   async interrupt() {
@@ -167,13 +208,16 @@ export class CodexSession implements Handle {
     await this.host.request("turn/interrupt", { threadId: this.nativeId, turnId: this.turnId });
   }
 
-  /** Checked against `model/list` now, applied from the next `turn/start` on. */
-  async configure(settings: SessionSettings) {
-    const models = await listModels(this.host);
-    const found = checkedModel(models, settings.model ?? this.model, settings.effort);
-    this.model = found.model;
-    this.settings = { ...this.settings, ...settings };
-    this.sink({ type: "meta", ...settings });
+  /** Model and effort are checked against `model/list` now; everything applies from the next `turn/start` on. */
+  async configure({ model, effort, permissions }: SessionSettings) {
+    if (model || effort) {
+      const found = checkedModel(await listModels(this.host), model ?? this.model, effort);
+      this.model = found.model;
+    }
+    const chosen = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+    const policy = permissions ? TURN_POLICIES[permissions] : {};
+    this.overrides = { ...this.overrides, ...chosen, ...policy };
+    this.sink({ type: "meta", ...chosen, ...(permissions ? { permissions } : {}) });
   }
 
   async answer(promptId: string, optionId: string, text?: string) {
@@ -203,6 +247,52 @@ export class CodexSession implements Handle {
     if (this.turnId) {
       await Promise.allSettled([this.interrupt()]);
     }
+  }
+
+  /** The user's line, then a turn; a steer when one is running. */
+  private async turn(text: string, input: UserInput[]) {
+    const params = { threadId: this.nativeId, input };
+    this.sink({ type: "item", item: textItem("user", text) });
+    if (this.turnId) {
+      await this.host.request("turn/steer", { ...params, expectedTurnId: this.turnId });
+      return;
+    }
+    await this.starting(async () =>
+      this.host.request("turn/start", { ...params, ...this.overrides }),
+    );
+  }
+
+  private async compact() {
+    this.sink({ type: "item", item: textItem("user", `/${COMPACT.name}`) });
+    await this.starting(async () =>
+      this.host.request("thread/compact/start", { threadId: this.nativeId }),
+    );
+  }
+
+  /** A turn the request starts; a refused request ends it at once. */
+  private async starting(request: () => Promise<unknown>) {
+    this.sink({ type: "turn", phase: "started", error: null });
+    try {
+      await request();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.sink({ type: "turn", phase: "ended", error: message });
+      throw error;
+    }
+  }
+
+  /** A host that fails to list skills leaves compaction alone on offer. */
+  private async loadSkills() {
+    try {
+      const response: SkillsListResponse = await this.host.request("skills/list", {
+        cwds: [this.cwd],
+      });
+      this.skills = response.data.flatMap((entry) => entry.skills).filter((s) => s.enabled);
+    } catch {
+      this.skills = [];
+    }
+    const skills = this.skills.map((s) => ({ name: s.name, description: s.description, hint: "" }));
+    this.sink({ type: "commands", commands: [COMPACT, ...skills] });
   }
 
   private onNotification(message: ServerNotification) {
@@ -249,6 +339,12 @@ export class CodexSession implements Handle {
     }
     if (message.method === "thread/tokenUsage/updated") {
       this.onTokenUsage(message.params.tokenUsage);
+    }
+    if (message.method === "thread/compacted") {
+      this.sink({ type: "item", item: notice("Conversation compacted") });
+    }
+    if (message.method === "skills/changed") {
+      void this.loadSkills();
     }
   }
 

@@ -39,6 +39,8 @@ pan pending                           # permit/prompt/option ids
 pan answer 6fac96 p1 allow            # allow a thing
 pan model 6fac96 opus                 # model / effort from the next turn (one session)
 pan effort 6fac96 high
+pan perm 6fac96 auto                  # permission mode of a running or stopped session; kept on resume
+pan run 6fac96 compact                # a session's own command / skill as a turn
 pan handoff 6fac96 agy "execute this plan"               # handoff to another agent
 pan consult 6fac96 codex,agy "is this design sound?"      # claude uses codex/agy as read-only consult
 pan usage                             # check usages
@@ -81,11 +83,11 @@ plain `pan` opens host TUI (OpenTUI):
 - live transcript (no border)
 - info line in the composer's top border (like the `sessions (N)` title): folder (`repo/worktree` in a worktree) + git branch `●` dirty `↑`ahead `↓`behind, the target and its state (`→ claude · <title> · ⠹ running 12s`, `→ 3 marked`), filter, last notice, `↓ new output · end` while scrolled up.
 - composer
-- status line: what has the keys (`list` / `groups` / `write`), `⚑ N waiting`, the selection as `[model · effort · 5h%:reset · week%]` (model fills with the context use; limits are its account's first two usage windows), `perm MODE`, key hints.
+- status line: what has the keys (`list` / `groups` / `write`), `⚑ N waiting`, the selection as `[model · effort · 5h%:reset · week%]` (model fills with the context use; limits are its account's first two usage windows), key hints. the permission mode sits right after the mode chip (`[ write ] auto [opus 5.5 …]`): the selected session's, else the one new sessions start in.
 - typing sends to the marked / selected sessions.
 - `→` / `enter` on a row writes to it, `←` in an empty composer (or `esc`) goes back to the list; a click selects a row or the composer.
 - the box that has the keys takes the color of the status line's mode chip.
-- `/` on the list starts a command, `ctrl+f` the filter, `shift+tab` steps `/perm` (ask → auto → full); the last two also work in the composer.
+- `/` on the list starts a command, `ctrl+f` the filter, `shift+tab` steps `/perm` (ask → auto → full) for the selected session and new sessions; the last two also work in the composer.
 
 #### commands
 
@@ -103,6 +105,11 @@ plain `pan` opens host TUI (OpenTUI):
 - `/model NAME`, `/effort LEVEL`: the selected session's model / reasoning effort from its next turn (one session per
   call; a group needs one per session). checked by the provider: claude `set_model` (effort: low…max), codex
   `model/list`, agy the session's config options.
+- `/perm ask|auto|full`: the selected session's permission mode (running or not; kept when it resumes) and the
+  mode new sessions start in.
+- `/NAME ARGS`: one of the selected session's own commands or skills (claude slash commands, codex skills +
+  `/compact`, agy commands), run as a turn; suggested after pan's own. `//NAME` sends it even when pan's own command
+  has that name or the session doesn't list it.
 - `/version`: TUI + host version
 
 #### prompts
@@ -127,8 +134,14 @@ the placeholder indicates where message is sent:
 
 - pasted text keeps its lines, alt+enter adds a line, the composer supports max 4 rows.
 - ↑ on the first line / ↓ on the last recall lines sent
-- typing `/` suggests commands with descriptions
+- typing `/` suggests commands with descriptions, the selected session's own after pan's
 - tab completes commands
+- `ctrl+a` selects the whole draft: `ctrl+c` copies it, backspace clears it
+
+#### copy
+
+- dragging over text (the transcript, say) selects it and copies it when you let go (OSC 52 clipboard write;
+  some terminals need it allowed). `ctrl+c` copies a selection again instead of quitting.
 
 #### output/thinking
 
@@ -145,7 +158,7 @@ the placeholder indicates where message is sent:
 - usage panel shrinks <130 columns, hides below 100
   - status line shows a one-line usage summary
 - narrow lines drop parts by priority: status line keeps the mode chip + bracket, info line keeps target + notice
-- `q` or `ctrl+c` quits
+- `q` or `ctrl+c` quits (`ctrl+c` copies a selection first)
 
 ### dev
 

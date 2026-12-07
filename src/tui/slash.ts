@@ -1,3 +1,5 @@
+import type { SessionCommand } from "../types.ts";
+
 /** Composer slash commands: what each takes and does. */
 export const COMMANDS = {
   new: { usage: "P1,P2 TEXT", about: "start sessions in the cwd with one prompt" },
@@ -12,7 +14,10 @@ export const COMMANDS = {
   effort: { usage: "LEVEL", about: "the selected session's reasoning effort from its next turn" },
   img: { usage: "PROMPT", about: "image via OpenRouter" },
   cd: { usage: "DIR", about: "the cwd for new sessions" },
-  perm: { usage: "ask|auto|full", about: "the permission mode for new sessions" },
+  perm: {
+    usage: "ask|auto|full",
+    about: "the selected session's permission mode, and new sessions'",
+  },
   filter: { usage: "TEXT", about: "filter the list" },
   version: { usage: "", about: "this TUI's version and the host's" },
   help: { usage: "", about: "all keys and commands" },
@@ -20,10 +25,12 @@ export const COMMANDS = {
 
 export type CommandName = keyof typeof COMMANDS;
 
+/** A hint row: one of pan's commands, or (`session`) one the selected session offers. */
 export interface SlashMatch {
-  name: CommandName;
+  name: string;
   usage: string;
   about: string;
+  session: boolean;
 }
 
 export function isCommand(name: string): name is CommandName {
@@ -31,9 +38,9 @@ export function isCommand(name: string): name is CommandName {
 }
 
 const NAMES = Object.keys(COMMANDS).filter(isCommand);
-/** `/name` while it is typed, before any argument */
-const TYPING = /^\/(?<head>[a-z]*)$/u;
-const TYPED = /^\/(?<head>[a-z]+)\s/u;
+/** `/name` (`//name`: the session's own only) while it is typed, before any argument */
+const TYPING = /^\/(?<own>\/?)(?<head>[\w:.-]*)$/u;
+const TYPED = /^\/(?<own>\/?)(?<head>[\w:.-]+)\s/u;
 
 /** cells of a help row's keys, indent included: the help view colors a row up to here as keys */
 export const HELP_KEYS = 29;
@@ -57,15 +64,28 @@ export function commandHelp() {
   return NAMES.map((name) => helpRow(syntax(name), COMMANDS[name].about)).join("\n");
 }
 
-/** Commands for the composer text: those starting with the name being typed, or the one already typed. */
-export function slashMatches(draft: string): SlashMatch[] {
-  const typing = TYPING.exec(draft)?.groups?.["head"];
-  const typed = TYPED.exec(draft)?.groups?.["head"];
-  const names =
-    typing === undefined
-      ? NAMES.filter((name) => name === typed)
-      : NAMES.filter((name) => name.startsWith(typing));
-  return names.map((name) => ({ name, ...COMMANDS[name] }));
+/**
+ * Hints for the composer text: pan's commands starting with the name being typed (or the one typed), then the
+ * session's own that pan's don't shadow; after `//` only the session's.
+ */
+export function slashMatches(draft: string, offered: SessionCommand[]): SlashMatch[] {
+  const typing = TYPING.exec(draft)?.groups;
+  const parts = typing ?? TYPED.exec(draft)?.groups;
+  if (!parts) {
+    return [];
+  }
+  const head = parts["head"] ?? "";
+  const fits = (name: string) => (typing ? name.startsWith(head) : name === head);
+  const sessionOnly = parts["own"] === "/";
+  const own = sessionOnly ? [] : NAMES.filter(fits).map((name) => ownMatch(name));
+  const theirs = offered
+    .filter((c) => fits(c.name) && (sessionOnly || !isCommand(c.name)))
+    .map((c) => ({ name: c.name, usage: c.hint, about: c.description, session: true }));
+  return [...own, ...theirs];
+}
+
+function ownMatch(name: CommandName): SlashMatch {
+  return { name, ...COMMANDS[name], session: false };
 }
 
 function commonPrefix(names: string[]) {
@@ -78,13 +98,15 @@ function commonPrefix(names: string[]) {
 }
 
 /** The composer text after Tab: a unique command name completed, else the common prefix; null when no name is typed. */
-export function completeSlash(draft: string) {
-  if (!TYPING.test(draft)) {
+export function completeSlash(draft: string, offered: SessionCommand[]) {
+  const typing = TYPING.exec(draft)?.groups;
+  if (!typing) {
     return null;
   }
-  const names = slashMatches(draft).map((m) => m.name);
+  const prefix = `/${typing["own"] ?? ""}`;
+  const names = slashMatches(draft, offered).map((m) => m.name);
   if (names.length === 1) {
-    return `/${names[0]} `;
+    return `${prefix}${names[0]} `;
   }
-  return names.length > 1 ? `/${commonPrefix(names)}` : draft;
+  return names.length > 1 ? `${prefix}${commonPrefix(names)}` : draft;
 }

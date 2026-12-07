@@ -1,10 +1,12 @@
 /**
  * Just enough of `agy acp` (an ACP agent on stdio) for the driver tests. Prompt texts: PERMIT asks permission
  * with allow and reject options, PERMIT-NOREJECT with an allow option only, and replies with the outcome;
- * SETTINGS replies with the config options' current values; anything else is echoed. New sessions report their model and thought level, every reply the context use. Env: FAKE_PID_FILE gets the pid, FAKE_INIT=fail refuses `initialize`.
+ * SETTINGS replies with the config options' current values and the mode; anything else is echoed. New sessions
+ * report their commands right after they open. New sessions report their model and thought level, every reply the context use. Env: FAKE_PID_FILE gets the pid, FAKE_INIT=fail refuses `initialize`.
  */
 import {
   type AgentContext,
+  type AvailableCommand,
   agent,
   ndJsonStream,
   type PermissionOption,
@@ -39,8 +41,15 @@ const CONFIG: SessionConfigOption[] = [
   },
 ];
 
+let mode = "";
+
+const COMMANDS: AvailableCommand[] = [
+  { name: "goal", description: "Set a goal", input: { hint: "<goal>" } },
+  { name: "compact", description: "Compact the conversation" },
+];
+
 function current() {
-  return CONFIG.map((o) => (o.type === "select" ? o.currentValue : "")).join(" ");
+  return [...CONFIG.map((o) => (o.type === "select" ? o.currentValue : "")), mode].join(" ");
 }
 
 function setOption(configId: string, value: string) {
@@ -100,8 +109,17 @@ agent({ name: "fake-agy" })
     }
     return { protocolVersion: 1 };
   })
-  .onRequest("session/new", () => ({ sessionId: "s1", configOptions: CONFIG }))
-  .onRequest("session/set_mode", () => ({}))
+  .onRequest("session/new", ({ client }) => {
+    setTimeout(() => {
+      const update = { sessionUpdate: "available_commands_update", availableCommands: COMMANDS };
+      void client.notify("session/update", { sessionId: "s1", update });
+    }, 10);
+    return { sessionId: "s1", configOptions: CONFIG };
+  })
+  .onRequest("session/set_mode", ({ params }) => {
+    mode = params.modeId;
+    return {};
+  })
   .onRequest("session/set_config_option", ({ params }) =>
     setOption(params.configId, String(params.value)),
   )

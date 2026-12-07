@@ -253,6 +253,18 @@ describe("pan core over the websocket API", () => {
     expect(world.opened.at(-1)).toMatchObject({ resume: id.split(":")[1], permissions: "full" });
   });
 
+  test("a session switched to another permission mode is listed in it and resumes in it", async () => {
+    const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "stuck in ask" });
+    const id = result.sessions[0]?.id ?? "";
+    await turnsEnded([id]);
+    await client.configure({ id, permissions: "auto" });
+    await client.release(id);
+    const listed = (await client.sessions()).find((s) => s.id === id);
+    expect(listed?.permissions).toBe("auto");
+    await client.send({ ids: [id], text: "again" });
+    expect(world.opened.at(-1)).toMatchObject({ resume: id.split(":")[1], permissions: "auto" });
+  });
+
   test("a live lease held by another process blocks resuming; a stale one does not", async () => {
     const id = await startOne("leased");
     await client.release(id);

@@ -8,6 +8,7 @@ import type {
   AnswerRequest,
   AskRequest,
   AskResult,
+  CommandRequest,
   Config,
   ConfigureRequest,
   ConsultRequest,
@@ -51,7 +52,13 @@ const LIST_TTL_MS = 3000;
 const DEFAULT_LIMIT = 200;
 const BRIDGE_PREFIX = "bridge:";
 /** Asks and consults stay off the event stream except their prompts and usage. */
-const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>(["item", "delta", "session", "turn"]);
+const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>([
+  "item",
+  "delta",
+  "session",
+  "turn",
+  "commands",
+]);
 const ASK_CANCELLED = "cancelled with the asking turn";
 
 export interface PanOptions {
@@ -148,10 +155,21 @@ function matches(info: SessionInfo, query: SessionQuery) {
   return !search || `${info.title} ${info.cwd} ${info.profile}`.toLowerCase().includes(search);
 }
 
-type MetaFields = Pick<SessionMeta, "profile" | "groupId" | "parentId" | "ephemeral">;
+type MetaFields = Pick<
+  SessionMeta,
+  "profile" | "groupId" | "parentId" | "ephemeral" | "permissions"
+>;
 
 function metaOrDefault(provider: ProviderId, meta: MetaFields | undefined): MetaFields {
-  return meta ?? { profile: provider, groupId: null, parentId: null, ephemeral: false };
+  return (
+    meta ?? {
+      profile: provider,
+      groupId: null,
+      parentId: null,
+      ephemeral: false,
+      permissions: null,
+    }
+  );
 }
 
 function nativeInfo(
@@ -176,6 +194,7 @@ function nativeInfo(
     model: session.model,
     effort: session.effort,
     context: session.context,
+    permissions: meta.permissions,
     ephemeral: meta.ephemeral,
   };
 }
@@ -207,6 +226,7 @@ function placeholder(spec: OpenSpec): SessionInfo {
     model: spec.model ?? spec.profile.model ?? null,
     effort: known.effort,
     context: known.context,
+    permissions: spec.readOnly ? null : spec.permissions,
     ephemeral: spec.ephemeral,
   };
 }
@@ -261,11 +281,12 @@ export class Pan implements PanClient {
   async detail(id: string): Promise<SessionDetail> {
     const live = this.liveOf(id);
     if (live) {
-      return { session: live.info, items: live.timeline(), prompts: live.pending() };
+      const commands = live.commands();
+      return { session: live.info, items: live.timeline(), prompts: live.pending(), commands };
     }
     const session = await this.findInfo(id);
     const items = await this.drivers[session.provider].history(session.nativeId, session.cwd);
-    return { session, items, prompts: [] };
+    return { session, items, prompts: [], commands: [] };
   }
 
   async start(req: StartRequest): Promise<StartResult> {
@@ -317,9 +338,18 @@ export class Pan implements PanClient {
     await this.requireLive(id).handle?.interrupt();
   }
 
+  /** A changed permission mode is stored too, so a later resume keeps it. */
   async configure({ id, ...settings }: ConfigureRequest) {
     const live = await this.ensureLive(id);
     await live.handle?.configure(settings);
+    if (settings.permissions) {
+      this.store.setPermissions(live.info.id, settings.permissions);
+    }
+  }
+
+  async runCommand(req: CommandRequest) {
+    const live = await this.ensureLive(req.id);
+    await live.handle?.runCommand(req.name, req.args ?? "");
   }
 
   async answer(req: AnswerRequest) {
@@ -483,7 +513,7 @@ export class Pan implements PanClient {
       (p) => isIsolated(p) && session.configDir === profileDir(p),
     );
     return profile
-      ? { profile: profile.id, groupId: null, parentId: null, ephemeral: false }
+      ? { profile: profile.id, groupId: null, parentId: null, ephemeral: false, permissions: null }
       : undefined;
   }
 

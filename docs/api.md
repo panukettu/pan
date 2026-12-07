@@ -23,11 +23,12 @@ const client = await connect("ws://127.0.0.1:7433/ws", { token, events: [session
 | method                                                                      | does                                                                                                                                                                                                                                      |
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sessions({limit, provider, cwd, search})`                                  | all providers' sessions, newest activity first                                                                                                                                                                                            |
-| `detail(id)`                                                                | `{session, items, prompts}`; live timeline or native history                                                                                                                                                                              |
+| `detail(id)`                                                                | `{session, items, prompts, commands}`; live timeline or native history; `commands` (`{name, description, hint}`) while pan runs the session, else empty                                                                                   |
 | `start({profiles, cwd, text, images, permissions, model, title, parentId})` | one session per profile; >1 makes a group; `errors` lists failures; `parentId` (a session id or `bridge:<token>`) is recorded, and without `permissions` the sessions take its mode                                                       |
 | `send({ids, text, images})`                                                 | follow-up to each id (resumes non-live ones in their stored mode)                                                                                                                                                                         |
 | `interrupt(id)` / `release(id)`                                             | stop the turn / stop pan's process for the session                                                                                                                                                                                        |
-| `configure({id, model, effort})`                                            | the session's model and/or reasoning effort from its next turn (resumes a non-live one); rejects what the provider doesn't offer                                                                                                          |
+| `configure({id, model, effort, permissions})`                               | the session's model, reasoning effort and/or permission mode from its next turn (resumes a non-live one; the mode is stored for later resumes); rejects what the provider doesn't offer                                                   |
+| `runCommand({id, name, args})`                                              | run one of the session's commands as a turn (resumes a non-live one)                                                                                                                                                                      |
 | `answer({sessionId, promptId, optionId, text})`                             | answer a permission request or question; `optionId: "text"` + text                                                                                                                                                                        |
 | `handoff({from, to, instruction, permissions})`                             | continue the task in another profile with the transcript                                                                                                                                                                                  |
 | `consult({id, profiles, question, context, deliver, withTurn})`             | read-only peer opinions, with the source's conversation unless `context: false`; optionally posted back; `withTurn`: cancelled when the source's running turn ends or it detaches (`{ok: false, text: "cancelled with the asking turn"}`) |
@@ -48,12 +49,13 @@ shared db), which refreshes the lease every 10 s; resuming one another process h
 dead or hasn't refreshed it for 30 s is taken over. `answer` takes only one of the prompt's own option ids, or
 `"text"` with non-empty text for a question; anything else throws and the prompt stays pending.
 
-A `SessionInfo` carries `model`, `effort` (the reasoning effort, as the provider names it) and `context`
+A `SessionInfo` carries `permissions` (the mode pan runs it in; null for sessions pan never ran), `model`, `effort` (the reasoning effort, as the provider names it) and `context`
 (`{usedTokens, windowTokens}`: the latest request's prompt tokens and the model's window, `windowTokens` null when
 unknown); each is null when the provider doesn't report it, and a live session emits `session` when one changes.
 
-Events (`PanEvent`): `session`, `item`, `delta`, `prompt`, `prompt_resolved`, `turn`, `usage`, `group`.
-Ephemeral sessions (asks/consults) emit only `prompt`, `prompt_resolved` and `usage`.
+Events (`PanEvent`): `session`, `item`, `delta`, `prompt`, `prompt_resolved`, `turn`, `usage`, `group`, `commands`
+(the full list a running session offers now, replacing the last one). Ephemeral sessions (asks/consults) emit only
+`prompt`, `prompt_resolved` and `usage`.
 
 `connect(url, {token, events})` filters events on the server: `"all"` (default), `"none"`, or session ids (plus the
 global `usage` and `group` events). `token` is a string or a `() => Promise<string>` lookup run before every dial; a

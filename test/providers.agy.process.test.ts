@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { agyDriver } from "../src/providers/agy/index.ts";
-import type { OpenOptions, Profile } from "../src/types.ts";
+import type { OpenOptions, Profile, SessionCommand } from "../src/types.ts";
 import {
   afterFirstTurn,
   fakeCli,
@@ -12,6 +12,7 @@ import {
   panOn,
   Recorder,
   replyTo,
+  afterTurnOf,
 } from "./fakes/harness.ts";
 
 const cli = fakeCli("agy");
@@ -52,7 +53,37 @@ test("agy switches a session's model and thought level", async () => {
   await pan.configure({ id, model: "gemini-other" });
   await pan.configure({ id, effort: "low" });
   expect((await pan.detail(id)).session).toMatchObject({ model: "gemini-other", effort: "low" });
-  expect(await replyTo(pan, id, "SETTINGS")).toBe("gemini-other low");
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("gemini-other low default");
+  await pan.dispose();
+});
+
+test("agy offers the commands it reports and runs one as a turn", async () => {
+  const pan = panOn(agyDriver());
+  const offered = new Promise<SessionCommand[]>((resolve) => {
+    pan.subscribe((e) => (e.type === "commands" ? resolve(e.commands) : undefined));
+  });
+  const { id } = await afterFirstTurn(pan, "agy", "hello");
+  const commands = [
+    { name: "goal", description: "Set a goal", hint: "<goal>" },
+    { name: "compact", description: "Compact the conversation", hint: "" },
+  ];
+  expect(await offered).toEqual(commands);
+  expect((await pan.detail(id)).commands).toEqual(commands);
+  const ran = await afterTurnOf(pan, id, async () =>
+    pan.runCommand({ id, name: "goal", args: "ship it" }),
+  );
+  expect(ran).toBe("heard: /goal ship it");
+  await pan.dispose();
+});
+
+test("agy switched to full approves its permission requests itself", async () => {
+  const pan = panOn(agyDriver());
+  const { id } = await afterFirstTurn(pan, "agy", "hello");
+  await pan.configure({ id, permissions: "full" });
+  expect((await pan.detail(id)).session.permissions).toBe("full");
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("gemini-fake high auto");
+  expect(await replyTo(pan, id, "PERMIT")).toBe("allow");
+  expect(await pan.pending()).toEqual([]);
   await pan.dispose();
 });
 

@@ -93,13 +93,18 @@ export async function afterFirstTurn(pan: Pan, profile: string, text: string) {
   return session;
 }
 
-/** Sends the text to the session and returns the last reply once the turn ended. */
-export async function replyTo(pan: Pan, id: string, text: string) {
+/** Runs the action on the session and returns the last reply once the turn it started ended. */
+export async function afterTurnOf(pan: Pan, id: string, act: () => Promise<void>) {
   const { items } = await afterTurn(pan, async () => {
-    await pan.send({ ids: [id], text });
+    await act();
     return id;
   });
   return items.flatMap((i) => (i.kind === "assistant" ? [i.text] : [])).at(-1) ?? "";
+}
+
+/** Sends the text to the session and returns the last reply once the turn ended. */
+export async function replyTo(pan: Pan, id: string, text: string) {
+  return afterTurnOf(pan, id, async () => pan.send({ ids: [id], text }));
 }
 
 /** Driver events as a session's user sees them: replies, prompts, finished turns. */

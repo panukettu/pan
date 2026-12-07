@@ -5,6 +5,7 @@ import type {
   PanEvent,
   PendingPrompt,
   PermissionMode,
+  SessionCommand,
   SessionInfo,
   UsageReport,
 } from "../types.ts";
@@ -60,7 +61,10 @@ export interface TuiState {
   usage: UsageReport[];
   groups: Group[];
   cwd: string;
+  /** the mode new sessions start in */
   permissions: PermissionMode;
+  /** what each running session offers, as it last said; absent while unknown */
+  commands: Map<string, SessionCommand[]>;
   /** sessions whose tool output is shown in full */
   expanded: Set<string>;
   /** sessions with a turn running → when the TUI saw it start */
@@ -97,6 +101,7 @@ export function initialState({ cwd, permissions }: TuiInit): TuiState {
     groups: [],
     cwd,
     permissions,
+    commands: new Map(),
     expanded: new Set(),
     turns: new Map(),
     notice: "",
@@ -193,6 +198,10 @@ export function applyEvent(state: TuiState, event: PanEvent) {
     }
     case "turn": {
       markTurn(state, event.sessionId, event.phase);
+      break;
+    }
+    case "commands": {
+      state.commands.set(event.sessionId, event.commands);
       break;
     }
     default: {
@@ -356,4 +365,15 @@ export function recall(history: History, current: string, delta: number) {
 export function sessionLabel(state: TuiState, id: string) {
   const session = state.sessions.find((s) => s.id === id);
   return session ? `${session.profile} · ${session.title || session.nativeId}` : id;
+}
+
+/** What the selected session offers; empty while unknown. */
+export function offeredCommands(state: TuiState) {
+  return state.commands.get(state.selected ?? "") ?? [];
+}
+
+/** The selected session's permission mode, else the one new sessions start in. */
+export function shownPermissions(state: TuiState) {
+  const session = state.sessions.find((s) => s.id === state.selected);
+  return session?.permissions ?? state.permissions;
 }

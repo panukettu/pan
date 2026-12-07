@@ -64,10 +64,20 @@ concurrent reads, refreshes included, join the fetch already running.
   `model` and `thought_level` and `usage_update`. Listings: claude reads model, effort and context use (no window)
   from the transcript's last main-thread reply, codex model and effort from `thread/list`, agy none. A resumed
   session starts with what its listing showed.
-- `configure` switches a session's model and effort for its next turns, resuming it when pan isn't running it: claude
-  control requests `set_model` and `apply_flag_settings {effortLevel}` (the CLI accepts any effort, so pan checks
-  it); codex checks both against `model/list` and sends them on every `turn/start`; agy `session/set_config_option`
-  on the options of category `model` and `thought_level`.
+- `configure` switches a session's model, effort and permission mode for its next turns, resuming it when pan isn't
+  running it; a new mode is stored, so later resumes keep it. claude: control requests `set_model`,
+  `apply_flag_settings {effortLevel}` (the CLI accepts any effort, so pan checks it) and `set_permission_mode`
+  (`default`/`auto`/`bypassPermissions`; every claude session pan runs is launched with
+  `--allow-dangerously-skip-permissions`, which the CLI requires to switch to bypassPermissions later). codex: model
+  and effort checked against `model/list`; they and the mode's `approvalPolicy` + `sandboxPolicy` go on every
+  `turn/start`. agy: `session/set_config_option` on the options of category `model` and `thought_level`;
+  `session/set_mode` (full: pan approves what agy still asks).
+- Commands (`SessionCommand`: name, description, hint) come from the running session and replace the last list
+  (`commands` event, `detail().commands`): claude the `initialize` reply's `commands` and `system/commands_changed`;
+  codex `/compact` plus enabled skills from `skills/list` (again on `skills/changed`); agy
+  `available_commands_update`. `runCommand` runs one as a turn: claude and agy as the text `/name args` (their CLIs
+  expand it), codex a skill as a turn with `$name args` plus a `skill` input item, `compact` as
+  `thread/compact/start`.
 - Messaging a session pan isn't running resumes it (`--resume`, `thread/resume`, `session/resume`) with its history.
 - Streaming: `item` (upsert by id) + `delta` (append text) events; `prompt`/`prompt_resolved` for permission requests
   and questions (a request with several questions is one prompt per question, `<requestId>#<i>`, asked in turn and
@@ -94,7 +104,7 @@ Asks/consults run read-only: claude `dontAsk` with only `--tools Read,Grep,Glob`
   interrupted) or its process exits, the asks are released and answer "cancelled with the asking turn". CLI and TUI
   consults run to completion.
 - MCP bridge (`pan mcp`, injected when `bridge: true`): tools `ask_agents`, `handoff`, `start_sessions`,
-  `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (the caller's own session when no id is given). The calling session is identified by a per-process token.
+  `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (model and effort only, so an agent can't change a permission mode; the caller's own session when no id is given). The calling session is identified by a per-process token.
   `start_sessions` records the caller as `parentId` and starts the children in its permission mode; lineage only,
   cancelling or releasing the parent leaves them running.
   Requests run concurrently; on stdin EOF the bridge writes every reply still in flight before it exits.

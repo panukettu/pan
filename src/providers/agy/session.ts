@@ -1,4 +1,5 @@
 import type {
+  AvailableCommand,
   ContentBlock,
   McpServer,
   NewSessionRequest,
@@ -7,6 +8,7 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionConfigOption,
+  SessionNotification,
 } from "@agentclientprotocol/sdk";
 
 import { encodeImage } from "../../core/images.ts";
@@ -122,7 +124,7 @@ export class AgySession implements Handle {
     this.nativeId = opened.sessionId;
     this.onConfig(opened.configOptions);
     this.unlisten = this.host.listen(this.nativeId, {
-      update: (n) => this.timeline.apply(n.update),
+      update: (n) => this.onUpdate(n),
       permission: async (request, signal) => this.onPermission(request, signal),
       exit: (error) => this.sink({ type: "exit", error }),
     });
@@ -151,13 +153,27 @@ export class AgySession implements Handle {
     }
   }
 
-  async configure({ model, effort }: SessionSettings) {
+  /** `full` is agy's auto mode with pan approving what agy still asks. */
+  async configure({ model, effort, permissions }: SessionSettings) {
     if (model) {
       await this.setOption("model", model);
     }
     if (effort) {
       await this.setOption("thought_level", effort);
     }
+    if (permissions && this.opts) {
+      await this.agent().request("session/set_mode", {
+        sessionId: this.nativeId,
+        modeId: MODES[permissions],
+      });
+      this.opts = { ...this.opts, permissions };
+      this.sink({ type: "meta", permissions });
+    }
+  }
+
+  /** ACP slash commands are prompts whose text starts with `/name`. */
+  async runCommand(name: string, args: string) {
+    await this.send({ text: `/${name} ${args}`.trim() });
   }
 
   async answer(promptId: string, optionId: string) {
@@ -201,6 +217,23 @@ export class AgySession implements Handle {
       value,
     });
     this.onConfig(response.configOptions);
+  }
+
+  private onUpdate({ update }: SessionNotification) {
+    if (update.sessionUpdate === "available_commands_update") {
+      this.offer(update.availableCommands);
+      return;
+    }
+    this.timeline.apply(update);
+  }
+
+  private offer(commands: AvailableCommand[]) {
+    const offered = commands.map((c) => ({
+      name: c.name,
+      description: c.description,
+      hint: c.input?.hint ?? "",
+    }));
+    this.sink({ type: "commands", commands: offered });
   }
 
   private onConfig(options: SessionConfigOption[] | null | undefined) {

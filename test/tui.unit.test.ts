@@ -55,6 +55,7 @@ function session(id: string, title: string, updatedAt = Date.now()): SessionInfo
     model: null,
     effort: null,
     context: null,
+    permissions: "ask",
     ephemeral: false,
   };
 }
@@ -332,7 +333,7 @@ describe("layout", () => {
     const line = plain(statusLine(state, layoutFor(140), at));
     expect(line).toContain("[ opus 5.5  · high · 31%:15:20 · 4%]");
     expect(line).toContain("⚑ 2 waiting");
-    expect(line).toContain("perm ask");
+    expect(line).toMatch(/^ list +ask +⚑ 2 waiting +\[ opus/u);
     expect(line).not.toContain("/work");
     state.marked = new Set(["a", "b"]);
     expect(plain(statusLine(state, layoutFor(140), at))).not.toContain("opus");

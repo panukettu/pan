@@ -1,6 +1,8 @@
 /**
  * Just enough of `codex app-server` (JSON-RPC lines) for the driver tests. Turn texts: PERMIT asks to run a
- * command, ASK asks three questions, SETTINGS replies with the model and effort the turns asked for; anything else is echoed. Every reply reports the thread's token usage. Env: FAKE_PID_FILE gets the pid, FAKE_LOG every
+ * command, ASK asks three questions, SETTINGS replies with the model, effort, approval policy and sandbox the thread and
+ * turns asked for; a turn with a skill item replies with it; `thread/compact/start` runs a compaction turn; anything
+ * else is echoed. Every reply reports the thread's token usage. Env: FAKE_PID_FILE gets the pid, FAKE_LOG every
  * line received, FAKE_INIT=fail refuses `initialize`.
  */
 import { appendFileSync } from "node:fs";
@@ -11,7 +13,17 @@ const env = process.env;
 const waiting = new Map<number, (result: Json) => void>();
 let seq = 100;
 let turn = 0;
-const settings = { model: "gpt-fake", effort: "high" };
+const settings = { model: "gpt-fake", effort: "high", approval: "", sandbox: "" };
+
+const SKILLS = [
+  {
+    name: "plan-work",
+    description: "Plan the work",
+    path: "/skills/plan-work/SKILL.md",
+    enabled: true,
+  },
+  { name: "switched-off", description: "Disabled", path: "/skills/off/SKILL.md", enabled: false },
+];
 
 const QUESTIONS = [
   {
@@ -42,6 +54,7 @@ function catalogEntry(model: string) {
 const RESULTS: Json = {
   initialize: { userAgent: "fake-codex" },
   "model/list": { data: ["gpt-fake", "gpt-other"].map(catalogEntry), nextCursor: null },
+  "skills/list": { data: [{ cwd: "/work", skills: SKILLS, errors: [] }] },
   "thread/start": {
     thread: { id: "t1", model: "gpt-fake", reasoningEffort: "high" },
     model: "gpt-fake",
@@ -94,9 +107,24 @@ function ask(method: string, params: Json, then: (result: Json) => void) {
   });
 }
 
-function onTurn(text: string) {
+function compact() {
+  turn += 1;
+  const item = { type: "contextCompaction", id: `c-${turn}` };
+  notify("turn/started", { turn: { id: `turn-${turn}` } });
+  notify("item/started", { item });
+  notify("item/completed", { item });
+  notify("thread/compacted", {});
+  notify("turn/completed", { turn: { id: `turn-${turn}`, error: null } });
+}
+
+function onTurn(input: Json[]) {
   turn += 1;
   notify("turn/started", { turn: { id: `turn-${turn}` } });
+  const text = input[0]?.["text"];
+  const skill = input.find((i) => i["type"] === "skill");
+  if (skill) {
+    return say(`skill ${skill["name"]} ${skill["path"]}: ${text}`);
+  }
   if (text === "PERMIT") {
     return ask("item/commandExecution/requestApproval", { command: "rm -rf build" }, (r) =>
       say(r["decision"]),
@@ -108,7 +136,8 @@ function onTurn(text: string) {
     );
   }
   if (text === "SETTINGS") {
-    return say(`${settings.model} ${settings.effort}`);
+    const { model, effort, approval, sandbox } = settings;
+    return say(`${model} ${effort} ${approval} ${sandbox}`);
   }
   return say(`heard: ${text}`);
 }
@@ -118,10 +147,19 @@ function onRequest(message: Json) {
     return out({ id: message["id"], error: { message: "initialize refused" } });
   }
   out({ id: message["id"], result: RESULTS[message["method"]] ?? {} });
+  if (message["method"] === "thread/start") {
+    const { approvalPolicy, sandbox } = message["params"];
+    Object.assign(settings, { approval: approvalPolicy, sandbox });
+  }
+  if (message["method"] === "thread/compact/start") {
+    compact();
+  }
   if (message["method"] === "turn/start") {
-    const { model, effort } = message["params"];
+    const { model, effort, approvalPolicy, sandboxPolicy } = message["params"];
     Object.assign(settings, model ? { model } : {}, effort ? { effort } : {});
-    onTurn(message["params"].input[0].text);
+    Object.assign(settings, approvalPolicy ? { approval: approvalPolicy } : {});
+    Object.assign(settings, sandboxPolicy ? { sandbox: sandboxPolicy.type } : {});
+    onTurn(message["params"].input);
   }
   return undefined;
 }

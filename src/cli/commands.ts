@@ -16,7 +16,6 @@ import type {
   PermissionMode,
   ProviderId,
   SessionInfo,
-  SessionSettings,
   StartRequest,
   StartResult,
 } from "../types.ts";
@@ -612,11 +611,8 @@ const help: Command = {
 };
 
 /** `pan model ID NAME`, `pan effort ID LEVEL`: one setting of one session, from its next turn. */
-function settingCommand(name: keyof SessionSettings, value: string): Command {
-  const command = simple(
-    { group: "sessions", args: `ID ${value}`, about: `the session's ${name} from its next turn` },
-    async (c, a) => c.configure({ id: a[0] ?? "", [name]: a[1] }),
-  );
+/** The command, refusing an ID without its second argument (named `value`) before a host starts. */
+function withSecond(command: Command, value: string): Command {
   return {
     ...command,
     run: async (argv, config) => {
@@ -627,6 +623,59 @@ function settingCommand(name: keyof SessionSettings, value: string): Command {
     },
   };
 }
+
+function settingCommand(name: "model" | "effort", value: string): Command {
+  const info: CommandInfo = {
+    group: "sessions",
+    args: `ID ${value}`,
+    about: `the session's ${name} from its next turn`,
+  };
+  return withSecond(
+    simple(info, async (c, a) => c.configure({ id: a[0] ?? "", [name]: a[1] })),
+    value,
+  );
+}
+
+const permInfo: CommandInfo = {
+  group: "sessions",
+  args: "ID MODE",
+  about: "the session's permission mode (ask, auto, full), kept when it resumes",
+};
+
+const setPerm = simple(permInfo, async (c, a) =>
+  c.configure({ id: a[0] ?? "", permissions: permissionOf(a[1] ?? "") }),
+);
+
+/** A bad mode fails before a host starts. */
+const perm = withSecond(
+  {
+    ...setPerm,
+    run: async (argv, config) => {
+      if (argv[0]) {
+        permissionOf(argv[1] ?? "");
+      }
+      await setPerm.run(argv, config);
+    },
+  },
+  "MODE",
+);
+
+const run = withSecond(
+  simple(
+    {
+      group: "sessions",
+      args: "ID NAME [ARGS]",
+      about: "run one of the session's commands or skills (/compact, …) as a turn",
+    },
+    async (c, a) =>
+      c.runCommand({
+        id: a[0] ?? "",
+        name: (a[1] ?? "").replace(/^\//u, ""),
+        args: a.slice(2).join(" "),
+      }),
+  ),
+  "NAME",
+);
 
 export const COMMANDS: Record<string, Command> = {
   tui,
@@ -641,6 +690,8 @@ export const COMMANDS: Record<string, Command> = {
   ),
   model: settingCommand("model", "NAME"),
   effort: settingCommand("effort", "LEVEL"),
+  perm,
+  run,
   release: simple(
     { group: "sessions", args: "ID", about: "stop pan's process for a session" },
     async (c, a) => c.release(a[0] ?? ""),
