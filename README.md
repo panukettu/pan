@@ -1,43 +1,32 @@
 # pan
 
-my **Claude Code**, **Codex** and **Antigravity** entrypoint
+my **claude** / **codex** / **antigravity** entrypoint.   
+view/group/steer sessions, cross-agent handoffs, usage etc.
+## install
+```sh
+curl -fsSL https://2p.gs/pan.sh | bash
+```
 
-view sesssions, group sessions, steer sesssions, permits, cross-agent handoffs, usage etc.
 
-a MCP server `pan` is provided with
-`ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`.
 
-pan only drives ToS-compliant vendor interfaces:
+### requirements
+- [Bun](https://bun.sh)
+- `claude`, `codex`, `agy` (signed-in)  
+
+
+pan drives ToS-compliant vendor interfaces:
 
 - claude-code: stream-json
 - openai-codex: app-server
 - antigravity: acp
 
-**no credentials or agent loops** but **use at your own risk**
+the MCP server `pan` provides:  
 
-- read: [docs/architecture](docs/architecture.md)
+`ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`.
 
-## install
+**no credentials or agent loops** BUT **use at your own risk**, read: [docs/architecture](docs/architecture.md)
 
-- `claude`, `codex`, `agy` (signed-in)
-
-release binary (macOS arm64) into `~/.pan/bin/pan` (`PAN_INSTALL_DIR` overrides, `PAN_VERSION=v0.1.0` pins):
-
-```sh
-curl -fsSL https://github.com/panukettu/pan/releases/latest/download/install.sh | bash
-export PATH="$HOME/.pan/bin:$PATH"   # once, in ~/.zshrc
-```
-
-from source ([Bun](https://bun.com)):
-
-```sh
-bun install
-ln -s "$PWD/src/cli/cli.ts" ~/.local/bin/pan   # or: bun run pan …
-```
-
-release: bump `version` in package.json, push tag `v<version>`, the workflow tests, builds (`bun run build`) and publishes.
-
-## Use
+### examples
 
 ```sh
 pan                                   # TUI
@@ -58,6 +47,8 @@ pan help                              # duping: `pan ls --help`
 pan version                           # pan + running host version (also -v, --version)
 pan kill                              # stop the host and its sessions
 ```
+
+### info
 
 `ls`: ● live | ▶ running | ? waiting for you | ◆ open in CLI | · not attached
 
