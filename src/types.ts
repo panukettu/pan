@@ -47,6 +47,16 @@ export interface SessionCommand {
   hint: string;
 }
 
+/** A model a running session's agent can switch to; `configure` takes its name. */
+export interface SessionModel {
+  name: string;
+  label: string;
+  /** the model the session reports once it runs this one */
+  id: string;
+  /** the efforts it takes; empty when it takes none */
+  efforts: string[];
+}
+
 /** How full a session's context window is, as its provider last reported it. */
 export interface ContextUse {
   usedTokens: number;
@@ -189,6 +199,8 @@ export type PanEvent =
   | { type: "group"; group: Group }
   /** the commands a running session offers now, replacing those it offered before */
   | { type: "commands"; sessionId: string; commands: SessionCommand[] }
+  /** the models a running session can switch to now, replacing those it offered before */
+  | { type: "models"; sessionId: string; models: SessionModel[] }
   /**
    * Emitted locally by the remote client when its socket drops, reconnects or is closed. On a reconnect's `open`,
    * `resync` is true when events were lost (refetch state) and false when the missed ones were replayed.
@@ -310,6 +322,7 @@ export interface SessionDetail {
   prompts: PendingPrompt[];
   /** what the session offers while pan runs it; empty otherwise */
   commands: SessionCommand[];
+  models: SessionModel[];
 }
 
 /** The whole surface a UI needs. Implemented in-process by the core and remotely by the client. */
@@ -425,6 +438,7 @@ export type DriverEvent =
       permissions?: PermissionMode;
     }
   | { type: "commands"; commands: SessionCommand[] }
+  | { type: "models"; models: SessionModel[] }
   | { type: "usage"; usage: UsageReport }
   | { type: "exit"; error: string | null };
 

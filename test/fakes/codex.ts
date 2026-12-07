@@ -48,12 +48,22 @@ const QUESTIONS = [
 
 function catalogEntry(model: string) {
   const efforts = ["low", "high"].map((reasoningEffort) => ({ reasoningEffort, description: "" }));
-  return { id: model, model, supportedReasoningEfforts: efforts };
+  const hidden = model === "gpt-hidden";
+  return {
+    id: model,
+    model,
+    displayName: model.toUpperCase(),
+    hidden,
+    supportedReasoningEfforts: efforts,
+  };
 }
 
 const RESULTS: Json = {
   initialize: { userAgent: "fake-codex" },
-  "model/list": { data: ["gpt-fake", "gpt-other"].map(catalogEntry), nextCursor: null },
+  "model/list": {
+    data: ["gpt-fake", "gpt-other", "gpt-hidden"].map(catalogEntry),
+    nextCursor: null,
+  },
   "skills/list": { data: [{ cwd: "/work", skills: SKILLS, errors: [] }] },
   "thread/start": {
     thread: { id: "t1", model: "gpt-fake", reasoningEffort: "high" },

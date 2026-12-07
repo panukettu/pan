@@ -30,12 +30,14 @@ import {
   composerLines,
   COMPOSER_ROWS,
   draftRows,
+  fitUsage,
   type Layout,
   layoutFor,
   paneFit,
   paneHeight,
   STATUS_ROWS,
   spacing,
+  usageAbove,
 } from "./layout.ts";
 import { infoBorder, statusLine } from "./lines.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
@@ -49,11 +51,11 @@ import {
   loadingTimeline,
   moveGroupCursor,
   nextWaiting,
-  offeredCommands,
   type Output,
   recall,
   remember,
   samePrompt,
+  sessionOffer,
   setSessions,
   shownPermissions,
   toggleGroupMarks,
@@ -72,6 +74,7 @@ import {
   transcript,
   transcriptKey,
   usagePanel,
+  usageRows,
 } from "./view.ts";
 
 type Actions = Record<string, () => unknown>;
@@ -148,7 +151,7 @@ function topPane(ctx: RenderContext) {
     ...PANEL,
     id: "usage-box",
     title: " usage ",
-    width: layoutFor(ctx.width).usage || 1,
+    width: layoutFor(ctx.width).usage.width || 1,
     flexShrink: 0,
   });
   const usage = new TextRenderable(ctx, { id: "usage", content: "" });
@@ -460,6 +463,7 @@ export class TuiApp {
       const detail = await this.client.detail(id);
       if (detail.session.attached) {
         this.state.commands.set(id, detail.commands);
+        this.state.models.set(id, detail.models);
       }
       return detail.items;
     } catch (error) {
@@ -664,7 +668,7 @@ export class TuiApp {
       this.setFocus("list");
       return;
     }
-    const completed = completeSlash(draft, offeredCommands(this.state));
+    const completed = completeSlash(draft, sessionOffer(this.state));
     if (completed !== null) {
       this.setDraft(completed);
     }
@@ -887,23 +891,31 @@ export class TuiApp {
     }, REDRAW_MS);
   }
 
-  /** Size-dependent parts: the usage panel shrinks, then hides below 100 columns. */
-  private applyLayout(): Layout {
-    const layout = layoutFor(this.renderer.width);
-    this.w.usageBox.visible = layout.usage > 0;
-    this.w.usageBox.width = Math.max(1, layout.usage);
-    return layout;
+  /**
+   * The top pane `top` rows tall incl. borders, hidden without room for a row: the usage panel beside the list, above
+   * it below 100 columns, or gone to the status line; then the list.
+   */
+  private placeTop(layout: Layout, top: number, rows: number) {
+    const { place, width } = layout.usage;
+    this.w.top.height = top;
+    this.w.top.visible = top > BORDER;
+    this.w.usageBox.visible = place !== "status";
+    this.w.top.flexDirection = place === "above" ? "column-reverse" : "row";
+    this.w.usageBox.width = Math.max(1, width);
+    this.w.usageBox.height = place === "above" ? usageAbove(layout, rows) : "auto";
+    this.drawList(layout, top - usageAbove(layout, rows));
   }
 
   private redraw() {
     if (this.renderer.isDestroyed) {
       return;
     }
-    const layout = this.applyLayout();
-    const pane = this.drawUsage(layout);
-    const bar = this.drawBar(layout, pane);
+    const wide = layoutFor(this.renderer.width);
+    const { pane, rows } = this.drawUsage(wide);
+    const bar = this.drawBar(wide, pane);
     const { top, log } = paneFit(this.renderer.height, pane, bar);
-    this.drawList(layout, top);
+    const layout = fitUsage(wide, top, rows);
+    this.placeTop(layout, top, rows);
     this.drawComposer(layout, top + bar);
     this.drawTranscript(layout.width - LOG_CHROME, log);
     this.drawChrome(layout);
@@ -922,14 +934,21 @@ export class TuiApp {
     this.drawTitle();
   }
 
-  /** Returns the top pane's height for its rows: the list's, or the usage panel's when it is taller. */
+  /**
+   * Returns the usage panel's rows, and the top pane's height for the list's rows beside the panel's when they are
+   * more, or under the panel above it.
+   */
   private drawUsage(layout: Layout) {
     const { state } = this;
-    const usage = usagePanel(state.usage, layout.usage);
+    const { place, width } = layout.usage;
+    const usage =
+      place === "above" ? usageRows(state.usage, width) : usagePanel(state.usage, width);
     this.w.usage.content = usage;
     const list = state.view === "groups" ? visibleGroups(state) : visibleSessions(state);
-    const rows = Math.max(1, list.length, layout.usage > 0 ? rowsOf(usage) : 0);
-    return paneHeight(this.renderer.height, rows);
+    const rows = rowsOf(usage);
+    const content = place === "beside" ? Math.max(list.length, rows) : list.length;
+    const pane = paneHeight(this.renderer.height, Math.max(1, content)) + usageAbove(layout, rows);
+    return { pane, rows };
   }
 
   /** The prompt bar under a top pane `pane` tall, and the composer's placeholder; returns the bar's rows. */
@@ -986,11 +1005,9 @@ export class TuiApp {
     }
   }
 
-  /** The top pane, `height` rows incl. borders; hidden without room for a row. */
+  /** The list box, `height` rows incl. borders. */
   private drawList(layout: Layout, height: number) {
     const { w, state } = this;
-    w.top.height = height;
-    w.top.visible = height > BORDER;
     const rows = height - BORDER;
     if (state.view === "groups") {
       w.list.content = groupList(state, layout, rows);

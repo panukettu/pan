@@ -26,6 +26,17 @@ const COMMANDS = [
   { name: "review", description: "Review a pull request", argumentHint: "" },
 ];
 
+const MODELS = [
+  {
+    value: "fake-opus",
+    resolvedModel: "claude-fake-opus-1",
+    displayName: "Fake Opus",
+    description: "",
+    supportedEffortLevels: ["low", "high", "max"],
+  },
+  { value: "fake-haiku", displayName: "Fake Haiku", description: "" },
+];
+
 function startMode() {
   if (argv.includes("--dangerously-skip-permissions")) {
     return "bypassPermissions";
@@ -172,7 +183,7 @@ function setMode(requestId: string, next: string) {
 function onControl(requestId: string, request: Json) {
   if (request["subtype"] === "initialize") {
     out({ type: "system", subtype: "init", model, effort });
-    return settle(requestId, null, { commands: COMMANDS });
+    return settle(requestId, null, { commands: COMMANDS, models: MODELS });
   }
   if (request["subtype"] === "set_permission_mode") {
     return setMode(requestId, request["mode"]);

@@ -12,6 +12,7 @@ import type {
   OpenOptions,
   ProviderId,
   SessionCommand,
+  SessionModel,
   SessionSettings,
   TextItem,
 } from "../src/types.ts";
@@ -36,6 +37,11 @@ function item(kind: "user" | "assistant", text: string): TextItem {
  * BADSEND, exits mid-turn on CRASH, finishes the turn before `send` resolves on FAST and replies after SLOW_MS on SLOW. Closing takes a moment and
  * reports the exit itself, like a real process; a send into a closing handle fails.
  */
+const FAKE_MODELS: SessionModel[] = [
+  { name: "fake-opus", label: "Fake Opus", id: "fake-opus-1", efforts: ["low", "high", "max"] },
+  { name: "fake-haiku", label: "Fake Haiku", id: "fake-haiku-1", efforts: [] },
+];
+
 const FAKE_COMMANDS: SessionCommand[] = [
   { name: "compact", description: "summarize the conversation", hint: "[focus]" },
   { name: "review", description: "review the changes", hint: "" },
@@ -58,6 +64,7 @@ class FakeHandle implements Handle {
     this.cwd = opts.cwd;
     world.alive.add(this.key());
     sink({ type: "commands", commands: FAKE_COMMANDS });
+    sink({ type: "models", models: FAKE_MODELS });
   }
 
   async send(input: Input) {

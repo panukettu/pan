@@ -48,9 +48,13 @@ test("codex sessions show their model, effort and the last request's context use
   await pan.dispose();
 });
 
-test("codex switches a session's model and effort from its next turn on", async () => {
+test("codex offers its listed models, then switches a session's model and effort from its next turn on", async () => {
   const pan = panOn(codexDriver());
   const { id } = await afterFirstTurn(pan, "codex", "hello");
+  expect((await pan.detail(id)).models).toEqual([
+    { name: "gpt-fake", label: "GPT-FAKE", id: "gpt-fake", efforts: ["low", "high"] },
+    { name: "gpt-other", label: "GPT-OTHER", id: "gpt-other", efforts: ["low", "high"] },
+  ]);
   await pan.configure({ id, model: "gpt-other" });
   await pan.configure({ id, effort: "low" });
   expect((await pan.detail(id)).session).toMatchObject({ model: "gpt-other", effort: "low" });

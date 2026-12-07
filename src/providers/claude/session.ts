@@ -1,5 +1,6 @@
 import type {
   EffortLevel,
+  ModelInfo,
   PermissionResult,
   PermissionUpdate,
   SDKControlRequest,
@@ -24,6 +25,7 @@ import type {
   PromptOption,
   PermissionMode,
   Question,
+  SessionModel,
   SessionSettings,
   ToolItem,
   ToolStatus,
@@ -88,6 +90,15 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"] satisfies EffortLevel[
 
 function isEffort(value: string): value is EffortLevel {
   return EFFORTS.some((e) => e === value);
+}
+
+function sessionModel(model: ModelInfo): SessionModel {
+  return {
+    name: model.value,
+    label: model.displayName,
+    id: model.resolvedModel ?? model.value,
+    efforts: model.supportedEffortLevels ?? [],
+  };
 }
 
 const READ_ONLY_FLAGS = ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"];
@@ -257,11 +268,13 @@ export class ClaudeSession implements Handle {
     });
   }
 
-  /** The reply lists the commands; a process that exits first reports that through its exit. */
+  /** The reply lists the commands and models; a process that exits first reports that through its exit. */
   private async initialize() {
     try {
       const response = await this.request({ subtype: "initialize" });
       this.offer(wire<SlashCommand[]>(response["commands"] ?? []));
+      const models = wire<ModelInfo[]>(response["models"] ?? []);
+      this.sink({ type: "models", models: models.map((m) => sessionModel(m)) });
     } catch {
       // the exit event carries the failure
     }

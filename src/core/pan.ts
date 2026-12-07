@@ -58,6 +58,7 @@ const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>([
   "session",
   "turn",
   "commands",
+  "models",
 ]);
 const ASK_CANCELLED = "cancelled with the asking turn";
 
@@ -281,12 +282,12 @@ export class Pan implements PanClient {
   async detail(id: string): Promise<SessionDetail> {
     const live = this.liveOf(id);
     if (live) {
-      const commands = live.commands();
-      return { session: live.info, items: live.timeline(), prompts: live.pending(), commands };
+      const offers = { commands: live.commands(), models: live.offeredModels() };
+      return { session: live.info, items: live.timeline(), prompts: live.pending(), ...offers };
     }
     const session = await this.findInfo(id);
     const items = await this.drivers[session.provider].history(session.nativeId, session.cwd);
-    return { session, items, prompts: [], commands: [] };
+    return { session, items, prompts: [], commands: [], models: [] };
   }
 
   async start(req: StartRequest): Promise<StartResult> {

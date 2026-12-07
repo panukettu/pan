@@ -1,4 +1,9 @@
-import type { SessionConfigOption, SessionUpdate, ToolCallContent } from "@agentclientprotocol/sdk";
+import type {
+  SessionConfigOption,
+  SessionConfigSelectOption,
+  SessionUpdate,
+  ToolCallContent,
+} from "@agentclientprotocol/sdk";
 
 import { clipOutput, textItem, toolItem } from "../../core/items.ts";
 import type { DriverEvent, DriverSink, ToolItem, ToolStatus } from "../../types.ts";
@@ -38,10 +43,31 @@ function currentValue(options: SessionConfigOption[], category: string) {
 }
 
 /** The session's model and effort from its config options (ACP categories `model` and `thought_level`). */
-export function configMeta(options: SessionConfigOption[]): DriverEvent {
+function configMeta(options: SessionConfigOption[]): DriverEvent {
   const model = currentValue(options, "model");
   const effort = currentValue(options, "thought_level");
   return { type: "meta", ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+}
+
+/** The values a select option offers, out of their groups. */
+function choices(options: SessionConfigOption[], category: string): SessionConfigSelectOption[] {
+  const option = options.find((o) => o.category === category);
+  if (option?.type !== "select") {
+    return [];
+  }
+  return option.options.flatMap((o) => ("options" in o ? o.options : [o]));
+}
+
+/** The session's model and effort, and the models it can switch to: every one takes every thought level. */
+export function configEvents(options: SessionConfigOption[]): DriverEvent[] {
+  const efforts = choices(options, "thought_level").map((c) => c.value);
+  const models = choices(options, "model").map((c) => ({
+    name: c.value,
+    label: c.name,
+    id: c.value,
+    efforts,
+  }));
+  return [configMeta(options), { type: "models", models }];
 }
 
 /** Folds ACP session updates into timeline items; text chunks coalesce until something else happens. */
@@ -84,7 +110,9 @@ export class AcpTimeline {
       this.onInfo(update.title);
     }
     if (update.sessionUpdate === "config_option_update") {
-      this.sink(configMeta(update.configOptions));
+      for (const event of configEvents(update.configOptions)) {
+        this.sink(event);
+      }
     }
     if (update.sessionUpdate === "usage_update") {
       this.sink({ type: "meta", context: { usedTokens: update.used, windowTokens: update.size } });

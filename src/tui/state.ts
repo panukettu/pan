@@ -6,9 +6,11 @@ import type {
   PendingPrompt,
   PermissionMode,
   SessionCommand,
+  SessionModel,
   SessionInfo,
   UsageReport,
 } from "../types.ts";
+import type { Offer } from "./slash.ts";
 
 export interface Timeline {
   items: Item[];
@@ -65,6 +67,8 @@ export interface TuiState {
   permissions: PermissionMode;
   /** what each running session offers, as it last said; absent while unknown */
   commands: Map<string, SessionCommand[]>;
+  /** the models each running session can switch to, as it last said */
+  models: Map<string, SessionModel[]>;
   /** sessions whose tool output is shown in full */
   expanded: Set<string>;
   /** sessions with a turn running → when the TUI saw it start */
@@ -102,6 +106,7 @@ export function initialState({ cwd, permissions }: TuiInit): TuiState {
     cwd,
     permissions,
     commands: new Map(),
+    models: new Map(),
     expanded: new Set(),
     turns: new Map(),
     notice: "",
@@ -200,12 +205,9 @@ export function applyEvent(state: TuiState, event: PanEvent) {
       markTurn(state, event.sessionId, event.phase);
       break;
     }
-    case "commands": {
-      state.commands.set(event.sessionId, event.commands);
-      break;
-    }
     default: {
       applyOther(state, event);
+      applyOffer(state, event);
     }
   }
 }
@@ -226,6 +228,15 @@ function applyOther(state: TuiState, event: PanEvent) {
   }
   if (event.type === "connection") {
     state.connection = event.state;
+  }
+}
+
+function applyOffer(state: TuiState, event: PanEvent) {
+  if (event.type === "commands") {
+    state.commands.set(event.sessionId, event.commands);
+  }
+  if (event.type === "models") {
+    state.models.set(event.sessionId, event.models);
   }
 }
 
@@ -368,8 +379,13 @@ export function sessionLabel(state: TuiState, id: string) {
 }
 
 /** What the selected session offers; empty while unknown. */
-export function offeredCommands(state: TuiState) {
-  return state.commands.get(state.selected ?? "") ?? [];
+export function sessionOffer(state: TuiState): Offer {
+  const id = state.selected ?? "";
+  return {
+    commands: state.commands.get(id) ?? [],
+    models: state.models.get(id) ?? [],
+    model: state.sessions.find((s) => s.id === id)?.model ?? null,
+  };
 }
 
 /** The selected session's permission mode, else the one new sessions start in. */

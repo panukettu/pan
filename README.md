@@ -139,7 +139,8 @@ the placeholder indicates where message is sent:
 - pasted text keeps its lines, alt+enter adds a line, the composer supports max 4 rows.
 - ↑ on the first line / ↓ on the last recall lines sent
 - typing `/` suggests commands with descriptions, the selected session's own after pan's
-- tab completes commands
+- tab completes commands, and after `/model ` / `/effort ` the selected session's models / its model's efforts
+  (listed as you type)
 - `ctrl+a` selects the whole draft: `ctrl+c` copies it, backspace clears it
 
 #### copy
@@ -159,8 +160,8 @@ the placeholder indicates where message is sent:
 
 - layout follows terminal size
 - listing pane size equals it's rows (max. 42% of the screen)
-- usage panel shrinks <130 columns, hides below 100
-  - status line shows a one-line usage summary
+- usage panel shrinks <130 columns; below 100 it moves above the sessions, a row per source
+  - without rows for it, the status line shows a one-line usage summary
 - narrow lines drop parts by priority: status line keeps the mode chip + bracket, info line keeps target + notice
 - `q` or `ctrl+c` quits (`ctrl+c` copies a selection first)
 

@@ -176,6 +176,7 @@ describe("show -f", () => {
         items: [{ id: "m1", kind: "assistant", text: "Hello", at: 1 }],
         prompts: [],
         commands: [],
+        models: [],
       };
     });
     void follow(client, A);

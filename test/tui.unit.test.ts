@@ -8,7 +8,7 @@ import { cells, clipCells, fit } from "../src/tui/cells.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
 import { parseStatus } from "../src/tui/git.ts";
 import { keyName } from "../src/tui/keys.ts";
-import { type Layout, layoutFor } from "../src/tui/layout.ts";
+import { fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
 import { infoBorder, statusLine } from "../src/tui/lines.ts";
 import {
   applyEvent,
@@ -247,13 +247,13 @@ describe("answers apply only to the selected session", () => {
 
 describe("layout", () => {
   test.each([
-    [50, 0, 48],
-    [80, 0, 78],
-    [110, 36, 72],
-    [140, 42, 96],
-  ])("%i cols: usage %i, list %i", (width, usageWidth, list) => {
+    [50, "above", 50, 48],
+    [80, "above", 80, 78],
+    [110, "beside", 36, 72],
+    [140, "beside", 42, 96],
+  ] as const)("%i cols: usage %s %i wide, list %i", (width, place, usageWidth, list) => {
     const layout = layoutFor(width);
-    expect(layout.usage).toBe(usageWidth);
+    expect(layout.usage).toEqual({ place, width: usageWidth });
     expect(layout.list).toBe(list);
     const { meta, profile, model, cwd, title } = layout.columns;
     expect(3 + meta + profile + model + cwd + title).toBe(list);
@@ -295,16 +295,16 @@ describe("layout", () => {
       ...usage,
       windows: [{ label: "five hour window", usedPercent: 100, resetsAt }],
     };
-    const { usage: width } = layoutFor(110);
+    const { width } = layoutFor(110).usage;
     const text = plain(usagePanel([report], width));
     expect(text).toContain("↻23h45m");
     for (const row of text.split("\n")) expect(cells(row)).toBeLessThanOrEqual(width - 2);
   });
 
-  test("narrow status line carries a usage summary and the first key hints", () => {
+  test("without rows for the usage panel the status line carries a usage summary and the first key hints", () => {
     const state = stateWith("b", []);
     state.usage = [{ ...usage, source: "codex", label: "Codex" }];
-    const narrow = plain(statusLine(state, layoutFor(80)));
+    const narrow = plain(statusLine(state, fitUsage(layoutFor(80), 3, 1)));
     expect(narrow).toContain("Codex 42%");
     expect(narrow).toContain("enter write · ? help");
     expect(cells(narrow)).toBeLessThanOrEqual(80);

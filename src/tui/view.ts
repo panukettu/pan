@@ -25,6 +25,7 @@ import type {
   TextItem,
   ToolItem,
   UsageReport,
+  UsageWindow,
 } from "../types.ts";
 import { cells, clipCells, clipStart, fit, splitCells, wrapCells, wrapWords } from "./cells.ts";
 import type { Columns, Layout } from "./layout.ts";
@@ -38,7 +39,17 @@ import {
   visibleSessions,
   waitingIds,
 } from "./state.ts";
-import { TONE, chunk, levelTone, meter, over, painted, pill, segmentChunk } from "./theme.ts";
+import {
+  TONE,
+  chunk,
+  clipRow,
+  levelTone,
+  meter,
+  over,
+  painted,
+  pill,
+  segmentChunk,
+} from "./theme.ts";
 
 const NL = "\n";
 const CURSOR = "▌";
@@ -375,6 +386,35 @@ export function usagePanel(reports: UsageReport[], width: number) {
     ...(r.error ? [TONE.red.fg(`${clipCells(` ${r.error}`, inner)}${NL}`)] : usageWindow(r, inner)),
   ]);
   return new StyledText(chunks);
+}
+
+/** a source's label in the rows above the list, at most */
+const ROW_LABEL = 14;
+
+function windowChunks(w: UsageWindow): TextChunk[] {
+  return [
+    TONE.subtle.fg(`  ${w.label} `),
+    levelTone(w.usedPercent).fg(`${String(Math.round(w.usedPercent)).padStart(3)}%`),
+    TONE.subtle.fg(w.resetsAt ? ` ↻${until(w.resetsAt)}` : ""),
+  ];
+}
+
+/** The usage panel above the list, `width` cells incl. its border: a row per source, its windows side by side. */
+export function usageRows(reports: UsageReport[], width: number) {
+  if (reports.length === 0) {
+    return usagePanel(reports, width);
+  }
+  const label = Math.min(ROW_LABEL, Math.max(...reports.map((r) => cells(r.label))));
+  const rows = reports.map((r) =>
+    clipRow(
+      [
+        bold(TONE.cream.fg(fit(r.label, label))),
+        ...(r.error ? [TONE.red.fg(`  ${r.error}`)] : r.windows.flatMap((w) => windowChunks(w))),
+      ],
+      width - 2,
+    ),
+  );
+  return new StyledText(rows.flatMap((row, i) => (i === 0 ? row : [chunk(NL), ...row])));
 }
 
 function peak(report: UsageReport) {

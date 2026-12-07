@@ -93,9 +93,18 @@ test("claude sessions show their model, effort and the main thread's context use
   await pan.dispose();
 });
 
-test("claude switches a session's model and effort for its next turns, refusing what the CLI refuses", async () => {
+test("claude offers its CLI's models, then switches a session's model and effort for its next turns, refusing what the CLI refuses", async () => {
   const pan = panOn(driver);
   const { id } = await afterFirstTurn(pan, "claude", "hello");
+  expect((await pan.detail(id)).models).toEqual([
+    {
+      name: "fake-opus",
+      label: "Fake Opus",
+      id: "claude-fake-opus-1",
+      efforts: ["low", "high", "max"],
+    },
+    { name: "fake-haiku", label: "Fake Haiku", id: "fake-haiku", efforts: [] },
+  ]);
   await pan.configure({ id, model: "fake-opus" });
   await pan.configure({ id, effort: "low" });
   expect((await pan.detail(id)).session).toMatchObject({ model: "fake-opus", effort: "low" });

@@ -2,7 +2,7 @@ import { RGBA, type TextChunk, bg, bold, fg, italic, underline } from "@opentui/
 
 import { isHex } from "../shared/format.ts";
 import type { Hex, NamedStyle, Segment, Style } from "../types.ts";
-import { cells, splitCells } from "./cells.ts";
+import { cells, clipCells, splitCells } from "./cells.ts";
 
 type Paint = (input: TextChunk | string) => TextChunk;
 
@@ -101,4 +101,14 @@ export function meter(percent: number, width: number): TextChunk[] {
     levelTone(percent).fg(METER_FULL.repeat(filled)),
     TONE.faint.fg(METER_EMPTY.repeat(width - filled)),
   ];
+}
+
+/** The chunks cut to `width` cells. */
+export function clipRow(row: TextChunk[], width: number): TextChunk[] {
+  let room = width;
+  return row.map((c) => {
+    const text = cells(c.text) <= room ? c.text : clipCells(c.text, room);
+    room -= cells(text);
+    return { ...c, text };
+  });
 }

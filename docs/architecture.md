@@ -79,6 +79,9 @@ concurrent reads, refreshes included, join the fetch already running.
   `available_commands_update`. `runCommand` runs one as a turn: claude and agy as the text `/name args` (their CLIs
   expand it), codex a skill as a turn with `$name args` plus a `skill` input item, `compact` as
   `thread/compact/start`.
+- Models (`SessionModel`: `name` for `configure`, label, the `id` the session then reports, its efforts) replace the
+  last list the same way (`models` event, `detail().models`): claude the `initialize` reply's `models`; codex
+  `model/list` without hidden models; agy the `model` option's values, each with every `thought_level` value.
 - Messaging a session pan isn't running resumes it (`--resume`, `thread/resume`, `session/resume`) with its history.
 - Streaming: `item` (upsert by id) + `delta` (append text) events; `prompt`/`prompt_resolved` for permission requests
   and questions (a request with several questions is one prompt per question, `<requestId>#<i>`, asked in turn and

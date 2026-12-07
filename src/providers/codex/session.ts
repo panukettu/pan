@@ -10,6 +10,7 @@ import type {
   PromptOption,
   Question,
   SessionCommand,
+  SessionModel,
   SessionSettings,
 } from "../../types.ts";
 import { answerText, dropRequest, questionPrompt, requireOption } from "../questions.ts";
@@ -119,6 +120,11 @@ async function listModels(host: CodexHost) {
   return models;
 }
 
+function sessionModel(model: Model): SessionModel {
+  const efforts = model.supportedReasoningEfforts.map((e) => e.reasoningEffort);
+  return { name: model.model, label: model.displayName, id: model.model, efforts };
+}
+
 /** The catalog entry for the model, refusing a model or an effort it doesn't list. */
 function checkedModel(models: Model[], model: string, effort: string | undefined) {
   const found = models.find((m) => m.model === model || m.id === model);
@@ -180,6 +186,7 @@ export class CodexSession implements Handle {
       exit: (error) => this.sink({ type: "exit", error }),
     });
     void this.loadSkills();
+    void this.loadModels();
   }
 
   async send(input: Input) {
@@ -293,6 +300,17 @@ export class CodexSession implements Handle {
     }
     const skills = this.skills.map((s) => ({ name: s.name, description: s.description, hint: "" }));
     this.sink({ type: "commands", commands: [COMPACT, ...skills] });
+  }
+
+  /** The models `model/list` shows people. */
+  private async loadModels() {
+    try {
+      const models = await listModels(this.host);
+      const shown = models.filter((m) => !m.hidden);
+      this.sink({ type: "models", models: shown.map((m) => sessionModel(m)) });
+    } catch {
+      // a host that can't list them offers none
+    }
   }
 
   private onNotification(message: ServerNotification) {

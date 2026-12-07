@@ -19,7 +19,7 @@ import {
   type TuiState,
   waitingIds,
 } from "./state.ts";
-import { TONE, type Tone, chunk, levelTone, pill } from "./theme.ts";
+import { TONE, type Tone, chunk, clipRow, levelTone, pill } from "./theme.ts";
 import { spinner, usageSummary } from "./view.ts";
 
 /** Key hints are joined with " · "; the branch and what is said about it go together. */
@@ -82,16 +82,6 @@ function spread(segments: Segment[], width: number): Row {
   }
   const gap = Math.max(GAP.length, width - widthOf(left) - widthOf(right));
   return [...left, chunk(" ".repeat(gap)), ...right];
-}
-
-/** The row cut to `width` cells. */
-function clipRow(row: Row, width: number): Row {
-  let room = width;
-  return row.map((c) => {
-    const text = cells(c.text) <= room ? c.text : clipCells(c.text, room);
-    room -= cells(text);
-    return { ...c, text };
-  });
 }
 
 const WORKTREE = /^(?<repo>.+)\/(?:\.claude\/worktrees|\.worktrees)\/(?<tree>.+)$/u;
@@ -267,7 +257,7 @@ function hintChunks(hint: string): TextChunk[] {
 }
 
 function usageSegments(state: TuiState, layout: Layout): Segment[] {
-  if (layout.usage > 0) {
+  if (layout.usage.place !== "status") {
     return [];
   }
   return state.usage.map((r, i) => ({

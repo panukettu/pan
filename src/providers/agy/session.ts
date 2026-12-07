@@ -24,7 +24,7 @@ import type {
 } from "../../types.ts";
 import { requireOption } from "../questions.ts";
 import type { AcpHost } from "./host.ts";
-import { AcpTimeline, configMeta } from "./timeline.ts";
+import { AcpTimeline, configEvents } from "./timeline.ts";
 
 const MODES: Record<OpenOptions["permissions"], string> = {
   ask: "default",
@@ -239,7 +239,9 @@ export class AgySession implements Handle {
   private onConfig(options: SessionConfigOption[] | null | undefined) {
     if (options) {
       this.options = options;
-      this.sink(configMeta(options));
+      for (const event of configEvents(options)) {
+        this.sink(event);
+      }
     }
   }
 

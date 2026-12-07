@@ -1,4 +1,4 @@
-import type { SessionCommand } from "../types.ts";
+import type { SessionCommand, SessionModel } from "../types.ts";
 
 /** Composer slash commands: what each takes and does. */
 export const COMMANDS = {
@@ -33,6 +33,19 @@ export interface SlashMatch {
   session: boolean;
 }
 
+/** What the selected session offers the composer: its commands, its models, the model it runs. */
+export interface Offer {
+  commands: SessionCommand[];
+  models: SessionModel[];
+  model: string | null;
+}
+
+/** A value an argument can take, and what it stands for (empty when the value says it). */
+export interface Choice {
+  value: string;
+  about: string;
+}
+
 export function isCommand(name: string): name is CommandName {
   return Object.hasOwn(COMMANDS, name);
 }
@@ -41,6 +54,8 @@ const NAMES = Object.keys(COMMANDS).filter(isCommand);
 /** `/name` (`//name`: the session's own only) while it is typed, before any argument */
 const TYPING = /^\/(?<own>\/?)(?<head>[\w:.-]*)$/u;
 const TYPED = /^\/(?<own>\/?)(?<head>[\w:.-]+)\s/u;
+/** `/model NAME` or `/effort LEVEL` while the argument is typed */
+const ARGUMENT = /^\/(?<name>model|effort) +(?<arg>\S*)$/u;
 
 /** cells of a help row's keys, indent included: the help view colors a row up to here as keys */
 export const HELP_KEYS = 29;
@@ -68,7 +83,7 @@ export function commandHelp() {
  * Hints for the composer text: pan's commands starting with the name being typed (or the one typed), then the
  * session's own that pan's don't shadow; after `//` only the session's.
  */
-export function slashMatches(draft: string, offered: SessionCommand[]): SlashMatch[] {
+export function slashMatches(draft: string, { commands: offered }: Offer): SlashMatch[] {
   const typing = TYPING.exec(draft)?.groups;
   const parts = typing ?? TYPED.exec(draft)?.groups;
   if (!parts) {
@@ -97,16 +112,51 @@ function commonPrefix(names: string[]) {
   return first.slice(0, length);
 }
 
-/** The composer text after Tab: a unique command name completed, else the common prefix; null when no name is typed. */
-export function completeSlash(draft: string, offered: SessionCommand[]) {
-  const typing = TYPING.exec(draft)?.groups;
-  if (!typing) {
-    return null;
+/** The efforts of the model the session runs; while that is unknown, every model's. */
+function efforts({ models, model }: Offer) {
+  const running = models.find((m) => m.name === model || m.id === model);
+  return running ? running.efforts : [...new Set(models.flatMap((m) => m.efforts))];
+}
+
+function choicesFor(name: string, offer: Offer): Choice[] {
+  if (name === "model") {
+    return offer.models.map((m) => ({ value: m.name, about: m.label === m.name ? "" : m.label }));
   }
-  const prefix = `/${typing["own"] ?? ""}`;
-  const names = slashMatches(draft, offered).map((m) => m.name);
+  return efforts(offer).map((value) => ({ value, about: "" }));
+}
+
+/** The values the `/model` or `/effort` argument being typed can take. */
+export function choiceMatches(draft: string, offer: Offer): Choice[] {
+  const parts = ARGUMENT.exec(draft)?.groups;
+  if (!parts) {
+    return [];
+  }
+  const typed = parts["arg"] ?? "";
+  return choicesFor(parts["name"] ?? "", offer).filter((c) => c.value.startsWith(typed));
+}
+
+/** `prefix` and a unique name with a space after it, else their common prefix; the draft when none match. */
+function completed(draft: string, prefix: string, names: string[]) {
   if (names.length === 1) {
     return `${prefix}${names[0]} `;
   }
   return names.length > 1 ? `${prefix}${commonPrefix(names)}` : draft;
+}
+
+/**
+ * The composer text after Tab: a command name, or the `/model` or `/effort` argument, completed when unique, else
+ * to the common prefix; null when neither is being typed.
+ */
+export function completeSlash(draft: string, offer: Offer) {
+  const argument = ARGUMENT.exec(draft)?.groups;
+  if (argument) {
+    const values = choiceMatches(draft, offer).map((c) => c.value);
+    return completed(draft, `/${argument["name"] ?? ""} `, values);
+  }
+  const typing = TYPING.exec(draft)?.groups;
+  if (!typing) {
+    return null;
+  }
+  const names = slashMatches(draft, offer).map((m) => m.name);
+  return completed(draft, `/${typing["own"] ?? ""}`, names);
 }

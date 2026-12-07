@@ -175,27 +175,33 @@ describe("layout at different widths", () => {
       }
       const row = linesOf(frame).find((l) => l.includes("codex") && l.includes("日本"))!;
       expect(row).toBeDefined();
-      const listRight = width >= 130 ? width - 42 : width;
+      const listRight = { 50: width, 80: width, 140: width - 42 }[width];
       expect(Bun.stringWidth(row.slice(0, row.indexOf("│", 1) + 1))).toBe(listRight);
-      if (width >= 130) {
+      if (width >= 100) {
         expect(frame).toContain("usage");
         expect(frame).toContain("week");
       } else {
-        expect(frame).not.toContain(" usage ");
-        expect(linesOf(frame).at(-1)).toContain("Claude Code 42%");
+        const lines = linesOf(frame);
+        const usage = lines.findIndex((l) => l.includes(" usage "));
+        expect(usage).toBeGreaterThanOrEqual(0);
+        expect(usage).toBeLessThan(lines.findIndex((l) => l.includes(" sessions (1) ")));
+        expect(lines.find((l) => l.includes("Codex"))).toContain("week  42%");
+        expect(lines.at(-1)).not.toContain("Codex 42%");
       }
     },
   );
 
-  test("redraws on resize: the usage panel goes away and comes back", async () => {
+  test("redraws on resize: the usage panel moves above the list, then to the status line when rows run out", async () => {
     const r = await rig(140);
     await r.until((f) => f.includes(" usage ") && f.includes("week"), "usage panel");
     r.t.resize(60, 24);
-    const narrow = await r.until((f) => !f.includes(" usage "), "narrow layout");
-    expect(linesOf(narrow).at(-1)).toContain("Claude Code 42%");
+    const narrow = await r.until((f) => linesOf(f)[0]!.includes(" usage "), "usage above the list");
     for (const line of linesOf(narrow)) {
       expect(Bun.stringWidth(line)).toBeLessThanOrEqual(60);
     }
+    r.t.resize(60, 12);
+    const short = await r.until((f) => !f.includes(" usage "), "no room for usage");
+    expect(linesOf(short).at(-1)).toContain("Claude Code 42%");
     r.t.resize(140, 30);
     await r.until((f) => f.includes(" usage "), "wide layout again");
   });
@@ -488,12 +494,14 @@ function transcriptRows(frame: string, below = "→ ") {
 /** The composer's text row: the status line is last, the composer box's bottom border above it. */
 
 describe("composer and list pane", () => {
-  test("the list pane follows its row count; the transcript gets the rest", async () => {
+  test("the list pane follows its row count under the usage rows; the transcript gets the rest", async () => {
     const r = await rig(80, { height: 40 });
-    const first = await r.frame();
+    const first = await r.until((f) => f.includes("42%"), "usage");
     expect(listBoxRows(first)).toBe(5);
+    // the usage box above: three sources and its borders
+    const usage = 5;
     // a tall terminal spaces the composer: the empty row above it is counted here, its padded box is 4 rows
-    expect(transcriptRows(first)).toBe(40 - 5 - 4 - 1);
+    expect(transcriptRows(first)).toBe(40 - usage - 5 - 4 - 1);
     const lines = linesOf(first);
     const border = lines.findLastIndex((l) => l.startsWith("╭─ "));
     expect(lines[border - 1]?.trim()).toBe("");
@@ -503,7 +511,7 @@ describe("composer and list pane", () => {
     }
     const grown = await r.until((f) => f.includes("sessions (6)"), "six sessions");
     expect(listBoxRows(grown)).toBe(8);
-    expect(transcriptRows(grown)).toBe(40 - 8 - 4 - 1);
+    expect(transcriptRows(grown)).toBe(40 - usage - 8 - 4 - 1);
   });
 
   test("a small terminal keeps the composer and status line; slash hints give way first", async () => {
@@ -648,6 +656,27 @@ describe("composer and list pane", () => {
     await r.t.mockInput.typeText("//nope x");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("claude heard: /nope x"), "the forced command");
+  });
+
+  test("/model and /effort offer the session's models and its model's efforts; tab completes one", async () => {
+    const r = await rig(100);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/new claude hello");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("claude heard: hello"), "the claude session");
+    await r.t.mockInput.typeText("/model ");
+    const models = await r.until((f) => f.includes("fake-haiku"), "the models");
+    expect(models).toContain("fake-opus Fake Opus");
+    await r.t.mockInput.typeText("fake-o");
+    r.t.mockInput.pressTab();
+    await r.until((f) => composerRow(f).includes("/model fake-opus "), "the model completed");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("model fake-opus ·"), "the switch");
+    await r.t.mockInput.typeText("/effort ");
+    await r.until((f) => /low +high +max/u.test(f), "the model's efforts");
+    await r.t.mockInput.typeText("m");
+    r.t.mockInput.pressTab();
+    await r.until((f) => composerRow(f).includes("/effort max "), "the effort completed");
   });
 
   test("tab with a message typed keeps the composer focused", async () => {

@@ -3,11 +3,11 @@ import { StyledText, type TextChunk, bold } from "@opentui/core";
 import { PROVIDER_COLOR } from "../shared/format.ts";
 import type { PendingPrompt } from "../types.ts";
 import { cells, clipCells } from "./cells.ts";
-import { completeSlash, slashMatches } from "./slash.ts";
+import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
-  offeredCommands,
   selectedPrompt,
   sessionLabel,
+  sessionOffer,
   type TuiState,
   waitingElsewhere,
   waitingIds,
@@ -126,20 +126,25 @@ function promptBlock(state: TuiState, width: number, rows: number): Row[] {
 
 /**
  * While a slash command is typed: the matching commands and their usage, the session's own in their own tone; the
- * typed one also says what it does.
+ * typed one also says what it does. While `/model` or `/effort` takes its argument: the values it can take.
  */
 function slashRows(state: TuiState, width: number): Row[] {
-  const offered = offeredCommands(state);
-  const matches = slashMatches(state.draft, offered);
+  const offer = sessionOffer(state);
+  const choices = choiceMatches(state.draft, offer).map((c): Row => [
+    TONE.accent.fg(bold(c.value)),
+    TONE.subtle.fg(c.about && ` ${c.about}`),
+  ]);
+  const matches = slashMatches(state.draft, offer);
   const about = matches.length === 1;
-  const entries = matches.map((m): Row => [
+  const commands = matches.map((m): Row => [
     (m.session ? TONE.cyan : TONE.accent).fg(bold(`/${m.name}`)),
     chunk(m.usage && ` ${m.usage}`),
     TONE.subtle.fg(about ? ` — ${m.about}` : ""),
   ]);
-  const completes = completeSlash(state.draft, offered) !== null;
+  const entries = choices.length > 0 ? choices : commands;
+  const completes = completeSlash(state.draft, offer) !== null;
   const tab = completes ? [[TONE.subtle.fg("tab completes")]] : [];
-  return matches.length > 0 ? wrap([...entries, ...tab], width) : [];
+  return entries.length > 0 ? wrap([...entries, ...tab], width) : [];
 }
 
 function elsewhereRows(state: TuiState, width: number): Row[] {

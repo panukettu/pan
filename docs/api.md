@@ -23,7 +23,7 @@ const client = await connect("ws://127.0.0.1:7433/ws", { token, events: [session
 | method                                                                      | does                                                                                                                                                                                                                                      |
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sessions({limit, provider, cwd, search})`                                  | all providers' sessions, newest activity first                                                                                                                                                                                            |
-| `detail(id)`                                                                | `{session, items, prompts, commands}`; live timeline or native history; `commands` (`{name, description, hint}`) while pan runs the session, else empty                                                                                   |
+| `detail(id)`                                                                | `{session, items, prompts, commands, models}`; live timeline or native history; `commands` (`{name, description, hint}`) and `models` (`{name, label, id, efforts}`) while pan runs the session, else empty                               |
 | `start({profiles, cwd, text, images, permissions, model, title, parentId})` | one session per profile; >1 makes a group; `errors` lists failures; `parentId` (a session id or `bridge:<token>`) is recorded, and without `permissions` the sessions take its mode                                                       |
 | `send({ids, text, images})`                                                 | follow-up to each id (resumes non-live ones in their stored mode)                                                                                                                                                                         |
 | `interrupt(id)` / `release(id)`                                             | stop the turn / stop pan's process for the session                                                                                                                                                                                        |
@@ -53,7 +53,7 @@ A `SessionInfo` carries `permissions` (the mode pan runs it in; null for session
 (`{usedTokens, windowTokens}`: the latest request's prompt tokens and the model's window, `windowTokens` null when
 unknown); each is null when the provider doesn't report it, and a live session emits `session` when one changes.
 
-Events (`PanEvent`): `session`, `item`, `delta`, `prompt`, `prompt_resolved`, `turn`, `usage`, `group`, `commands`
+Events (`PanEvent`): `session`, `item`, `delta`, `prompt`, `prompt_resolved`, `turn`, `usage`, `group`, `commands`, `models`
 (the full list a running session offers now, replacing the last one). Ephemeral sessions (asks/consults) emit only
 `prompt`, `prompt_resolved` and `usage`.
 

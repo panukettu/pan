@@ -6,6 +6,7 @@ import type {
   PanEvent,
   PendingPrompt,
   SessionCommand,
+  SessionModel,
   SessionInfo,
   SessionState,
 } from "../types.ts";
@@ -30,6 +31,7 @@ export class LiveSession {
   private readonly prompts = new Map<string, PendingPrompt>();
   private readonly waiters: TurnWaiter[] = [];
   private offered: SessionCommand[] = [];
+  private models: SessionModel[] = [];
   private readonly emit: Emit;
   private ready = false;
   private running = false;
@@ -69,6 +71,10 @@ export class LiveSession {
 
   commands() {
     return this.offered;
+  }
+
+  offeredModels() {
+    return this.models;
   }
 
   /** Text the assistant produced after the most recent user message. */
@@ -129,7 +135,7 @@ export class LiveSession {
     this.applyReport(event);
   }
 
-  /** What the session reports beside its own state: usage, the commands it offers. */
+  /** What the session reports beside its own state: usage, the commands and models it offers. */
   private applyReport(event: DriverEvent) {
     if (event.type === "usage") {
       this.onUsage?.(event);
@@ -137,6 +143,10 @@ export class LiveSession {
     if (event.type === "commands") {
       this.offered = event.commands;
       this.publish({ type: "commands", sessionId: this.info.id, commands: event.commands });
+    }
+    if (event.type === "models") {
+      this.models = event.models;
+      this.publish({ type: "models", sessionId: this.info.id, models: event.models });
     }
   }
 
