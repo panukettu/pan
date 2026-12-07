@@ -1,4 +1,6 @@
 /** Runs the real TUI in-process on a fake core; used by the PTY test. Env: PAN_HOME (a scratch dir). */
+import path from "node:path";
+
 import { runTui } from "../src/tui/app.ts";
 import { fakePan } from "./tui-harness.ts";
 
@@ -19,6 +21,8 @@ pan.terminal = async () => ({
   env: {},
   clearPrefixes: [],
 });
-await runTui(pan, { cwd: home, permissions: "ask" });
+/** what `O` asks Rex to run, before `open ID` */
+const PAN_CLI = [process.execPath, path.join(import.meta.dir, "..", "src", "cli", "cli.ts")];
+await runTui(pan, { cwd: home, permissions: "ask" }, PAN_CLI);
 await pan.dispose();
 process.exit(0);

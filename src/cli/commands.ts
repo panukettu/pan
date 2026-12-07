@@ -26,6 +26,7 @@ import {
   type Host,
   killHost,
   readDaemonInfo,
+  SELF,
   startHost,
   stopHost,
   wsUrl,
@@ -534,7 +535,7 @@ const tui: Command = {
   run: async (_argv, config) => {
     const client = await ensureHost(config);
     try {
-      await runTui(client, { cwd: process.cwd(), permissions: config.permissions });
+      await runTui(client, { cwd: process.cwd(), permissions: config.permissions }, SELF);
     } finally {
       client.close();
     }

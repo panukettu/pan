@@ -101,6 +101,7 @@ plain `pan` opens host TUI (OpenTUI):
 - `/filter`: tbd
 - `o`: opens the session in its own
   CLI.
+- `O`: in Rex, opens it in its own CLI in a pane beside pan's (`pan open ID`), pan keeps running.
 - `/ask`: 1shot, markdown render
 - `/model NAME`, `/effort LEVEL`: the selected session's model / reasoning effort from its next turn (one session per
   call; a group needs one per session). checked by the provider: claude `set_model` (effort: low…max), codex
@@ -126,6 +127,9 @@ sessions awaiting input shown below:
 - also displayed with `⚑ N waiting`, and in terminals: `pan · N waiting`
 
 `new prompt`: does the bell (unless focused)
+
+terminals that answer the OSC 7501 query (Rex) get pan's status: `blocked` (permission or question, naming the
+sessions), `working`, `error` (a failed turn), `done` once everything is quiet again.
 
 #### composer
 

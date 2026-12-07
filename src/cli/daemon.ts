@@ -13,6 +13,8 @@ import type { Config, DaemonInfo, PanClient } from "../types.ts";
 const CLI_PATH = nodePath.resolve(import.meta.dir, "cli.ts");
 /** `process.execPath` runs this CLI again: a compiled binary is the CLI itself, bun needs the script. */
 const SELF_ARGS = Bun.main.startsWith("/$bunfs/") ? [] : [CLI_PATH];
+/** runs this CLI again */
+export const SELF = [process.execPath, ...SELF_ARGS];
 
 const BOOT_WAIT_MS = 15_000;
 /** A stopping daemon drains its sessions first. */

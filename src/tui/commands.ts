@@ -44,7 +44,7 @@ const LIST_HELP: HelpRow[] = [
   ],
   ["e", "expand / collapse tool output and thinking"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
-  ["o", "open in its own CLI (interactive)"],
+  ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],
   ["r", "refresh list, usage and git state"],
   ["click", "a row selects it, the composer writes"],

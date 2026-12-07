@@ -33,7 +33,8 @@
   palette every TUI color comes from plus the model pill and meters, `view.ts` styled list, transcript and usage
   text, `bars.ts` prompt bar and terminal title, `lines.ts` info line (the composer's top border) and status line, `git.ts` the cwd's branch
   state from `git status`, `slash.ts` slash command table and completion,
-  `commands.ts` composer commands and help, `layout.ts` widths and pane heights, `app.ts` widgets, keys and mouse).
+  `commands.ts` composer commands and help, `layout.ts` widths and pane heights, `rex.ts` the program status
+  (OSC 7501) and Rex panes, `app.ts` widgets, keys and mouse).
 
 ## ToS boundary
 

@@ -1,6 +1,6 @@
 /**
  * A tiny terminal screen for PTY tests: enough of VT100/xterm (cursor moves, erase, SGR ignored, OSC/DCS/APC
- * skipped but the window title kept, bells counted) to read back what a full-screen app like OpenTUI drew. Wide
+ * skipped but the window title and Rex status reports kept, bells counted) to read back what a full-screen app like OpenTUI drew. Wide
  * characters take two cells.
  */
 export class Screen {
@@ -14,6 +14,8 @@ export class Screen {
   title = "";
   /** every window title set, oldest first */
   readonly titles: string[] = [];
+  /** every OSC 7501 (Rex program status) report body, oldest first */
+  readonly statuses: string[] = [];
   bells = 0;
 
   constructor(cols: number, rows: number) {
@@ -90,10 +92,15 @@ export class Screen {
 
   private osc(text: string, i: number) {
     const used = this.stringSeq(text, i);
-    const title = /^\x1b\][02];([^\x07\x1b]*)/u.exec(text.slice(i, i + used));
+    const seq = text.slice(i, i + used);
+    const title = /^\x1b\][02];([^\x07\x1b]*)/u.exec(seq);
     if (title) {
       this.title = title[1] ?? "";
       this.titles.push(this.title);
+    }
+    const status = /^\x1b\]7501;([^?\x07\x1b][^\x07\x1b]*)/u.exec(seq);
+    if (status) {
+      this.statuses.push(status[1] ?? "");
     }
     return used;
   }

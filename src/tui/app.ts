@@ -6,6 +6,7 @@ import {
   type KeyBinding,
   type KeyEvent,
   type MouseEvent,
+  type ProgramStatus,
   type RenderContext,
   ScrollBoxRenderable,
   type Selection,
@@ -37,6 +38,7 @@ import {
   spacing,
 } from "./layout.ts";
 import { infoBorder, statusLine } from "./lines.ts";
+import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { completeSlash } from "./slash.ts";
 import {
   applyEvent,
@@ -78,6 +80,10 @@ type Actions = Record<string, () => unknown>;
 export interface Terminal {
   bell: () => void;
   title: (text: string) => void;
+  /** OSC 7501, for terminals that answered its query */
+  status: (status: ProgramStatus) => void;
+  /** a session's native CLI in a pane beside pan's; null outside Rex */
+  beside: ((id: string) => Promise<void>) | null;
 }
 
 interface Widgets {
@@ -273,6 +279,8 @@ export class TuiApp {
   private title = "";
   /** a native CLI has the terminal */
   private suspended = false;
+  /** the program status last reported */
+  private status: ProgramStatus;
   /** what the transcript was last drawn from: a redraw that changes none of it (a keystroke) skips the markdown work */
   private drawn: unknown[] = [];
   /** the output drawn last, to scroll when it opens or closes */
@@ -283,6 +291,7 @@ export class TuiApp {
     this.renderer = renderer;
     this.terminal = terminal;
     this.state = initialState(init);
+    this.status = programStatus(this.state, "idle");
     this.w = layout(renderer);
     this.w.scroll.verticalScrollBar.onChange = () => this.onScrolled();
     this.w.composer.onContentChange = () => this.onDraft();
@@ -362,7 +371,18 @@ export class TuiApp {
     if (event.type === "turn" && event.phase === "ended") {
       this.guard(this.refreshGit());
     }
+    this.reportStatus();
     this.scheduleRedraw();
+  }
+
+  /** Every change is reported, so a turn too short for a frame still shows as working, then done. */
+  private reportStatus() {
+    const status = programStatus(this.state, this.status.state);
+    if (this.suspended || sameStatus(status, this.status)) {
+      return;
+    }
+    this.status = status;
+    this.terminal.status(status);
   }
 
   /** The client replays missed events when it can (resync false); otherwise every transcript is fetched again. */
@@ -713,6 +733,7 @@ export class TuiApp {
       x: async () => this.withSelected(async (id) => this.client.interrupt(id)),
       R: async () => this.withSelected(async (id) => this.client.release(id)),
       o: async () => this.openNative(),
+      O: async () => this.openBeside(),
       r: async () => Promise.all([this.refresh(), this.refreshUsage(true), this.refreshGit()]),
       "?": async () =>
         this.state.output === null
@@ -783,6 +804,17 @@ export class TuiApp {
     await this.select(id);
   }
 
+  private async openBeside() {
+    const id = this.state.selected;
+    if (!id) {
+      return;
+    }
+    if (!this.terminal.beside) {
+      throw new Error("O opens a Rex pane; this terminal is not Rex");
+    }
+    await this.terminal.beside(id);
+  }
+
   /** Hand the terminal to a native CLI until it exits; the CLI may have set its own title, so pan's is set again. */
   private async suspendFor(command: TerminalCommand) {
     this.suspended = true;
@@ -798,6 +830,7 @@ export class TuiApp {
       await this.renderer.resume();
       this.suspended = false;
       this.title = "";
+      this.reportStatus();
     }
   }
 
@@ -1074,12 +1107,22 @@ function ringStdout() {
   process.stdout.write(BEL);
 }
 
-/** The renderer resets the title when it is destroyed. */
-export async function runTui(client: PanClient, init: TuiInit) {
+function besideIn(block: string | null, pan: string[]) {
+  return block ? async (id: string) => openBesideInRex(block, pan, id) : null;
+}
+
+/** The renderer resets the title when it is destroyed. `pan` runs pan's CLI, for panes of its own. */
+export async function runTui(client: PanClient, init: TuiInit, pan: string[]) {
   const renderer = await createCliRenderer({ exitOnCtrlC: false, autoFocus: false });
   const terminal: Terminal = {
     bell: ringStdout,
     title: (text) => renderer.setTerminalTitle(text),
+    status: (status) => {
+      if (renderer.capabilities?.program_status) {
+        renderer.setProgramStatus(status);
+      }
+    },
+    beside: besideIn(rexBlock(process.env), pan),
   };
   await new TuiApp(client, renderer, init, terminal).run();
 }

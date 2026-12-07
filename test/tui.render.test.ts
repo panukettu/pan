@@ -113,6 +113,8 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     title: (text: string) => {
       title = text;
     },
+    status: () => {},
+    beside: null,
   };
   const app = new TuiApp(wrap(pan), t.renderer, { cwd: home, permissions }, terminal);
   const done = app.run();
@@ -378,6 +380,12 @@ describe("keys", () => {
     expect(marked).toMatch(/2× hello both +(agy,claude|claude,agy)/u);
     r.t.mockInput.pressKey("G");
     await r.until((f) => f.includes("sessions (3)"), "sessions view");
+  });
+
+  test("shift+O outside Rex says it needs Rex and leaves the session in pan", async () => {
+    const r = await rig(100);
+    r.t.mockInput.pressKey("O");
+    await r.until((f) => f.includes("O opens a Rex pane; this terminal is not Rex"), "notice");
   });
 
   test("failing client calls become a notice, not an unhandled rejection", async () => {
