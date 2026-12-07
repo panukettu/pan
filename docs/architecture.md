@@ -64,6 +64,10 @@ concurrent reads, refreshes included, join the fetch already running.
   `model` and `thought_level` and `usage_update`. Listings: claude reads model, effort and context use (no window)
   from the transcript's last main-thread reply, codex model and effort from `thread/list`, agy none. A resumed
   session starts with what its listing showed.
+- `configure` switches a session's model and effort for its next turns, resuming it when pan isn't running it: claude
+  control requests `set_model` and `apply_flag_settings {effortLevel}` (the CLI accepts any effort, so pan checks
+  it); codex checks both against `model/list` and sends them on every `turn/start`; agy `session/set_config_option`
+  on the options of category `model` and `thought_level`.
 - Messaging a session pan isn't running resumes it (`--resume`, `thread/resume`, `session/resume`) with its history.
 - Streaming: `item` (upsert by id) + `delta` (append text) events; `prompt`/`prompt_resolved` for permission requests
   and questions (a request with several questions is one prompt per question, `<requestId>#<i>`, asked in turn and
@@ -90,7 +94,7 @@ Asks/consults run read-only: claude `dontAsk` with only `--tools Read,Grep,Glob`
   interrupted) or its process exits, the asks are released and answer "cancelled with the asking turn". CLI and TUI
   consults run to completion.
 - MCP bridge (`pan mcp`, injected when `bridge: true`): tools `ask_agents`, `handoff`, `start_sessions`,
-  `list_sessions`, `read_session`, `send_to_sessions`. The calling session is identified by a per-process token.
+  `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (the caller's own session when no id is given). The calling session is identified by a per-process token.
   `start_sessions` records the caller as `parentId` and starts the children in its permission mode; lineage only,
   cancelling or releasing the parent leaves them running.
   Requests run concurrently; on stdin EOF the bridge writes every reply still in flight before it exits.

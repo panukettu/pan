@@ -1,4 +1,5 @@
 import type {
+  EffortLevel,
   PermissionResult,
   PermissionUpdate,
   SDKControlRequest,
@@ -21,6 +22,7 @@ import type {
   OpenOptions,
   PromptOption,
   Question,
+  SessionSettings,
   ToolItem,
   ToolStatus,
 } from "../../types.ts";
@@ -63,6 +65,18 @@ const PERMISSION_FLAGS: Record<OpenOptions["permissions"], string[]> = {
   auto: ["--permission-mode", "auto"],
   full: ["--dangerously-skip-permissions"],
 };
+
+/** Control requests pan waits on; the CLI answers each with a `control_response`. */
+interface ControlWait {
+  resolve: (response: Record<string, unknown>) => void;
+  reject: (error: Error) => void;
+}
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] satisfies EffortLevel[];
+
+function isEffort(value: string): value is EffortLevel {
+  return EFFORTS.some((e) => e === value);
+}
 
 const READ_ONLY_FLAGS = ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"];
 
@@ -118,6 +132,7 @@ export class ClaudeSession implements Handle {
   private readonly streamed = new Map<string, string[]>();
   private readonly waiting = new Map<string, Waiting>();
   private readonly texts = new Map<string, string>();
+  private readonly controls = new Map<string, ControlWait>();
   private messageId = "";
   /** the model of the main thread's last reply, which keys its window in a result's `modelUsage` */
   private replyModel = "";
@@ -152,6 +167,22 @@ export class ClaudeSession implements Handle {
   async interrupt() {
     this.control({ subtype: "interrupt" });
     await Promise.resolve();
+  }
+
+  /** `apply_flag_settings` takes any effort, so pan checks it; the CLI checks the model. */
+  async configure({ model, effort }: SessionSettings) {
+    if (effort && !isEffort(effort)) {
+      throw new Error(`claude has no effort ${effort} (has: ${EFFORTS.join(", ")})`);
+    }
+    if (model) {
+      const response = await this.request({ subtype: "set_model", model });
+      const resolved = typeof response["model"] === "string" ? response["model"] : model;
+      this.sink({ type: "meta", model: resolved });
+    }
+    if (effort) {
+      await this.request({ subtype: "apply_flag_settings", settings: { effortLevel: effort } });
+      this.sink({ type: "meta", effort });
+    }
   }
 
   async answer(promptId: string, optionId: string, text?: string) {
@@ -205,11 +236,34 @@ export class ClaudeSession implements Handle {
 
   private control(request: Record<string, unknown>) {
     this.requestSeq += 1;
-    this.proc.write({ type: "control_request", request_id: `p3-${this.requestSeq}`, request });
+    const id = `p3-${this.requestSeq}`;
+    this.proc.write({ type: "control_request", request_id: id, request });
+    return id;
+  }
+
+  private async request(request: Record<string, unknown>) {
+    const id = this.control(request);
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      this.controls.set(id, { resolve, reject });
+    });
+  }
+
+  private settle({ response }: SDKControlResponse) {
+    const wait = this.controls.get(response.request_id);
+    this.controls.delete(response.request_id);
+    if (response.subtype === "error") {
+      wait?.reject(new Error(response.error));
+    } else {
+      wait?.resolve(response.response ?? {});
+    }
   }
 
   private onExit(code: number | null, stderr: string) {
     const error = code ? clip(stderr || `claude exited with ${code}`, 400) : null;
+    for (const wait of this.controls.values()) {
+      wait.reject(new Error(error ?? "claude exited"));
+    }
+    this.controls.clear();
     this.sink({ type: "exit", error });
   }
 
@@ -239,6 +293,9 @@ export class ClaudeSession implements Handle {
     }
     if (message.type === "control_cancel_request") {
       return this.cancel(message.request_id);
+    }
+    if (message.type === "control_response") {
+      return this.settle(message);
     }
     if (message.type === "rate_limit_event") {
       const usage = rateLimitReport(message.rate_limit_info, this.profileId);

@@ -221,6 +221,16 @@ export interface SendRequest extends Input {
   ids: string[];
 }
 
+/** A session's model and reasoning effort for its next turns; a field left out stays as it is. */
+export interface SessionSettings {
+  model?: string;
+  effort?: string;
+}
+
+export interface ConfigureRequest extends SessionSettings {
+  id: string;
+}
+
 export interface AnswerRequest {
   sessionId: string;
   promptId: string;
@@ -287,6 +297,7 @@ export interface PanApi {
   start: (req: StartRequest) => Promise<StartResult>;
   send: (req: SendRequest) => Promise<void>;
   interrupt: (id: string) => Promise<void>;
+  configure: (req: ConfigureRequest) => Promise<void>;
   answer: (req: AnswerRequest) => Promise<void>;
   release: (id: string) => Promise<void>;
   handoff: (req: HandoffRequest) => Promise<SessionInfo>;
@@ -418,6 +429,7 @@ export interface Handle {
   nativeId: string;
   send: (input: Input) => Promise<void>;
   interrupt: () => Promise<void>;
+  configure: (settings: SessionSettings) => Promise<void>;
   answer: (promptId: string, optionId: string, text?: string) => Promise<void>;
   close: () => Promise<void>;
 }

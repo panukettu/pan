@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { isPermissionMode } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
-import type { PanClient, StartResult } from "../types.ts";
+import type { PanClient, SessionSettings, StartResult } from "../types.ts";
 import { clipCells } from "./cells.ts";
 import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slash.ts";
 import {
@@ -205,6 +205,19 @@ const answerCmd: Handler = async (client, state, arg) => {
   return {};
 };
 
+/** `/model NAME`, `/effort LEVEL`: one setting of the selected session. */
+function settingCmd(name: keyof SessionSettings): Handler {
+  return async (client, state, arg) => {
+    if (!arg) {
+      throw new Error(usage(name));
+    }
+    const id = selectedOrThrow(state);
+    const setting: SessionSettings = { [name]: arg };
+    await client.configure({ id, ...setting });
+    return { notice: `${name} ${arg} · ${clipCells(sessionLabel(state, id), NOTICE_LABEL)}` };
+  };
+}
+
 const HANDLERS: Record<CommandName, Handler> = {
   new: startCmd,
   handoff: handoffCmd,
@@ -217,6 +230,8 @@ const HANDLERS: Record<CommandName, Handler> = {
   version: versionCmd,
   help: helpCmd,
   answer: answerCmd,
+  model: settingCmd("model"),
+  effort: settingCmd("effort"),
 };
 
 /** Answer the selected session's pending prompt; prompts of other sessions are never touched. */

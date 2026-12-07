@@ -8,6 +8,7 @@ import type {
   OpenOptions,
   PromptOption,
   Question,
+  SessionSettings,
 } from "../../types.ts";
 import { answerText, dropRequest, questionPrompt, requireOption } from "../questions.ts";
 import type { CodexHost } from "./host.ts";
@@ -15,6 +16,8 @@ import { mapItem } from "./items.ts";
 import type { ServerNotification } from "./protocol/ServerNotification.ts";
 import type { ServerRequest } from "./protocol/ServerRequest.ts";
 import type { AskForApproval } from "./protocol/v2/AskForApproval.ts";
+import type { Model } from "./protocol/v2/Model.ts";
+import type { ModelListResponse } from "./protocol/v2/ModelListResponse.ts";
 import type { SandboxMode } from "./protocol/v2/SandboxMode.ts";
 import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.ts";
 import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.ts";
@@ -67,6 +70,33 @@ function threadParams(opts: OpenOptions) {
   };
 }
 
+async function listModels(host: CodexHost) {
+  const models: Model[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: ModelListResponse = await host.request("model/list", {
+      includeHidden: true,
+      cursor,
+    });
+    models.push(...page.data);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return models;
+}
+
+/** The catalog entry for the model, refusing a model or an effort it doesn't list. */
+function checkedModel(models: Model[], model: string, effort: string | undefined) {
+  const found = models.find((m) => m.model === model || m.id === model);
+  if (!found) {
+    throw new Error(`codex has no model ${model}`);
+  }
+  const efforts = found.supportedReasoningEfforts.map((e) => e.reasoningEffort);
+  if (effort && !efforts.includes(effort)) {
+    throw new Error(`${found.model} has no effort ${effort} (has: ${efforts.join(", ")})`);
+  }
+  return found;
+}
+
 export function toUserInput(input: Input): UserInput[] {
   const images = (input.images ?? []).map((path): UserInput => ({ type: "localImage", path }));
   return [{ type: "text", text: input.text, text_elements: [] }, ...images];
@@ -78,6 +108,9 @@ export class CodexSession implements Handle {
   private readonly sink: DriverSink;
   private readonly waiting = new Map<string, Waiting>();
   private turnId: string | null = null;
+  private model = "";
+  /** what `configure` asked for; every `turn/start` carries it */
+  private settings: SessionSettings = {};
   private unlisten: (() => void) | null = null;
 
   constructor(host: CodexHost, sink: DriverSink) {
@@ -98,6 +131,7 @@ export class CodexSession implements Handle {
           ephemeral: opts.ephemeral,
         });
     this.nativeId = response.thread.id;
+    this.model = response.model;
     const effort = response.reasoningEffort ? { effort: response.reasoningEffort } : {};
     this.sink({ type: "meta", model: response.model, ...effort });
     this.unlisten = this.host.listen(this.nativeId, {
@@ -118,7 +152,7 @@ export class CodexSession implements Handle {
     }
     this.sink({ type: "turn", phase: "started", error: null });
     try {
-      await this.host.request("turn/start", params);
+      await this.host.request("turn/start", { ...params, ...this.settings });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.sink({ type: "turn", phase: "ended", error: message });
@@ -131,6 +165,15 @@ export class CodexSession implements Handle {
       return;
     }
     await this.host.request("turn/interrupt", { threadId: this.nativeId, turnId: this.turnId });
+  }
+
+  /** Checked against `model/list` now, applied from the next `turn/start` on. */
+  async configure(settings: SessionSettings) {
+    const models = await listModels(this.host);
+    const found = checkedModel(models, settings.model ?? this.model, settings.effort);
+    this.model = found.model;
+    this.settings = { ...this.settings, ...settings };
+    this.sink({ type: "meta", ...settings });
   }
 
   async answer(promptId: string, optionId: string, text?: string) {

@@ -63,5 +63,8 @@ describe("pan CLI", () => {
     const stop = await cli(["stop"]);
     expect(stop.stderr).toBe("pan: missing session ID\nusage: pan stop ID\n");
     expect(existsSync(path.join(stop.home, "daemon.json"))).toBe(false);
+    const effort = await cli(["effort", "abc123"]);
+    expect(effort.stderr).toBe("pan: missing LEVEL\nusage: pan effort ID LEVEL\n");
+    expect(existsSync(path.join(effort.home, "daemon.json"))).toBe(false);
   });
 });

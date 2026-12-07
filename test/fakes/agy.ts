@@ -1,7 +1,7 @@
 /**
  * Just enough of `agy acp` (an ACP agent on stdio) for the driver tests. Prompt texts: PERMIT asks permission
  * with allow and reject options, PERMIT-NOREJECT with an allow option only, and replies with the outcome;
- * anything else is echoed. New sessions report their model and thought level, every reply the context use. Env: FAKE_PID_FILE gets the pid, FAKE_INIT=fail refuses `initialize`.
+ * SETTINGS replies with the config options' current values; anything else is echoed. New sessions report their model and thought level, every reply the context use. Env: FAKE_PID_FILE gets the pid, FAKE_INIT=fail refuses `initialize`.
  */
 import {
   type AgentContext,
@@ -21,7 +21,10 @@ const CONFIG: SessionConfigOption[] = [
     category: "model",
     type: "select",
     currentValue: "gemini-fake",
-    options: [{ value: "gemini-fake", name: "Gemini Fake" }],
+    options: [
+      { value: "gemini-fake", name: "Gemini Fake" },
+      { value: "gemini-other", name: "Gemini Other" },
+    ],
   },
   {
     id: "thinking",
@@ -36,6 +39,19 @@ const CONFIG: SessionConfigOption[] = [
   },
 ];
 
+function current() {
+  return CONFIG.map((o) => (o.type === "select" ? o.currentValue : "")).join(" ");
+}
+
+function setOption(configId: string, value: string) {
+  const option = CONFIG.find((o) => o.id === configId);
+  if (option?.type !== "select" || !option.options.some((o) => "value" in o && o.value === value)) {
+    throw new Error(`no ${configId} ${value}`);
+  }
+  option.currentValue = value;
+  return { configOptions: CONFIG };
+}
+
 async function permit(client: AgentContext, sessionId: string, text: string) {
   const response = await client.request("session/request_permission", {
     sessionId,
@@ -44,6 +60,13 @@ async function permit(client: AgentContext, sessionId: string, text: string) {
   });
   const { outcome } = response;
   return outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
+}
+
+async function reply(client: AgentContext, sessionId: string, text: string) {
+  if (text.startsWith("PERMIT")) {
+    return permit(client, sessionId, text);
+  }
+  return text === "SETTINGS" ? current() : `heard: ${text}`;
 }
 
 async function say(client: AgentContext, sessionId: string, text: string) {
@@ -79,14 +102,14 @@ agent({ name: "fake-agy" })
   })
   .onRequest("session/new", () => ({ sessionId: "s1", configOptions: CONFIG }))
   .onRequest("session/set_mode", () => ({}))
+  .onRequest("session/set_config_option", ({ params }) =>
+    setOption(params.configId, String(params.value)),
+  )
   .onRequest("session/close", () => ({}))
   .onRequest("session/prompt", async ({ client, params }) => {
     const [first] = params.prompt;
     const text = first?.type === "text" ? first.text : "";
-    const reply = text.startsWith("PERMIT")
-      ? await permit(client, params.sessionId, text)
-      : `heard: ${text}`;
-    await say(client, params.sessionId, reply);
+    await say(client, params.sessionId, await reply(client, params.sessionId, text));
     return { stopReason: "end_turn" };
   })
   .connect(ndJsonStream(stdout, Bun.stdin.stream()));

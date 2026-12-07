@@ -11,6 +11,7 @@ import type {
   NativeSession,
   OpenOptions,
   ProviderId,
+  SessionSettings,
   TextItem,
 } from "../src/types.ts";
 
@@ -72,6 +73,10 @@ class FakeHandle implements Handle {
 
   async interrupt() {
     this.sink({ type: "turn", phase: "ended", error: "interrupted" });
+  }
+
+  async configure(settings: SessionSettings) {
+    this.sink({ type: "meta", ...settings });
   }
 
   async answer(promptId: string, optionId: string) {

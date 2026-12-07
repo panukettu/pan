@@ -16,6 +16,7 @@ import type {
   PermissionMode,
   ProviderId,
   SessionInfo,
+  SessionSettings,
   StartRequest,
   StartResult,
 } from "../types.ts";
@@ -610,6 +611,23 @@ const help: Command = {
   },
 };
 
+/** `pan model ID NAME`, `pan effort ID LEVEL`: one setting of one session, from its next turn. */
+function settingCommand(name: keyof SessionSettings, value: string): Command {
+  const command = simple(
+    { group: "sessions", args: `ID ${value}`, about: `the session's ${name} from its next turn` },
+    async (c, a) => c.configure({ id: a[0] ?? "", [name]: a[1] }),
+  );
+  return {
+    ...command,
+    run: async (argv, config) => {
+      if (argv[0] && !argv[1]) {
+        throw new UsageError(`missing ${value}`);
+      }
+      await command.run(argv, config);
+    },
+  };
+}
+
 export const COMMANDS: Record<string, Command> = {
   tui,
   ls,
@@ -621,6 +639,8 @@ export const COMMANDS: Record<string, Command> = {
     { group: "sessions", args: "ID", about: "interrupt the current turn" },
     async (c, a) => c.interrupt(a[0] ?? ""),
   ),
+  model: settingCommand("model", "NAME"),
+  effort: settingCommand("effort", "LEVEL"),
   release: simple(
     { group: "sessions", args: "ID", about: "stop pan's process for a session" },
     async (c, a) => c.release(a[0] ?? ""),

@@ -1,6 +1,6 @@
 import { expandAll } from "../shared/modes.ts";
 import { renderTranscript } from "../shared/text.ts";
-import type { AskResult, PanApi } from "../types.ts";
+import type { AskResult, PanApi, SessionSettings } from "../types.ts";
 
 export interface ToolContext {
   api: PanApi;
@@ -74,6 +74,20 @@ async function send(ctx: ToolContext, args: Record<string, unknown>) {
   const ids = strings(args["session_ids"]);
   await ctx.api.send({ ids, text: str(args["text"]) });
   return `Sent to ${ids.join(", ")}.`;
+}
+
+/** The non-empty string fields of the args named like a `SessionSettings` field. */
+function settingsOf(args: Record<string, unknown>): SessionSettings {
+  const model = str(args["model"]);
+  const effort = str(args["effort"]);
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+}
+
+async function configure(ctx: ToolContext, args: Record<string, unknown>) {
+  const settings = settingsOf(args);
+  await ctx.api.configure({ id: str(args["session_id"]) || ctx.self, ...settings });
+  const set = Object.entries(settings).map(([name, value]) => `${name} ${value}`);
+  return `Set ${set.join(", ")} from the next turn.`;
 }
 
 async function start(ctx: ToolContext, args: Record<string, unknown>) {
@@ -163,5 +177,19 @@ export const TOOLS: ToolDef[] = [
       required: ["session_ids", "text"],
     },
     run: send,
+  },
+  {
+    name: "configure_session",
+    description:
+      "Switch a session's model and/or reasoning effort from its next turn; yours when session_id is left out. The agent's CLI refuses names it doesn't offer.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        session_id: { type: "string" },
+        model: { type: "string" },
+        effort: { type: "string", description: "e.g. low, medium, high, xhigh, max" },
+      },
+    },
+    run: configure,
   },
 ];

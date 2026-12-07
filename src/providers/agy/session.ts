@@ -18,6 +18,7 @@ import type {
   OpenOptions,
   OptionKind,
   PromptOption,
+  SessionSettings,
 } from "../../types.ts";
 import { requireOption } from "../questions.ts";
 import type { AcpHost } from "./host.ts";
@@ -78,7 +79,7 @@ async function newOrResumed(
 }
 
 /** Sets the mode, and the model when one is asked for; returns the config options that leaves. */
-async function configure(agent: Agent, sessionId: string, opts: OpenOptions) {
+async function initialConfig(agent: Agent, sessionId: string, opts: OpenOptions) {
   const modeId = opts.readOnly ? "plan" : MODES[opts.permissions];
   await agent.request("session/set_mode", { sessionId, modeId });
   const model = opts.model ?? opts.profile.model;
@@ -101,6 +102,7 @@ export class AgySession implements Handle {
   private readonly waiting = new Map<string, Waiting>();
   private readonly queue: Input[] = [];
   private agentRef: Agent | null = null;
+  private options: SessionConfigOption[] = [];
   private opts: OpenOptions | null = null;
   private running = false;
   private unlisten: (() => void) | null = null;
@@ -149,6 +151,15 @@ export class AgySession implements Handle {
     }
   }
 
+  async configure({ model, effort }: SessionSettings) {
+    if (model) {
+      await this.setOption("model", model);
+    }
+    if (effort) {
+      await this.setOption("thought_level", effort);
+    }
+  }
+
   async answer(promptId: string, optionId: string) {
     const waiting = this.waiting.get(promptId);
     if (!waiting) {
@@ -175,11 +186,26 @@ export class AgySession implements Handle {
       const resumed = await agent.request("session/resume", { ...base, sessionId: opts.resume });
       this.onConfig(resumed.configOptions);
     }
-    this.onConfig(await configure(agent, this.nativeId, opts));
+    this.onConfig(await initialConfig(agent, this.nativeId, opts));
+  }
+
+  /** Sets the config option of the ACP category (`model`, `thought_level`) to the value. */
+  private async setOption(category: string, value: string) {
+    const option = this.options.find((o) => o.category === category);
+    if (!option) {
+      throw new Error(`agy offers no ${category} option`);
+    }
+    const response = await this.agent().request("session/set_config_option", {
+      sessionId: this.nativeId,
+      configId: option.id,
+      value,
+    });
+    this.onConfig(response.configOptions);
   }
 
   private onConfig(options: SessionConfigOption[] | null | undefined) {
     if (options) {
+      this.options = options;
       this.sink(configMeta(options));
     }
   }

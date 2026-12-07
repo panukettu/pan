@@ -29,6 +29,7 @@ import {
 } from "../src/tui/view.ts";
 import type {
   AskResult,
+  ConfigureRequest,
   Item,
   PanClient,
   PendingPrompt,
@@ -132,6 +133,20 @@ describe("answers apply only to the selected session", () => {
       optionId: "text",
       text: "use the staging db",
     });
+  });
+
+  test("/model and /effort switch the selected session only", async () => {
+    const state = stateWith("b", []);
+    state.marked = new Set(["a", "c"]);
+    const configure = mock(async (_req: ConfigureRequest) => {});
+    const client = { configure } as unknown as PanClient;
+    await runComposer(client, state, "/model opus");
+    await runComposer(client, state, "/effort max");
+    expect(configure.mock.calls).toEqual([
+      [{ id: "b", model: "opus" }],
+      [{ id: "b", effort: "max" }],
+    ]);
+    await expect(runComposer(client, state, "/effort")).rejects.toThrow("usage: /effort");
   });
 
   test("/10 picks the tenth option", async () => {

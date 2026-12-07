@@ -22,7 +22,7 @@ pan drives ToS-compliant vendor interfaces:
 
 the MCP server `pan` provides:
 
-`ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`.
+`ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`, `configure_session`.
 
 **no credentials or agent loops** BUT **use at your own risk**, read: [docs/architecture](docs/architecture.md)
 
@@ -37,6 +37,8 @@ pan send 019a2b3c "only you: fix the lint"                # or to one (any uniqu
 pan show 6fac96 -f                    # output + live follow (needs host)
 pan pending                           # permit/prompt/option ids
 pan answer 6fac96 p1 allow            # allow a thing
+pan model 6fac96 opus                 # model / effort from the next turn (one session)
+pan effort 6fac96 high
 pan handoff 6fac96 agy "execute this plan"               # handoff to another agent
 pan consult 6fac96 codex,agy "is this design sound?"      # claude uses codex/agy as read-only consult
 pan usage                             # check usages
@@ -98,6 +100,9 @@ plain `pan` opens host TUI (OpenTUI):
 - `o`: opens the session in its own
   CLI.
 - `/ask`: 1shot, markdown render
+- `/model NAME`, `/effort LEVEL`: the selected session's model / reasoning effort from its next turn (one session per
+  call; a group needs one per session). checked by the provider: claude `set_model` (effort: low…max), codex
+  `model/list`, agy the session's config options.
 - `/version`: TUI + host version
 
 #### prompts

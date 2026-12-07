@@ -11,6 +11,7 @@ import {
   openOptions,
   panOn,
   Recorder,
+  replyTo,
   until,
 } from "./fakes/harness.ts";
 
@@ -43,6 +44,16 @@ test("codex sessions show their model, effort and the last request's context use
     effort: "high",
     context: { usedTokens: 30_000, windowTokens: 258_000 },
   });
+  await pan.dispose();
+});
+
+test("codex switches a session's model and effort from its next turn on", async () => {
+  const pan = panOn(codexDriver());
+  const { id } = await afterFirstTurn(pan, "codex", "hello");
+  await pan.configure({ id, model: "gpt-other" });
+  await pan.configure({ id, effort: "low" });
+  expect((await pan.detail(id)).session).toMatchObject({ model: "gpt-other", effort: "low" });
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("gpt-other low");
   await pan.dispose();
 });
 

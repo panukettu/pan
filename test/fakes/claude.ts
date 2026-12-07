@@ -1,7 +1,8 @@
 /**
  * Just enough of `claude -p --input-format stream-json --output-format stream-json` for the driver tests.
  * User texts: PERMIT asks to run Bash, ASK asks three questions, ARGS replies with argv, COMPACT reports a
- * compaction first, SUBAGENT has a sub-agent reply and a synthetic one after the main one; anything else is echoed. Every turn reports
+ * compaction first, SUBAGENT has a sub-agent reply and a synthetic one after the main one, SETTINGS replies with the model and
+ * effort that `set_model` / `apply_flag_settings` left (model "unknown" is refused); anything else is echoed. Every turn reports
  * a rate limit, and every reply its usage.
  */
 import { argv as processArgv, stdout } from "node:process";
@@ -11,6 +12,8 @@ type Json = Record<string, any>;
 const argv = processArgv.slice(2);
 const replies = new Map<string, (response: Json) => void>();
 let seq = 0;
+let model = "fake-sonnet";
+let effort = "high";
 
 const MAIN_USAGE = {
   input_tokens: 3,
@@ -115,6 +118,9 @@ function onUser(text: string) {
   if (text === "ARGS") {
     return say(argv.join(" "));
   }
+  if (text === "SETTINGS") {
+    return say(`${model} ${effort}`);
+  }
   if (text === "COMPACT") {
     out({
       type: "system",
@@ -125,9 +131,33 @@ function onUser(text: string) {
   return say(`heard: ${text}`, text === "SUBAGENT" ? [SUBAGENT_REPLY, SYNTHETIC_REPLY] : []);
 }
 
+function settle(requestId: string, error: string | null, response: Json = {}) {
+  const body = error
+    ? { subtype: "error", request_id: requestId, error }
+    : { subtype: "success", request_id: requestId, response };
+  out({ type: "control_response", response: body });
+}
+
+function onControl(requestId: string, request: Json) {
+  if (request["subtype"] === "initialize") {
+    out({ type: "system", subtype: "init", model, effort });
+  }
+  if (request["subtype"] === "set_model") {
+    if (request["model"] === "unknown") {
+      return settle(requestId, "unknown model");
+    }
+    model = request["model"];
+    return settle(requestId, null, { model });
+  }
+  if (request["subtype"] === "apply_flag_settings") {
+    effort = request["settings"].effortLevel;
+  }
+  return settle(requestId, null);
+}
+
 function onMessage(message: Json) {
-  if (message["type"] === "control_request" && message["request"].subtype === "initialize") {
-    out({ type: "system", subtype: "init", model: "fake-sonnet", effort: "high" });
+  if (message["type"] === "control_request") {
+    onControl(message["request_id"], message["request"]);
   }
   if (message["type"] === "user") {
     onUser(message["message"].content[0].text);

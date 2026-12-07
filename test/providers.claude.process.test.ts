@@ -6,7 +6,15 @@ import { Pan } from "../src/core/pan.ts";
 import { claudeDriver } from "../src/providers/claude/index.ts";
 import type { OpenOptions, PanEvent, Profile } from "../src/types.ts";
 import { fakeDrivers, testConfig } from "./fake-driver.ts";
-import { afterFirstTurn, fakeCli, openOptions, panOn, Recorder, until } from "./fakes/harness.ts";
+import {
+  afterFirstTurn,
+  fakeCli,
+  openOptions,
+  panOn,
+  Recorder,
+  replyTo,
+  until,
+} from "./fakes/harness.ts";
 
 const cli = fakeCli("claude");
 const profile: Profile = { id: "claude", provider: "claude", label: "Claude Code" };
@@ -81,6 +89,18 @@ test("claude sessions show their model, effort and the main thread's context use
     effort: "high",
     context: { usedTokens: 20_503, windowTokens: 200_000 },
   });
+  await pan.dispose();
+});
+
+test("claude switches a session's model and effort for its next turns, refusing what the CLI refuses", async () => {
+  const pan = panOn(driver);
+  const { id } = await afterFirstTurn(pan, "claude", "hello");
+  await pan.configure({ id, model: "fake-opus" });
+  await pan.configure({ id, effort: "low" });
+  expect((await pan.detail(id)).session).toMatchObject({ model: "fake-opus", effort: "low" });
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("fake-opus low");
+  await expect(pan.configure({ id, model: "unknown" })).rejects.toThrow("unknown model");
+  expect((await pan.detail(id)).session.model).toBe("fake-opus");
   await pan.dispose();
 });
 

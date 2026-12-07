@@ -1,6 +1,6 @@
 /**
  * Just enough of `codex app-server` (JSON-RPC lines) for the driver tests. Turn texts: PERMIT asks to run a
- * command, ASK asks three questions; anything else is echoed. Every reply reports the thread's token usage. Env: FAKE_PID_FILE gets the pid, FAKE_LOG every
+ * command, ASK asks three questions, SETTINGS replies with the model and effort the turns asked for; anything else is echoed. Every reply reports the thread's token usage. Env: FAKE_PID_FILE gets the pid, FAKE_LOG every
  * line received, FAKE_INIT=fail refuses `initialize`.
  */
 import { appendFileSync } from "node:fs";
@@ -11,6 +11,7 @@ const env = process.env;
 const waiting = new Map<number, (result: Json) => void>();
 let seq = 100;
 let turn = 0;
+const settings = { model: "gpt-fake", effort: "high" };
 
 const QUESTIONS = [
   {
@@ -33,8 +34,14 @@ const QUESTIONS = [
   },
 ];
 
+function catalogEntry(model: string) {
+  const efforts = ["low", "high"].map((reasoningEffort) => ({ reasoningEffort, description: "" }));
+  return { id: model, model, supportedReasoningEfforts: efforts };
+}
+
 const RESULTS: Json = {
   initialize: { userAgent: "fake-codex" },
+  "model/list": { data: ["gpt-fake", "gpt-other"].map(catalogEntry), nextCursor: null },
   "thread/start": {
     thread: { id: "t1", model: "gpt-fake", reasoningEffort: "high" },
     model: "gpt-fake",
@@ -100,6 +107,9 @@ function onTurn(text: string) {
       say(JSON.stringify(r)),
     );
   }
+  if (text === "SETTINGS") {
+    return say(`${settings.model} ${settings.effort}`);
+  }
   return say(`heard: ${text}`);
 }
 
@@ -109,6 +119,8 @@ function onRequest(message: Json) {
   }
   out({ id: message["id"], result: RESULTS[message["method"]] ?? {} });
   if (message["method"] === "turn/start") {
+    const { model, effort } = message["params"];
+    Object.assign(settings, model ? { model } : {}, effort ? { effort } : {});
     onTurn(message["params"].input[0].text);
   }
   return undefined;

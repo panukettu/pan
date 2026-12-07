@@ -8,6 +8,8 @@ export const COMMANDS = {
   consult: { usage: "P1,P2 QUESTION", about: "read-only peer opinions, sent back to the session" },
   ask: { usage: "P1,P2 QUESTION", about: "one-shot read-only answers, shown here" },
   answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
+  model: { usage: "NAME", about: "the selected session's model from its next turn" },
+  effort: { usage: "LEVEL", about: "the selected session's reasoning effort from its next turn" },
   img: { usage: "PROMPT", about: "image via OpenRouter" },
   cd: { usage: "DIR", about: "the cwd for new sessions" },
   perm: { usage: "ask|auto|full", about: "the permission mode for new sessions" },

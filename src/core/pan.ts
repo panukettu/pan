@@ -9,6 +9,7 @@ import type {
   AskRequest,
   AskResult,
   Config,
+  ConfigureRequest,
   ConsultRequest,
   Driver,
   Group,
@@ -314,6 +315,11 @@ export class Pan implements PanClient {
 
   async interrupt(id: string) {
     await this.requireLive(id).handle?.interrupt();
+  }
+
+  async configure({ id, ...settings }: ConfigureRequest) {
+    const live = await this.ensureLive(id);
+    await live.handle?.configure(settings);
   }
 
   async answer(req: AnswerRequest) {

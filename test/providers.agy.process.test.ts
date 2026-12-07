@@ -4,7 +4,15 @@ import path from "node:path";
 
 import { agyDriver } from "../src/providers/agy/index.ts";
 import type { OpenOptions, Profile } from "../src/types.ts";
-import { afterFirstTurn, fakeCli, isAlive, openOptions, panOn, Recorder } from "./fakes/harness.ts";
+import {
+  afterFirstTurn,
+  fakeCli,
+  isAlive,
+  openOptions,
+  panOn,
+  Recorder,
+  replyTo,
+} from "./fakes/harness.ts";
 
 const cli = fakeCli("agy");
 
@@ -35,6 +43,16 @@ test("agy sessions show their model, thought level and context use", async () =>
     effort: "high",
     context: { usedTokens: 42_000, windowTokens: 1_000_000 },
   });
+  await pan.dispose();
+});
+
+test("agy switches a session's model and thought level", async () => {
+  const pan = panOn(agyDriver());
+  const { id } = await afterFirstTurn(pan, "agy", "hello");
+  await pan.configure({ id, model: "gemini-other" });
+  await pan.configure({ id, effort: "low" });
+  expect((await pan.detail(id)).session).toMatchObject({ model: "gemini-other", effort: "low" });
+  expect(await replyTo(pan, id, "SETTINGS")).toBe("gemini-other low");
   await pan.dispose();
 });
 

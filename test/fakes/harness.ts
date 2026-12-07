@@ -70,20 +70,36 @@ export function panOn(driver: Driver) {
   return new Pan({ config: testConfig(tempHome()), drivers });
 }
 
-/** Starts a session on the profile and returns what pan shows of it once its first turn ended. */
-export async function afterFirstTurn(pan: Pan, profile: string, text: string) {
+/** Runs the action and returns the session it names once that session's turn ended. */
+async function afterTurn(pan: Pan, act: () => Promise<string>) {
   const ended: string[] = [];
   const off = pan.subscribe((e: PanEvent) => {
     if (e.type === "turn" && e.phase === "ended") {
       ended.push(e.sessionId);
     }
   });
-  const { sessions } = await pan.start({ profiles: [profile], cwd: tmpdir(), text });
-  const id = sessions[0]?.id ?? "";
+  const id = await act();
   await until(() => ended.includes(id));
   off();
-  const { session } = await pan.detail(id);
+  return pan.detail(id);
+}
+
+/** Starts a session on the profile and returns what pan shows of it once its first turn ended. */
+export async function afterFirstTurn(pan: Pan, profile: string, text: string) {
+  const { session } = await afterTurn(pan, async () => {
+    const { sessions } = await pan.start({ profiles: [profile], cwd: tmpdir(), text });
+    return sessions[0]?.id ?? "";
+  });
   return session;
+}
+
+/** Sends the text to the session and returns the last reply once the turn ended. */
+export async function replyTo(pan: Pan, id: string, text: string) {
+  const { items } = await afterTurn(pan, async () => {
+    await pan.send({ ids: [id], text });
+    return id;
+  });
+  return items.flatMap((i) => (i.kind === "assistant" ? [i.text] : [])).at(-1) ?? "";
 }
 
 /** Driver events as a session's user sees them: replies, prompts, finished turns. */

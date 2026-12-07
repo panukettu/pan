@@ -100,6 +100,8 @@ describe("MCP server", () => {
       call(4, "send_to_sessions", { session_ids: [source], text: "from a peer" }),
       call(5, "start_sessions", { agents: ["codex"], prompt: "side task" }),
       call(6, "handoff", { agent: "agy", instruction: "take over" }),
+      call(7, "configure_session", { model: "opus" }),
+      call(8, "configure_session", { session_id: source, effort: "low" }),
     ]);
     const text = (id: number) => replies.find((r) => r.id === id)?.result?.content?.[0]?.text;
     expect(replies.find((r) => r.id === 1)?.result?.tools?.map((t) => t.name)).toEqual([
@@ -109,6 +111,7 @@ describe("MCP server", () => {
       "list_sessions",
       "read_session",
       "send_to_sessions",
+      "configure_session",
     ]);
     expect(text(2)).toContain(source);
     expect(text(3)).toContain("source task");
@@ -118,6 +121,11 @@ describe("MCP server", () => {
     const child = text(5)?.split(": ")[1] ?? "";
     expect((await pan.detail(child)).session.parentId).toBe(source);
     expect(text(6)).toStartWith("Started agy session agy:");
+    expect([text(7), text(8)]).toEqual([
+      "Set model opus from the next turn.",
+      "Set effort low from the next turn.",
+    ]);
+    expect((await pan.detail(source)).session).toMatchObject({ model: "opus", effort: "low" });
   });
 
   // its own core: the peer message above starts a turn on the source whose end would cancel the consult

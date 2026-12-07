@@ -7,6 +7,7 @@ const METHOD_SET = {
   start: true,
   send: true,
   interrupt: true,
+  configure: true,
   answer: true,
   release: true,
   handoff: true,
