@@ -613,8 +613,8 @@ export class TuiApp {
   private readonly optionActions: Actions = {
     a: () => this.w.composer.selectAll(),
     c: () => this.copySelected(),
-    j: () => this.move(-1),
-    k: () => this.move(1),
+    j: () => this.move(1),
+    k: () => this.move(-1),
     h: () => this.retrace(-1),
     l: () => this.retrace(1),
     u: () => {

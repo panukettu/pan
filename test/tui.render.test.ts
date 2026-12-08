@@ -405,7 +405,7 @@ describe("keys", () => {
     await r.until((f) => emptyComposer(f), "the empty composer");
   });
 
-  test("from the composer opt+j/k step up / down the list, opt+h/l go back / forward (Finnish layout: √ ª ˛ ﬁ)", async () => {
+  test("from the composer opt+j/k step down / up the list, opt+h/l go back / forward (Finnish layout: √ ª ˛ ﬁ)", async () => {
     const r = await rig(100);
     await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
     await r.pan.start({ profiles: ["agy"], cwd: "/work", text: "beta" });
@@ -413,10 +413,10 @@ describe("keys", () => {
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("draft");
     const steps: [string, string][] = [
-      ["√", "claude"],
-      ["ª", "codex"],
-      ["√", "claude"],
-      ["√", "agy"],
+      ["ª", "claude"],
+      ["√", "codex"],
+      ["ª", "claude"],
+      ["ª", "agy"],
       ["˛", "claude"],
       ["˛", "codex"],
       ["ﬁ", "claude"],

@@ -149,7 +149,7 @@ composer itself stays empty (with no session, it suggests `/new`). a message to 
 - tab completes commands, and after `/model ` / `/effort ` the selected session's models / its model's efforts
   (listed as you type)
 - `opt+a` selects the whole draft: `opt+c` copies it, backspace clears it
-- `opt+j` / `opt+k` select the session above / below, `opt+h` / `opt+l` go back / forward through the sessions
+- `opt+j` / `opt+k` select the session below / above, `opt+h` / `opt+l` go back / forward through the sessions
   selected this run; the draft stays (the list too)
 
 #### copy
