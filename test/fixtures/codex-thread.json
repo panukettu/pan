@@ -29,7 +29,9 @@
           "status": "completed",
           "aggregatedOutput": "src/config.ts:1:export function loadConfig",
           "exitCode": 0,
-          "commandActions": [],
+          "commandActions": [
+            { "type": "search", "command": "rg loadConfig", "query": "loadConfig", "path": null }
+          ],
           "durationMs": 12,
           "processId": null,
           "startedAtMs": 1764583201500

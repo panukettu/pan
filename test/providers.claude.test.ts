@@ -22,7 +22,7 @@ test("claude transcript maps prompts, replies, reasoning and tool results", () =
   expect(texts).toContain("assistant: Running the build.");
   expect(texts).toContain("reasoning: Add a test for foo.");
   const tool = items.find((i) => i.kind === "tool");
-  expect(tool).toMatchObject({ name: "Bash", summary: "bun run build", status: "failed" });
+  expect(tool).toMatchObject({ action: "run", targets: ["bun run build"], status: "failed" });
   expect(tool?.kind === "tool" && tool.output).toBe("error: missing export foo");
   expect(titleOf(lines)).toBe("Fix failing build");
 });

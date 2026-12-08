@@ -76,10 +76,17 @@ export interface TextItem extends ItemBase {
 
 export type ToolStatus = "running" | "done" | "failed";
 
+/** What a tool call does, so a transcript can sum up a run of calls by kind. */
+export type ToolAction = "read" | "search" | "edit" | "run" | "web" | "delegate" | "other";
+
 export interface ToolItem extends ItemBase {
   kind: "tool";
   name: string;
+  action: ToolAction;
+  /** the input in one line */
   summary: string;
+  /** what the call is about: the files it reads or edits, a pattern, a command, a URL */
+  targets: string[];
   status: ToolStatus;
   output: string;
 }

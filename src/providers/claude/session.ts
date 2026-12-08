@@ -11,7 +11,7 @@ import type {
 
 import { profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
-import { notice, summarizeInput, textItem, toolItem } from "../../core/items.ts";
+import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, spawnLines } from "../../core/proc.ts";
 import { clip } from "../../shared/text.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
@@ -31,7 +31,13 @@ import type {
   ToolStatus,
 } from "../../types.ts";
 import { answerText, dropRequest, questionPrompt, requireOption } from "../questions.ts";
-import { compactNotice, type PromptUsage, promptTokens, resultText } from "./transcript.ts";
+import {
+  claudeTool,
+  compactNotice,
+  type PromptUsage,
+  promptTokens,
+  resultText,
+} from "./transcript.ts";
 import { rateLimitReport } from "./usage.ts";
 
 type ClaudeOut =
@@ -469,7 +475,7 @@ export class ClaudeSession implements Handle {
   }
 
   private startTool(id: string, name: string, input: unknown) {
-    const item = toolItem({ id, name, input });
+    const item = claudeTool(id, name, input);
     this.tools.set(id, item);
     this.sink({ type: "item", item });
   }

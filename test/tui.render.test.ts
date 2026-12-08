@@ -5,7 +5,15 @@ import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testin
 
 import { TuiApp } from "../src/tui/app.ts";
 import { TONE } from "../src/tui/theme.ts";
-import type { Item, Listener, PanClient, PanEvent, PermissionMode } from "../src/types.ts";
+import type {
+  Item,
+  Listener,
+  PanClient,
+  PanEvent,
+  PermissionMode,
+  ToolAction,
+  ToolItem,
+} from "../src/types.ts";
 import { fakePan, tempHome } from "./tui-harness.ts";
 
 const WIDE = "日本語のレビュー 🚀 wide title";
@@ -137,6 +145,40 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   await until((f) => f.includes("sessions (1)"), "the session list");
   return r;
 }
+
+function call(id: string, name: string, action: ToolAction, target: string): ToolItem {
+  const at = 1;
+  return {
+    id,
+    kind: "tool",
+    name,
+    action,
+    summary: target,
+    targets: [target],
+    status: "done",
+    output: "",
+    at,
+  };
+}
+
+const WORK: Item[] = [
+  { id: "u1", kind: "user", text: "tidy up", at: 1 },
+  { id: "r1", kind: "reasoning", text: "first idea", at: 1 },
+  call("t1", "Read", "read", "/src/a.ts"),
+  { id: "r2", kind: "reasoning", text: "**Second** idea", at: 1 },
+  call("t2", "Read", "read", "/src/b.ts"),
+  call("t3", "Grep", "search", "TODO"),
+  {
+    ...call("t4", "Bash", "run", "cd /work && make"),
+    status: "failed",
+    output: numbered("err", 10),
+  },
+  { ...call("t5", "Bash", "run", "ls"), output: numbered("file", 8) },
+  call("t6", "Bash", "run", "ls"),
+  call("t7", "Edit", "edit", "/a/plan.md"),
+  call("t8", "Edit", "edit", "/b/plan.md"),
+  { id: "a1", kind: "assistant", text: "done", at: 1 },
+];
 
 function numbered(prefix: string, count: number) {
   return Array.from({ length: count }, (_, i) => `${prefix}-${i + 1}`).join("\n");
@@ -465,25 +507,24 @@ describe("keys", () => {
     expect(r.world.opened.at(-1)?.permissions).toBe("full");
   });
 
-  test("e expands tool output; a failed tool's output shows either way", async () => {
-    const tool = { kind: "tool", name: "Bash", at: 1 } as const;
-    const r = await rig(100, {
-      height: 44,
-      items: [
-        { ...tool, id: "t1", summary: "make", status: "failed", output: numbered("err", 10) },
-        { ...tool, id: "t2", summary: "ls", status: "done", output: numbered("file", 8) },
-      ],
-    });
-    const collapsed = await r.until((f) => f.includes("ls · 8 lines"), "collapsed output");
+  test("work between messages sums up as runs of similar calls under the latest thought; e shows it all", async () => {
+    const r = await rig(100, { height: 44, items: WORK });
+    const collapsed = await r.until((f) => f.includes("Explored"), "the work");
+    const rows = collapsed.split("\n").map((row) => row.trim());
+    expect(rows).toContain("thinking · Second idea");
+    expect(rows).toContain("✓ Explored 2 files, 1 search  a.ts · b.ts · TODO");
+    expect(rows).toContain("✗ Ran 3 commands  make · ls ×2");
+    expect(rows).toContain("✓ Edited 2 files  plan.md ×2");
+    expect(rows).toContain("cd /work && make");
     expect(collapsed).toContain("err-3");
     expect(collapsed).toContain("… 4 more lines");
-    expect(collapsed).not.toContain("err-5");
-    expect(collapsed).not.toContain("file-5");
+    expect(collapsed).not.toMatch(/err-5|file-5|first idea/u);
     r.t.mockInput.pressKey("e");
-    const expanded = await r.until((f) => f.includes("file-5"), "expanded output");
-    expect(expanded).not.toContain("8 lines");
+    const expanded = await r.until((f) => f.includes("file-5"), "every call");
+    expect(expanded).toContain("first idea");
+    expect(expanded).toContain("✓ Read /src/a.ts");
     r.t.mockInput.pressKey("e");
-    await r.until((f) => f.includes("ls · 8 lines") && f.includes("err-3"), "collapsed again");
+    await r.until((f) => f.includes("Explored") && !f.includes("file-5"), "collapsed again");
   });
 });
 

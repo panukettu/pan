@@ -154,7 +154,9 @@ composer itself stays empty (with no session, it suggests `/new`). a message to 
 
 #### output/thinking
 
-- tools collapse to a count, failed calls show first+last line, one line thinkings: `e` expands / collapses all of it for the selected session.
+- the work between messages collapses to its latest thought and a row per run of similar calls (`✓ Explored 3 files,
+  1 search  a.ts · b.ts · TODO`, `✓ Ran 2 commands  make · ls`, `✓ Edited 1 file  plan.md`); a failed call shows its
+  input and first+last lines. `e` expands / collapses every call and thought for the selected session.
 - groups: `G` toggles group view
   - `space` marks a group session for input
   - `enter` marks + opens composer

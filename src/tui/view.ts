@@ -4,7 +4,6 @@ import {
   NOTICE_MARK,
   PROVIDER_COLOR,
   STATE_MARK,
-  TOOL_MARK,
   ago,
   contextPercent,
   modelName,
@@ -23,7 +22,6 @@ import type {
   Segment,
   SessionInfo,
   TextItem,
-  ToolItem,
   UsageReport,
   UsageWindow,
 } from "../types.ts";
@@ -51,6 +49,7 @@ import {
   pill,
   segmentChunk,
 } from "./theme.ts";
+import { type Work, foldWork, toolChunks, workChunks } from "./work.ts";
 
 const NL = "\n";
 const CURSOR = "▌";
@@ -207,61 +206,12 @@ export function groupList(state: TuiState, layout: Layout, height: number) {
   return new StyledText(rows);
 }
 
-const PREVIEW_LINES = 3;
-const OUTPUT_INDENT = "    ";
-
-function outputLines(item: ToolItem) {
-  const output = item.output.replace(/\s+$/u, "");
-  return output ? output.split("\n") : [];
-}
-
-function previewLine(line: string, width: number) {
-  return `${OUTPUT_INDENT}${clipCells(line, width - OUTPUT_INDENT.length)}`;
-}
-
-/** First and last few lines, each clipped to one row. */
-function preview(lines: string[], width: number) {
-  if (lines.length <= PREVIEW_LINES * 2 + 1) {
-    return lines.map((line) => previewLine(line, width));
-  }
-  return [
-    ...lines.slice(0, PREVIEW_LINES),
-    `… ${lines.length - PREVIEW_LINES * 2} more lines`,
-    ...lines.slice(-PREVIEW_LINES),
-  ].map((line) => previewLine(line, width));
-}
-
-/** A failed tool's output is red, collapsed or expanded; other output is subtle and only shows expanded. */
-function outputBody(item: ToolItem, lines: string[], expanded: boolean, width: number) {
-  const failed = item.status === "failed";
-  if (!expanded && !failed) {
-    return [];
-  }
-  const shown = expanded ? lines.map((line) => `${OUTPUT_INDENT}${line}`) : preview(lines, width);
-  const text = shown.map((line) => `${line}${NL}`).join("");
-  return [failed ? TONE.red.fg(text) : TONE.subtle.fg(text)];
-}
-
-/** Collapsed: a failed tool's output as a preview, other tools' as a line count. Expanded: all of it. */
-function toolChunks(item: ToolItem, expanded: boolean, width: number) {
-  const lines = outputLines(item);
-  const counted = !expanded && item.status !== "failed" && lines.length > 0;
-  return [
-    segmentChunk(TOOL_MARK[item.status]),
-    TONE.cyan.fg(` ${item.name} `),
-    chunk(item.summary),
-    counted ? TONE.subtle.fg(` · ${lines.length} lines`) : chunk(""),
-    chunk(NL),
-    ...outputBody(item, lines, expanded, width),
-  ];
-}
-
 function noticeChunks(item: NoticeItem) {
   const mark = NOTICE_MARK[item.level];
   return [painted(`${mark.text} ${item.text}`, ...mark.styles), chunk(NL)];
 }
 
-/** How the transcript renders: its width, whether tool output and thinking show in full, the reply lead. */
+/** How the transcript renders: its width, whether tool calls and thinking show in full, the reply lead. */
 interface TranscriptView {
   width: number;
   expanded: boolean;
@@ -329,15 +279,11 @@ function userChunks(item: TextItem, width: number): TextChunk[] {
   return [...rows.flatMap((row, i) => userRow(row, room, i === 0 ? time : blank)), chunk(NL)];
 }
 
-/** Collapsed: one subtle line with the first words. Expanded (with tool output): all of it, subtle. */
+/** Thinking in full (collapsed, it folds into the work around it). */
 function reasoningChunks(item: TextItem, view: TranscriptView): TextChunk[] {
-  if (view.expanded) {
-    const blocks = parseMarkdown(item.text);
-    const body = markdownChunks(blocks, view.width).map((c) => TONE.subtle.fg(c));
-    return [TONE.subtle.fg(italic("thinking · ")), ...body];
-  }
-  const words = item.text.replaceAll(/\*\*|`/gu, "");
-  return [TONE.subtle.fg(italic(`${clipCells(`thinking · ${words}`, view.width)}${NL}`))];
+  const blocks = parseMarkdown(item.text);
+  const body = markdownChunks(blocks, view.width).map((c) => TONE.subtle.fg(c));
+  return [TONE.subtle.fg(italic("thinking · ")), ...body];
 }
 
 function textChunks(item: TextItem, view: TranscriptView): TextChunk[] {
@@ -451,20 +397,27 @@ export function usageSummary(report: UsageReport): TextChunk[] {
   ];
 }
 
-function itemChunks(item: Item, view: TranscriptView): TextChunk[] {
+type Entry = Item | Work;
+
+function itemChunks(item: Entry, view: TranscriptView): TextChunk[] {
+  if (item.kind === "work") {
+    return workChunks(item, view.width);
+  }
   if (item.kind === "tool") {
-    return toolChunks(item, view.expanded, view.width);
+    return toolChunks(item);
   }
   return item.kind === "notice" ? noticeChunks(item) : textChunks(item, view);
 }
 
 /** Kinds that end without a blank line: a reply or a user message right after one gets a blank line first. */
-const DENSE = new Set<Item["kind"]>(["tool", "notice", "reasoning"]);
-const SPACED = new Set<Item["kind"]>(["assistant", "user"]);
+const DENSE = new Set<Entry["kind"]>(["work", "tool", "notice", "reasoning"]);
+const SPACED = new Set<Entry["kind"]>(["assistant", "user"]);
 
+/** Collapsed, the work between messages folds into a few rows; expanded, every call and thought shows. */
 function itemsChunks(items: Item[], view: TranscriptView) {
-  return items.flatMap((item, i) => {
-    const prev = items[i - 1];
+  const entries = view.expanded ? items : foldWork(items);
+  return entries.flatMap((item, i) => {
+    const prev = entries[i - 1];
     const gap = SPACED.has(item.kind) && prev !== undefined && DENSE.has(prev.kind);
     return [chunk(gap ? NL : ""), ...itemChunks(item, view)];
   });

@@ -53,13 +53,13 @@ test("agy timeline coalesces chunks and folds tool updates", () => {
   }
   const shown = items().map((i) =>
     i.kind === "tool"
-      ? `tool ${i.summary} ${i.status} ${i.output}`
+      ? `tool ${i.action} ${i.targets.join()} ${i.status} ${i.output}`
       : `${i.kind} ${i.kind === "notice" ? "" : i.text}`,
   );
   expect(shown).toEqual([
     "user List the files",
     "reasoning Use ls.",
-    "tool ls -1 done a.ts\nb.ts",
+    "tool run ls -1 done a.ts\nb.ts",
     "assistant Two files: a.ts and b.ts.",
   ]);
   expect(meta).toEqual([{ type: "meta", title: "List files" }]);

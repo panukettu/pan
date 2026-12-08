@@ -28,12 +28,18 @@ test("codex thread items map to timeline items", () => {
   });
   expect(items[2]).toMatchObject({
     name: "shell",
+    action: "search",
     summary: "rg loadConfig",
+    targets: ["loadConfig"],
     status: "done",
     at: 1764583201500,
   });
-  expect(items[3]).toMatchObject({ name: "edit", summary: "src/config.ts", status: "failed" });
-  expect(items[4]).toMatchObject({ name: "pan.list_sessions", status: "done" });
+  expect(items[3]).toMatchObject({ action: "edit", targets: ["src/config.ts"], status: "failed" });
+  expect(items[4]).toMatchObject({
+    action: "other",
+    targets: ["pan.list_sessions"],
+    status: "done",
+  });
   expect(threadTitle(thread)).toBe("Rename the config loader and update callers");
 });
 

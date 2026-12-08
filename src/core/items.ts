@@ -1,5 +1,5 @@
 import { clip } from "../shared/text.ts";
-import type { Item, NoticeItem, TextItem, ToolItem, ToolStatus } from "../types.ts";
+import type { Item, NoticeItem, TextItem, ToolAction, ToolItem, ToolStatus } from "../types.ts";
 
 const SUMMARY_MAX = 160;
 const OUTPUT_MAX = 4000;
@@ -56,17 +56,43 @@ export function textItem(
 export interface ToolSpec {
   id: string;
   name: string;
+  action: ToolAction;
   input: unknown;
+  /** what the call is about, when its input doesn't say */
+  targets?: string[];
   status?: ToolStatus;
   output?: string;
 }
 
+/** Input keys that name what a call of each action is about, by provider (claude, agy) */
+const TARGET_KEYS: Record<ToolAction, string[]> = {
+  read: ["file_path", "notebook_path", "AbsolutePath", "path"],
+  search: ["pattern", "Query", "query", "path"],
+  edit: ["file_path", "notebook_path", "TargetFile", "AbsolutePath", "path"],
+  run: ["command", "CommandLine", "cmd"],
+  web: ["url", "Url", "query", "Query"],
+  delegate: ["description", "prompt"],
+  other: [],
+};
+
+function targetOf(action: ToolAction, input: unknown) {
+  if (!input || typeof input !== "object") {
+    return null;
+  }
+  const fields = Object.fromEntries(Object.entries(input));
+  const key = TARGET_KEYS[action].find((k) => typeof fields[k] === "string");
+  return key ? clip(String(fields[key]), SUMMARY_MAX) : null;
+}
+
 export function toolItem(spec: ToolSpec): ToolItem {
+  const summary = summarizeInput(spec.input);
   return {
     id: spec.id,
     kind: "tool",
     name: spec.name,
-    summary: summarizeInput(spec.input),
+    action: spec.action,
+    summary,
+    targets: spec.targets ?? [targetOf(spec.action, spec.input) ?? summary],
     status: spec.status ?? "running",
     output: clipOutput(spec.output ?? ""),
     at: Date.now(),

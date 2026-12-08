@@ -42,7 +42,7 @@ const LIST_HELP: HelpRow[] = [
     "shift+tab",
     "the selected session's permission mode, and new sessions': ask, auto, full (composer too)",
   ],
-  ["e", "expand / collapse tool output and thinking"],
+  ["e", "expand / collapse every tool call and thought"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
   ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],

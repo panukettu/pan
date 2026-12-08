@@ -1,6 +1,7 @@
 import { clipOutput, textItem, toolItem } from "../../core/items.ts";
 import { clip } from "../../shared/text.ts";
-import type { Item, ToolStatus } from "../../types.ts";
+import type { Item, ToolAction, ToolStatus } from "../../types.ts";
+import type { CommandAction } from "./protocol/v2/CommandAction.ts";
 import type { Thread } from "./protocol/v2/Thread.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
 import type { UserInput } from "./protocol/v2/UserInput.ts";
@@ -26,15 +27,37 @@ function userText(content: UserInput[]) {
     .trim();
 }
 
-function tool(item: ThreadItem, name: string, input: unknown, output: string) {
+/** How a call shows in a transcript: what it does, and what it is about when its input doesn't say. */
+interface Shown {
+  action: ToolAction;
+  targets?: string[];
+}
+
+function tool(item: ThreadItem, name: string, input: unknown, output: string, shown: Shown) {
   const state = "status" in item ? item.status : "completed";
   return toolItem({
     id: item.id,
     name,
     input,
+    ...shown,
     status: status(state, false),
     output: clipOutput(output),
   });
+}
+
+/** Codex's parse of a shell command: reads and searches show as such, anything else as a command run. */
+function commandShown(actions: CommandAction[]): Shown {
+  if (actions.length > 0 && actions.every((a) => a.type === "read")) {
+    return { action: "read", targets: actions.flatMap((a) => (a.type === "read" ? [a.path] : [])) };
+  }
+  const looks = actions.every((a) => a.type !== "unknown");
+  if (actions.length > 0 && looks) {
+    const queries = actions.map(
+      (a) => ("query" in a && a.query) || ("path" in a && a.path) || a.command,
+    );
+    return { action: "search", targets: queries };
+  }
+  return { action: "run" };
 }
 
 function mapText(item: ThreadItem): Item | null {
@@ -61,17 +84,20 @@ function mcpOutput(result: unknown, error: unknown) {
 function mapTool(item: ThreadItem): Item | null {
   switch (item.type) {
     case "commandExecution": {
-      return tool(item, "shell", item.command, item.aggregatedOutput ?? "");
+      const output = item.aggregatedOutput ?? "";
+      return tool(item, "shell", item.command, output, commandShown(item.commandActions));
     }
     case "fileChange": {
-      return tool(item, "edit", item.changes.map((c) => c.path).join(", "), "");
+      const paths = item.changes.map((c) => c.path);
+      return tool(item, "edit", paths.join(", "), "", { action: "edit", targets: paths });
     }
     case "mcpToolCall": {
       const output = mcpOutput(item.result, item.error);
-      return tool(item, `${item.server}.${item.tool}`, item.arguments, output);
+      const name = `${item.server}.${item.tool}`;
+      return tool(item, name, item.arguments, output, { action: "other", targets: [name] });
     }
     case "dynamicToolCall": {
-      return tool(item, item.tool, item.arguments, "");
+      return tool(item, item.tool, item.arguments, "", { action: "other", targets: [item.tool] });
     }
     default: {
       return null;

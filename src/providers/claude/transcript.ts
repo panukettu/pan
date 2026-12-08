@@ -1,7 +1,7 @@
 import { notice, textItem, toolItem, withTime } from "../../core/items.ts";
 import { clip } from "../../shared/text.ts";
 import { parseJson } from "../../shared/wire.ts";
-import type { Item, ToolItem } from "../../types.ts";
+import type { Item, ToolAction, ToolItem } from "../../types.ts";
 
 interface Block {
   type: string;
@@ -117,6 +117,30 @@ export function firstPrompt(lines: Line[]) {
   return text ? clip(text, 80) : "";
 }
 
+/** Claude Code's tools by what they do; MCP tools and the rest are "other". */
+const ACTIONS: Record<string, ToolAction> = {
+  Read: "read",
+  NotebookRead: "read",
+  Glob: "search",
+  Grep: "search",
+  LS: "search",
+  Edit: "edit",
+  MultiEdit: "edit",
+  Write: "edit",
+  NotebookEdit: "edit",
+  Bash: "run",
+  BashOutput: "run",
+  KillShell: "run",
+  WebFetch: "web",
+  WebSearch: "web",
+  Task: "delegate",
+  Agent: "delegate",
+};
+
+export function claudeTool(id: string, name: string, input: unknown) {
+  return toolItem({ id, name, action: ACTIONS[name] ?? "other", input });
+}
+
 function blockItem(block: Block): Item | null {
   if (block.type === "text" && block.text) {
     return textItem("assistant", block.text);
@@ -125,7 +149,7 @@ function blockItem(block: Block): Item | null {
     return textItem("reasoning", block.thinking);
   }
   if (block.type === "tool_use" && block.id) {
-    return toolItem({ id: block.id, name: block.name ?? "tool", input: block.input });
+    return claudeTool(block.id, block.name ?? "tool", block.input);
   }
   return null;
 }

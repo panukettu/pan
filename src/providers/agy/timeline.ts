@@ -3,12 +3,44 @@ import type {
   SessionConfigSelectOption,
   SessionUpdate,
   ToolCallContent,
+  ToolCallLocation,
+  ToolKind,
 } from "@agentclientprotocol/sdk";
 
 import { clipOutput, textItem, toolItem } from "../../core/items.ts";
-import type { DriverEvent, DriverSink, ToolItem, ToolStatus } from "../../types.ts";
+import type { DriverEvent, DriverSink, ToolAction, ToolItem, ToolStatus } from "../../types.ts";
 
 type TextKind = "assistant" | "reasoning" | "user";
+
+const ACTIONS: Partial<Record<ToolKind, ToolAction>> = {
+  read: "read",
+  search: "search",
+  edit: "edit",
+  delete: "edit",
+  move: "edit",
+  execute: "run",
+  fetch: "web",
+};
+
+/** What a call does by its ACP kind; the files it reports touching say what it is about. */
+interface ToolCallShape {
+  toolCallId: string;
+  title?: string | null;
+  kind?: ToolKind | null;
+  rawInput?: unknown;
+  locations?: ToolCallLocation[] | null;
+}
+
+function agyTool(update: ToolCallShape) {
+  const paths = (update.locations ?? []).map((l) => l.path);
+  return toolItem({
+    id: update.toolCallId,
+    name: update.title ?? "tool",
+    action: ACTIONS[update.kind ?? "other"] ?? "other",
+    input: update.rawInput ?? update.title,
+    ...(paths.length > 0 ? { targets: paths } : {}),
+  });
+}
 
 type ChunkKind = "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk";
 
@@ -131,11 +163,7 @@ export class AcpTimeline {
 
   private onToolCall(update: Extract<SessionUpdate, { sessionUpdate: "tool_call" }>) {
     this.current = null;
-    const item = toolItem({
-      id: update.toolCallId,
-      name: update.title,
-      input: update.rawInput ?? update.title,
-    });
+    const item = agyTool(update);
     this.setTool({ ...item, status: STATUS[update.status ?? "pending"] ?? "running" });
   }
 
@@ -164,9 +192,7 @@ export class AcpTimeline {
 
   private updateTool(update: Extract<SessionUpdate, { sessionUpdate: "tool_call_update" }>) {
     const existing = this.tools.get(update.toolCallId);
-    const base =
-      existing ??
-      toolItem({ id: update.toolCallId, name: update.title ?? "tool", input: update.rawInput });
+    const base = existing ?? agyTool(update);
     const output = contentText(update.content) || rawOutputText(update.rawOutput);
     this.setTool({
       ...base,
