@@ -157,7 +157,7 @@ test("claude shows a compaction notice as soon as the stream reports one", async
   await handle.close();
 });
 
-test("rate limits from another account's session leave the Claude subscription report alone", async () => {
+test("rate limits from another account's session update its own report, not the Claude subscription's", async () => {
   const home = path.join(cli.root, "home");
   mkdirSync(home);
   const saved = process.env["PAN_HOME"];
@@ -172,7 +172,7 @@ test("rate limits from another account's session leave the Claude subscription r
     id: "other",
     provider: "claude",
     label: "Other account",
-    env: { CLAUDE_CONFIG_DIR: path.join(home, "other") },
+    config: path.join(home, "other"),
   };
   const config = testConfig(home, { profiles: [profile, keyed, other] });
   const pan = new Pan({ config, drivers: { ...fakeDrivers().drivers, claude: driver } });
@@ -184,14 +184,15 @@ test("rate limits from another account's session leave the Claude subscription r
   try {
     await pan.start({ profiles: ["keyed", "other"], cwd: home, text: "hello" });
     await turnsEnded(2);
-    expect(usageEvents()).toEqual([]);
+    const window = { label: "session", usedPercent: 90, resetsAt: 1_900_000_000_000 };
+    expect(usageEvents().map((u) => [u.source, u.label, u.windows])).toEqual([
+      ["other", "Other account", [window]],
+    ]);
     const report = (await pan.usage()).find((u) => u.source === "claude");
     expect(report?.windows.map((w) => [w.label, w.usedPercent])).toEqual([["session", 24]]);
     await pan.start({ profiles: ["claude"], cwd: home, text: "hello" });
     await turnsEnded(3);
-    expect(usageEvents().map((u) => [u.source, u.windows])).toEqual([
-      ["claude", [{ label: "session", usedPercent: 90, resetsAt: 1_900_000_000_000 }]],
-    ]);
+    expect(usageEvents().map((u) => u.source)).toEqual(["other", "claude"]);
   } finally {
     await pan.dispose();
     if (saved === undefined) {
