@@ -316,7 +316,7 @@ describe("prompts", () => {
 });
 
 describe("model and context", () => {
-  test("a row's model fills with its context use; the status line brackets it with the effort and the account's limits", async () => {
+  test("a row's model fills with its context use; the status line brackets it as model@effort with the account's limits", async () => {
     const spy = new Spy();
     const r = await rig(140, { wrap: spy.wrap });
     const [codex] = await r.pan.sessions();
@@ -324,7 +324,7 @@ describe("model and context", () => {
     const session = { ...codex!, model: "claude-opus-5-5", effort: "high", context };
     spy.emit({ type: "session", session });
     const frame = await r.until((f) => f.includes("opus 5.5"), "the model");
-    expect(linesOf(frame).at(-1)).toContain("[ opus 5.5  · high · 42%]");
+    expect(linesOf(frame).at(-1)).toContain("[ opus 5.5@high  · 42%]");
     const row = r.t.captureSpans().lines.find((l) => l.spans.some((s) => s.text.includes("日本")))!;
     const filled = row.spans.filter((s) => s.bg.equals(TONE.yellow.color));
     const track = row.spans.filter((s) => s.bg.equals(TONE.faint.color));
@@ -989,7 +989,7 @@ describe("composer and list pane", () => {
     r.t.mockInput.pressTab();
     await r.until((f) => composerRow(f).includes("/model fake-opus "), "the model completed");
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes("model fake-opus ·"), "the switch");
+    await r.until((f) => linesOf(f).at(-1)!.includes("fake-opus"), "the switch");
     await r.t.mockInput.typeText("/effort ");
     await r.until((f) => /low +high +max/u.test(f), "the model's efforts");
     await r.t.mockInput.typeText("m");
