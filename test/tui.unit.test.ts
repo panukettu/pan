@@ -180,11 +180,11 @@ describe("answers apply only to the selected session", () => {
     expect(plain(bar.content)).not.toContain("Allow");
     state.selected = "b";
     const own = plain(promptBar(state, { width: 100, ...TALL }).content);
-    expect(own).toContain("/1  Allow   /2  Deny");
+    expect(own).toContain("/1  Allow ctrl+y   /2  Deny ctrl+n");
     expect(own).toContain("claude · gamma (2)");
   });
 
-  test("the prompt block names the asker, shows the detail and numbered options", () => {
+  test("the prompt block says what is asked, shows the detail and numbered options with their quick keys", () => {
     const detail = ["rm -rf build", "cd dist", "make clean", "make all", "make install"].join("\n");
     const options = [
       { id: "allow", label: "Allow", kind: "allow" as const },
@@ -194,19 +194,19 @@ describe("answers apply only to the selected session", () => {
     const state = stateWith("a", [{ ...prompt("a"), detail, options }]);
     const bar = promptBar(state, { width: 60, ...TALL });
     const rows = plain(bar.content).split("\n");
-    expect(rows[0]).toBe("▌ ⚠ claude · alpha wants to run Bash");
+    expect(rows[0]).toBe("▌ ⚠ run Bash");
     expect(rows.slice(1, 4).map((r) => r.slice(1).trim())).toEqual([
       "rm -rf build",
       "cd dist",
       "make clean  (+2 lines)",
     ]);
-    expect(rows[4]).toContain("/1  Allow   /2  Always allow   /3  Deny");
-    expect(plain(bar.content)).toContain("ctrl+y allow");
+    expect(rows[4]).toContain("/1  Allow ctrl+y   /2  Always allow   /3  Deny ctrl+n");
     expect(bar.lines).toBe(rows.length);
     for (const row of rows) expect(cells(row)).toBeLessThanOrEqual(60);
     state.prompts = [{ ...prompt("a"), kind: "question", title: "Which database?", detail: "" }];
     const question = plain(promptBar(state, { width: 60, ...TALL }).content);
-    expect(question).toContain("? claude · alpha asks: Which database?");
+    expect(question).toContain("? Which database?");
+    expect(question).not.toContain("alpha");
     expect(question).toContain("/answer TEXT");
   });
 

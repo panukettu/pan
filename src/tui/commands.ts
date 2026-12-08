@@ -78,7 +78,7 @@ function helpSection(title: string, rows: HelpRow[]) {
 const HELP = [
   "pan · keys and commands (esc or ? closes this)",
   helpSection("List", LIST_HELP),
-  helpSection("Composer (the placeholder names where enter sends)", COMPOSER_HELP),
+  helpSection("Composer (the info line above it names where enter sends)", COMPOSER_HELP),
   `Commands\n${commandHelp()}`,
   helpSection("Prompts (the selected session's, above the composer)", PROMPT_HELP),
 ].join("\n\n");
@@ -298,9 +298,7 @@ async function sendPlain(client: PanClient, state: TuiState, text: string): Prom
     throw new Error("no session selected — use /new to start one");
   }
   await client.send({ ids, text });
-  const [first = ""] = ids;
-  const to = ids.length > 1 ? `${ids.length} sessions` : sessionLabel(state, first);
-  return { notice: `sent to ${clipCells(to, NOTICE_LABEL)}` };
+  return { notice: ids.length > 1 ? `sent to ${ids.length} sessions` : "" };
 }
 
 export async function runComposer(

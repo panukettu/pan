@@ -9,6 +9,8 @@ import {
   sessionLabel,
   sessionOffer,
   type TuiState,
+  QUICK_KEYS,
+  quickOption,
   waitingElsewhere,
   waitingIds,
 } from "./state.ts";
@@ -36,9 +38,10 @@ const RAIL = "▌ ";
 const LABEL_CELLS = 32;
 const DETAIL_ROWS = 3;
 
-const PROMPT_TEXT: Record<PendingPrompt["kind"], { mark: string; verb: string; keys: string }> = {
-  permission: { mark: "⚠ ", verb: " wants to run ", keys: "ctrl+y allow · ctrl+n deny" },
-  question: { mark: "? ", verb: " asks: ", keys: "/answer TEXT" },
+/** The info line under the bar names the session; a question can also be answered in words. */
+const PROMPT_TEXT: Record<PendingPrompt["kind"], { mark: string; keys: string }> = {
+  permission: { mark: "⚠ run ", keys: "" },
+  question: { mark: "? ", keys: "/answer TEXT" },
 };
 
 export function widthOf(row: Row) {
@@ -69,15 +72,12 @@ export function labelChunk(state: TuiState, id: string, max: number) {
 }
 
 function askerRow(state: TuiState, prompt: PendingPrompt, width: number): Row {
-  const text = PROMPT_TEXT[prompt.kind];
-  const who = labelChunk(state, prompt.sessionId, LABEL_CELLS);
+  const { mark } = PROMPT_TEXT[prompt.kind];
   const queued = state.prompts.filter((p) => p.sessionId === prompt.sessionId).length - 1;
   const more = queued > 0 ? `  (+${queued} more)` : "";
-  const room = width - cells(text.mark + who.text + text.verb + more);
+  const room = width - cells(mark + more);
   return [
-    TONE.yellow.fg(bold(text.mark)),
-    who,
-    chunk(text.verb),
+    TONE.yellow.fg(bold(mark)),
     bold(TONE.cream.fg(clipCells(prompt.title, room))),
     TONE.yellow.fg(more),
   ];
@@ -102,12 +102,16 @@ function cap(text: string, tone: Tone) {
   return tone.bg(TONE.night.fg(` ${text} `));
 }
 
+/** Numbered options, each with the ctrl key that picks it; then other ways to answer. */
 function optionRows(prompt: PendingPrompt, width: number): Row[] {
+  const keys = new Map(QUICK_KEYS.map((k) => [quickOption(prompt.options, k), `ctrl+${k}`]));
   const options = prompt.options.map((o, i): Row => [
     cap(`/${i + 1}`, TONE.yellow),
     chunk(` ${o.label}`),
+    TONE.subtle.fg(keys.has(o.id) ? ` ${keys.get(o.id)}` : ""),
   ]);
-  const entries = [...options, [TONE.subtle.fg(PROMPT_TEXT[prompt.kind].keys)]];
+  const { keys: more } = PROMPT_TEXT[prompt.kind];
+  const entries = more ? [...options, [TONE.subtle.fg(more)]] : options;
   return wrap(entries, width - INDENT.length).map((row) => [chunk(INDENT), ...row]);
 }
 
@@ -182,18 +186,12 @@ export function promptBar(state: TuiState, room: BarRoom) {
   return { content: new StyledText(chunks), lines: rows.length };
 }
 
-/** Where Enter sends, as the empty composer's placeholder. */
+/** Only with nothing to write to: the info line names the target, the status line the keys. */
 export function composerPlaceholder(state: TuiState, width: number) {
-  const marked = state.marked.size;
-  if (marked > 0) {
-    const plural = marked > 1 ? "s" : "";
-    return clipCells(`message ${marked} marked session${plural} — enter send, /help`, width);
+  if (state.selected || state.marked.size > 0) {
+    return "";
   }
-  if (!state.selected) {
-    return clipCells("/new claude,codex,agy PROMPT starts sessions here — /help", width);
-  }
-  const label = clipCells(sessionLabel(state, state.selected), LABEL_CELLS);
-  return clipCells(`message ${label} — enter send, /help`, width);
+  return clipCells("/new claude,codex,agy PROMPT starts sessions here — /help", width);
 }
 
 export function terminalTitle(state: TuiState) {

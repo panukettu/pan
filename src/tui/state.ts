@@ -396,3 +396,12 @@ export function shownPermissions(state: TuiState) {
   const session = state.sessions.find((s) => s.id === state.selected);
   return session?.permissions ?? state.permissions;
 }
+
+/** ctrl+y and ctrl+n answer the selected prompt with its first option of these kinds. */
+const QUICK_KINDS: Record<QuickKey, string[]> = { y: ["allow", "answer"], n: ["deny"] };
+export type QuickKey = "y" | "n";
+export const QUICK_KEYS: QuickKey[] = ["y", "n"];
+
+export function quickOption(options: { id: string; kind: string }[], key: QuickKey) {
+  return options.find((o) => QUICK_KINDS[key].includes(o.kind))?.id;
+}

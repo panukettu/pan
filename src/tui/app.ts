@@ -54,6 +54,8 @@ import {
   type Output,
   recall,
   remember,
+  type QuickKey,
+  quickOption,
   samePrompt,
   sessionOffer,
   setSessions,
@@ -556,11 +558,8 @@ export class TuiApp {
     await this.select(id);
   }
 
-  private async quickAnswer(name: "y" | "n") {
-    const kinds = name === "y" ? ["allow", "answer"] : ["deny"];
-    const pick = (options: { id: string; kind: string }[]) =>
-      options.find((o) => kinds.includes(o.kind))?.id;
-    await this.apply(answerPrompt(this.client, this.state, pick));
+  private async quickAnswer(key: QuickKey) {
+    await this.apply(answerPrompt(this.client, this.state, (options) => quickOption(options, key)));
   }
 
   /** Global keys first (they work while the composer has focus), then focus-specific ones. */

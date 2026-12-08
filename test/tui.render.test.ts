@@ -160,7 +160,7 @@ function statusRow(frame: string) {
 
 async function startPermit(r: Rig) {
   const result = await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "PERMIT rm" });
-  await r.until((f) => f.includes("waiting elsewhere") || f.includes("wants to run"), "the prompt");
+  await r.until((f) => f.includes("waiting elsewhere") || f.includes("⚠ run Bash"), "the prompt");
   return result.sessions[0]!.id;
 }
 
@@ -237,7 +237,7 @@ describe("prompts", () => {
     await r.until((f) => f.includes("nothing waiting here"), "refusal notice");
     expect(await r.pan.pending()).toHaveLength(1);
     r.t.mockInput.pressKey("g", { ctrl: true });
-    await r.until((f) => f.includes("/1  Allow   /2  Deny"), "own prompt");
+    await r.until((f) => f.includes("/1  Allow ctrl+y   /2  Deny ctrl+n"), "own prompt");
     r.t.mockInput.pressKey("y", { ctrl: true });
     await r.until((f) => f.includes("(allow)"), "the allowed reply");
     expect(await r.pan.pending()).toHaveLength(0);
@@ -315,7 +315,7 @@ describe("keys", () => {
       r.t.mockInput.pressBackspace();
       r.t.mockInput.pressKey("DELETE");
     }
-    await r.until((f) => composerRow(f).includes("message codex"), "the empty composer");
+    await r.until((f) => emptyComposer(f), "the empty composer");
     r.t.mockInput.pressArrow("left");
     r.t.mockInput.pressKey("q");
     await r.done;
@@ -359,7 +359,7 @@ describe("keys", () => {
     expect(composerRow(await r.frame())).toContain("first line ");
     r.t.mockInput.pressKey("a", { meta: true });
     r.t.mockInput.pressBackspace();
-    await r.until((f) => composerRow(f).includes("message codex"), "the empty composer");
+    await r.until((f) => emptyComposer(f), "the empty composer");
   });
 
   test("shift+tab steps the selected session's permission mode, next to the mode chip; / starts a command, ctrl+f the filter", async () => {
@@ -488,6 +488,11 @@ describe("keys", () => {
 });
 
 /** Rows of the list box, borders included. */
+/** The composer row holds the glyph alone: no draft, no placeholder. */
+function emptyComposer(frame: string) {
+  return /^│› +│$/u.test(composerRow(frame));
+}
+
 function listBoxWidth(frame: string) {
   const top = frame.split("\n").find((l) => l.includes(" sessions ("))!;
   return Bun.stringWidth(top.slice(0, top.lastIndexOf("╮") + 1));
@@ -534,7 +539,7 @@ describe("composer and list pane", () => {
     const r = await rig(70, { height: 15 });
     await startPermit(r);
     r.t.mockInput.pressKey("g", { ctrl: true });
-    await r.until((f) => f.includes("wants to run"), "the own prompt");
+    await r.until((f) => f.includes("⚠ run Bash"), "the own prompt");
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("/");
     const frame = await r.until((f) => composerRow(f).includes("│› /"), "the slash");
@@ -545,7 +550,7 @@ describe("composer and list pane", () => {
     expect(frame).toContain("rm -rf build");
     expect(frame).toContain("/1  Allow");
     expect(frame).not.toContain("/handoff");
-    expect(transcriptRows(frame, "wants to run")).toBeGreaterThanOrEqual(3);
+    expect(transcriptRows(frame, "⚠ run Bash")).toBeGreaterThanOrEqual(3);
   });
 
   test.each([8, 10, 12])(
@@ -556,7 +561,7 @@ describe("composer and list pane", () => {
       await r.until((f) => f.includes("⚑ 1 waiting"), "the prompt");
       r.t.mockInput.pressKey("g", { ctrl: true });
       const frame = await r.until(
-        (f) => f.includes("wants to run Bash") && f.includes("/1  Allow   /2  Deny"),
+        (f) => f.includes("⚠ run Bash") && f.includes("/1  Allow ctrl+y   /2  Deny ctrl+n"),
         "the own prompt",
       );
       const lines = linesOf(frame);
@@ -615,14 +620,16 @@ describe("composer and list pane", () => {
     );
   });
 
-  test("↑ / ↓ recall sent lines; the placeholder names where enter sends", async () => {
+  test("↑ / ↓ recall sent lines; the info line names where enter sends, the composer and notice don't repeat it", async () => {
     const r = await rig(100);
-    await r.until((f) => composerRow(f).includes("message codex · 日本語"), "the placeholder");
+    const first = await r.until((f) => f.includes("→ codex · 日本語"), "the target");
+    expect(emptyComposer(first)).toBe(true);
     r.t.mockInput.pressTab();
     for (const text of ["first note", "second note"]) {
       await r.t.mockInput.typeText(text);
       r.t.mockInput.pressEnter();
-      await r.until((f) => f.includes(`codex heard: ${text}`), "the reply");
+      const replied = await r.until((f) => f.includes(`codex heard: ${text}`), "the reply");
+      expect(replied).not.toContain("sent to");
     }
     await r.t.mockInput.typeText("draft");
     const recalled = [];

@@ -83,7 +83,7 @@ test("PTY: start a session, a background prompt rings, titles and reports to Rex
     await until("nothing waiting here");
     expect(screen.text()).not.toContain("(allow)");
     await type("\x07");
-    await until("wants to run Bash");
+    await until("⚠ run Bash");
     await type("\x19");
     await until("claude heard: PERMIT rm build (allow)");
     expect(screen.text()).not.toContain("waiting elsewhere");

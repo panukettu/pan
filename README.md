@@ -115,10 +115,11 @@ plain `pan` opens host TUI (OpenTUI):
 
 #### prompts
 
-selected session has prompt shown above input (max. 3-lines of detail):  
-(`⚠ claude · <title> wants to run Bash`)
+selected session has prompt shown above input (max. 3-lines of detail; the info line under it names the session):  
+(`⚠ run Bash`, `? Which database?`)
 
-- opts work: (`/1 Allow /2 Deny`). `/1 /2 … /10 …` (or ctrl+y / ctrl+n) and `/answer TEXT` provides a free text answer.
+- opts work: (`/1 Allow ctrl+y /2 Deny ctrl+n`). `/1 /2 … /10 …`, the ctrl key next to an option, and
+  `/answer TEXT` provides a free text answer.
 
 sessions awaiting input shown below:  
 (`profile · title, count`)
@@ -133,8 +134,9 @@ sessions), `working`, `error` (a failed turn), `done` once everything is quiet a
 
 #### composer
 
-the placeholder indicates where message is sent:  
-(`message claude · <title>`, `message 3 marked sessions`);
+the info line above it names where a message is sent (`→ claude · <title> · state`, `→ 3 marked`); the
+composer itself stays empty (with no session, it suggests `/new`). a message to several sessions notes
+`sent to N sessions`.
 
 - pasted text keeps its lines, alt+enter adds a line, the composer supports max 4 rows.
 - ↑ on the first line / ↓ on the last recall lines sent
