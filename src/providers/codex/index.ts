@@ -5,6 +5,7 @@ import { threadItems, threadTitle } from "./items.ts";
 import type { GetAccountRateLimitsResponse } from "./protocol/v2/GetAccountRateLimitsResponse.ts";
 import type { RateLimitWindow } from "./protocol/v2/RateLimitWindow.ts";
 import type { Thread } from "./protocol/v2/Thread.ts";
+import type { ThreadDeleteResponse } from "./protocol/v2/ThreadDeleteResponse.ts";
 import type { ThreadListResponse } from "./protocol/v2/ThreadListResponse.ts";
 import type { ThreadReadResponse } from "./protocol/v2/ThreadReadResponse.ts";
 import type { ThreadSourceKind } from "./protocol/v2/ThreadSourceKind.ts";
@@ -133,6 +134,9 @@ export function codexDriver(): Driver {
       return session;
     },
     usage: async (profile) => readUsage(hostFor(profile)),
+    remove: async (nativeId, profile) => {
+      await hostFor(profile).request<ThreadDeleteResponse>("thread/delete", { threadId: nativeId });
+    },
     terminal: (nativeId, profile) => ["codex", "resume", nativeId, ...(profile.args ?? [])],
     dispose: async () => {
       await Promise.all([...hosts.values()].map(async (h) => h.dispose()));

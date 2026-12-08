@@ -303,8 +303,11 @@ export interface ConsultRequest {
 }
 
 export interface AskRequest extends Input {
-  profile: string;
+  /** the config's askProfile when absent */
+  profile?: string;
   cwd: string;
+  /** the answer's session is saved, unlisted until `keep(id)` */
+  keep?: boolean;
   /** text files whose contents are appended to the prompt */
   files?: string[];
 }
@@ -313,6 +316,8 @@ export interface AskResult {
   profile: string;
   ok: boolean;
   text: string;
+  /** the saved session of an ask with `keep` */
+  id?: string;
 }
 
 export interface ImgRequest {
@@ -352,6 +357,10 @@ export interface PanApi {
   handoff: (req: HandoffRequest) => Promise<SessionInfo>;
   consult: (req: ConsultRequest) => Promise<AskResult[]>;
   ask: (req: AskRequest) => Promise<AskResult>;
+  /** lists the saved session of an ask made with `keep` */
+  keep: (id: string) => Promise<void>;
+  /** deletes the saved session of an ask made with `keep`; where the provider can't, it stays unlisted */
+  discard: (id: string) => Promise<void>;
   img: (req: ImgRequest) => Promise<ImgResult[]>;
   usage: (refresh?: boolean) => Promise<UsageReport[]>;
   profiles: () => Promise<Profile[]>;
@@ -505,6 +514,8 @@ export interface Driver {
   open: (opts: OpenOptions, sink: DriverSink) => Promise<Handle>;
   usage: (profile: Profile) => Promise<UsageReport>;
   terminal: (nativeId: string, profile: Profile) => string[];
+  /** deletes a saved session; null where the provider can't */
+  remove: ((nativeId: string, profile: Profile) => Promise<void>) | null;
   dispose: () => Promise<void>;
 }
 

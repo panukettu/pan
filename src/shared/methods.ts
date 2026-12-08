@@ -14,6 +14,8 @@ const METHOD_SET = {
   handoff: true,
   consult: true,
   ask: true,
+  keep: true,
+  discard: true,
   img: true,
   usage: true,
   profiles: true,

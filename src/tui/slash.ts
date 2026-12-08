@@ -8,7 +8,10 @@ export const COMMANDS = {
     about: "continue the selected session's task in another agent",
   },
   consult: { usage: "P1,P2 QUESTION", about: "read-only peer opinions, sent back to the session" },
-  ask: { usage: "P1,P2 QUESTION", about: "one-shot read-only answers, shown here" },
+  ask: {
+    usage: "[P1,P2] QUESTION",
+    about: "read-only answers above the composer; askProfile unless named",
+  },
   answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
   model: { usage: "NAME", about: "the selected session's model from its next turn" },
   effort: { usage: "LEVEL", about: "the selected session's reasoning effort from its next turn" },

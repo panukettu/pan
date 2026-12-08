@@ -30,7 +30,6 @@ import {
   usageRows,
 } from "../src/tui/view.ts";
 import type {
-  AskResult,
   ConfigureRequest,
   Item,
   PanClient,
@@ -552,17 +551,6 @@ describe("transcript", () => {
     state.timelines.set("a", { items, loaded: true });
     return state;
   }
-
-  test("/ask output renders as markdown", async () => {
-    const answer: AskResult = { profile: "codex", ok: true, text: "```ts\nconst x = 1;\n```" };
-    const client = { ask: mock(async () => answer) } as unknown as PanClient;
-    const state = stateWith("a", []);
-    state.output = (await runComposer(client, state, "/ask codex why")).output ?? null;
-    const shown = plain(transcript(state, 60));
-    expect(shown).toContain("codex");
-    expect(shown).toContain("│ const x = 1;");
-    expect(shown).not.toMatch(/##|```/u);
-  });
 
   test("a user message without a time shows no 1970 date", () => {
     const state = withItems([{ id: "u1", kind: "user", text: "hi", at: 0 }]);

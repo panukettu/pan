@@ -107,6 +107,8 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
     provider: "agy",
     list: async () => listSessions(catalog, runningConversations(options.summaries)),
     history: async (nativeId, cwd) => history.read(nativeId, cwd),
+    // agy doesn't offer session/delete
+    remove: null,
     open: async (opts, sink) => {
       const session = new AgySession(hostFor(opts.profile), sink);
       await session.open(opts);

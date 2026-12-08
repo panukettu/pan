@@ -2,7 +2,7 @@ import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { PROVIDER_COLOR } from "../shared/format.ts";
 import type { PendingPrompt } from "../types.ts";
-import { cells, clipCells } from "./cells.ts";
+import { cells, clipCells, wrapWords } from "./cells.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
   selectedPrompt,
@@ -37,6 +37,8 @@ const INDENT = "  ";
 const RAIL = "▌ ";
 const LABEL_CELLS = 32;
 const DETAIL_ROWS = 3;
+const ANSWER_ROWS = 8;
+const ANSWER_KEYS = "ctrl+y ok   opt+o continue   opt+shift+o open";
 
 /** The info line under the bar names the session; a question can also be answered in words. */
 const PROMPT_TEXT: Record<PendingPrompt["kind"], { mark: string; keys: string }> = {
@@ -138,6 +140,38 @@ function promptBlock(state: TuiState, width: number, rows: number): Row[] {
   return block.map((row) => [TONE.yellow.fg(RAIL), ...tinted(row, inner)]);
 }
 
+/** The answer's lines wrapped to `width`, at most `rows` of them; the last one counts the lines left out. */
+function answerRows(text: string, width: number, rows: number): Row[] {
+  const lines = text.split(NL).flatMap((line) => wrapWords(line, width));
+  const shown = lines.slice(0, Math.max(0, rows));
+  const hidden = lines.length - shown.length;
+  return shown.map((line, i) => {
+    const more = hidden > 0 && i === shown.length - 1 ? `  (+${hidden} lines)` : "";
+    return [chunk(INDENT + clipCells(line, width - cells(more))), TONE.subtle.fg(more)];
+  });
+}
+
+/** The oldest /ask answer behind a rail: who answered what, the answer, the keys that dismiss, keep or open it. */
+function answerBlock(state: TuiState, width: number, rows: number): Row[] {
+  const [answer] = state.answers;
+  if (!answer) {
+    return [];
+  }
+  const inner = width - cells(RAIL);
+  const { result } = answer;
+  const tone = result.ok ? TONE.cyan : TONE.red;
+  const mark = `✦ ${result.profile} `;
+  const more = state.answers.length > 1 ? `  (+${state.answers.length - 1} more)` : "";
+  const head: Row = [
+    tone.fg(bold(mark)),
+    bold(TONE.cream.fg(clipCells(answer.question, inner - cells(mark + more)))),
+    TONE.subtle.fg(more),
+  ];
+  const body = answerRows(result.text, inner - INDENT.length, Math.min(ANSWER_ROWS, rows - 2));
+  const keys: Row = [chunk(INDENT), TONE.subtle.fg(ANSWER_KEYS)];
+  return [head, ...body, keys].map((row) => [tone.fg(RAIL), ...tinted(row, inner)]);
+}
+
 /**
  * While a slash command is typed: the matching commands and their usage, the session's own in their own tone; the
  * typed one also says what it does. While `/model` or `/effort` takes its argument: the values it can take.
@@ -187,7 +221,9 @@ function elsewhereRows(state: TuiState, width: number): Row[] {
  */
 export function promptBar(state: TuiState, room: BarRoom) {
   const elsewhere = elsewhereRows(state, room.width);
-  const prompt = promptBlock(state, room.width, room.rows - elsewhere.length);
+  const shown = promptBlock(state, room.width, room.rows - elsewhere.length);
+  const prompt =
+    shown.length > 0 ? shown : answerBlock(state, room.width, room.rows - elsewhere.length);
   const slash = state.focus === "composer" ? slashRows(state, room.width) : [];
   const hints = slash.slice(0, Math.max(0, room.spare - prompt.length - elsewhere.length));
   const limit = Math.min(room.most, Math.max(room.rows, prompt.length));

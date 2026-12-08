@@ -476,16 +476,14 @@ function helpLine(line: string): TextChunk[] {
 }
 
 /** Help as rows of keys; an /ask answer renders like a reply. */
-function outputText({ text, kind }: Output, width: number) {
-  const chunks =
-    kind === "help" ? text.split(NL).flatMap(helpLine) : markdownChunks(parseMarkdown(text), width);
-  return new StyledText(trimEnd(chunks));
+function outputText({ text }: Output) {
+  return new StyledText(trimEnd(text.split(NL).flatMap(helpLine)));
 }
 
 /** The selected session's transcript, `width` cells wide, or the output shown instead. */
 export function transcript(state: TuiState, width: number) {
   if (state.output !== null) {
-    return outputText(state.output, width);
+    return outputText(state.output);
   }
   const id = state.selected ?? "";
   const timeline = state.timelines.get(id);

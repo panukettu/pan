@@ -75,6 +75,9 @@ test("a claude profile's config dir: its agents run there, its sessions, transcr
   const sessions = await pan.sessions({ provider: "claude", limit: 500 });
   expect(sessions.find((s) => s.nativeId === "hobby-1")?.profile).toBe("hobby");
   expect((await pan.detail("claude:hobby-1")).items.length).toBeGreaterThan(0);
+  await claude.remove?.("hobby-1", hobby);
+  const left = await claudeDriver(claudeDirs(config.profiles)).list();
+  expect(left.map((s) => s.nativeId)).not.toContain("hobby-1");
   const usage = await pan.usage(false);
   expect(usage.find((u) => u.source === "hobby")?.label).toBe("claude-hobby");
   await pan.dispose();

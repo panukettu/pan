@@ -100,14 +100,15 @@ plain `pan` opens host TUI (OpenTUI):
   `/new claude,codex,agy TEXT`: group with `permissions` from `/perm`
 - `/handoff`: tbd
 - `/consult`: tbd
-- `/ask`: tbd
+- `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else from `askProfile`, shown above the composer
+  (the transcript stays): `ctrl+y` dismisses one and deletes its session, `opt+o` (`œ`) lists its session,
+  `opt+shift+o` (`Œ`) lists and opens it
 - `/img`: tbd
 - `/cd`: tbd
 - `/filter` (`ctrl+f`): sessions whose title, latest message, folder or profile contain the text
 - `o`: opens the session in its own
   CLI.
 - `O`: in Rex, opens it in its own CLI in a pane beside pan's (`pan open ID`), pan keeps running.
-- `/ask`: 1shot, markdown render
 - `/model NAME`, `/effort LEVEL`: the selected session's model / reasoning effort from its next turn (one session per
   call; a group needs one per session). checked by the provider: claude `set_model` (effort: low…max), codex
   `model/list`, agy the session's config options.
@@ -158,7 +159,7 @@ composer itself stays empty (with no session, it suggests `/new`). a message to 
 - dragging over text (the transcript, say) selects it and copies it when you let go (OSC 52 clipboard write;
   some terminals need it allowed). `opt+c` copies a selection again.
 - option keys work whether the terminal sends option as meta or types the Finnish Mac layout's character
-  (opt+a ``, opt+c `ç`, opt+u `ü`, opt+j `√`, opt+k `ª`, opt+h `˛`, opt+l `ﬁ`).
+  (opt+a ``, opt+c `ç`, opt+u `ü`, opt+j `√`, opt+k `ª`, opt+h `˛`, opt+l `ﬁ`, opt+o `œ`, opt+shift+o `Œ`).
 
 #### output/thinking
 

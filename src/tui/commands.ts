@@ -3,7 +3,13 @@ import path from "node:path";
 
 import { isPermissionMode } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
-import type { PanClient, PermissionMode, SessionSettings, StartResult } from "../types.ts";
+import type {
+  AskRequest,
+  PanClient,
+  PermissionMode,
+  SessionSettings,
+  StartResult,
+} from "../types.ts";
 import { clipCells } from "./cells.ts";
 import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slash.ts";
 import {
@@ -54,6 +60,10 @@ const LIST_HELP: HelpRow[] = [
   ],
   ["opt+j  opt+k", "select the session below / above (composer too)"],
   ["opt+h  opt+l", "back / forward through the sessions selected this run (composer too)"],
+  [
+    "ctrl+y  opt+o  opt+O",
+    "an /ask answer: dismiss (deletes it) / list its session / list and open it",
+  ],
   ["opt+u", "hide / show the usage panel (its summary goes to the status line)"],
   ["q  ctrl+c", "quit (sessions keep running in the host)"],
 ];
@@ -153,15 +163,27 @@ const consultCmd: Handler = async (client, state, arg) => {
   };
 };
 
-const askCmd: Handler = async (client, state, arg) => {
+/** One request per named profile (`P1,P2 QUESTION`), else one to the config's askProfile with all of `arg`. */
+function askRequests(profiles: Set<string>, arg: string, cwd: string): AskRequest[] {
   const { head, rest } = splitFirst(arg);
-  const results = await Promise.all(
-    head.split(",").map(async (profile) => client.ask({ profile, cwd: state.cwd, text: rest })),
+  const named = head.split(",");
+  if (rest && named.every((p) => profiles.has(p))) {
+    return named.map((profile) => ({ profile, cwd, text: rest, keep: true }));
+  }
+  return [{ cwd, text: arg.trim(), keep: true }];
+}
+
+/** Answers go above the composer; the transcript stays. */
+const askCmd: Handler = async (client, state, arg) => {
+  state.notice = "asking…";
+  const known = await client.profiles();
+  const profiles = new Set(known.map((p) => p.id));
+  const requests = askRequests(profiles, arg, state.cwd);
+  const answers = await Promise.all(
+    requests.map(async (req) => ({ question: req.text, result: await client.ask(req) })),
   );
-  const text = results
-    .map((r) => `## ${r.profile}${r.ok ? "" : " (failed)"}\n\n${r.text}`)
-    .join("\n\n");
-  return { output: { text, kind: "answer" } };
+  state.answers.push(...answers);
+  return {};
 };
 
 const imgCmd: Handler = async (client, _state, arg) => {
@@ -215,7 +237,7 @@ const filterCmd: Handler = async (_client, state, arg) => {
   return Promise.resolve(hidden && first ? { select: first.id } : {});
 };
 
-const helpCmd: Handler = async () => Promise.resolve({ output: { text: HELP, kind: "help" } });
+const helpCmd: Handler = async () => Promise.resolve({ output: { text: HELP } });
 
 const versionCmd: Handler = async (client) => ({
   notice: `pan ${VERSION} · host ${await client.version()}`,

@@ -429,6 +429,34 @@ describe("keys", () => {
     await r.until((f) => f.includes("claude ·"), "opt+h as meta");
   });
 
+  test("/ask answers above the composer: ctrl+y dismisses and deletes its session, opt+o lists it, opt+shift+o opens it (Finnish layout: œ Œ)", async () => {
+    const r = await rig(100);
+    await r.until((f) => f.includes("sessions (1)") && f.includes("codex ·"), "the seeded session");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/ask what is the capital");
+    r.t.mockInput.pressEnter();
+    const answered = await r.until(
+      (f) => f.includes("codex heard: what is the capital"),
+      "the answer",
+    );
+    expect(answered).toContain(WIDE);
+    expect(answered).toContain("ctrl+y ok");
+    expect(r.world.saved.size).toBe(2);
+    r.t.mockInput.pressKey("y", { ctrl: true });
+    await r.until((f) => !f.includes("heard: what is the capital"), "the answer dismissed");
+    await r.until(() => r.world.saved.size === 1, "its session deleted");
+    await r.t.mockInput.typeText("/ask claude second");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("claude heard: second"), "claude's answer");
+    await r.t.mockInput.typeText("œ");
+    await r.until((f) => f.includes("sessions (2)") && !f.includes("ctrl+y ok"), "kept, listed");
+    await r.t.mockInput.typeText("/ask agy third");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("agy heard: third"), "agy's answer");
+    await r.t.mockInput.typeText("Œ");
+    await r.until((f) => f.includes("sessions (3)") && f.includes("agy ·"), "kept and opened");
+  });
+
   test("each session keeps its own draft: switching away and back brings it back, sending elsewhere leaves it", async () => {
     const r = await rig(100);
     await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });

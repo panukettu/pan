@@ -1,4 +1,5 @@
 import type {
+  AskResult,
   ConnectionState,
   Group,
   Item,
@@ -41,6 +42,12 @@ export interface History {
   draft: string;
 }
 
+/** An /ask answer, shown until dismissed, kept as a session or opened. */
+export interface Answer {
+  question: string;
+  result: AskResult;
+}
+
 /** Sessions selected this run, oldest first: opt+h / opt+l step through them. */
 export interface Trail {
   ids: string[];
@@ -51,7 +58,6 @@ export interface Trail {
 /** Text shown instead of the transcript: help as rows of keys, an /ask answer as markdown. */
 export interface Output {
   text: string;
-  kind: "help" | "answer";
 }
 
 export interface TuiState {
@@ -85,6 +91,8 @@ export interface TuiState {
   output: Output | null;
   /** the composer's text */
   draft: string;
+  /** /ask answers above the composer, oldest first */
+  answers: Answer[];
   /** what was left unsent in the composer, per session (null: none selected) */
   drafts: Map<string | null, string>;
   /** the usage panel, else its summary in the status line */
@@ -124,6 +132,7 @@ export function initialState({ cwd, permissions }: TuiInit): TuiState {
     notice: "",
     output: null,
     draft: "",
+    answers: [],
     drafts: new Map(),
     usageShown: true,
     history: { lines: [], at: 0, draft: "" },

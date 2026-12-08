@@ -198,6 +198,9 @@ function fakeDriver(provider: ProviderId, world: FakeWorld): Driver {
       fetchedAt: Date.now(),
     }),
     terminal: (nativeId) => [provider, "--resume", nativeId],
+    remove: async (nativeId) => {
+      world.saved.delete(`${provider}:${nativeId}`);
+    },
     dispose: async () => {},
   };
 }

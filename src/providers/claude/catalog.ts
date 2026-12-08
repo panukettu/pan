@@ -1,4 +1,4 @@
-import { readdir, stat } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
 import nodePath from "node:path";
 
 import { latestMessage } from "../../core/items.ts";
@@ -212,6 +212,16 @@ async function matchesIn(dir: string, place: string) {
   } catch {
     return [];
   }
+}
+
+/** A session's file and the folder of its sub-agents and tool results. */
+export async function removeClaudeSession(dirs: string[], nativeId: string) {
+  const path = await findSessionFile(dirs, nativeId);
+  if (!path) {
+    throw new Error(`no claude session ${nativeId}`);
+  }
+  await rm(path);
+  await rm(nodePath.join(nodePath.dirname(path), nativeId), { recursive: true, force: true });
 }
 
 export async function readClaudeHistory(dirs: string[], nativeId: string) {

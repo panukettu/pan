@@ -22,12 +22,14 @@ const OPTION_TYPED: Record<string, string> = {
   ª: "k",
   "˛": "h",
   ﬁ: "l",
+  œ: "o",
+  Œ: "O",
 };
 
-/** The letter of an option+letter key: sent as meta (ESC letter), or as the character the layout types. */
-export function optionLetter(key: Pick<KeyEvent, "name" | "sequence" | "ctrl" | "meta">) {
+/** The letter of an option+letter key, upper-cased with shift: sent as meta (ESC letter), or as the layout types it. */
+export function optionLetter(key: Pick<KeyEvent, "name" | "sequence" | "ctrl" | "meta" | "shift">) {
   if (key.meta && !key.ctrl && key.name.length === 1) {
-    return key.name;
+    return key.shift ? key.name.toUpperCase() : key.name;
   }
   return OPTION_TYPED[key.sequence] ?? null;
 }

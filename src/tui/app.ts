@@ -67,6 +67,7 @@ import {
   visibleSessions,
   withSnapshot,
   selectDraft,
+  selectedPrompt,
   stepTrail,
   visit,
 } from "./state.ts";
@@ -571,6 +572,38 @@ export class TuiApp {
     await this.select(id);
   }
 
+  /** Allows the selected session's prompt; without one, dismisses the /ask answer shown and deletes its session. */
+  private async okKey() {
+    const [answer] = this.state.answers;
+    if (selectedPrompt(this.state) || !answer) {
+      return this.quickAnswer("y");
+    }
+    this.state.answers.shift();
+    this.scheduleRedraw();
+    if (answer.result.id) {
+      await this.client.discard(answer.result.id);
+    }
+  }
+
+  /** The shown /ask answer's session joins the list; returns its id. */
+  private async keepAnswer() {
+    const id = this.state.answers[0]?.result.id;
+    if (!id) {
+      return null;
+    }
+    this.state.answers.shift();
+    await this.client.keep(id);
+    await this.refresh();
+    return id;
+  }
+
+  private async openAnswer() {
+    const id = await this.keepAnswer();
+    if (id) {
+      await this.select(id);
+    }
+  }
+
   private async quickAnswer(key: QuickKey) {
     await this.apply(answerPrompt(this.client, this.state, (options) => quickOption(options, key)));
   }
@@ -599,7 +632,7 @@ export class TuiApp {
   private readonly ctrlActions: Actions = {
     c: () => this.quit(),
     g: async () => this.jumpWaiting(),
-    y: async () => this.quickAnswer("y"),
+    y: async () => this.okKey(),
     n: async () => this.quickAnswer("n"),
     f: () => this.startFilter(),
   };
@@ -616,6 +649,8 @@ export class TuiApp {
     c: () => this.copySelected(),
     j: () => this.move(1),
     k: () => this.move(-1),
+    o: async () => this.keepAnswer(),
+    O: async () => this.openAnswer(),
     h: () => this.retrace(-1),
     l: () => this.retrace(1),
     u: () => {

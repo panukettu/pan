@@ -82,6 +82,15 @@ interface OpenSpec {
   parentId: string | null;
   /** what the native listing showed of a resumed session */
   known?: Known;
+  /** an ephemeral session the provider saves anyway, so `keep` can list it */
+  kept?: boolean;
+}
+
+/** Who answers an ask, where, and whether its session is saved for `keep`. */
+interface AskSpec {
+  profileId: string;
+  cwd: string;
+  keep: boolean;
 }
 
 type Known = Pick<SessionInfo, "title" | "lastMessage" | "model" | "effort" | "context">;
@@ -430,7 +439,9 @@ export class Pan implements PanClient {
     const turn = req.withTurn ? this.joinTurn(id) : null;
     try {
       const results = await Promise.all(
-        profiles.map(async (p) => this.askOne(p, cwd, { text }, turn?.signal)),
+        profiles.map(async (p) =>
+          this.askOne({ profileId: p, cwd, keep: false }, { text }, turn?.signal),
+        ),
       );
       if (req.deliver) {
         await this.send({ ids: [id], text: deliveryMessage(req.question, results) });
@@ -445,10 +456,33 @@ export class Pan implements PanClient {
 
   async ask(req: AskRequest) {
     const text = await withFiles(req.text, req.files ?? []);
-    return this.askOne(req.profile, req.cwd, {
-      text,
-      ...(req.images ? { images: req.images } : {}),
-    });
+    const spec = {
+      profileId: req.profile ?? this.config.askProfile,
+      cwd: req.cwd,
+      keep: req.keep ?? false,
+    };
+    return this.askOne(spec, { text, ...(req.images ? { images: req.images } : {}) });
+  }
+
+  async keep(id: string) {
+    this.store.putMeta({ ...this.keptAsk(id), ephemeral: false });
+    this.listCache = null;
+    return Promise.resolve();
+  }
+
+  async discard(id: string) {
+    const meta = this.keptAsk(id);
+    const { provider, nativeId } = splitId(id);
+    await this.drivers[provider].remove?.(nativeId, this.profile(meta.profile));
+  }
+
+  /** Only an ask's saved session, never one the user had listed, may be kept or discarded. */
+  private keptAsk(id: string) {
+    const meta = this.store.meta(id);
+    if (!meta?.ephemeral) {
+      throw new Error(`${id} is not a kept answer`);
+    }
+    return meta;
   }
 
   async img(req: ImgRequest) {
@@ -708,7 +742,8 @@ export class Pan implements PanClient {
     const bridge = this.bridge && !spec.ephemeral ? this.bridge(live.token) : null;
     const { resume } = spec;
     const seed = resume ? await orEmpty(async () => driver.history(resume, spec.cwd)) : [];
-    const handle = await driver.open({ ...spec, bridge }, (event) => live.apply(event));
+    const ephemeral = spec.ephemeral && !spec.kept;
+    const handle = await driver.open({ ...spec, ephemeral, bridge }, (event) => live.apply(event));
     live.activate(handle, seed);
   }
 
@@ -836,10 +871,11 @@ export class Pan implements PanClient {
     }
   }
 
-  private async openAsk(profileId: string, cwd: string) {
+  private async openAsk({ profileId, cwd, keep }: AskSpec) {
     return this.open({
       profile: this.profile(profileId),
       cwd,
+      kept: keep,
       resume: null,
       permissions: "auto",
       model: null,
@@ -851,16 +887,12 @@ export class Pan implements PanClient {
   }
 
   /** An abort releases the ephemeral session at once: the race keeps a send or turn wait in flight from holding it. */
-  private async askOne(
-    profileId: string,
-    cwd: string,
-    input: Input,
-    signal?: AbortSignal,
-  ): Promise<AskResult> {
+  private async askOne(spec: AskSpec, input: Input, signal?: AbortSignal): Promise<AskResult> {
+    const { profileId } = spec;
     let live: LiveSession | null = null;
     try {
       signal?.throwIfAborted();
-      live = await this.openAsk(profileId, cwd);
+      live = await this.openAsk(spec);
       signal?.throwIfAborted();
       const error = await Promise.race([replyOf(live, input), abortOf(signal)]);
       const text = live.lastReply();
@@ -868,6 +900,7 @@ export class Pan implements PanClient {
         profile: profileId,
         ok: !error,
         text: error ? `${text}\n\n[error: ${error}]`.trim() : text,
+        ...(spec.keep ? { id: live.info.id } : {}),
       };
     } catch (error) {
       return { profile: profileId, ok: false, text: errorText(error) };
