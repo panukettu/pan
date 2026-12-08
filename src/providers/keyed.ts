@@ -79,9 +79,6 @@ export async function openRouterUsage(key: string): Promise<UsageReport> {
   );
   const usage = data?.usage ?? 0;
   const limit = data?.limit ?? null;
-  const windows = limit
-    ? [{ label: "key limit", usedPercent: Math.round((usage / limit) * 100), resetsAt: null }]
-    : [];
   const note = limit ? `$${usage.toFixed(2)} of $${limit}` : `$${usage.toFixed(2)} used`;
-  return report("openrouter", "OpenRouter", windows, note);
+  return report("openrouter", "OpenRouter", [], note);
 }

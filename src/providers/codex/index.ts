@@ -22,9 +22,6 @@ function windowLabel(minutes: number | null) {
   if (!minutes) {
     return "window";
   }
-  if (minutes >= MINUTES_PER_DAY * 7) {
-    return "week";
-  }
   if (minutes >= MINUTES_PER_DAY) {
     return `${Math.round(minutes / MINUTES_PER_DAY)}d`;
   }

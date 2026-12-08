@@ -184,12 +184,12 @@ test("rate limits from another account's session update its own report, not the 
   try {
     await pan.start({ profiles: ["keyed", "other"], cwd: home, text: "hello" });
     await turnsEnded(2);
-    const window = { label: "session", usedPercent: 90, resetsAt: 1_900_000_000_000 };
+    const window = { label: "5h", usedPercent: 90, resetsAt: 1_900_000_000_000 };
     expect(usageEvents().map((u) => [u.source, u.label, u.windows])).toEqual([
       ["other", "Other account", [window]],
     ]);
     const report = (await pan.usage()).find((u) => u.source === "claude");
-    expect(report?.windows.map((w) => [w.label, w.usedPercent])).toEqual([["session", 24]]);
+    expect(report?.windows.map((w) => [w.label, w.usedPercent])).toEqual([["5h", 24]]);
     await pan.start({ profiles: ["claude"], cwd: home, text: "hello" });
     await turnsEnded(3);
     expect(usageEvents().map((u) => u.source)).toEqual(["other", "claude"]);

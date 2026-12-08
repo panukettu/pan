@@ -10,13 +10,11 @@ import type {
   SessionSettings,
   StartResult,
 } from "../types.ts";
-import { clipCells } from "./cells.ts";
 import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slash.ts";
 import {
   type Output,
   type TuiState,
   selectedPrompt,
-  sessionLabel,
   targets,
   visibleSessions,
   waitingElsewhere,
@@ -32,7 +30,6 @@ type Handler = (client: PanClient, state: TuiState, arg: string) => Promise<Comm
 
 /** The option id that carries a free-text answer to a question. */
 const TEXT_OPTION = "text";
-const NOTICE_LABEL = 40;
 
 type HelpRow = [keys: string, about: string];
 
@@ -226,9 +223,8 @@ export async function setPermissions(
   state.permissions = mode;
   const session = state.sessions.find((s) => s.id === state.selected);
   if (!session) {
-    return { notice: `new sessions use ${mode}` };
+    return {};
   }
-  const label = clipCells(sessionLabel(state, session.id), NOTICE_LABEL);
   showPermissions(state, session.id, mode);
   try {
     await client.configure({ id: session.id, permissions: mode });
@@ -236,7 +232,7 @@ export async function setPermissions(
     showPermissions(state, session.id, session.permissions);
     throw error;
   }
-  return { notice: `${mode} · ${label} and new sessions` };
+  return {};
 }
 
 /** Shown at once, so a second step builds on the first before the host confirms it. */
@@ -284,7 +280,7 @@ function settingCmd(name: "model" | "effort"): Handler {
     const id = selectedOrThrow(state);
     const setting: SessionSettings = { [name]: arg };
     await client.configure({ id, ...setting });
-    return { notice: `${name} ${arg} · ${clipCells(sessionLabel(state, id), NOTICE_LABEL)}` };
+    return {};
   };
 }
 
@@ -389,5 +385,5 @@ async function runSessionCommand(
 ): Promise<CommandResult> {
   const id = selectedOrThrow(state);
   await client.runCommand({ id, name, args });
-  return { notice: `/${name} · ${clipCells(sessionLabel(state, id), NOTICE_LABEL)}` };
+  return { notice: `/${name}` };
 }

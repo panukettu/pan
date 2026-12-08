@@ -8,17 +8,23 @@ import { AgyHistory } from "./history.ts";
 import { type AcpHost, AgyHost } from "./host.ts";
 import { AgySession } from "./session.ts";
 
+const AGY_SPANS: Record<string, string> = { weekly: "7d", "five hour": "5h" };
+
+/** Gemini's windows go by their span alone; the other models' say `ext`. */
+function windowName(group: string, label: string) {
+  const span = AGY_SPANS[label.replace(" Limit Remaining", "").toLowerCase()] ?? label;
+  return group.startsWith("Gemini") ? span : `ext · ${span}`;
+}
+
 function usageWindow(line: string): UsageWindow[] {
   const [group, label, remaining, reset] = line.split("\t");
   if (!group || !label || !remaining?.endsWith("%")) {
     return [];
   }
   const resetsAt = reset ? Date.parse(reset) : Number.NaN;
-  const groupName = group.replace(" Models", "").replace(" models", "");
-  const windowName = label.replace(" Limit Remaining", "").toLowerCase();
   return [
     {
-      label: `${groupName} · ${windowName}`,
+      label: windowName(group, label),
       usedPercent: 100 - Number(remaining.slice(0, -1)),
       resetsAt: resetsAt > 0 ? resetsAt : null,
     },

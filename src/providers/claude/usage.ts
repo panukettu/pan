@@ -102,6 +102,15 @@ export function parseReset(text: string, now = new Date()): number | null {
   return time ? timeReset(time, now, zone) : null;
 }
 
+/** `Current session` → `5h`, `Current week (all models)` → `7d`, `Current week (Opus)` → `7d Opus`. */
+function windowName(label: string) {
+  return label
+    .replace(/^Current /u, "")
+    .replace(/^session$/u, "5h")
+    .replace(/^week \(all models\)$/u, "7d")
+    .replace(/^week \((?<model>.+)\)$/u, "7d $<model>");
+}
+
 function usageWindow(raw: string): UsageWindow[] {
   const match = LINE.exec(raw.trim())?.groups;
   if (!match?.["label"] || !match["pct"]) {
@@ -109,7 +118,7 @@ function usageWindow(raw: string): UsageWindow[] {
   }
   return [
     {
-      label: match["label"].replace(/^Current /u, ""),
+      label: windowName(match["label"]),
       usedPercent: Number(match["pct"]),
       resetsAt: match["reset"] ? parseReset(match["reset"]) : null,
     },
@@ -144,8 +153,8 @@ interface UnifiedInfo {
 }
 
 const WINDOW_LABELS: Record<string, string> = {
-  five_hour: "session",
-  seven_day: "week (all models)",
+  five_hour: "5h",
+  seven_day: "7d",
 };
 
 /** Live rate-limit snapshot that Claude Code emits during a turn, tagged with the session's profile id. */
