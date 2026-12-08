@@ -29,7 +29,7 @@ interface Rig {
   world: Fake["world"];
   done: Promise<void>;
   frame: () => Promise<string>;
-  until: (check: (frame: string) => boolean, what: string) => Promise<string>;
+  until: (check: (frame: string) => boolean, what: string, ms?: number) => Promise<string>;
   /** times the TUI rang the terminal bell */
   bells: () => number;
   /** the terminal title the TUI set last */
@@ -146,8 +146,8 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     await t.renderOnce();
     return t.captureCharFrame();
   };
-  const until = async (check: (frame: string) => boolean, what: string) => {
-    const deadline = Date.now() + 3000;
+  const until = async (check: (frame: string) => boolean, what: string, ms = 3000) => {
+    const deadline = Date.now() + ms;
     let last = "";
     while (Date.now() < deadline) {
       last = await frame();
@@ -516,8 +516,10 @@ describe("keys", () => {
     await r.until(
       (f) => f.includes("sessions (2)") && f.includes("started outside"),
       "the new session",
+      // the host lists from a cache for 3s
+      6000,
     );
-  });
+  }, 10_000);
 
   test("text typed before the session list loads stays in the composer", async () => {
     let release = () => {};
