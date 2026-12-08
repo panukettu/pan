@@ -318,6 +318,20 @@ describe("layout", () => {
     expect(rows[1]).not.toContain("↳");
   });
 
+  test("the folder sits right before the model, or at the row's end without one", () => {
+    const state = stateWith("a", []);
+    state.sessions = [
+      { ...session("m", "with a model"), model: "claude-opus-5-5" },
+      session("n", "without one"),
+    ];
+    const layout = layoutFor(160);
+    const [withModel = "", without = ""] = plain(sessionList(state, layout, 10)).split("\n");
+    const folderEnd = (row: string) => cells(row.slice(0, row.indexOf("/work/project"))) + 13;
+    expect(folderEnd(withModel)).toBe(layout.list - layout.columns.model - 1);
+    expect(withModel).toContain("opus 5.5");
+    expect(folderEnd(without)).toBe(layout.list - 1);
+  });
+
   test.each([30, 50, 80, 140])(
     "rows are exactly the list width at %i cols, wide chars included",
     (width) => {

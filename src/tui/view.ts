@@ -87,14 +87,23 @@ function cell(text: string, width: number) {
 
 /** The model column: the name to the right of a pill filled by the context use, or alone while that is unknown. */
 function modelCell(session: SessionInfo, width: number): TextChunk[] {
-  if (width <= 0) {
-    return [];
-  }
   const text = clipCells(session.model ? modelName(session.model) : "", width - 3);
   const name = ` ${" ".repeat(width - 3 - cells(text))}${text} `;
   const percent = contextPercent(session.context);
   const body = percent === null ? [TONE.subtle.fg(name)] : pill(name, percent);
   return [...body, chunk(" ")];
+}
+
+/** Whether the row has a model or its context use to show, and the room for it. */
+function showsModel(session: SessionInfo, columns: Columns) {
+  return columns.model > 0 && (Boolean(session.model) || contextPercent(session.context) !== null);
+}
+
+/** The folder flush against the model, or against the row's end when there is no model to show. */
+function folderCell(session: SessionInfo, columns: Columns, model: boolean) {
+  const room = columns.cwd + columns.spare + (model ? 0 : columns.model);
+  const folder = columns.cwd > 0 ? clipStart(tildify(session.cwd), columns.cwd - 1) : "";
+  return room > 0 ? `${" ".repeat(Math.max(0, room - 1 - cells(folder)))}${folder} ` : "";
 }
 
 /** Listed sessions that wait for an answer, and those listed under the session they were started from. */
@@ -107,15 +116,15 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, mar
   const text = session.lastMessage || session.title || session.id;
   const message = cell(marks.children.has(session.id) ? `↳ ${text}` : text, columns.title);
   const selected = session.id === state.selected;
+  const model = showsModel(session, columns);
   const row = [
     leadChunk(state, state.marked.has(session.id), selected),
     stateChunk(state, session, marks.waiting.has(session.id)),
     TONE.subtle.fg(` ${cell(ago(session.updatedAt), columns.meta)}`),
     painted(cell(session.profile, columns.profile), PROVIDER_COLOR[session.provider]),
     session.attached ? bold(message) : chunk(message),
-    TONE.subtle.fg(cell(clipStart(tildify(session.cwd), columns.cwd - 1), columns.cwd)),
-    chunk(" ".repeat(columns.spare)),
-    ...modelCell(session, columns.model),
+    TONE.subtle.fg(folderCell(session, columns, model)),
+    ...(model ? modelCell(session, columns.model) : []),
     chunk(NL),
   ];
   return selected ? over(row, TONE.select) : row;
