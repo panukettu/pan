@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import nodePath from "node:path";
 
+import { latestMessage } from "../../core/items.ts";
 import type { NativeSession } from "../../types.ts";
 import {
   firstPrompt,
@@ -135,6 +136,7 @@ async function describe(file: SessionFile, live: Set<string>): Promise<NativeSes
   return {
     nativeId: file.nativeId,
     title,
+    lastMessage: latestMessage(linesToItems(tail.length > 0 ? tail : head)),
     cwd,
     updatedAt: file.mtime,
     ...lastReply(all),

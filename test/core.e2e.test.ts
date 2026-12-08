@@ -5,7 +5,7 @@ import { Pan } from "../src/core/pan.ts";
 import { Store } from "../src/core/store.ts";
 import { serve } from "../src/server/server.ts";
 import type { PanClient, PanEvent } from "../src/types.ts";
-import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { FAKE_CONTEXT, fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const home = tempHome();
 const config = testConfig(home);
@@ -148,17 +148,28 @@ describe("pan core over the websocket API", () => {
     expect((await client.sessions()).some((s) => s.ephemeral)).toBe(false);
   });
 
-  test("a released session resumes with its history when messaged again", async () => {
+  test("a released session lists what pan saw of it and resumes with its history when messaged again", async () => {
     const id = await startOne("remember FOX");
-    const known = { effort: "high", context: { usedTokens: 1200, windowTokens: null } };
-    Object.assign(world.saved.get(id)?.session ?? {}, known);
+    // the transcript's token count is the fresher; its window and the latest message only pan saw
+    const listed = { effort: "high", context: { usedTokens: 1200, windowTokens: null } };
+    Object.assign(world.saved.get(id)?.session ?? {}, listed);
     await client.release(id);
     const released = (await client.sessions()).find((s) => s.id === id);
-    expect(released).toMatchObject({ attached: false, ...known });
+    expect(released).toMatchObject({
+      attached: false,
+      effort: "high",
+      lastMessage: "claude heard: remember FOX",
+      context: { usedTokens: 1200, windowTokens: FAKE_CONTEXT.windowTokens },
+    });
     await client.send({ ids: [id], text: "what did I say?" });
     await turnsEnded([id]);
     expect(world.opened.at(-1)?.resume).toBe(id.split(":")[1]);
-    expect((await client.detail(id)).session).toMatchObject({ attached: true, ...known });
+    expect((await client.detail(id)).session).toMatchObject({
+      attached: true,
+      effort: "high",
+      lastMessage: "claude heard: what did I say?",
+      context: FAKE_CONTEXT,
+    });
     const texts = (await client.detail(id)).items.map((i) => (i.kind === "tool" ? "" : i.text));
     expect(texts).toContain("remember FOX");
     expect(texts).toContain("claude heard: what did I say?");

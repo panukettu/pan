@@ -46,6 +46,7 @@ export function fakePan(home: string, seed: Seed[] = []) {
       session: {
         nativeId,
         title: "saved",
+        lastMessage: "",
         cwd: home,
         updatedAt: Date.now(),
         model: null,

@@ -25,6 +25,7 @@ writeDaemonInfo({ port: server.port ?? 0, pid: process.pid, token, home });
 const wide = {
   nativeId: "wide-title",
   title: "日本語のタイトル".repeat(20),
+  lastMessage: "",
   cwd: "/work/wide",
   updatedAt: Date.now(),
   model: null,

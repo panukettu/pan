@@ -78,7 +78,9 @@ plain `pan` opens host TUI (OpenTUI):
 
 - list:
   - ● live | ⠹ running | ◆ open elsewhere | ? waiting for you | ✓ marked.
-  - each row shows its model; the name's background fills with the context use (purple, yellow from 50%, red from 80%).
+  - a row: age, `profile@directory`, the latest message (32 cells), the model; the name's background fills with the
+    context use (purple, yellow from 50%, red from 80%), or shows the tokens used (`84k`) while the window is unknown.
+    narrow lists drop the model first, then the age.
 - usage panel
 - live transcript (no border)
 - info line in the composer's top border (like the `sessions (N)` title): folder (`repo/worktree` in a worktree) + git branch `●` dirty `↑`ahead `↓`behind, the target and its state (`→ claude · <title> · ⠹ running 12s`, `→ 3 marked`), filter, last notice, `↓ new output · end` while scrolled up.

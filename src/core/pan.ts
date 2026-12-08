@@ -12,6 +12,7 @@ import type {
   Config,
   ConfigureRequest,
   ConsultRequest,
+  ContextUse,
   Driver,
   Group,
   Handle,
@@ -36,6 +37,7 @@ import type {
 } from "../types.ts";
 import { isIsolated, profileDir, profileEnv, scrubbedPrefixes } from "./config.ts";
 import { generateImages } from "./img.ts";
+import { latestMessage } from "./items.ts";
 import { LiveSession } from "./live.ts";
 import {
   type ContextSource,
@@ -45,7 +47,7 @@ import {
   handoffPrompt,
   withFiles,
 } from "./prompts.ts";
-import { type SessionMeta, Store } from "./store.ts";
+import { type Seen, type SessionMeta, Store } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
 
 const LIST_TTL_MS = 3000;
@@ -83,9 +85,9 @@ interface OpenSpec {
   known?: Known;
 }
 
-type Known = Pick<SessionInfo, "title" | "effort" | "context">;
+type Known = Pick<SessionInfo, "title" | "lastMessage" | "effort" | "context">;
 
-const UNKNOWN: Known = { title: "", effort: null, context: null };
+const UNKNOWN: Known = { title: "", lastMessage: "", effort: null, context: null };
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -173,10 +175,19 @@ function metaOrDefault(provider: ProviderId, meta: MetaFields | undefined): Meta
   );
 }
 
+/** The listing's token count is the fresher; the window, which a transcript doesn't record, may only be seen. */
+function knownContext(listed: ContextUse | null, seen: ContextUse | null): ContextUse | null {
+  if (!listed) {
+    return seen;
+  }
+  return { ...listed, windowTokens: listed.windowTokens ?? seen?.windowTokens ?? null };
+}
+
 function nativeInfo(
   provider: ProviderId,
   session: NativeSession,
   found: MetaFields | undefined,
+  seen: Seen | undefined,
 ): SessionInfo {
   const meta = metaOrDefault(provider, found);
   return {
@@ -185,6 +196,7 @@ function nativeInfo(
     profile: meta.profile,
     nativeId: session.nativeId,
     title: session.title,
+    lastMessage: session.lastMessage || (seen?.lastMessage ?? ""),
     cwd: session.cwd,
     updatedAt: session.updatedAt,
     state: "idle",
@@ -194,7 +206,7 @@ function nativeInfo(
     parentId: meta.parentId,
     model: session.model,
     effort: session.effort,
-    context: session.context,
+    context: knownContext(session.context, seen?.context ?? null),
     permissions: meta.permissions,
     ephemeral: meta.ephemeral,
   };
@@ -217,6 +229,7 @@ function placeholder(spec: OpenSpec): SessionInfo {
     profile: spec.profile.id,
     nativeId: spec.resume ?? "",
     title: known.title,
+    lastMessage: known.lastMessage,
     cwd: spec.cwd,
     updatedAt: Date.now(),
     state: "starting",
@@ -287,6 +300,7 @@ export class Pan implements PanClient {
     }
     const session = await this.findInfo(id);
     const items = await this.drivers[session.provider].history(session.nativeId, session.cwd);
+    this.store.putSeen(session.id, { lastMessage: latestMessage(items), context: null });
     return { session, items, prompts: [], commands: [], models: [] };
   }
 
@@ -493,16 +507,14 @@ export class Pan implements PanClient {
 
   private async loadNative() {
     const meta = this.store.allMeta();
+    const seen = this.store.allSeen();
     const lists = await Promise.all(
       Object.values(this.drivers).map(async (driver) => {
         const sessions = await orEmpty(async () => driver.list());
-        return sessions.map((s) =>
-          nativeInfo(
-            driver.provider,
-            s,
-            meta.get(`${driver.provider}:${s.nativeId}`) ?? this.isolatedMeta(s),
-          ),
-        );
+        return sessions.map((s) => {
+          const id = `${driver.provider}:${s.nativeId}`;
+          return nativeInfo(driver.provider, s, meta.get(id) ?? this.isolatedMeta(s), seen.get(id));
+        });
       }),
     );
     return lists.flat();
@@ -566,6 +578,7 @@ export class Pan implements PanClient {
       {
         nativeId,
         title: "",
+        lastMessage: "",
         cwd: "",
         updatedAt: 0,
         model: null,
@@ -574,6 +587,7 @@ export class Pan implements PanClient {
         busyElsewhere: false,
       },
       meta,
+      this.store.allSeen().get(resolved),
     );
   }
 
@@ -685,14 +699,24 @@ export class Pan implements PanClient {
   }
 
   private fromLive(live: LiveSession, event: PanEvent) {
-    if (event.type === "session" && !event.session.attached) {
-      this.detach(live);
+    if (event.type === "session") {
+      this.onSession(live, event.session);
     }
     if (event.type === "turn" && event.phase === "ended") {
       this.cancelTurn(event.sessionId);
     }
     if (!live.info.ephemeral || !EPHEMERAL_HIDDEN.has(event.type)) {
       this.emit(event);
+    }
+  }
+
+  /** What a listing can't tell is kept; a session no longer attached is let go. */
+  private onSession(live: LiveSession, session: SessionInfo) {
+    if (!session.ephemeral) {
+      this.store.putSeen(session.id, session);
+    }
+    if (!session.attached) {
+      this.detach(live);
     }
   }
 

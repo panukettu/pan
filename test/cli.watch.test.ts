@@ -157,6 +157,7 @@ describe("show -f", () => {
       title: "t",
       cwd: "/work",
       updatedAt: 1,
+      lastMessage: "",
       state: "running",
       attached: true,
       busyElsewhere: false,

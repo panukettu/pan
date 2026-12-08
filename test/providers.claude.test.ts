@@ -44,12 +44,13 @@ test("claude compaction: boundary is a notice, summary and /compact noise are hi
   expect(firstPrompt(summaryOnly)).toBe("");
 });
 
-test("claude listing shows the main thread's last model, effort and context use, with no window", async () => {
+test("claude listing shows the latest message and the main thread's last model, effort and context use, with no window", async () => {
   const dir = tempHome();
   mkdirSync(path.join(dir, "projects", "app"), { recursive: true });
   copyFileSync(fixture, path.join(dir, "projects", "app", "s1.jsonl"));
   const [session] = await listClaude([dir]);
   expect(session).toMatchObject({
+    lastMessage: "Added test/foo.test.ts.",
     model: "claude-opus-4-5",
     effort: "high",
     context: { usedTokens: 11_904, windowTokens: null },

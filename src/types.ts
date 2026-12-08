@@ -21,6 +21,8 @@ export interface SessionInfo {
   profile: string;
   nativeId: string;
   title: string;
+  /** the latest user or agent message in one line; empty while unknown */
+  lastMessage: string;
   cwd: string;
   updatedAt: number;
   state: SessionState;
@@ -420,6 +422,8 @@ export interface DaemonInfo {
 export interface NativeSession {
   nativeId: string;
   title: string;
+  /** the latest user or agent message in one line; empty when the listing doesn't tell */
+  lastMessage: string;
   cwd: string;
   updatedAt: number;
   model: string | null;

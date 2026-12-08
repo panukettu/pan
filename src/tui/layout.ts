@@ -3,11 +3,14 @@ import { wrapCells } from "./cells.ts";
 /** Column widths for one session row, each including its trailing space; 0 hides the column. */
 export interface Columns {
   meta: number;
-  profile: number;
+  /** `profile@directory` */
+  origin: number;
+  /** the latest message */
+  title: number;
   /** the model, filled by its context use */
   model: number;
-  cwd: number;
-  title: number;
+  /** blank cells closing the row */
+  spare: number;
 }
 
 /**
@@ -42,14 +45,23 @@ function usageFor(width: number): Layout["usage"] {
   return width >= SHORT_FROM ? { place: "beside", width: USAGE_SHORT } : { place: "above", width };
 }
 
-/** Row columns for a list `inner` cells wide: cwd goes first, then the model, then age, then the profile shrinks. */
+const TITLE = 33;
+const MODEL = 16;
+const ORIGIN_MIN = 12;
+const ORIGIN_MAX = 41;
+
+/**
+ * Row columns for a list `inner` cells wide: the message keeps 32 cells while it can, the origin takes what's
+ * left up to its most; short of room the model goes first, then the age.
+ */
 export function columnsFor(inner: number): Columns {
   const meta = inner >= 44 ? 5 : 0;
-  const profile = inner >= 36 ? 10 : 7;
-  const model = inner >= 60 ? 16 : 0;
-  const rest = inner - LEAD - meta - profile - model;
-  const cwd = inner >= 86 ? Math.min(28, Math.floor(rest / 3)) : 0;
-  return { meta, profile, model, cwd, title: Math.max(1, rest - cwd) };
+  const room = inner - LEAD - meta;
+  const model = room >= ORIGIN_MIN + TITLE + MODEL ? MODEL : 0;
+  const least = Math.min(ORIGIN_MIN, Math.floor(room / 3));
+  const origin = Math.min(ORIGIN_MAX, Math.max(least, room - TITLE - model));
+  const title = Math.max(1, Math.min(TITLE, room - origin - model));
+  return { meta, origin, title, model, spare: Math.max(0, room - origin - title - model) };
 }
 
 /** `panel` false puts the usage panel's summary into the status line. */

@@ -4,7 +4,7 @@
  TUI ─┐                                  ┌─ claude -p --input/output-format stream-json   (one process per session)
  CLI ─┼─ WS /ws · POST /rpc/<method> ─ host (Pan core) ─┼─ codex app-server  (JSON-RPC, one process, many threads)
  MCP ─┘        127.0.0.1:7433            │               └─ agy acp           (Agent Client Protocol, one process)
- (agents)                                └─ ~/.pan/pan.db (profiles, groups, parent links)
+ (agents)                                └─ ~/.pan/pan.db (profiles, groups, parent links, last seen)
 ```
 
 - `src/types.ts`: every shared type. `PanApi` is the whole UI surface; `PanClient` adds `subscribe`/`close`.
@@ -55,7 +55,9 @@ concurrent reads, refreshes included, join the fetch already running.
 ## Sessions
 
 - Id: `<provider>:<nativeId>`. Transcripts stay in each CLI's own store; pan reads them (claude JSONL, codex
-  `thread/read`, agy `session/load` replay) and stores only profile, group and parent links.
+  `thread/read`, agy `session/load` replay) and stores only profile, group and parent links, plus what it last saw
+  of a session (latest message, context use) for listings that don't tell: codex and agy list no messages, a
+  claude transcript records no context window.
 - Listing merges every provider's native list with live state, newest activity first. Sessions an interactive
   `claude` has open elsewhere are flagged `busyElsewhere`.
 - Model, effort and context use (`SessionInfo.model`, `effort`, `context`) come from driver `meta` events: claude

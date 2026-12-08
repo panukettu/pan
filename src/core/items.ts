@@ -103,6 +103,14 @@ export function notice(text: string, level: NoticeItem["level"] = "info"): Notic
   return { id: crypto.randomUUID(), kind: "notice", level, text, at: Date.now() };
 }
 
+const MESSAGE_MAX = 200;
+
+/** The latest user or agent message in `items` in one line; empty when there is none. */
+export function latestMessage(items: Item[]) {
+  const texts = items.flatMap((i) => (i.kind === "user" || i.kind === "assistant" ? [i.text] : []));
+  return clip(texts.findLast((t) => t.trim()) ?? "", MESSAGE_MAX);
+}
+
 export function withTime<T extends Item>(item: T, at: number): T {
   return { ...item, at };
 }

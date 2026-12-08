@@ -54,6 +54,7 @@ function nativeOf(s: Listed, busy: Set<string>): NativeSession {
   return {
     nativeId: s.sessionId,
     title: s.title ?? "(untitled)",
+    lastMessage: "",
     cwd: s.cwd,
     updatedAt: s.updatedAt ? Date.parse(s.updatedAt) : 0,
     model: null,

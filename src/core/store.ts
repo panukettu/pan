@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import nodePath from "node:path";
 
 import { wire } from "../shared/wire.ts";
-import type { Group, PermissionMode } from "../types.ts";
+import type { ContextUse, Group, PermissionMode } from "../types.ts";
 
 export interface SessionMeta {
   id: string;
@@ -24,6 +24,19 @@ interface MetaRow {
   ephemeral: number;
   created_at: number;
   permissions: PermissionMode | null;
+}
+
+/** What pan last saw of a session, for listings that don't tell. */
+export interface Seen {
+  lastMessage: string;
+  context: ContextUse | null;
+}
+
+interface SeenRow {
+  id: string;
+  last_message: string;
+  used_tokens: number | null;
+  window_tokens: number | null;
 }
 
 interface LeaseRow {
@@ -53,6 +66,12 @@ create table if not exists groups (
   created_at integer not null,
   session_ids text not null
 );
+create table if not exists seen (
+  id text primary key,
+  last_message text not null default '',
+  used_tokens integer,
+  window_tokens integer
+);
 create table if not exists leases (
   id text primary key,
   pid integer not null,
@@ -76,6 +95,12 @@ function alive(pid: number) {
 /** Holders refresh their leases; one that stopped (or whose pid now belongs to another process) is stale. */
 function held(lease: LeaseRow) {
   return Date.now() - lease.at < LEASE_STALE_MS && alive(lease.pid);
+}
+
+function toSeen(r: SeenRow): Seen {
+  const context =
+    r.used_tokens === null ? null : { usedTokens: r.used_tokens, windowTokens: r.window_tokens };
+  return { lastMessage: r.last_message, context };
 }
 
 function toMeta(r: MetaRow): SessionMeta {
@@ -179,6 +204,27 @@ export class Store {
 
   unclaimAll(pid = process.pid) {
     this.db.query("delete from leases where pid = ?1").run(pid);
+  }
+
+  /** An empty message or unknown context keeps what was seen before. */
+  putSeen(id: string, seen: Seen) {
+    this.db
+      .query(
+        `insert into seen (id, last_message, used_tokens, window_tokens) values (?1, ?2, ?3, ?4)
+         on conflict(id) do update set last_message = coalesce(nullif(?2, ''), last_message),
+           used_tokens = coalesce(?3, used_tokens), window_tokens = coalesce(?4, window_tokens)`,
+      )
+      .run(
+        id,
+        seen.lastMessage,
+        seen.context?.usedTokens ?? null,
+        seen.context?.windowTokens ?? null,
+      );
+  }
+
+  allSeen() {
+    const rows = this.db.query<SeenRow, []>("select * from seen").all();
+    return new Map(rows.map((r) => [r.id, toSeen(r)]));
   }
 
   putGroup(group: Group) {

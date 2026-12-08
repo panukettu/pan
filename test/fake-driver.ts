@@ -32,6 +32,9 @@ function item(kind: "user" | "assistant", text: string): TextItem {
   return { id: crypto.randomUUID(), kind, text, at: Date.now() };
 }
 
+/** What a fake reply reports of its context window. */
+export const FAKE_CONTEXT = { usedTokens: 900, windowTokens: 200_000 };
+
 /**
  * Offers /compact and /review, which run like a message of their text. Replies "<provider> heard: <text>"; asks permission first when the text contains PERMIT, rejects the send on
  * BADSEND, exits mid-turn on CRASH, finishes the turn before `send` resolves on FAST and replies after SLOW_MS on SLOW. Closing takes a moment and
@@ -146,7 +149,7 @@ class FakeHandle implements Handle {
     this.sink({ type: "delta", itemId: answer.id, text: `${this.provider} heard: ` });
     this.sink({ type: "delta", itemId: answer.id, text: `${text.slice(0, 40)}${suffix}` });
     this.record({ ...answer, text: `${this.provider} heard: ${text.slice(0, 40)}${suffix}` });
-    this.sink({ type: "meta", title: `title ${this.provider}` });
+    this.sink({ type: "meta", title: `title ${this.provider}`, context: FAKE_CONTEXT });
     this.sink({ type: "turn", phase: "ended", error: null });
   }
 
@@ -160,6 +163,7 @@ class FakeHandle implements Handle {
       session: {
         nativeId: this.nativeId,
         title: "saved",
+        lastMessage: "",
         cwd: this.cwd,
         updatedAt: Date.now(),
         model: null,

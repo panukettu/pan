@@ -46,6 +46,7 @@ function session(id: string, title: string, updatedAt = Date.now()): SessionInfo
     profile: "claude",
     nativeId: id,
     title,
+    lastMessage: "",
     cwd: "/work/project",
     updatedAt,
     state: "idle",
@@ -265,14 +266,32 @@ describe("layout", () => {
     const layout = layoutFor(width);
     expect(layout.usage).toEqual({ place, width: usageWidth });
     expect(layout.list).toBe(list);
-    const { meta, profile, model, cwd, title } = layout.columns;
-    expect(3 + meta + profile + model + cwd + title).toBe(list);
+    const { meta, origin, title, model, spare } = layout.columns;
+    expect(3 + meta + origin + title + model + spare).toBe(list);
   });
 
-  test("narrow lists drop the cwd column, very narrow ones the age too", () => {
-    expect(layoutFor(50).columns.cwd).toBe(0);
-    expect(layoutFor(140).columns.cwd).toBeGreaterThan(0);
+  test("the message column keeps 32 cells; narrow lists drop the model first, then the age", () => {
+    expect(layoutFor(140).columns).toMatchObject({ title: 33, model: 16 });
+    expect(layoutFor(80).columns).toMatchObject({ title: 33, model: 16 });
+    expect(layoutFor(60).columns).toMatchObject({ title: 33, model: 0 });
+    expect(layoutFor(50).columns.meta).toBe(5);
     expect(layoutFor(40).columns.meta).toBe(0);
+  });
+
+  test("a row reads: age, profile@directory, the latest message, the model with its context use", () => {
+    const state = stateWith("a", []);
+    const listed = session("b", "the title");
+    state.sessions.push({
+      ...listed,
+      profile: "agy",
+      cwd: `${process.env["HOME"]}/projects/w`,
+      lastMessage: "the latest words",
+      model: "claude-opus-4-5",
+      context: { usedTokens: 84_000, windowTokens: null },
+    });
+    const rows = plain(sessionList(state, layoutFor(140), 10)).split("\n");
+    const row = rows.find((r) => r.includes("agy@")) ?? "";
+    expect(row).toMatch(/^ \S \S+ +agy@~\/projects\/w +the latest words +opus 4\.5 84k +$/u);
   });
 
   test.each([30, 50, 80, 140])(

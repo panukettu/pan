@@ -10,6 +10,7 @@ import type {
   SessionInfo,
   SessionState,
 } from "../types.ts";
+import { latestMessage } from "./items.ts";
 
 const TITLE_CHARS = 80;
 
@@ -234,7 +235,8 @@ export class LiveSession {
   }
 
   private setState(state: SessionState) {
-    this.info = { ...this.info, state, updatedAt: Date.now() };
+    const lastMessage = latestMessage(this.items) || this.info.lastMessage;
+    this.info = { ...this.info, state, lastMessage, updatedAt: Date.now() };
     this.publishInfo();
   }
 

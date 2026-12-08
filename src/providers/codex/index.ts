@@ -63,6 +63,7 @@ function nativeOf(thread: Thread): NativeSession {
   return {
     nativeId: thread.id,
     title: threadTitle(thread),
+    lastMessage: "",
     cwd: thread.cwd,
     updatedAt: thread.updatedAt * 1000,
     model: thread.model,
