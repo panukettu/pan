@@ -94,6 +94,8 @@ export interface TuiState {
   draft: string;
   /** /ask answers above the composer, oldest first */
   answers: Answer[];
+  /** image files the next message, new session or ask carries */
+  images: string[];
   /** what was left unsent in the composer, per session */
   drafts: Map<string, string>;
   /** the usage panel, else its summary in the status line */
@@ -109,12 +111,10 @@ export interface TuiState {
   unseen: boolean;
 }
 
-export type TuiInit = Pick<TuiState, "cwd" | "permissions"> & Pick<Config, "listRefreshMs">;
+type TuiStart = Pick<TuiState, "cwd" | "permissions">;
+export type TuiInit = TuiStart & Pick<Config, "listRefreshMs">;
 
-export function initialState({
-  cwd,
-  permissions,
-}: Pick<TuiState, "cwd" | "permissions">): TuiState {
+export function initialState({ cwd, permissions }: TuiStart): TuiState {
   return {
     sessions: [],
     selected: null,
@@ -137,6 +137,7 @@ export function initialState({
     output: null,
     draft: "",
     answers: [],
+    images: [],
     drafts: new Map(),
     usageShown: true,
     history: { lines: [], at: 0, draft: "" },

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
+import nodePath from "node:path";
 
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
@@ -44,6 +45,8 @@ interface RigOptions {
   /** the first frame the test starts from; default: the session list loaded */
   ready?: (frame: string) => boolean;
   listRefreshMs?: number;
+  /** the image ctrl+v finds in the clipboard, saved to a file */
+  clipboard?: () => Promise<string | null>;
 }
 
 /** When a held-back detail() takes its snapshot: before or after the events that arrive while it is held. */
@@ -111,6 +114,7 @@ afterEach(async () => {
 async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const { height = 30, wrap = (c: PanClient) => c, permissions = "ask", items = [] } = options;
   const { ready = (f: string) => f.includes("sessions (1)"), listRefreshMs = 60_000 } = options;
+  const { clipboard = async () => null } = options;
   const home = tempHome();
   const { pan, world } = fakePan(home, [
     { provider: "codex", session: { title: WIDE, updatedAt: Date.now() - 60_000 }, items },
@@ -128,6 +132,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     },
     status: () => {},
     beside: null,
+    clipboardImage: clipboard,
   };
   const app = new TuiApp(
     wrap(pan),
@@ -468,6 +473,39 @@ describe("keys", () => {
       (f) => f.includes("1 marked") && composerRow(f).includes("unsent!? "),
       "kept while marked",
     );
+  });
+
+  test("ctrl+v attaches the clipboard's image, a pasted or dropped image path too; backspace on an empty composer drops the last; the next message carries them", async () => {
+    const dir = tempHome();
+    const shot = nodePath.join(dir, "shot.png");
+    const dropped = nodePath.join(dir, "Screen Shot 1.png");
+    await Bun.write(shot, "png");
+    await Bun.write(dropped, "png");
+    let clipboard: string | null = null;
+    const r = await rig(100, { clipboard: async () => clipboard });
+    r.t.mockInput.pressTab();
+    r.t.mockInput.pressKey("v", { ctrl: true });
+    await r.until((f) => f.includes("no image in the clipboard"), "the empty clipboard's notice");
+    clipboard = shot;
+    r.t.mockInput.pressKey("v", { ctrl: true });
+    await r.until((f) => f.includes("▣ shot.png"), "the clipboard's image");
+    await r.t.mockInput.pasteBracketedText(dropped.replaceAll(" ", "\\ "));
+    await r.until(
+      (f) => f.includes("▣ Screen Shot 1.png") && emptyComposer(f),
+      "the dropped image, not its path",
+    );
+    r.t.mockInput.pressBackspace();
+    await r.until(
+      (f) => !f.includes("Screen Shot 1.png") && f.includes("▣ shot.png"),
+      "the last one dropped",
+    );
+    await r.t.mockInput.pasteBracketedText("what is this");
+    r.t.mockInput.pressEnter();
+    await r.until(
+      (f) => f.includes("codex heard: what is this") && !f.includes("▣"),
+      "the message sent",
+    );
+    expect(r.world.sent.at(-1)).toMatchObject({ text: "what is this", images: [shot] });
   });
 
   test("sessions started outside pan join the list every listRefreshMs", async () => {

@@ -1,3 +1,5 @@
+import nodePath from "node:path";
+
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { PROVIDER_COLOR } from "../shared/format.ts";
@@ -208,6 +210,17 @@ function slashRows(state: TuiState, width: number): Row[] {
   return entries.length > 0 ? wrap([...entries, ...tab], width) : [];
 }
 
+const IMAGE_KEYS = "   ⌫ drops the last";
+
+/** The images the next message carries, by file name. */
+function imageRows(state: TuiState, width: number): Row[] {
+  if (state.images.length === 0) {
+    return [];
+  }
+  const names = state.images.map((p) => `▣ ${nodePath.basename(p)}`).join(GAP);
+  return [[TONE.cyan.fg(clipCells(names, width - cells(IMAGE_KEYS))), TONE.subtle.fg(IMAGE_KEYS)]];
+}
+
 function elsewhereRows(state: TuiState, width: number): Row[] {
   const others = waitingElsewhere(state);
   if (others.length === 0) {
@@ -233,18 +246,16 @@ function elsewhereRows(state: TuiState, width: number): Row[] {
  * and options always show, up to `room.most`. Lines = rows to give it.
  */
 export function promptBar(state: TuiState, room: BarRoom) {
-  const elsewhere = elsewhereRows(state, room.width);
-  const rows = room.rows - elsewhere.length;
+  // right above the composer: who else waits, then what the next message carries
+  const foot = [...elsewhereRows(state, room.width), ...imageRows(state, room.width)];
+  const rows = room.rows - foot.length;
   const prompt = promptBlock(state, room.width, rows);
   const slash = state.focus === "composer" ? slashRows(state, room.width) : [];
-  const hints = slash.slice(0, Math.max(0, room.spare - prompt.length - elsewhere.length));
+  const hints = slash.slice(0, Math.max(0, room.spare - prompt.length - foot.length));
   // An answer waits until dismissed, so it takes the rows the hints leave.
   const block = prompt.length > 0 ? prompt : answerBlock(state, room.width, rows - hints.length);
-  const limit = Math.min(
-    room.most,
-    Math.max(room.rows, block.length + hints.length + elsewhere.length),
-  );
-  const shown = [...block, ...hints, ...elsewhere].slice(0, limit);
+  const limit = Math.min(room.most, Math.max(room.rows, block.length + hints.length + foot.length));
+  const shown = [...block, ...hints, ...foot].slice(0, limit);
   const chunks = shown.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));
   return { content: new StyledText(chunks), lines: shown.length };
 }

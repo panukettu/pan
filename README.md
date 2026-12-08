@@ -146,6 +146,10 @@ composer itself stays empty (with no session, it suggests `/new`). a message to 
 `sent to N sessions`.
 
 - pasted text keeps its lines, alt+enter adds a line, the composer supports max 4 rows.
+- images: `ctrl+v` attaches the clipboard's image (a screenshot taken to the clipboard; macOS), and image files
+  dropped on the terminal (or their absolute paths pasted) attach instead of going into the text. they show as
+  `▣ name.png` above the composer and go with the next message, `/new` or `/ask`; `⌫` in an empty composer drops the
+  last. other files dropped stay paths in the text, for the agent to read.
 - ↑ on the first line / ↓ on the last recall lines sent
 - typing `/` suggests commands with descriptions, the selected session's own after pan's
 - tab completes commands, and after `/model ` / `/effort ` the selected session's models / its model's efforts

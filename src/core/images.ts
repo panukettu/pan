@@ -1,12 +1,4 @@
-import nodePath from "node:path";
-
-const MEDIA_TYPES: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-};
+import { imageType } from "../shared/images.ts";
 
 export interface EncodedImage {
   mediaType: string;
@@ -15,7 +7,7 @@ export interface EncodedImage {
 }
 
 export function mediaType(path: string) {
-  const type = MEDIA_TYPES[nodePath.extname(path).toLowerCase()];
+  const type = imageType(path);
   if (!type) {
     throw new Error(`unsupported image type: ${path}`);
   }

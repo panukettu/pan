@@ -19,7 +19,7 @@ import type {
 
 export interface FakeWorld {
   opened: OpenOptions[];
-  sent: { provider: ProviderId; nativeId: string; text: string }[];
+  sent: { provider: ProviderId; nativeId: string; text: string; images: string[] }[];
   saved: Map<string, { session: NativeSession; items: Item[] }>;
   /** `provider:nativeId` of every handle whose process has not closed or crashed */
   alive: Set<string>;
@@ -80,7 +80,13 @@ class FakeHandle implements Handle {
     if (this.closing) {
       throw new Error("send into a closing handle");
     }
-    this.world.sent.push({ provider: this.provider, nativeId: this.nativeId, text: input.text });
+    const images = input.images ?? [];
+    this.world.sent.push({
+      provider: this.provider,
+      nativeId: this.nativeId,
+      text: input.text,
+      images,
+    });
     this.record(item("user", input.text));
     this.sink({ type: "item", item: item("user", input.text) });
     this.sink({ type: "turn", phase: "started", error: null });

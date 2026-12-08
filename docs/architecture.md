@@ -15,7 +15,8 @@
   agy, which can't).
 - `src/shared/`: pure helpers every layer may use: formatting plus the glyph, color and usage-level tables both
   terminal UIs share (`format.ts`), markdown parsing and its layout into styled segments (`markdown.ts`), segments
-  as ANSI with 24-bit or xterm-256 colors (`ansi.ts`), transcript text, RPC method list, `wire`.
+  as ANSI with 24-bit or xterm-256 colors (`ansi.ts`), the image types providers take (`images.ts`), transcript text,
+  RPC method list, `wire`.
 - `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a
   numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, heartbeats.
 - `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core.
@@ -33,7 +34,8 @@
 - `src/tui/`: OpenTUI terminal UI over a `PanClient` (`state.ts` pure state + event reducer, `theme.ts` the
   palette every TUI color comes from plus the model pill and meters, `view.ts` styled list, transcript and usage
   text, `bars.ts` prompt bar and terminal title, `lines.ts` info line (the composer's top border) and status line, `git.ts` the cwd's branch
-  state from `git status`, `slash.ts` slash command table and completion,
+  state from `git status`, `slash.ts` slash command table and completion, `attach.ts` images from the clipboard
+  (`osascript`) and from dropped paths, `md.ts` markdown as rows,
   `commands.ts` composer commands and help, `layout.ts` widths and pane heights, `rex.ts` the program status
   (OSC 7501) and Rex panes, `app.ts` widgets, keys and mouse).
 
@@ -119,6 +121,7 @@ it or `discard(id)` deletes it; a session open in its CLI isn't deleted.
   consults run to completion.
 - MCP bridge (`pan mcp`, injected when `bridge: true`): tools `ask_agents`, `handoff`, `start_sessions`,
   `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (model and effort only, so an agent can't change a permission mode; the caller's own session when no id is given). The calling session is identified by a per-process token.
+  `start_sessions` and `send_to_sessions` take `images` (paths from the caller's folder).
   `start_sessions` records the caller as `parentId` and starts the children in its permission mode; lineage only,
   cancelling or releasing the parent leaves them running.
   Requests run concurrently; on stdin EOF the bridge writes every reply still in flight before it exits.

@@ -97,8 +97,17 @@ describe("MCP server", () => {
       request(1, "tools/list"),
       call(2, "list_sessions", {}),
       call(3, "read_session", { session_id: source }),
-      call(4, "send_to_sessions", { session_ids: [source], text: "from a peer" }),
-      call(5, "start_sessions", { agents: ["codex"], prompt: "side task", cwd: "sub" }),
+      call(4, "send_to_sessions", {
+        session_ids: [source],
+        text: "from a peer",
+        images: ["shots/a.png", "/abs/b.png"],
+      }),
+      call(5, "start_sessions", {
+        agents: ["codex"],
+        prompt: "side task",
+        cwd: "sub",
+        images: ["c.png"],
+      }),
       call(6, "handoff", { agent: "agy", instruction: "take over" }),
       call(7, "configure_session", { model: "opus" }),
       call(8, "configure_session", { session_id: source, effort: "low" }),
@@ -116,7 +125,10 @@ describe("MCP server", () => {
     expect(text(2)).toContain(source);
     expect(text(3)).toContain("source task");
     expect(text(4)).toBe(`Sent to ${source}.`);
-    expect(world.sent.map((s) => s.text)).toContain("from a peer");
+    const peer = world.sent.find((s) => s.text === "from a peer");
+    const selfCwd = (await pan.detail(self)).session.cwd;
+    expect(peer?.images).toEqual([`${selfCwd}/shots/a.png`, "/abs/b.png"]);
+    expect(world.sent.find((s) => s.text === "side task")?.images).toEqual([`${selfCwd}/c.png`]);
     expect(text(5)).toStartWith("codex: codex:");
     const child = text(5)?.split(": ")[1] ?? "";
     const started = (await pan.detail(child)).session;

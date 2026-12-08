@@ -61,6 +61,10 @@ const LIST_HELP: HelpRow[] = [
   ["opt+j  opt+k", "select the session below / above (composer too)"],
   ["opt+h  opt+l", "back / forward through the sessions selected this run (composer too)"],
   [
+    "ctrl+v",
+    "attach the clipboard's image to the next message (dropped image files attach too; ⌫ drops)",
+  ],
+  [
     "ctrl+y  opt+o  opt+O",
     "an /ask answer: ok (deletes its session) / continue (lists it) / open (lists and selects it)",
   ],
@@ -121,7 +125,9 @@ const startCmd: Handler = async (client, state, arg) => {
     cwd: state.cwd,
     text: rest,
     permissions: state.permissions,
+    ...attached(state),
   });
+  state.images = [];
   state.marked = new Set(result.sessions.length > 1 ? result.sessions.map((s) => s.id) : []);
   return {
     notice: startNotice(result),
@@ -184,7 +190,9 @@ const askCmd: Handler = async (client, state, arg) => {
   state.notice = "asking…";
   const known = await client.profiles();
   const profiles = new Set(known.map((p) => p.id));
-  const requests = askRequests(profiles, arg, state.cwd);
+  const images = attached(state);
+  const requests = askRequests(profiles, arg, state.cwd).map((req) => ({ ...req, ...images }));
+  state.images = [];
   const answers = await Promise.all(
     requests.map(async (req) => ({ question: req.text, result: await client.ask(req) })),
   );
@@ -322,12 +330,18 @@ function nothingWaiting(state: TuiState) {
   return `nothing waiting here · ${others} other session${others > 1 ? "s" : ""} waiting (ctrl+g jumps)`;
 }
 
+/** The attached images, for a request; `state.images` empties once it succeeds. */
+function attached(state: TuiState) {
+  return state.images.length > 0 ? { images: state.images } : {};
+}
+
 async function sendPlain(client: PanClient, state: TuiState, text: string): Promise<CommandResult> {
   const ids = targets(state);
   if (ids.length === 0) {
     throw new Error("no session selected — use /new to start one");
   }
-  await client.send({ ids, text });
+  await client.send({ ids, text, ...attached(state) });
+  state.images = [];
   return { notice: ids.length > 1 ? `sent to ${ids.length} sessions` : "" };
 }
 

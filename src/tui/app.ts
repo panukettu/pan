@@ -4,7 +4,9 @@ import {
   CliRenderEvents,
   createCliRenderer,
   type KeyBinding,
+  decodePasteBytes,
   type KeyEvent,
+  type PasteEvent,
   type MouseEvent,
   type ProgramStatus,
   type RenderContext,
@@ -19,6 +21,7 @@ import { terminalEnv } from "../shared/env.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
 import { wire } from "../shared/wire.ts";
 import type { PanClient, PanEvent, PendingPrompt, SessionInfo, TerminalCommand } from "../types.ts";
+import { clipboardImage, pastedImages } from "./attach.ts";
 import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
 import { answerPrompt, type CommandResult, runComposer, setPermissions } from "./commands.ts";
@@ -94,6 +97,8 @@ export interface Terminal {
   status: (status: ProgramStatus) => void;
   /** a session's native CLI in a pane beside pan's; null outside Rex */
   beside: ((id: string) => Promise<void>) | null;
+  /** the clipboard's image saved to a file; null without one */
+  clipboardImage: () => Promise<string | null>;
 }
 
 interface Widgets {
@@ -336,6 +341,7 @@ export class TuiApp {
       this.copySelection(selection),
     );
     this.w.composer.onSubmit = () => this.guard(this.submit());
+    this.w.composer.onPaste = (event) => this.onPaste(event);
   }
 
   /** Usage and the cwd's git state are read now, then again on their own clocks; the session list on its own too. */
@@ -677,7 +683,35 @@ export class TuiApp {
     y: async () => this.okKey(),
     n: async () => this.quickAnswer("n"),
     f: () => this.startFilter(),
+    v: async () => this.pasteImage(),
   };
+
+  /** The clipboard's image goes with the next message. */
+  private async pasteImage() {
+    const path = await this.terminal.clipboardImage();
+    if (path) {
+      this.state.images.push(path);
+    } else {
+      this.state.notice = "no image in the clipboard";
+    }
+  }
+
+  /** Image files dropped on the terminal, or their paths pasted, go with the next message instead of into its text. */
+  private onPaste(event: PasteEvent) {
+    const paths = pastedImages(decodePasteBytes(event.bytes));
+    if (paths) {
+      event.preventDefault();
+      this.guard(this.attach(paths));
+    }
+  }
+
+  private async attach(paths: string[]) {
+    const found = await Promise.all(paths.map(async (p) => Bun.file(p).exists()));
+    const missing = paths.filter((_, i) => !found[i]);
+    this.state.images.push(...paths.filter((_, i) => found[i]));
+    this.state.notice = missing.length > 0 ? `no such file: ${missing.join(", ")}` : "";
+    this.scheduleRedraw();
+  }
 
   /** The next permission mode for the selected session and new sessions, as `/perm` sets it. */
   private async cyclePermissions() {
@@ -751,6 +785,7 @@ export class TuiApp {
       tab: () => this.complete(),
       escape: () => this.setFocus("list"),
       ...(empty ? { left: () => this.setFocus("list") } : {}),
+      ...(empty && this.state.images.length > 0 ? { backspace: () => this.dropImage() } : {}),
       ...(row === 0 ? { up: () => this.recallLine(-1) } : {}),
       ...(row === last ? { down: () => this.recallLine(1) } : {}),
     };
@@ -759,6 +794,11 @@ export class TuiApp {
       key.preventDefault();
       action();
     }
+  }
+
+  private dropImage() {
+    this.state.images.pop();
+    this.scheduleRedraw();
   }
 
   private complete() {
@@ -1246,6 +1286,7 @@ export async function runTui(client: PanClient, init: TuiInit, pan: string[]) {
       }
     },
     beside: besideIn(rexBlock(process.env), pan),
+    clipboardImage,
   };
   await new TuiApp(client, renderer, init, terminal).run();
 }

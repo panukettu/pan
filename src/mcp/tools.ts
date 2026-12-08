@@ -27,6 +27,13 @@ function str(value: unknown) {
   return typeof value === "string" ? value : "";
 }
 
+const IMAGES_PROP = {
+  type: "array",
+  items: { type: "string" },
+  description:
+    "Image files (png, jpg, gif, webp) sent with the message; relative to your working folder.",
+};
+
 function strings(value: unknown) {
   return Array.isArray(value) ? value.map(String) : [];
 }
@@ -74,7 +81,7 @@ async function read(ctx: ToolContext, args: Record<string, unknown>) {
 
 async function send(ctx: ToolContext, args: Record<string, unknown>) {
   const ids = strings(args["session_ids"]);
-  await ctx.api.send({ ids, text: str(args["text"]) });
+  await ctx.api.send({ ids, text: str(args["text"]), images: await imagesOf(ctx, args) });
   return `Sent to ${ids.join(", ")}.`;
 }
 
@@ -92,6 +99,12 @@ async function configure(ctx: ToolContext, args: Record<string, unknown>) {
   return `Set ${set.join(", ")} from the next turn.`;
 }
 
+/** The `images` arg's paths, resolved from the calling session's folder. */
+async function imagesOf(ctx: ToolContext, args: Record<string, unknown>) {
+  const { session } = await ctx.api.detail(ctx.self);
+  return strings(args["images"]).map((p) => path.resolve(session.cwd, p));
+}
+
 async function start(ctx: ToolContext, args: Record<string, unknown>) {
   const { session } = await ctx.api.detail(ctx.self);
   const cwd =
@@ -100,6 +113,7 @@ async function start(ctx: ToolContext, args: Record<string, unknown>) {
     profiles: strings(args["agents"]),
     cwd,
     text: str(args["prompt"]),
+    images: await imagesOf(ctx, args),
     parentId: ctx.self,
   });
   const started = result.sessions.map((s) => `${s.profile}: ${s.id}`);
@@ -142,7 +156,12 @@ export const TOOLS: ToolDef[] = [
       "Start new agent sessions with a prompt, without your context. Defaults to your working folder.",
     inputSchema: {
       type: "object",
-      properties: { agents: AGENTS_PROP, prompt: { type: "string" }, cwd: { type: "string" } },
+      properties: {
+        agents: AGENTS_PROP,
+        prompt: { type: "string" },
+        cwd: { type: "string" },
+        images: IMAGES_PROP,
+      },
       required: ["agents", "prompt"],
     },
     run: start,
@@ -176,6 +195,7 @@ export const TOOLS: ToolDef[] = [
       properties: {
         session_ids: { type: "array", items: { type: "string" } },
         text: { type: "string" },
+        images: IMAGES_PROP,
       },
       required: ["session_ids", "text"],
     },
