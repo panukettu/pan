@@ -49,7 +49,7 @@ function usageFor(width: number): Layout["usage"] {
 const TITLE = 33;
 const MODEL = 16;
 const CWD_MIN = 8;
-const CWD_MAX = 41;
+const CWD_MAX = 33;
 
 /**
  * Row columns for a list `inner` cells wide: the message keeps 32 cells while it can, the folder takes what's left
