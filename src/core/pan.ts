@@ -482,16 +482,21 @@ export class Pan implements PanClient {
     return Promise.resolve();
   }
 
+  /** Deletes a kept ask's session; one its provider can't delete stays saved and unlisted. */
   async discard(id: string) {
     const meta = this.keptAsk(id);
-    this.listCache = null;
-    const native = await this.nativeSessions();
-    if (native.some((s) => s.id === id && s.busyElsewhere)) {
+    const { provider, nativeId } = splitId(id);
+    const driver = this.drivers[provider];
+    if (!driver.remove) {
+      return;
+    }
+    const native = await driver.list();
+    if (native.some((s) => s.nativeId === nativeId && s.busyElsewhere)) {
       throw new Error(`${id} is open in its CLI`);
     }
-    const { provider, nativeId } = splitId(id);
-    await this.drivers[provider].remove?.(nativeId, this.profile(meta.profile));
+    await driver.remove(nativeId, this.profile(meta.profile));
     this.store.dropMeta(id);
+    this.listCache = null;
   }
 
   /** Only an ask's saved session, never one the user had listed, may be kept or discarded. */

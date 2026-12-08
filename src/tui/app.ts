@@ -62,6 +62,7 @@ import {
   shownPermissions,
   toggleGroupMarks,
   type TuiInit,
+  type Answer,
   type TuiState,
   visibleGroups,
   visibleSessions,
@@ -284,6 +285,9 @@ export class TuiApp {
   private unsubscribe: (() => void) | null = null;
   private readonly terminal: Terminal;
   private readonly listRefreshMs: number;
+  private quitting: Promise<void> | null = null;
+  /** refreshes started, so one that a later one overtook drops its list */
+  private refreshes = 0;
   private title = "";
   /** a native CLI has the terminal */
   private suspended = false;
@@ -341,7 +345,9 @@ export class TuiApp {
     return [
       setInterval(() => this.guard(this.refreshUsage(false)), USAGE_REFRESH_MS),
       setInterval(() => this.guard(this.refreshGit()), GIT_REFRESH_MS),
-      setInterval(() => this.guard(this.refresh()), this.listRefreshMs),
+      ...(this.listRefreshMs > 0
+        ? [setInterval(() => this.guard(this.refresh()), this.listRefreshMs)]
+        : []),
     ];
   }
 
@@ -413,11 +419,19 @@ export class TuiApp {
     this.state.notice = "reconnected";
   }
 
-  /** Sequential so each snapshot lands before the events that follow it on the socket. */
+  /**
+   * Sequential so each snapshot lands before the events that follow it on the socket; when refreshes overlap, the
+   * latest one's list wins.
+   */
   private async refresh() {
+    this.refreshes += 1;
+    const run = this.refreshes;
     this.state.groups = await this.client.groups();
     this.state.prompts = await this.client.pending();
     const sessions = await this.client.sessions({ limit: 300 });
+    if (run !== this.refreshes) {
+      return;
+    }
     setSessions(this.state, sessions);
     if (!this.state.selected || !sessions.some((s) => s.id === this.state.selected)) {
       await this.select(visibleSessions(this.state)[0]?.id ?? null);
@@ -568,6 +582,11 @@ export class TuiApp {
       this.state.notice = "no session is waiting for an answer";
       return;
     }
+    await this.reveal(id);
+  }
+
+  /** Selects `id` in the session list, without a filter that would hide it. */
+  private async reveal(id: string) {
     this.state.view = "sessions";
     if (!visibleSessions(this.state).some((s) => s.id === id)) {
       this.state.filter = "";
@@ -581,10 +600,19 @@ export class TuiApp {
     if (selectedPrompt(this.state) || !answer) {
       return this.quickAnswer("y");
     }
-    if (answer.result.id) {
-      await this.client.discard(answer.result.id);
+    await this.settle(answer, async (id) => this.client.discard(id));
+  }
+
+  /** Takes `answer` off the queue while `act` runs on its session; it comes back if `act` fails. */
+  private async settle(answer: Answer, act: (id: string) => Promise<unknown>) {
+    this.state.answers = this.state.answers.filter((a) => a !== answer);
+    this.scheduleRedraw();
+    try {
+      await (answer.result.id ? act(answer.result.id) : undefined);
+    } catch (error) {
+      this.state.answers.unshift(answer);
+      throw error;
     }
-    this.state.answers.shift();
   }
 
   /** The /ask answer above the composer; a prompt of the selected session hides it. */
@@ -594,12 +622,12 @@ export class TuiApp {
 
   /** The shown /ask answer's session joins the list; returns its id. */
   private async keepAnswer() {
-    const id = this.shownAnswer()?.result.id;
-    if (!id) {
+    const answer = this.shownAnswer();
+    const id = answer?.result.id;
+    if (!answer || !id) {
       return null;
     }
-    await this.client.keep(id);
-    this.state.answers.shift();
+    await this.settle(answer, async () => this.client.keep(id));
     await this.refresh();
     return id;
   }
@@ -607,7 +635,7 @@ export class TuiApp {
   private async openAnswer() {
     const id = await this.keepAnswer();
     if (id) {
-      await this.select(id);
+      await this.reveal(id);
     }
   }
 
@@ -615,7 +643,7 @@ export class TuiApp {
   private async discardAnswers() {
     const ids = this.state.answers.flatMap((a) => (a.result.id ? [a.result.id] : []));
     this.state.answers = [];
-    await Promise.all(ids.map(async (id) => this.client.discard(id)));
+    await Promise.allSettled(ids.map(async (id) => this.client.discard(id)));
   }
 
   private async quickAnswer(key: QuickKey) {
@@ -1160,8 +1188,14 @@ export class TuiApp {
     this.state.unseen = false;
   }
 
+  /** A second quit waits for the first. */
   private async quit() {
-    await this.attempt(this.discardAnswers());
+    this.quitting ??= this.close();
+    await this.quitting;
+  }
+
+  private async close() {
+    await this.discardAnswers();
     this.unsubscribe?.();
     this.stopTick();
     if (this.redrawTimer) {

@@ -409,6 +409,19 @@ describe("pan core over the websocket API", () => {
     expect(world.saved.has(busy)).toBe(true);
   });
 
+  test("a discarded agy ask, which agy can't delete, stays saved and unlisted", async () => {
+    const { id = "" } = await client.ask({
+      profile: "agy",
+      cwd: "/work",
+      text: "FAST kept",
+      keep: true,
+    });
+    await client.discard(id);
+    expect(world.saved.has(id)).toBe(true);
+    const listed = await client.sessions({ limit: 500 });
+    expect(listed.map((s) => s.id)).not.toContain(id);
+  });
+
   test("usage, profiles and the plain HTTP endpoint", async () => {
     const usage = await client.usage();
     expect(usage.map((u) => u.source).toSorted()).toEqual(["agy", "claude", "codex"]);

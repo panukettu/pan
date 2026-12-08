@@ -167,10 +167,13 @@ const consultCmd: Handler = async (client, state, arg) => {
 function askRequests(profiles: Set<string>, arg: string, cwd: string): AskRequest[] {
   const { head, rest } = splitFirst(arg);
   const named = head.split(",");
-  if (rest && named.every((p) => profiles.has(p))) {
-    return named.map((profile) => ({ profile, cwd, text: rest, keep: true }));
+  if (!named.every((p) => profiles.has(p))) {
+    return [{ cwd, text: arg.trim(), keep: true }];
   }
-  return [{ cwd, text: arg.trim(), keep: true }];
+  if (!rest) {
+    throw new Error(usage("ask"));
+  }
+  return named.map((profile) => ({ profile, cwd, text: rest, keep: true }));
 }
 
 /** Answers go above the composer; the transcript stays. */

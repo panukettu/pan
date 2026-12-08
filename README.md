@@ -86,7 +86,7 @@ plain `pan` opens host TUI (OpenTUI):
     claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
 - usage panel
 - live transcript (no border)
-- info line in the composer's top border (like the `sessions (N)` title): folder (`repo/worktree` in a worktree) + git branch `●` dirty `↑`ahead `↓`behind, the target and its state (`→ claude · <title> · ⠹ running 12s`, `→ 3 marked`), filter, last notice, `↓ new output · end` while scrolled up.
+- info line in the composer's top border (like the `sessions (N)` title): `folder@branch` (`repo/worktree` in a worktree) `●` dirty `↑`ahead `↓`behind, the target (`→ claude · <title>`, `→ 3 marked`), filter, last notice; at the right end `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
 - composer
 - status line: what has the keys (`list` / `groups` / `write`), `⚑ N waiting`, the selection as `[model · effort · 5h%:reset · week%]` (model fills with the context use; limits are its account's first two usage windows), key hints. the permission mode sits right after the mode chip (`[ write ] auto [opus 5.5 …]`): the selected session's, else the one new sessions start in.
 - typing sends to the marked / selected sessions.
@@ -141,7 +141,7 @@ sessions), `working`, `error` (a failed turn), `done` once everything is quiet a
 
 #### composer
 
-the info line above it names where a message is sent (`→ claude · <title> · state`, `→ 3 marked`); the
+the info line above it names where a message is sent (`→ claude · <title>`, its state at the right end; `→ 3 marked`); the
 composer itself stays empty (with no session, it suggests `/new`). a message to several sessions notes
 `sent to N sessions`.
 

@@ -4,11 +4,12 @@ import { PROVIDER_COLOR } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
 import type { PendingPrompt } from "../types.ts";
 import { cells, clipCells } from "./cells.ts";
-import { markdownRows } from "./md.ts";
+import { wrappedMarkdownRows } from "./md.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
   selectedPrompt,
   sessionLabel,
+  type Answer,
   sessionOffer,
   type TuiState,
   QUICK_KEYS,
@@ -146,17 +147,20 @@ function promptBlock(state: TuiState, width: number, rows: number): Row[] {
   return block.map((row) => [TONE.yellow.fg(RAIL), ...tinted(row, inner)]);
 }
 
-/** The answer as markdown in `width` cells, at most `rows` rows; a last row counts the rows left out. */
-function answerRows(text: string, width: number, rows: number): Row[] {
-  const all = markdownRows(parseMarkdown(text), width);
-  if (all.length <= rows) {
-    return all;
-  }
-  const shown = all.slice(0, Math.max(0, rows - 1));
-  return [...shown, [TONE.subtle.fg(`(+${all.length - shown.length} lines)`)]];
+/** `✦ profile question` and `aside`, the question clipped so all fits `width`. */
+function answerHead({ question, result }: Answer, tone: Tone, aside: string, width: number): Row {
+  const mark = `✦ ${result.profile} `;
+  return [
+    tone.fg(bold(mark)),
+    bold(TONE.cream.fg(clipCells(question, width - cells(mark + aside)))),
+    TONE.subtle.fg(aside),
+  ];
 }
 
-/** The oldest /ask answer behind a rail: who answered what, the answer, the keys that dismiss, keep or open it. */
+/**
+ * The oldest /ask answer behind a rail: who answered what, the answer in the rows `rows` leaves (the head counts the
+ * rest), the keys that dismiss, keep or open it.
+ */
 function answerBlock(state: TuiState, width: number, rows: number): Row[] {
   const [answer] = state.answers;
   if (!answer) {
@@ -165,17 +169,17 @@ function answerBlock(state: TuiState, width: number, rows: number): Row[] {
   const inner = width - cells(RAIL);
   const { result } = answer;
   const tone = result.ok ? TONE.cyan : TONE.red;
-  const mark = `✦ ${result.profile} `;
+  const all = wrappedMarkdownRows(parseMarkdown(result.text), inner - INDENT.length);
+  // the head and the keys take a row each
+  const body = all.slice(0, Math.max(0, Math.min(ANSWER_ROWS, rows - 2)));
+  const cut = all.length > body.length ? `  (+${all.length - body.length} lines)` : "";
   const more = state.answers.length > 1 ? `  (+${state.answers.length - 1} more)` : "";
-  const head: Row = [
-    tone.fg(bold(mark)),
-    bold(TONE.cream.fg(clipCells(answer.question, inner - cells(mark + more)))),
-    TONE.subtle.fg(more),
-  ];
-  const body = answerRows(result.text, inner - INDENT.length, Math.min(ANSWER_ROWS, rows - 2));
-  const keys = result.id ? ANSWER_KEYS.saved : ANSWER_KEYS.unsaved;
+  const keys = clipCells(
+    result.id ? ANSWER_KEYS.saved : ANSWER_KEYS.unsaved,
+    inner - INDENT.length,
+  );
   return [
-    head,
+    answerHead(answer, tone, cut + more, inner),
     ...body.map((row) => [chunk(INDENT), ...row]),
     [chunk(INDENT), TONE.subtle.fg(keys)],
   ].map((row) => [tone.fg(RAIL), ...tinted(row, inner)]);
@@ -236,7 +240,10 @@ export function promptBar(state: TuiState, room: BarRoom) {
   const hints = slash.slice(0, Math.max(0, room.spare - prompt.length - elsewhere.length));
   // An answer waits until dismissed, so it takes the rows the hints leave.
   const block = prompt.length > 0 ? prompt : answerBlock(state, room.width, rows - hints.length);
-  const limit = Math.min(room.most, Math.max(room.rows, block.length + hints.length));
+  const limit = Math.min(
+    room.most,
+    Math.max(room.rows, block.length + hints.length + elsewhere.length),
+  );
   const shown = [...block, ...hints, ...elsewhere].slice(0, limit);
   const chunks = shown.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));
   return { content: new StyledText(chunks), lines: shown.length };

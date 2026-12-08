@@ -114,7 +114,7 @@ function isHumanSession(marker: LiveMarker) {
   );
 }
 
-/** Session ids that an interactive `claude` process has open right now. */
+/** Session ids that a `claude` someone drives has open right now. */
 async function liveIds(dir: string) {
   const root = nodePath.join(dir, "sessions");
   const entries = await namesIn(root);
@@ -223,11 +223,10 @@ async function matchesIn(dir: string, place: string) {
 /** A session's file and the folder of its sub-agents and tool results. */
 export async function removeClaudeSession(dirs: string[], nativeId: string) {
   const path = await findSessionFile(dirs, nativeId);
-  if (!path) {
-    throw new Error(`no claude session ${nativeId}`);
+  if (path) {
+    await rm(path);
+    await rm(nodePath.join(nodePath.dirname(path), nativeId), { recursive: true, force: true });
   }
-  await rm(path);
-  await rm(nodePath.join(nodePath.dirname(path), nativeId), { recursive: true, force: true });
 }
 
 export async function readClaudeHistory(dirs: string[], nativeId: string) {

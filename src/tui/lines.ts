@@ -35,6 +35,8 @@ interface Segment {
   right?: boolean;
   /** a chain stops at its first segment without room: a later one never stands in an earlier one's place */
   chain?: Chain;
+  /** what joins it to the segment before, instead of the gap */
+  glue?: string;
 }
 
 const GAP = "  ";
@@ -49,7 +51,8 @@ function joined(segments: Segment[]): TextChunk[] {
     if (!prev) {
       return s.chunks;
     }
-    return [TONE.faint.fg(prev.chain === HINTS && s.chain === HINTS ? " · " : GAP), ...s.chunks];
+    const gap = prev.chain === HINTS && s.chain === HINTS ? " · " : GAP;
+    return [TONE.faint.fg(s.glue ?? gap), ...s.chunks];
   });
 }
 
@@ -138,19 +141,23 @@ function stateText(state: TuiState, session: SessionInfo, now: number) {
 /** cells for the target's label on a narrow line */
 const TARGET_MIN = 20;
 
-/** `→ profile · title · state` of the selected session, or the marked count; never the full id. */
-function targetChunks(state: TuiState, width: number, now: number): TextChunk[] {
+/** The selected session, unless sessions are marked. */
+function targetSession(state: TuiState) {
+  return state.marked.size > 0 ? undefined : state.sessions.find((s) => s.id === state.selected);
+}
+
+/** `→ profile · title` of the selected session, or the marked count; never the full id. */
+function targetChunks(state: TuiState, width: number): TextChunk[] {
   if (state.marked.size > 0) {
     return [TONE.subtle.fg("→ "), TONE.yellow.fg(`${state.marked.size} marked`)];
   }
-  const session = state.sessions.find((s) => s.id === state.selected);
+  const session = targetSession(state);
   if (!session) {
     return [TONE.subtle.fg("→ none")];
   }
   return [
     TONE.subtle.fg("→ "),
     labelChunk(state, session.id, Math.max(TARGET_MIN, Math.floor(width / 4))),
-    TONE.subtle.fg(` · ${stateText(state, session, now)}`),
   ];
 }
 
@@ -169,11 +176,14 @@ const INFO_RANK = { folder: 1, git: 2, filter: 3, upstream: 6 } as const;
 function infoSegments(state: TuiState, width: number, now: number): Segment[] {
   const { git } = state;
   const filter = state.filter ? `filter "${clipCells(state.filter, 16)}"` : "";
-  const target = { chunks: targetChunks(state, width, now), rank: 0 };
+  const target = { chunks: targetChunks(state, width), rank: 0 };
+  const session = targetSession(state);
+  const status = session ? stateText(state, session, now) : "";
   const unseen = { chunks: [TONE.accent.fg(state.unseen ? NEW_OUTPUT : "")], rank: 0, right: true };
+  const right = [unseen, { chunks: [TONE.subtle.fg(status)], rank: 0, right: true }];
   return [
     { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder },
-    { chunks: git ? gitChunks(git) : [], rank: INFO_RANK.git, chain: GIT },
+    { chunks: git ? gitChunks(git) : [], rank: INFO_RANK.git, chain: GIT, glue: "@" },
     {
       chunks: [TONE.subtle.fg(git && !git.upstream ? "(no upstream)" : "")],
       rank: INFO_RANK.upstream,
@@ -181,8 +191,8 @@ function infoSegments(state: TuiState, width: number, now: number): Segment[] {
     },
     target,
     { chunks: [TONE.subtle.fg(filter)], rank: INFO_RANK.filter },
-    noticeSegment(state, [target, unseen], width),
-    unseen,
+    noticeSegment(state, [target, ...right], width),
+    ...right,
   ];
 }
 
@@ -199,8 +209,8 @@ function titled(row: Row): Row {
 
 /**
  * The composer's top border in `frame`, the info in it: at the left, where new sessions start and its branch, what a
- * message goes to and that session's state, the filter, the last notice; at the right, a hint while the transcript
- * is scrolled up past new output.
+ * message goes to, the filter, the last notice; at the right, a hint while the transcript is scrolled up past new
+ * output, then the target's state.
  */
 export function infoBorder(state: TuiState, layout: Layout, frame: Tone, now = Date.now()) {
   const inner = Math.max(0, layout.width - cells(CORNERS.left + CORNERS.right));

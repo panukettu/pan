@@ -76,6 +76,8 @@ test("a claude profile's config dir: its agents run there, its sessions, transcr
   expect(sessions.find((s) => s.nativeId === "hobby-1")?.profile).toBe("hobby");
   expect((await pan.detail("claude:hobby-1")).items.length).toBeGreaterThan(0);
   await claude.remove?.("hobby-1", hobby);
+  // a failed ask may never have written its transcript
+  await claude.remove?.("never-written", hobby);
   const left = await claudeDriver(claudeDirs(config.profiles)).list();
   expect(left.map((s) => s.nativeId)).not.toContain("hobby-1");
   const usage = await pan.usage(false);

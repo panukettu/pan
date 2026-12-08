@@ -420,7 +420,7 @@ describe("layout", () => {
     return plain(infoBorder(state, layout, TONE.faint));
   }
 
-  test("info line: folder, branch state, a short target with its state, the notice", () => {
+  test("info line: folder@branch state, a short target, the notice; the target's state at the right end", () => {
     const id = "claude:f134c41b-a579-4016-83df-135ea118e8de";
     const state = stateWith(id, []);
     state.sessions.push(session(id, "Streaming parser refactor that goes on and on"));
@@ -428,8 +428,8 @@ describe("layout", () => {
     state.git = { branch: "feat/ui", dirty: true, upstream: true, ahead: 2, behind: 1 };
     state.notice = "sent to claude";
     const line = info(state, layoutFor(120));
-    expect(line).toContain("repo/ui  feat/ui ● ↑2 ↓1  → claude · Streaming parser");
-    expect(line).toContain("· ● idle");
+    expect(line).toContain("repo/ui@feat/ui ● ↑2 ↓1  → claude · Streaming parser");
+    expect(line).toMatch(/sent to claude ─+ ● idle ─╮$/u);
     expect(line).toContain("sent to claude");
     expect(line).not.toContain("f134c41b");
     expect(cells(line)).toBeLessThanOrEqual(120);
@@ -437,7 +437,7 @@ describe("layout", () => {
     state.marked = new Set(["a", "b", "c"]);
     state.unseen = true;
     const marked = info(state, layoutFor(120));
-    expect(marked).toContain("main  (no upstream)  → 3 marked");
+    expect(marked).toContain("@main  (no upstream)  → 3 marked");
     expect(marked).toMatch(/^╭─ \S.*─ ↓ new output · end ─╮$/u);
     expect(cells(marked)).toBe(120);
   });

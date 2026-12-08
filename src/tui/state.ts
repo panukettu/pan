@@ -416,9 +416,12 @@ export function toggleGroupMarks(state: TuiState, group: Group) {
 
 /**
  * Selects `id`: keeps the composer's `text` for the session left and returns the draft kept for `id`. Text written
- * with no listed session selected, or to the marked sessions, stays in the composer.
+ * with no listed session selected, to the marked sessions, or to the session selected again stays in the composer.
  */
 export function selectDraft(state: TuiState, text: string, id: string | null) {
+  if (id === state.selected) {
+    return text;
+  }
   const unsent = unsentText(state.history, text);
   const owner = draftOwner(state);
   state.selected = id;
@@ -428,12 +431,16 @@ export function selectDraft(state: TuiState, text: string, id: string | null) {
   if (owner === null) {
     return unsent || kept;
   }
-  if (unsent) {
-    state.drafts.set(owner, unsent);
-  } else {
-    state.drafts.delete(owner);
-  }
+  storeDraft(state.drafts, owner, unsent);
   return kept;
+}
+
+function storeDraft(drafts: Map<string, string>, id: string, text: string) {
+  if (text) {
+    drafts.set(id, text);
+  } else {
+    drafts.delete(id);
+  }
 }
 
 /** The session the composer's text belongs to; none while nothing listed is selected or sessions are marked. */

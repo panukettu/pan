@@ -439,7 +439,7 @@ describe("keys", () => {
     await r.until((f) => f.includes("claude ·"), "opt+h as meta");
   });
 
-  test("a draft isn't swapped while recalling sent lines' unsent text, nor while sessions are marked", async () => {
+  test("a draft isn't swapped while recalling sent lines' unsent text, reselecting its session, nor while sessions are marked", async () => {
     const r = await rig(100);
     await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
     await r.until((f) => f.includes("sessions (2)") && f.includes("codex ·"), "two sessions");
@@ -454,11 +454,18 @@ describe("keys", () => {
     await r.until((f) => f.includes("claude ·") && emptyComposer(f), "claude's empty draft");
     r.t.mockInput.pressKey("k", { meta: true });
     await r.until((f) => composerRow(f).includes("unsent "), "the unsent text back");
+    await r.t.mockInput.typeText("!");
+    r.t.mockInput.pressKey("k", { meta: true });
+    await r.t.mockInput.typeText("?");
+    await r.until(
+      (f) => composerRow(f).includes("unsent!? "),
+      "kept when the top session is reselected",
+    );
     r.t.mockInput.pressEscape();
     await r.until((f) => / list /u.test(statusRow(f)), "the list focused");
     r.t.mockInput.pressKey(" ");
     await r.until(
-      (f) => f.includes("1 marked") && composerRow(f).includes("unsent "),
+      (f) => f.includes("1 marked") && composerRow(f).includes("unsent!? "),
       "kept while marked",
     );
   });
@@ -528,12 +535,49 @@ describe("keys", () => {
     await r.until((f) => f.includes("sessions (3)") && f.includes("agy ·"), "kept and opened");
   });
 
-  test("an /ask answer renders markdown and leaves room for command hints; empty /ask is refused; quitting deletes answers still shown", async () => {
+  test("an /ask answer wraps to the bar; quick ctrl+y presses dismiss one answer each; opt+shift+o leaves the groups view", async () => {
+    const r = await rig(40);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/ask one two three four five six seven eight nine");
+    r.t.mockInput.pressEnter();
+    await r.until(
+      (f) => linesOf(f).some((l) => l.includes("six seven eight") && !l.includes("heard")),
+      "the answer's second row",
+    );
+    await r.t.mockInput.typeText("/ask again");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("(+1 more)"), "two answers");
+    expect(r.world.saved.size).toBe(3);
+    r.t.mockInput.pressKey("y", { ctrl: true });
+    r.t.mockInput.pressKey("y", { ctrl: true });
+    await r.until(
+      (f) => !f.includes("heard:") && r.world.saved.size === 1,
+      "both dismissed and deleted",
+    );
+    await r.t.mockInput.typeText("/ask open me");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("heard: open me"), "the third answer");
+    r.t.mockInput.pressEscape();
+    await r.until((f) => / list /u.test(statusRow(f)), "the list focused");
+    r.t.mockInput.pressKey("G");
+    await r.until((f) => f.includes("groups ("), "the groups view");
+    await r.t.mockInput.typeText("Œ");
+    await r.until(
+      (f) => f.includes("sessions (2)") && !f.includes("heard: open me ─"),
+      "the session list, opened",
+    );
+  });
+
+  test("an /ask answer renders markdown and leaves room for command hints; /ask without a question is refused; quitting deletes answers still shown", async () => {
     const r = await rig(100, { height: 24 });
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("/ask");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("usage: /ask"), "the usage notice");
+    await r.t.mockInput.typeText("/ask claude,codex");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("usage: /ask") && emptyComposer(f), "the usage notice again");
+    expect(r.world.saved.size).toBe(1);
     await r.t.mockInput.typeText("/ask is **this** bold");
     r.t.mockInput.pressEnter();
     const answered = await r.until(
@@ -988,7 +1032,7 @@ describe("transcript", () => {
     const r = await rig(100, { wrap: spy.wrap });
     const [codex] = await r.pan.sessions();
     const id = codex!.id;
-    await r.until((f) => f.includes("· saved"), "a saved session's state");
+    await r.until((f) => / saved ─╮/u.test(f), "a saved session's state at the border's end");
     spy.emit({ type: "session", session: { ...codex!, attached: true, state: "running" } });
     spy.emit({ type: "turn", sessionId: id, phase: "started", error: null });
     await r.until((f) => /[⠋-⠿] running 0s/u.test(f), "the running indicator");

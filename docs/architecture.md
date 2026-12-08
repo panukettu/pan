@@ -62,8 +62,8 @@ concurrent reads, refreshes included, join the fetch already running.
 - Claude sub-agents (`<session>/subagents/agent-<id>.jsonl`, described in `agent-<id>.meta.json`) list as
   `claude:agent-<id>` with the session they ran in as parent and `transcriptOnly`: their history reads, a send or
   `terminal` to them fails.
-- Listing merges every provider's native list with live state, newest activity first. Sessions an interactive
-  `claude` has open elsewhere are flagged `busyElsewhere`.
+- Listing merges every provider's native list with live state, newest activity first. Sessions a `claude` someone
+  drives (in a terminal or in the background) has open elsewhere are flagged `busyElsewhere`.
 - Model, effort and context use (`SessionInfo.model`, `effort`, `context`) come from driver `meta` events: claude
   `system/init` (`model`, `effort` when the CLI sends it), main-thread replies' prompt tokens (input + cache writes +
   cache reads) and the window from `result.modelUsage[model].contextWindow`; codex the thread start/resume response
