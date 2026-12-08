@@ -129,7 +129,8 @@ export function visibleSessions(state: TuiState) {
   const shown = state.sessions.filter(
     (s) =>
       !s.ephemeral &&
-      (!filter || `${s.title} ${s.cwd} ${s.profile}`.toLowerCase().includes(filter)),
+      (!filter ||
+        `${s.title} ${s.lastMessage} ${s.cwd} ${s.profile}`.toLowerCase().includes(filter)),
   );
   const ids = new Set(shown.map((s) => s.id));
   const children = Map.groupBy(shown, (s) => s.parentId ?? "");

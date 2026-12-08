@@ -589,6 +589,31 @@ describe("transcript", () => {
     expect(output?.fg).toEqual(TONE.red.color);
   });
 
+  test("a user message keeps its indentation and tint to the end; empty thinking leaves no rows", () => {
+    const state = withItems([
+      { id: "u1", kind: "user", text: "def f():\n    return 1", at: 1 },
+      { id: "r1", kind: "reasoning", text: "", at: 1 },
+      { id: "a1", kind: "assistant", text: "ok", at: 1 },
+      { id: "u2", kind: "user", text: "last", at: 1 },
+    ]);
+    const shown = transcript(state, 40);
+    const rows = plain(shown).split("\n");
+    expect(rows).toContain(`▌     return 1${" ".repeat(26)}`);
+    expect(rows.filter((r) => r === "")).toHaveLength(2);
+    expect(rows.at(-1)).toHaveLength(40);
+  });
+
+  test("a bare / runs nothing; the filter finds a session by the message its row shows", async () => {
+    const send = mock(async () => undefined);
+    const client = { runCommand: send, send } as unknown as PanClient;
+    const state = stateWith("a", []);
+    await expect(runComposer(client, state, "/")).rejects.toThrow("unknown command");
+    expect(send).not.toHaveBeenCalled();
+    state.sessions = [{ ...session("b", "title"), lastMessage: "the staging database" }];
+    state.filter = "staging";
+    expect(visibleSessions(state).map((s) => s.id)).toEqual(["b"]);
+  });
+
   test("the transcript's key changes with its items, not with the draft", () => {
     const state = withItems([{ id: "a1", kind: "assistant", text: "hello", at: 1 }]);
     const before = transcriptKey(state, 80);

@@ -267,6 +267,8 @@ function layout(renderer: CliRenderer): Widgets {
 
 /** The pan terminal UI: one PanClient, rendered with OpenTUI. */
 export class TuiApp {
+  /** rows the list drew, which clicks map back to */
+  private listRows = 0;
   private readonly client: PanClient;
   private readonly renderer: CliRenderer;
   private readonly w: Widgets;
@@ -1014,6 +1016,7 @@ export class TuiApp {
   private drawList(layout: Layout, height: number) {
     const { w, state } = this;
     const rows = height - BORDER;
+    this.listRows = rows;
     if (state.view === "groups") {
       w.list.content = groupList(state, layout, rows);
       w.listBox.title = clipCells(
@@ -1051,8 +1054,7 @@ export class TuiApp {
 
   /** A click on a list row selects it (the group under it in the groups view) and gives the list the keys. */
   private onListClick(event: MouseEvent) {
-    const rows = this.w.top.height - BORDER;
-    const id = listRowId(this.state, rows, event.y - this.w.listBox.y - 1);
+    const id = listRowId(this.state, this.listRows, event.y - this.w.listBox.y - 1);
     this.setFocus("list");
     if (id && this.state.view === "groups") {
       this.state.groupCursor = id;

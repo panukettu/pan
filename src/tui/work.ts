@@ -58,9 +58,9 @@ const CD_PREFIX = /^cd \S+ *(?:&&|;) */u;
 export function foldWork(items: Item[]): (Item | Work)[] {
   const entries: (Item | Work)[] = [];
   for (const item of items) {
-    if (item.kind === "tool" || item.kind === "reasoning") {
+    if (item.kind === "tool" || (item.kind === "reasoning" && item.text.trim())) {
       addToWork(workAtEnd(entries), item);
-    } else {
+    } else if (item.kind !== "reasoning") {
       entries.push(item);
     }
   }
@@ -80,7 +80,7 @@ function workAtEnd(entries: (Item | Work)[]) {
 function addToWork(work: Work, item: ToolItem | TextItem) {
   if (item.kind === "tool") {
     work.tools.push(item);
-  } else if (item.text.trim()) {
+  } else {
     work.thought = item;
   }
 }
@@ -99,11 +99,12 @@ function runsOf(tools: ToolItem[]) {
   return runs;
 }
 
+/** Running while a call runs; once all are done, failed if one failed. */
 function runStatus(run: ToolItem[]): ToolStatus {
-  if (run.some((t) => t.status === "failed")) {
-    return "failed";
+  if (run.some((t) => t.status === "running")) {
+    return "running";
   }
-  return run.some((t) => t.status === "running") ? "running" : "done";
+  return run.some((t) => t.status === "failed") ? "failed" : "done";
 }
 
 /** "3 files, 2 searches": what the calls of each action counted. */
@@ -160,7 +161,7 @@ function runChunks(run: ToolItem[], width: number): TextChunk[] {
   const row = clipRow(
     [
       segmentChunk(TOOL_MARK[status]),
-      TONE.cyan.fg(` ${run.some((t) => t.status === "running") ? running : done} `),
+      TONE.cyan.fg(` ${status === "running" ? running : done} `),
       chunk(counts(run)),
       TONE.subtle.fg(`  ${tally(run)}`),
     ],

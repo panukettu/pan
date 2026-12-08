@@ -261,7 +261,17 @@ function handle(state: WatchState, event: PanEvent) {
     return;
   }
   state.pending.delete(event.sessionId);
-  if (!state.follow && state.pending.size === 0) {
+  if (!state.follow) {
+    endBounded(state, event.error);
+  }
+}
+
+/** A bounded watch fails when a watched turn did, and ends once every watched turn has. */
+function endBounded(state: WatchState, error: string | null) {
+  if (error) {
+    process.exitCode = 1;
+  }
+  if (state.pending.size === 0) {
     state.finish();
   }
 }

@@ -30,7 +30,7 @@ async function call(pan: Pan, method: unknown, params: unknown): Promise<unknown
   }
   const args: unknown[] = Array.isArray(params) ? params : [];
   const fn = wire<(...a: unknown[]) => Promise<unknown>>(pan[method]);
-  return fn.apply(pan, args);
+  return await fn.apply(pan, args);
 }
 
 async function onMessage(pan: Pan, ws: ServerWebSocket<SocketData>, raw: string | Buffer) {

@@ -131,6 +131,8 @@ const ACTIONS: Record<string, ToolAction> = {
   Bash: "run",
   BashOutput: "run",
   KillShell: "run",
+  TaskOutput: "run",
+  TaskStop: "run",
   WebFetch: "web",
   WebSearch: "web",
   Task: "delegate",

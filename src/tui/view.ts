@@ -418,9 +418,14 @@ function itemChunks(item: Entry, view: TranscriptView): TextChunk[] {
 const DENSE = new Set<Entry["kind"]>(["work", "tool", "notice", "reasoning"]);
 const SPACED = new Set<Entry["kind"]>(["assistant", "user"]);
 
+/** Thinking that has no words yet shows nothing. */
+function shownExpanded(item: Item) {
+  return item.kind !== "reasoning" || item.text.trim() !== "";
+}
+
 /** Collapsed, the work between messages folds into a few rows; expanded, every call and thought shows. */
 function itemsChunks(items: Item[], view: TranscriptView) {
-  const entries = view.expanded ? items : foldWork(items);
+  const entries = view.expanded ? items.filter(shownExpanded) : foldWork(items);
   return entries.flatMap((item, i) => {
     const prev = entries[i - 1];
     const gap = SPACED.has(item.kind) && prev !== undefined && DENSE.has(prev.kind);
@@ -428,11 +433,13 @@ function itemsChunks(items: Item[], view: TranscriptView) {
   });
 }
 
-/** Trailing line breaks would leave empty rows under the latest output. */
+/** Trailing line breaks would leave empty rows under the latest output; a tinted block's padding stays. */
 function trimEnd(chunks: TextChunk[]) {
-  const end = chunks.findLastIndex((c) => c.text.trim() !== "");
+  const end = chunks.findLastIndex(
+    (c) => c.text.trim() !== "" || (c.bg && c.text.replaceAll("\n", "") !== ""),
+  );
   const last = chunks[end];
-  return last ? [...chunks.slice(0, end), { ...last, text: last.text.trimEnd() }] : [];
+  return last ? [...chunks.slice(0, end), { ...last, text: last.text.replace(/\n+$/u, "") }] : [];
 }
 
 function selectedSession(state: TuiState) {

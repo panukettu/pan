@@ -331,10 +331,10 @@ async function runSlash(client: PanClient, state: TuiState, text: string) {
   return runSessionCommand(client, state, head, rest);
 }
 
-/** The selected session offers the command, or pan doesn't know yet what it offers. */
+/** The selected session offers the command, or pan doesn't know yet what it offers; a bare `/` names none. */
 function mayOffer(state: TuiState, name: string) {
   const offered = state.commands.get(state.selected ?? "");
-  return !offered || offered.some((c) => c.name === name);
+  return name !== "" && (!offered || offered.some((c) => c.name === name));
 }
 
 async function runSessionCommand(

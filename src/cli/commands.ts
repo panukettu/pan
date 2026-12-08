@@ -11,6 +11,7 @@ import { isPermissionMode, isProvider } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import { runTui } from "../tui/app.ts";
 import type {
+  Group,
   Config,
   PanClient,
   PermissionMode,
@@ -129,7 +130,6 @@ async function withAny(config: Config, fn: (client: PanClient) => Promise<void>)
   return undefined;
 }
 
-const FULL_ID = /^[a-z]+:.{20,}$/u;
 /** How many sessions id prefixes resolve against. */
 const ID_LOOKUP = 2000;
 
@@ -153,14 +153,24 @@ function onlyMatch(id: string, matches: SessionInfo[]) {
 
 /** A full session id, or a unique prefix of one (with or without the `provider:` part). */
 async function resolveId(client: PanClient, id: string) {
-  if (FULL_ID.test(id)) {
+  const sessions = await allSessions(client);
+  if (sessions.some((s) => s.id === id)) {
     return id;
   }
-  const sessions = await allSessions(client);
   return onlyMatch(
     id,
     sessions.filter((s) => matchesPrefix(s, id)),
   );
+}
+
+/** The one group whose id starts with what follows `g:`. */
+function groupOf(groups: Group[], ref: string) {
+  const [group, ...more] = groups.filter((g) => g.id.startsWith(ref.slice(2)));
+  if (!group || more.length > 0) {
+    const found = group ? `${more.length + 1} groups match` : "no group";
+    throw new Error(`${found} "${ref}"; \`pan groups\` lists them`);
+  }
+  return group;
 }
 
 async function expandIds(client: PanClient, ids: string[]) {
@@ -169,11 +179,7 @@ async function expandIds(client: PanClient, ids: string[]) {
     if (!id.startsWith("g:")) {
       return [id];
     }
-    const group = groups.find((g) => g.id.startsWith(id.slice(2)));
-    if (!group) {
-      throw new Error(`no group "${id}"; \`pan groups\` lists them`);
-    }
-    return group.sessionIds;
+    return groupOf(groups, id).sessionIds;
   });
   return Promise.all(expanded.map(async (id) => resolveId(client, id)));
 }
@@ -187,8 +193,12 @@ interface LsFlags {
 }
 
 function sessionQuery(values: LsFlags) {
+  const limit = Number(values.n ?? 40);
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new UsageError(`-n takes a count of sessions, not "${values.n}"`);
+  }
   return {
-    limit: Number(values.n ?? 40),
+    limit,
     ...(values.p ? { provider: providerOf(values.p) } : {}),
     ...(values.s ? { search: values.s } : {}),
   };
@@ -341,6 +351,9 @@ export function takesId(command: CommandInfo) {
   return command.args.split(" ")[0] === "ID";
 }
 
+/** An option where the first argument goes; later ones may be free text that starts with a dash. */
+const OPTION = /^--?[a-z]/iu;
+
 /** A host command that prints the string it returns; an `ID` first argument may be a unique id prefix. */
 function simple(
   info: CommandInfo,
@@ -350,6 +363,9 @@ function simple(
     ...info,
     run: async (argv, config) => {
       const [first, ...rest] = argv;
+      if (first !== undefined && OPTION.test(first)) {
+        throw new UsageError(`unknown option ${first}`);
+      }
       const id = takesId(info) ? idArg(first) : "";
       await withHost(config, async (client) => {
         const args = id ? [await resolveId(client, id), ...rest] : argv;

@@ -5,9 +5,9 @@ export function cells(text: string) {
   return Bun.stringWidth(text);
 }
 
-/** One line: newlines and tabs become spaces. */
+/** One line: each newline or tab becomes a space, so indentation keeps its width. */
 function flat(text: string) {
-  return text.replaceAll(/\s+/gu, " ");
+  return text.replaceAll(/\s/gu, " ");
 }
 
 /** The longest grapheme prefix of `line` that fits in `width` cells. */
@@ -75,12 +75,19 @@ export function clipStart(text: string, width: number) {
   return `…${kept.join("")}`;
 }
 
-/** `line` in rows of at most `width` cells, broken at spaces; a longer word is cut by cell. */
+/** The spaces `line` starts with, when the first row has room for them and more. */
+function leadingSpaces(line: string, width: number) {
+  const spaces = line.length - line.trimStart().length;
+  return spaces < width ? " ".repeat(spaces) : "";
+}
+
+/** `line` in rows of at most `width` cells, broken at spaces, its indentation kept; a longer word is cut by cell. */
 export function wrapWords(line: string, width: number) {
+  const indent = leadingSpaces(line, width);
   const rows: string[] = [];
-  let row = "";
-  for (const word of line.split(" ")) {
-    const next = row ? `${row} ${word}` : word;
+  let row = indent;
+  for (const word of line.slice(indent.length).split(" ")) {
+    const next = row.trim() ? `${row} ${word}` : row + word;
     if (cells(next) <= width) {
       row = next;
     } else {

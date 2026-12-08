@@ -51,7 +51,13 @@ dead or hasn't refreshed it for 30 s is taken over. `answer` takes only one of t
 
 A `SessionInfo` carries `permissions` (the mode pan runs it in; null for sessions pan never ran), `model`, `effort` (the reasoning effort, as the provider names it) and `context`
 (`{usedTokens, windowTokens}`: the latest request's prompt tokens and the model's window, `windowTokens` null when
-unknown); each is null when the provider doesn't report it, and a live session emits `session` when one changes.
+unknown); each is null when neither the provider nor what pan last saw of the session (or, for the window, of its
+model) tells, and a live session emits `session` when one changes. `lastMessage` is the latest user or agent message
+in one line (empty while unknown); `transcriptOnly` marks a Claude sub-agent's transcript, listed with the session
+it ran in as `parentId`: `detail` reads it, `send` and `terminal` to it throw.
+
+A `ToolItem` carries `action` (`read`, `search`, `edit`, `run`, `web`, `delegate` or `other`) and `targets` (what
+the call is about: files, patterns, a command, a URL; an `other` call's tool name) besides `name` and `summary`.
 
 Events (`PanEvent`): `session`, `item`, `delta`, `prompt`, `prompt_resolved`, `turn`, `usage`, `group`, `commands`, `models`
 (the full list a running session offers now, replacing the last one). Ephemeral sessions (asks/consults) emit only

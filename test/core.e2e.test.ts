@@ -175,6 +175,40 @@ describe("pan core over the websocket API", () => {
     expect(texts).toContain("claude heard: what did I say?");
   });
 
+  test("a switched model's window stays unknown until reported, so no listing takes the old one", async () => {
+    const id = await startOne("before the switch");
+    await client.configure({ id, model: "switched-model" });
+    await client.release(id);
+    const context = { usedTokens: 10, windowTokens: null };
+    const listed = {
+      nativeId: "other-run",
+      title: "t",
+      lastMessage: "",
+      cwd: home,
+      updatedAt: Date.now(),
+    };
+    const other = {
+      ...listed,
+      model: "switched-model",
+      effort: null,
+      context,
+      busyElsewhere: false,
+    };
+    world.saved.set("claude:other-run", { session: other, items: [] });
+    await startOne("refresh the listing", "codex");
+    const found = (await client.sessions()).find((s) => s.id === "claude:other-run");
+    expect(found?.context).toEqual(context);
+  });
+
+  test("a consult with no or an unknown profile fails before delivering anything", async () => {
+    const id = await startOne("ask around");
+    const question = { id, question: "is it sound?", deliver: true };
+    await expect(client.consult({ ...question, profiles: [] })).rejects.toThrow("at least one");
+    const unknown = client.consult({ ...question, profiles: ["nobody"] });
+    await expect(unknown).rejects.toThrow("unknown profile");
+    expect(world.sent.some((s) => s.text.includes("is it sound?"))).toBe(false);
+  });
+
   test("a sub-agent lists under the session it ran in and takes no messages", async () => {
     const parent = await startOne("delegate it");
     const session = { nativeId: "agent-x", title: "Review core", lastMessage: "", cwd: home };

@@ -230,6 +230,16 @@ describe("watch across reconnects", () => {
     await server.stop(true);
   });
 
+  test("a bounded watch exits 1 when a watched turn failed", async () => {
+    const { hand, client } = handClient();
+    const watcher = startWatch(client, false);
+    watcher.track(["claude:x"]);
+    hand.emit({ type: "turn", sessionId: "claude:x", phase: "ended", error: "model overloaded" });
+    expect(await outcome(watcher.done, 200)).toBe("done");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+  });
+
   test("a bounded watch stops with exit code 1 when the reconnect lost events", async () => {
     const { hand, client } = handClient();
     const watcher = startWatch(client, false);

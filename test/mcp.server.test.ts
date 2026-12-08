@@ -98,7 +98,7 @@ describe("MCP server", () => {
       call(2, "list_sessions", {}),
       call(3, "read_session", { session_id: source }),
       call(4, "send_to_sessions", { session_ids: [source], text: "from a peer" }),
-      call(5, "start_sessions", { agents: ["codex"], prompt: "side task" }),
+      call(5, "start_sessions", { agents: ["codex"], prompt: "side task", cwd: "sub" }),
       call(6, "handoff", { agent: "agy", instruction: "take over" }),
       call(7, "configure_session", { model: "opus" }),
       call(8, "configure_session", { session_id: source, effort: "low" }),
@@ -119,7 +119,9 @@ describe("MCP server", () => {
     expect(world.sent.map((s) => s.text)).toContain("from a peer");
     expect(text(5)).toStartWith("codex: codex:");
     const child = text(5)?.split(": ")[1] ?? "";
-    expect((await pan.detail(child)).session.parentId).toBe(source);
+    const started = (await pan.detail(child)).session;
+    const sourceCwd = (await pan.detail(source)).session.cwd;
+    expect(started).toMatchObject({ parentId: source, cwd: `${sourceCwd}/sub` });
     expect(text(6)).toStartWith("Started agy session agy:");
     expect([text(7), text(8)]).toEqual([
       "Set model opus from the next turn.",

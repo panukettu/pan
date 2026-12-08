@@ -39,7 +39,7 @@ export function summarizeInput(input: unknown) {
   if (typeof input === "string") {
     return clip(input, SUMMARY_MAX);
   }
-  if (!input || typeof input !== "object") {
+  if (!input || typeof input !== "object" || Object.keys(input).length === 0) {
     return "";
   }
   return clip(pickValue(Object.fromEntries(Object.entries(input))), SUMMARY_MAX);
@@ -84,6 +84,11 @@ function targetOf(action: ToolAction, input: unknown) {
   return key ? clip(String(fields[key]), SUMMARY_MAX) : null;
 }
 
+/** A call of another kind goes by its tool's name, as does one whose input says nothing. */
+function fallbackTarget(spec: ToolSpec, summary: string) {
+  return spec.action === "other" || !summary ? spec.name : summary;
+}
+
 export function toolItem(spec: ToolSpec): ToolItem {
   const summary = summarizeInput(spec.input);
   return {
@@ -92,7 +97,7 @@ export function toolItem(spec: ToolSpec): ToolItem {
     name: spec.name,
     action: spec.action,
     summary,
-    targets: spec.targets ?? [targetOf(spec.action, spec.input) ?? summary],
+    targets: spec.targets ?? [targetOf(spec.action, spec.input) ?? fallbackTarget(spec, summary)],
     status: spec.status ?? "running",
     output: clipOutput(spec.output ?? ""),
     at: Date.now(),

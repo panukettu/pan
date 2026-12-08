@@ -178,6 +178,20 @@ describe("profiles and groups", () => {
   });
 });
 
+describe("arguments", () => {
+  test("a long id prefix resolves like a short one; -n takes a number; an option a command lacks fails", async () => {
+    const id = group.sessions[0]!.id;
+    const shown = await cli(["show", id.slice(0, 28)]);
+    expect(shown.stdout).toContain("claude heard: FAST");
+    const count = await cli(["ls", "-n", "abc"]);
+    expect(count.code).toBe(1);
+    expect(count.stderr).toContain("-n");
+    const option = await cli(["stop", "--now", id]);
+    expect(option.code).toBe(1);
+    expect(option.stderr).toContain("--now");
+  });
+});
+
 describe("pan show", () => {
   test("assistant markdown stays as written when piped and is rendered with color", async () => {
     const id = group.sessions[0]!.id;

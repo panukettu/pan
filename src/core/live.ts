@@ -181,10 +181,17 @@ export class LiveSession {
       ...(title ? { title } : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
-      ...(context ? { context } : {}),
+      context: context ?? this.contextAfter(model),
       ...(permissions ? { permissions } : {}),
     };
     this.publishInfo();
+  }
+
+  /** Another model's window is unknown until the provider reports it. */
+  private contextAfter(model: string | undefined) {
+    const { context } = this.info;
+    const switched = model !== undefined && model !== this.info.model;
+    return context && switched ? { ...context, windowTokens: null } : context;
   }
 
   /** Once per process: a driver may report the exit itself while pan is closing it. */

@@ -84,9 +84,9 @@ interface OpenSpec {
   known?: Known;
 }
 
-type Known = Pick<SessionInfo, "title" | "lastMessage" | "effort" | "context">;
+type Known = Pick<SessionInfo, "title" | "lastMessage" | "model" | "effort" | "context">;
 
-const UNKNOWN: Known = { title: "", lastMessage: "", effort: null, context: null };
+const UNKNOWN: Known = { title: "", lastMessage: "", model: null, effort: null, context: null };
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -182,7 +182,7 @@ interface Memory {
 
 /**
  * The listing's token count is the fresher; the window, which a claude transcript doesn't record, comes from what
- * pan saw of the session, else of its model.
+ * pan saw of the session's model, else of the session.
  */
 function knownContext(session: NativeSession, seen: Seen | undefined, memory: Memory) {
   const context = session.context ?? seen?.context ?? null;
@@ -196,7 +196,7 @@ function knownContext(session: NativeSession, seen: Seen | undefined, memory: Me
 
 function knownWindow(session: NativeSession, seen: Seen | undefined, memory: Memory) {
   const modelWindow = session.model ? memory.windows.get(session.model) : undefined;
-  return seen?.context?.windowTokens ?? modelWindow ?? null;
+  return modelWindow ?? seen?.context?.windowTokens ?? null;
 }
 
 function nativeInfo(
@@ -262,7 +262,7 @@ function placeholder(spec: OpenSpec): SessionInfo {
     busyElsewhere: false,
     groupId: spec.groupId,
     parentId: spec.parentId,
-    model: spec.model ?? spec.profile.model ?? null,
+    model: spec.model ?? spec.profile.model ?? known.model,
     effort: known.effort,
     context: known.context,
     permissions: spec.readOnly ? null : spec.permissions,
@@ -409,7 +409,7 @@ export class Pan implements PanClient {
       profile: target,
       cwd: source.session.cwd,
       resume: null,
-      permissions: req.permissions ?? this.config.permissions,
+      permissions: req.permissions ?? source.session.permissions ?? this.config.permissions,
       model: null,
       ephemeral: false,
       readOnly: false,
@@ -423,13 +423,14 @@ export class Pan implements PanClient {
   }
 
   async consult(req: ConsultRequest) {
+    const profiles = this.consulted(req.profiles);
     const source = await this.contextOf(req.id);
     const { id, cwd } = source.session;
     const text = req.context === false ? req.question : consultPrompt(source, req.question);
     const turn = req.withTurn ? this.joinTurn(id) : null;
     try {
       const results = await Promise.all(
-        expandAll(req.profiles).map(async (p) => this.askOne(p, cwd, { text }, turn?.signal)),
+        profiles.map(async (p) => this.askOne(p, cwd, { text }, turn?.signal)),
       );
       if (req.deliver) {
         await this.send({ ids: [id], text: deliveryMessage(req.question, results) });
@@ -507,6 +508,15 @@ export class Pan implements PanClient {
     for (const listener of this.listeners) {
       listener(event);
     }
+  }
+
+  /** The profiles a consult asks, every one of them known, before anything is asked or delivered. */
+  private consulted(names: string[]) {
+    const profiles = expandAll(names);
+    if (profiles.length === 0) {
+      throw new Error("consult needs at least one profile to ask");
+    }
+    return profiles.map((p) => this.profile(p).id);
   }
 
   private profile(id: string) {

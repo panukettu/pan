@@ -71,14 +71,18 @@ export function labelChunk(state: TuiState, id: string, max: number) {
   return session ? painted(label, PROVIDER_COLOR[session.provider]) : chunk(label);
 }
 
+/** With sessions marked the info line names no session, so the asker does. */
 function askerRow(state: TuiState, prompt: PendingPrompt, width: number): Row {
   const { mark } = PROMPT_TEXT[prompt.kind];
   const queued = state.prompts.filter((p) => p.sessionId === prompt.sessionId).length - 1;
   const more = queued > 0 ? `  (+${queued} more)` : "";
-  const room = width - cells(mark + more);
+  const label = labelChunk(state, prompt.sessionId, LABEL_CELLS);
+  const who = state.marked.size > 0 ? [chunk(" · "), label] : [];
+  const room = width - cells(mark + more) - widthOf(who);
   return [
     TONE.yellow.fg(bold(mark)),
     bold(TONE.cream.fg(clipCells(prompt.title, room))),
+    ...who,
     TONE.yellow.fg(more),
   ];
 }

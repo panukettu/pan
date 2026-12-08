@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { expandAll } from "../shared/modes.ts";
 import { renderTranscript } from "../shared/text.ts";
 import type { AskResult, PanApi, SessionSettings } from "../types.ts";
@@ -92,7 +94,8 @@ async function configure(ctx: ToolContext, args: Record<string, unknown>) {
 
 async function start(ctx: ToolContext, args: Record<string, unknown>) {
   const { session } = await ctx.api.detail(ctx.self);
-  const cwd = typeof args["cwd"] === "string" ? args["cwd"] : session.cwd;
+  const cwd =
+    typeof args["cwd"] === "string" ? path.resolve(session.cwd, args["cwd"]) : session.cwd;
   const result = await ctx.api.start({
     profiles: strings(args["agents"]),
     cwd,

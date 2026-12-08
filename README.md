@@ -103,7 +103,7 @@ plain `pan` opens host TUI (OpenTUI):
 - `/ask`: tbd
 - `/img`: tbd
 - `/cd`: tbd
-- `/filter`: tbd
+- `/filter` (`ctrl+f`): sessions whose title, latest message, folder or profile contain the text
 - `o`: opens the session in its own
   CLI.
 - `O`: in Rex, opens it in its own CLI in a pane beside pan's (`pan open ID`), pan keeps running.
