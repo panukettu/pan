@@ -220,13 +220,21 @@ function nativeInfo(
     attached: false,
     busyElsewhere: session.busyElsewhere,
     groupId: meta.groupId,
-    parentId: meta.parentId,
+    parentId: meta.parentId ?? (session.parent ? `${provider}:${session.parent}` : null),
     model: session.model,
     effort: session.effort,
     context: knownContext(session, seen, memory),
     permissions: meta.permissions,
     ephemeral: meta.ephemeral,
+    transcriptOnly: session.parent !== undefined,
   };
+}
+
+function writable(info: SessionInfo) {
+  if (info.transcriptOnly) {
+    throw new Error(`${info.id} is a sub-agent's transcript; it takes no messages`);
+  }
+  return info;
 }
 
 function newGroup(req: StartRequest): Group {
@@ -259,6 +267,7 @@ function placeholder(spec: OpenSpec): SessionInfo {
     context: known.context,
     permissions: spec.readOnly ? null : spec.permissions,
     ephemeral: spec.ephemeral,
+    transcriptOnly: false,
   };
 }
 
@@ -468,7 +477,7 @@ export class Pan implements PanClient {
 
   /** The native CLI command to continue a session; releases pan's process first so only one drives it. */
   async terminal(id: string): Promise<TerminalCommand> {
-    const info = await this.findInfo(id);
+    const info = writable(await this.findInfo(id));
     if (this.live.has(info.id)) {
       await this.release(info.id);
     }
@@ -630,7 +639,7 @@ export class Pan implements PanClient {
   }
 
   private async resume(id: string) {
-    const info = await this.findInfo(id);
+    const info = writable(await this.findInfo(id));
     if (!info.cwd) {
       throw new Error(`unknown session ${id}`);
     }

@@ -168,6 +168,7 @@ describe("show -f", () => {
       context: null,
       permissions: "ask",
       ephemeral: false,
+      transcriptOnly: false,
     } satisfies SessionInfo;
     const printed = captureStdout();
     const { client } = handClient((emit) => {

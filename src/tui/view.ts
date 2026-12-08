@@ -102,12 +102,19 @@ function modelCell(session: SessionInfo, width: number): TextChunk[] {
   return [...body, chunk(" ")];
 }
 
-function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, waiting: Set<string>) {
-  const message = cell(session.lastMessage || session.title || session.id, columns.title);
+/** Listed sessions that wait for an answer, and those listed under the session they were started from. */
+interface RowMarks {
+  waiting: Set<string>;
+  children: Set<string>;
+}
+
+function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, marks: RowMarks) {
+  const text = session.lastMessage || session.title || session.id;
+  const message = cell(marks.children.has(session.id) ? `↳ ${text}` : text, columns.title);
   const selected = session.id === state.selected;
   const row = [
     leadChunk(state, state.marked.has(session.id), selected),
-    stateChunk(state, session, waiting.has(session.id)),
+    stateChunk(state, session, marks.waiting.has(session.id)),
     TONE.subtle.fg(` ${cell(ago(session.updatedAt), columns.meta)}`),
     painted(cell(session.profile, columns.profile), PROVIDER_COLOR[session.provider]),
     session.attached ? bold(message) : chunk(message),
@@ -157,9 +164,14 @@ export function sessionList(state: TuiState, layout: Layout, height: number) {
   if (sessions.length === 0) {
     return new StyledText([TONE.subtle.fg(clipCells(noSessions(state), layout.list))]);
   }
-  const waiting = new Set(waitingIds(state));
+  const ids = new Set(sessions.map((s) => s.id));
+  const children = sessions.filter((s) => s.parentId !== null && ids.has(s.parentId));
+  const marks = {
+    waiting: new Set(waitingIds(state)),
+    children: new Set(children.map((s) => s.id)),
+  };
   const rows = shown(sessions, state.selected, height).flatMap((s) =>
-    sessionRow(state, s, layout.columns, waiting),
+    sessionRow(state, s, layout.columns, marks),
   );
   return new StyledText(rows);
 }

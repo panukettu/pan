@@ -21,7 +21,15 @@ interface SessionFile {
   path: string;
   nativeId: string;
   mtime: number;
+  /** a sub-agent's: the session it ran in */
+  parent?: string;
 }
+
+interface AgentMeta {
+  description?: string;
+}
+
+const SUB_AGENTS = new Bun.Glob("*/subagents/agent-*.jsonl");
 
 type ReplyMeta = Pick<NativeSession, "model" | "effort" | "context">;
 
@@ -40,7 +48,7 @@ async function namesIn(dir: string) {
   }
 }
 
-async function readMarker(path: string): Promise<LiveMarker> {
+async function readJson<T extends object>(path: string): Promise<Partial<T>> {
   try {
     return await Bun.file(path).json();
   } catch {
@@ -60,13 +68,28 @@ async function listFiles(dir: string): Promise<SessionFile[]> {
 async function sessionFile(configDir: string, path: string): Promise<SessionFile> {
   const info = await stat(path);
   const nativeId = nodePath.basename(path, ".jsonl");
-  return { configDir, path, nativeId, mtime: info.mtimeMs };
+  const file = { configDir, path, nativeId, mtime: info.mtimeMs };
+  return isSubAgent(path)
+    ? { ...file, parent: nodePath.basename(nodePath.dirname(nodePath.dirname(path))) }
+    : file;
 }
 
+function isSubAgent(path: string) {
+  return nodePath.basename(nodePath.dirname(path)) === "subagents";
+}
+
+/** A sub-agent's lines are all its own thread's, though Claude Code marks them as a side chain. */
+function threadLines(path: string, lines: Line[]) {
+  return isSubAgent(path) ? lines.map((l) => ({ ...l, isSidechain: false })) : lines;
+}
+
+/** A project's sessions, and the sub-agents they ran (`<session>/subagents/agent-<id>.jsonl`). */
 async function sessionFiles(configDir: string, projectDir: string): Promise<SessionFile[]> {
   const names = await namesIn(projectDir);
   const jsonl = names.filter((n) => n.endsWith(".jsonl"));
-  return Promise.all(jsonl.map(async (n) => sessionFile(configDir, nodePath.join(projectDir, n))));
+  const agents = await Array.fromAsync(SUB_AGENTS.scan({ cwd: projectDir, onlyFiles: true }));
+  const paths = [...jsonl, ...agents].map((n) => nodePath.join(projectDir, n));
+  return Promise.all(paths.map(async (p) => sessionFile(configDir, p)));
 }
 
 function isAlive(pid: number) {
@@ -93,7 +116,9 @@ async function liveIds(dir: string) {
   const root = nodePath.join(dir, "sessions");
   const entries = await namesIn(root);
   const names = entries.filter((n) => n.endsWith(".json"));
-  const markers = await Promise.all(names.map(async (n) => readMarker(nodePath.join(root, n))));
+  const markers = await Promise.all(
+    names.map(async (n) => readJson<LiveMarker>(nodePath.join(root, n))),
+  );
   const alive = markers.filter(isHumanSession);
   return new Set(alive.map((m) => m.sessionId ?? ""));
 }
@@ -102,7 +127,16 @@ async function readEdges(path: string) {
   const file = Bun.file(path);
   const head = await file.slice(0, HEAD_BYTES).text();
   const tail = file.size > HEAD_BYTES ? await file.slice(-TAIL_BYTES).text() : "";
-  return { head: parseLines(head), tail: parseLines(tail) };
+  return { head: threadLines(path, parseLines(head)), tail: threadLines(path, parseLines(tail)) };
+}
+
+/** A session's title as named in its transcript; a sub-agent's, the description it was started with. */
+async function namedTitle(file: SessionFile, lines: Line[]) {
+  if (file.parent === undefined) {
+    return titleOf(lines);
+  }
+  const meta = await readJson<AgentMeta>(file.path.replace(/\.jsonl$/u, ".meta.json"));
+  return meta.description ?? "";
 }
 
 /** Sub-agent and `<synthetic>` replies don't count. */
@@ -129,14 +163,15 @@ async function describe(file: SessionFile, live: Set<string>): Promise<NativeSes
     return null;
   }
   const all = [...head, ...tail];
-  const title = titleOf(all) || firstPrompt(all);
+  const title = (await namedTitle(file, all)) || firstPrompt(all);
   if (!title) {
     return null;
   }
   return {
+    ...(file.parent === undefined ? {} : { parent: file.parent }),
     nativeId: file.nativeId,
     title,
-    lastMessage: latestMessage(linesToItems(tail.length > 0 ? tail : head)),
+    lastMessage: latestMessage(linesToItems(all)),
     cwd,
     updatedAt: file.mtime,
     ...lastReply(all),
@@ -157,10 +192,13 @@ export async function listClaude(dirs: string[]): Promise<NativeSession[]> {
   return described.filter((s) => s !== null);
 }
 
+/** A session's file, or a sub-agent's under the session it ran in. */
 export async function findSessionFile(dirs: string[], nativeId: string) {
-  const glob = new Bun.Glob(`projects/*/${nativeId}.jsonl`);
-  for (const dir of dirs) {
-    for await (const match of glob.scan({ cwd: dir, onlyFiles: true })) {
+  const places = [`projects/*/${nativeId}.jsonl`, `projects/*/*/subagents/${nativeId}.jsonl`];
+  const found = dirs.flatMap((dir) => places.map((place) => ({ dir, place })));
+  for (const { dir, place } of found) {
+    const [match] = await Array.fromAsync(new Bun.Glob(place).scan({ cwd: dir, onlyFiles: true }));
+    if (match) {
       return nodePath.join(dir, match);
     }
   }
@@ -172,5 +210,5 @@ export async function readClaudeHistory(dirs: string[], nativeId: string) {
   if (!path) {
     return [];
   }
-  return linesToItems(parseLines(await Bun.file(path).text()));
+  return linesToItems(threadLines(path, parseLines(await Bun.file(path).text())));
 }

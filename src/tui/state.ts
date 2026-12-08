@@ -123,13 +123,23 @@ export function initialState({ cwd, permissions }: TuiInit): TuiState {
   };
 }
 
+/** Shown sessions newest first, each followed by those started from it. */
 export function visibleSessions(state: TuiState) {
   const filter = state.filter.toLowerCase();
-  return state.sessions.filter(
+  const shown = state.sessions.filter(
     (s) =>
       !s.ephemeral &&
       (!filter || `${s.title} ${s.cwd} ${s.profile}`.toLowerCase().includes(filter)),
   );
+  const ids = new Set(shown.map((s) => s.id));
+  const children = Map.groupBy(shown, (s) => s.parentId ?? "");
+  const roots = shown.filter((s) => !s.parentId || !ids.has(s.parentId));
+  return roots.flatMap((s) => withChildren(s, children));
+}
+
+function withChildren(session: SessionInfo, children: Map<string, SessionInfo[]>): SessionInfo[] {
+  const under = children.get(session.id) ?? [];
+  return [session, ...under.flatMap((c) => withChildren(c, children))];
 }
 
 function upsertSession(state: TuiState, session: SessionInfo) {

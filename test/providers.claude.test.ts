@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { copyFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
-import { listClaude } from "../src/providers/claude/catalog.ts";
+import { listClaude, readClaudeHistory } from "../src/providers/claude/catalog.ts";
 import {
   firstPrompt,
   linesToItems,
@@ -55,6 +55,46 @@ test("claude listing shows the latest message and the main thread's last model, 
     effort: "high",
     context: { usedTokens: 11_904, windowTokens: null },
   });
+});
+
+const SUB_AGENT = [
+  { type: "user", message: { role: "user", content: "Review the store" } },
+  {
+    type: "assistant",
+    message: {
+      role: "assistant",
+      model: "claude-opus-5-5",
+      content: [{ type: "text", text: "Found two bugs." }],
+      usage: { input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    },
+  },
+].map((line) => JSON.stringify({ ...line, isSidechain: true, cwd: "/work", sessionId: "s1" }));
+
+test("a claude sub-agent lists under its session by its description and reads like a session", async () => {
+  const dir = tempHome();
+  const project = path.join(dir, "projects", "app");
+  mkdirSync(path.join(project, "s1", "subagents"), { recursive: true });
+  copyFileSync(fixture, path.join(project, "s1.jsonl"));
+  await Bun.write(path.join(project, "s1", "subagents", "agent-a1.jsonl"), SUB_AGENT.join("\n"));
+  const meta = { agentType: "general-purpose", description: "Review core" };
+  await Bun.write(
+    path.join(project, "s1", "subagents", "agent-a1.meta.json"),
+    JSON.stringify(meta),
+  );
+  const listed = await listClaude([dir]);
+  expect(listed.find((s) => s.nativeId === "agent-a1")).toMatchObject({
+    title: "Review core",
+    parent: "s1",
+    lastMessage: "Found two bugs.",
+    model: "claude-opus-5-5",
+    cwd: "/work",
+  });
+  expect(listed.find((s) => s.nativeId === "s1")?.parent).toBeUndefined();
+  const items = await readClaudeHistory([dir], "agent-a1");
+  expect(items.map((i) => (i.kind === "tool" ? "" : i.text))).toEqual([
+    "Review the store",
+    "Found two bugs.",
+  ]);
 });
 
 test("claude usage reset times are read in the zone they name, not the machine's", () => {

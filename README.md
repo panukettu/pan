@@ -82,6 +82,8 @@ plain `pan` opens host TUI (OpenTUI):
     fills with the context use (purple, yellow from 50%, red from 80%). a claude transcript has no window size: pan
     uses the one it last saw for the session or its model. narrow lists drop the model first, then the folder, then
     the age.
+  - a session started from another (a handoff, a claude sub-agent) lists right under it, its message marked `↳`. a
+    claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
 - usage panel
 - live transcript (no border)
 - info line in the composer's top border (like the `sessions (N)` title): folder (`repo/worktree` in a worktree) + git branch `●` dirty `↑`ahead `↓`behind, the target and its state (`→ claude · <title> · ⠹ running 12s`, `→ 3 marked`), filter, last notice, `↓ new output · end` while scrolled up.

@@ -17,6 +17,7 @@ import {
   selectedPrompt,
   toggleGroupMarks,
   type TuiState,
+  visibleSessions,
 } from "../src/tui/state.ts";
 import { TONE } from "../src/tui/theme.ts";
 import {
@@ -59,6 +60,7 @@ function session(id: string, title: string, updatedAt = Date.now()): SessionInfo
     context: null,
     permissions: "ask",
     ephemeral: false,
+    transcriptOnly: false,
   };
 }
 
@@ -301,6 +303,20 @@ describe("layout", () => {
       (c) => c.bg && c.text.trim() && "opus 4.5".includes(c.text.trim()),
     );
     expect(filled.length).toBeGreaterThan(0);
+  });
+
+  test("a session started from another lists right under it, marked", () => {
+    const state = stateWith("a", []);
+    const now = Date.now();
+    state.sessions = [
+      { ...session("c", "child"), parentId: "p", lastMessage: "the child's words", updatedAt: now },
+      { ...session("o", "other"), updatedAt: now - 1000 },
+      { ...session("p", "parent"), updatedAt: now - 2000 },
+    ];
+    expect(visibleSessions(state).map((s) => s.id)).toEqual(["o", "p", "c"]);
+    const rows = plain(sessionList(state, layoutFor(140), 10)).split("\n");
+    expect(rows[2]).toContain("↳ the child's words");
+    expect(rows[1]).not.toContain("↳");
   });
 
   test.each([30, 50, 80, 140])(

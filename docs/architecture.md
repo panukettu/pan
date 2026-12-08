@@ -58,6 +58,9 @@ concurrent reads, refreshes included, join the fetch already running.
   `thread/read`, agy `session/load` replay) and stores only profile, group and parent links, plus what it last saw
   of a session (latest message, context use) and each model's context window, for listings that don't tell:
   codex and agy list no messages, a claude transcript records no context window.
+- Claude sub-agents (`<session>/subagents/agent-<id>.jsonl`, described in `agent-<id>.meta.json`) list as
+  `claude:agent-<id>` with the session they ran in as parent and `transcriptOnly`: their history reads, a send or
+  `terminal` to them fails.
 - Listing merges every provider's native list with live state, newest activity first. Sessions an interactive
   `claude` has open elsewhere are flagged `busyElsewhere`.
 - Model, effort and context use (`SessionInfo.model`, `effort`, `context`) come from driver `meta` events: claude

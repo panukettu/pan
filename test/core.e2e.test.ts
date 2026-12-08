@@ -175,6 +175,21 @@ describe("pan core over the websocket API", () => {
     expect(texts).toContain("claude heard: what did I say?");
   });
 
+  test("a sub-agent lists under the session it ran in and takes no messages", async () => {
+    const parent = await startOne("delegate it");
+    const session = { nativeId: "agent-x", title: "Review core", lastMessage: "", cwd: home };
+    const listed = { ...session, updatedAt: Date.now(), model: null, effort: null, context: null };
+    const agent = { ...listed, busyElsewhere: false, parent: parent.split(":")[1] ?? "" };
+    world.saved.set("claude:agent-x", { session: agent, items: [] });
+    await client.release(parent);
+    const found = (await client.sessions()).find((s) => s.id === "claude:agent-x");
+    expect(found).toMatchObject({ parentId: parent, transcriptOnly: true });
+    expect((await client.sessions()).find((s) => s.id === parent)?.transcriptOnly).toBe(false);
+    const sending = client.send({ ids: ["claude:agent-x"], text: "more" });
+    await expect(sending).rejects.toThrow("takes no messages");
+    await expect(client.terminal("claude:agent-x")).rejects.toThrow("takes no messages");
+  });
+
   test("a listed session pan never ran takes the window pan saw for its model", async () => {
     const context = { usedTokens: 50_000, windowTokens: null };
     const session = { nativeId: "never-ran", title: "elsewhere", lastMessage: "", cwd: home };

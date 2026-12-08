@@ -39,6 +39,8 @@ export interface SessionInfo {
   /** the mode pan runs the session in; null for sessions pan never ran */
   permissions: PermissionMode | null;
   ephemeral: boolean;
+  /** a transcript pan shows but can't send to: a Claude sub-agent's */
+  transcriptOnly: boolean;
 }
 
 /** A command or skill a running session's agent offers; `runCommand` runs it as a turn. */
@@ -432,6 +434,8 @@ export interface NativeSession {
   busyElsewhere: boolean;
   /** Claude only: the config dir holding the session, so sessions of isolated profiles map back to them. */
   configDir?: string;
+  /** Claude only: the session a sub-agent ran in; a sub-agent's transcript takes no messages. */
+  parent?: string;
 }
 
 export type DriverEvent =
