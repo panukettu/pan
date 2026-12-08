@@ -90,27 +90,19 @@ function cell(text: string, width: number) {
   return width > 0 ? `${fit(text, width - 1)} ` : "";
 }
 
-const THOUSAND = 1000;
-
-/** The model's name, with the tokens in use when the window they fill is unknown. */
-function modelText(session: SessionInfo) {
-  const name = session.model ? modelName(session.model) : "";
-  const used = session.context && !session.context.windowTokens ? session.context.usedTokens : 0;
-  return used > 0 ? `${name} ${Math.round(used / THOUSAND)}k` : name;
-}
-
-/** The model column: the name on a pill filled by the context use, or the name alone while that is unknown. */
+/** The model column: the name to the right of a pill filled by the context use, or alone while that is unknown. */
 function modelCell(session: SessionInfo, width: number): TextChunk[] {
   if (width <= 0) {
     return [];
   }
-  const name = ` ${fit(modelText(session), width - 3)} `;
+  const text = clipCells(session.model ? modelName(session.model) : "", width - 3);
+  const name = ` ${" ".repeat(width - 3 - cells(text))}${text} `;
   const percent = contextPercent(session.context);
   const body = percent === null ? [TONE.subtle.fg(name)] : pill(name, percent);
   return [...body, chunk(" ")];
 }
 
-/** `profile@directory` in `width` cells, the directory clipped from its start. */
+/** `profile@directory` against the right of `width` cells, the directory clipped from its start. */
 function originChunks(session: SessionInfo, width: number): TextChunk[] {
   if (width <= 0) {
     return [];
@@ -119,8 +111,9 @@ function originChunks(session: SessionInfo, width: number): TextChunk[] {
   const room = width - 1 - cells(profile);
   const place = room > 1 ? `@${clipStart(tildify(session.cwd), room - 1)}` : "";
   return [
+    chunk(" ".repeat(room - cells(place))),
     painted(profile, PROVIDER_COLOR[session.provider]),
-    TONE.subtle.fg(`${fit(place, room)} `),
+    TONE.subtle.fg(`${place} `),
   ];
 }
 
@@ -133,8 +126,8 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, wai
     TONE.subtle.fg(` ${cell(ago(session.updatedAt), columns.meta)}`),
     ...originChunks(session, columns.origin),
     session.attached ? bold(message) : chunk(message),
-    ...modelCell(session, columns.model),
     chunk(" ".repeat(columns.spare)),
+    ...modelCell(session, columns.model),
     chunk(NL),
   ];
   return selected ? over(row, TONE.select) : row;

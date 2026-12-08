@@ -9,7 +9,7 @@ export interface Columns {
   title: number;
   /** the model, filled by its context use */
   model: number;
-  /** blank cells closing the row */
+  /** blank cells before the model */
   spare: number;
 }
 
@@ -45,21 +45,21 @@ function usageFor(width: number): Layout["usage"] {
   return width >= SHORT_FROM ? { place: "beside", width: USAGE_SHORT } : { place: "above", width };
 }
 
+const ORIGIN = 33;
 const TITLE = 33;
 const MODEL = 16;
 const ORIGIN_MIN = 12;
-const ORIGIN_MAX = 41;
 
 /**
- * Row columns for a list `inner` cells wide: the message keeps 32 cells while it can, the origin takes what's
- * left up to its most; short of room the model goes first, then the age.
+ * Row columns for a list `inner` cells wide: origin and message keep 32 cells while they can, the model goes to the
+ * end; short of room the model goes first, then the age, then the origin shrinks.
  */
 export function columnsFor(inner: number): Columns {
   const meta = inner >= 44 ? 5 : 0;
   const room = inner - LEAD - meta;
-  const model = room >= ORIGIN_MIN + TITLE + MODEL ? MODEL : 0;
+  const model = room >= ORIGIN + TITLE + MODEL ? MODEL : 0;
   const least = Math.min(ORIGIN_MIN, Math.floor(room / 3));
-  const origin = Math.min(ORIGIN_MAX, Math.max(least, room - TITLE - model));
+  const origin = Math.min(ORIGIN, Math.max(least, room - TITLE - model));
   const title = Math.max(1, Math.min(TITLE, room - origin - model));
   return { meta, origin, title, model, spare: Math.max(0, room - origin - title - model) };
 }

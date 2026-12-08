@@ -175,6 +175,27 @@ describe("pan core over the websocket API", () => {
     expect(texts).toContain("claude heard: what did I say?");
   });
 
+  test("a listed session pan never ran takes the window pan saw for its model", async () => {
+    const context = { usedTokens: 50_000, windowTokens: null };
+    const session = { nativeId: "never-ran", title: "elsewhere", lastMessage: "", cwd: home };
+    const listed = { ...session, updatedAt: Date.now(), effort: null, busyElsewhere: false };
+    world.saved.set("claude:never-ran", {
+      session: { ...listed, model: "fake-model", context },
+      items: [],
+    });
+    // starting a session drops the cached listing; its reply reports the model's window
+    const text = "learn the window";
+    const started = await client.start({
+      profiles: ["claude"],
+      cwd: "/work",
+      text,
+      model: "fake-model",
+    });
+    await turnsEnded([started.sessions[0]?.id ?? ""]);
+    const found = (await client.sessions()).find((s) => s.id === "claude:never-ran");
+    expect(found?.context).toEqual({ usedTokens: 50_000, windowTokens: FAKE_CONTEXT.windowTokens });
+  });
+
   test("a session process dying mid-turn ends the turn and detaches it", async () => {
     const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "CRASH now" });
     const id = result.sessions[0]?.id ?? "";

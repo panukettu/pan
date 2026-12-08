@@ -56,8 +56,8 @@ concurrent reads, refreshes included, join the fetch already running.
 
 - Id: `<provider>:<nativeId>`. Transcripts stay in each CLI's own store; pan reads them (claude JSONL, codex
   `thread/read`, agy `session/load` replay) and stores only profile, group and parent links, plus what it last saw
-  of a session (latest message, context use) for listings that don't tell: codex and agy list no messages, a
-  claude transcript records no context window.
+  of a session (latest message, context use) and each model's context window, for listings that don't tell:
+  codex and agy list no messages, a claude transcript records no context window.
 - Listing merges every provider's native list with live state, newest activity first. Sessions an interactive
   `claude` has open elsewhere are flagged `busyElsewhere`.
 - Model, effort and context use (`SessionInfo.model`, `effort`, `context`) come from driver `meta` events: claude

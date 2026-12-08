@@ -303,7 +303,7 @@ describe("prompts", () => {
 describe("model and context", () => {
   test("a row's model fills with its context use; the status line brackets it with the effort and the account's limits", async () => {
     const spy = new Spy();
-    const r = await rig(120, { wrap: spy.wrap });
+    const r = await rig(140, { wrap: spy.wrap });
     const [codex] = await r.pan.sessions();
     const context = { usedTokens: 100_000, windowTokens: 200_000 };
     const session = { ...codex!, model: "claude-opus-5-5", effort: "high", context };
@@ -315,7 +315,8 @@ describe("model and context", () => {
     const track = row.spans.filter((s) => s.bg.equals(TONE.faint.color));
     const cellsOf = (spans: typeof filled) => spans.reduce((sum, s) => sum + s.width, 0);
     expect(cellsOf(filled)).toBe(cellsOf(track) + 1);
-    expect(filled.map((s) => s.text).join("")).toContain("opus");
+    // the name sits at the end of the bar
+    expect([...filled, ...track].map((s) => s.text).join("")).toMatch(/ opus 5\.5 $/u);
   });
 });
 

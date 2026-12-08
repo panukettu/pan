@@ -72,6 +72,10 @@ create table if not exists seen (
   used_tokens integer,
   window_tokens integer
 );
+create table if not exists windows (
+  model text primary key,
+  window_tokens integer not null
+);
 create table if not exists leases (
   id text primary key,
   pid integer not null,
@@ -225,6 +229,20 @@ export class Store {
   allSeen() {
     const rows = this.db.query<SeenRow, []>("select * from seen").all();
     return new Map(rows.map((r) => [r.id, toSeen(r)]));
+  }
+
+  /** The context window a model reported, for sessions of it whose listing doesn't tell. */
+  putWindow(model: string, windowTokens: number) {
+    this.db
+      .query("insert or replace into windows (model, window_tokens) values (?1, ?2)")
+      .run(model, windowTokens);
+  }
+
+  allWindows() {
+    const rows = this.db
+      .query<{ model: string; window_tokens: number }, []>("select * from windows")
+      .all();
+    return new Map(rows.map((r) => [r.model, r.window_tokens]));
   }
 
   putGroup(group: Group) {

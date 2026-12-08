@@ -12,7 +12,6 @@ import type {
   Config,
   ConfigureRequest,
   ConsultRequest,
-  ContextUse,
   Driver,
   Group,
   Handle,
@@ -175,21 +174,39 @@ function metaOrDefault(provider: ProviderId, meta: MetaFields | undefined): Meta
   );
 }
 
-/** The listing's token count is the fresher; the window, which a transcript doesn't record, may only be seen. */
-function knownContext(listed: ContextUse | null, seen: ContextUse | null): ContextUse | null {
-  if (!listed) {
-    return seen;
-  }
-  return { ...listed, windowTokens: listed.windowTokens ?? seen?.windowTokens ?? null };
+/** What pan saw of sessions it ran or read, and the context window each model reported. */
+interface Memory {
+  seen: Map<string, Seen>;
+  windows: Map<string, number>;
+}
+
+/**
+ * The listing's token count is the fresher; the window, which a claude transcript doesn't record, comes from what
+ * pan saw of the session, else of its model.
+ */
+function knownContext(session: NativeSession, seen: Seen | undefined, memory: Memory) {
+  const context = session.context ?? seen?.context ?? null;
+  return (
+    context && {
+      ...context,
+      windowTokens: context.windowTokens ?? knownWindow(session, seen, memory),
+    }
+  );
+}
+
+function knownWindow(session: NativeSession, seen: Seen | undefined, memory: Memory) {
+  const modelWindow = session.model ? memory.windows.get(session.model) : undefined;
+  return seen?.context?.windowTokens ?? modelWindow ?? null;
 }
 
 function nativeInfo(
   provider: ProviderId,
   session: NativeSession,
   found: MetaFields | undefined,
-  seen: Seen | undefined,
+  memory: Memory,
 ): SessionInfo {
   const meta = metaOrDefault(provider, found);
+  const seen = memory.seen.get(`${provider}:${session.nativeId}`);
   return {
     id: `${provider}:${session.nativeId}`,
     provider,
@@ -206,7 +223,7 @@ function nativeInfo(
     parentId: meta.parentId,
     model: session.model,
     effort: session.effort,
-    context: knownContext(session.context, seen?.context ?? null),
+    context: knownContext(session, seen, memory),
     permissions: meta.permissions,
     ephemeral: meta.ephemeral,
   };
@@ -507,13 +524,13 @@ export class Pan implements PanClient {
 
   private async loadNative() {
     const meta = this.store.allMeta();
-    const seen = this.store.allSeen();
+    const memory = this.memory();
     const lists = await Promise.all(
       Object.values(this.drivers).map(async (driver) => {
         const sessions = await orEmpty(async () => driver.list());
         return sessions.map((s) => {
-          const id = `${driver.provider}:${s.nativeId}`;
-          return nativeInfo(driver.provider, s, meta.get(id) ?? this.isolatedMeta(s), seen.get(id));
+          const found = meta.get(`${driver.provider}:${s.nativeId}`) ?? this.isolatedMeta(s);
+          return nativeInfo(driver.provider, s, found, memory);
         });
       }),
     );
@@ -587,8 +604,12 @@ export class Pan implements PanClient {
         busyElsewhere: false,
       },
       meta,
-      this.store.allSeen().get(resolved),
+      this.memory(),
     );
+  }
+
+  private memory(): Memory {
+    return { seen: this.store.allSeen(), windows: this.store.allWindows() };
   }
 
   private async ensureLive(id: string) {
@@ -714,6 +735,9 @@ export class Pan implements PanClient {
   private onSession(live: LiveSession, session: SessionInfo) {
     if (!session.ephemeral) {
       this.store.putSeen(session.id, session);
+    }
+    if (session.model && session.context?.windowTokens) {
+      this.store.putWindow(session.model, session.context.windowTokens);
     }
     if (!session.attached) {
       this.detach(live);

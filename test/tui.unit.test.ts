@@ -270,15 +270,15 @@ describe("layout", () => {
     expect(3 + meta + origin + title + model + spare).toBe(list);
   });
 
-  test("the message column keeps 32 cells; narrow lists drop the model first, then the age", () => {
-    expect(layoutFor(140).columns).toMatchObject({ title: 33, model: 16 });
-    expect(layoutFor(80).columns).toMatchObject({ title: 33, model: 16 });
+  test("origin and message keep 32 cells; narrow lists drop the model first, then the age", () => {
+    expect(layoutFor(140).columns).toMatchObject({ origin: 33, title: 33, model: 16 });
+    expect(layoutFor(80).columns).toMatchObject({ origin: 33, title: 33, model: 0 });
     expect(layoutFor(60).columns).toMatchObject({ title: 33, model: 0 });
     expect(layoutFor(50).columns.meta).toBe(5);
     expect(layoutFor(40).columns.meta).toBe(0);
   });
 
-  test("a row reads: age, profile@directory, the latest message, the model with its context use", () => {
+  test("a row reads: age, profile@directory to the right, the latest message, the model at the end on its context use", () => {
     const state = stateWith("a", []);
     const listed = session("b", "the title");
     state.sessions.push({
@@ -287,11 +287,20 @@ describe("layout", () => {
       cwd: `${process.env["HOME"]}/projects/w`,
       lastMessage: "the latest words",
       model: "claude-opus-4-5",
-      context: { usedTokens: 84_000, windowTokens: null },
+      context: { usedTokens: 84_000, windowTokens: 200_000 },
     });
-    const rows = plain(sessionList(state, layoutFor(140), 10)).split("\n");
-    const row = rows.find((r) => r.includes("agy@")) ?? "";
-    expect(row).toMatch(/^ \S \S+ +agy@~\/projects\/w +the latest words +opus 4\.5 84k +$/u);
+    const layout = layoutFor(140);
+    const list = sessionList(state, layout, 10);
+    const row =
+      plain(list)
+        .split("\n")
+        .find((r) => r.includes("agy@")) ?? "";
+    expect(row).toMatch(/^ \S \S+ +agy@~\/projects\/w the latest words +opus 4\.5 +$/u);
+    expect(row.slice(-layout.columns.model).trim()).toBe("opus 4.5");
+    const filled = list.chunks.filter(
+      (c) => c.bg && c.text.trim() && "opus 4.5".includes(c.text.trim()),
+    );
+    expect(filled.length).toBeGreaterThan(0);
   });
 
   test.each([30, 50, 80, 140])(
