@@ -58,6 +58,8 @@ class FakeHandle implements Handle {
   private readonly cwd: string;
   private permit: ((optionId: string) => void) | null = null;
   private closing = false;
+  /** an ephemeral session the provider doesn't save */
+  private readonly unsaved: boolean;
 
   constructor(provider: ProviderId, opts: OpenOptions, sink: DriverSink, world: FakeWorld) {
     this.provider = provider;
@@ -65,6 +67,7 @@ class FakeHandle implements Handle {
     this.sink = sink;
     this.world = world;
     this.cwd = opts.cwd;
+    this.unsaved = opts.ephemeral;
     world.alive.add(this.key());
     sink({ type: "commands", commands: FAKE_COMMANDS });
     sink({ type: "models", models: FAKE_MODELS });
@@ -158,6 +161,9 @@ class FakeHandle implements Handle {
   }
 
   private record(entry: Item) {
+    if (this.unsaved) {
+      return;
+    }
     const key = this.key();
     const saved = this.world.saved.get(key) ?? {
       session: {
@@ -239,6 +245,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     bridge: true,
     permissions: "ask",
     askProfile: "codex",
+    listRefreshMs: 10_000,
     profiles: [
       { id: "claude", provider: "claude", label: "Claude Code" },
       { id: "codex", provider: "codex", label: "Codex" },

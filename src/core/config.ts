@@ -111,6 +111,7 @@ function defaults(): Omit<Config, "home" | "profiles" | "img"> {
     bridge: true,
     permissions: "ask",
     askProfile: "codex",
+    listRefreshMs: 10_000,
     handoffChars: 48_000,
   };
 }

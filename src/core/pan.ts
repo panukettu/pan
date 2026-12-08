@@ -131,6 +131,18 @@ async function replyOf(live: LiveSession, input: Input) {
   return done;
 }
 
+/** The reply to `input`; a failed turn's error follows what was said. */
+async function answerOf(live: LiveSession, input: Input, signal?: AbortSignal) {
+  const error = await Promise.race([replyOf(live, input), abortOf(signal)]);
+  const text = live.lastReply();
+  return { ok: !error, text: error ? `${text}\n\n[error: ${error}]`.trim() : text };
+}
+
+/** A kept ask's session id, failed asks' too, so it can still be kept or discarded. */
+function keptId(spec: AskSpec, live: LiveSession | null) {
+  return spec.keep && live ? { id: live.info.id } : {};
+}
+
 /** A provider CLI that is missing or fails lists (or replays) nothing rather than failing the caller. */
 async function orEmpty<T>(load: () => Promise<T[]>): Promise<T[]> {
   try {
@@ -472,8 +484,14 @@ export class Pan implements PanClient {
 
   async discard(id: string) {
     const meta = this.keptAsk(id);
+    this.listCache = null;
+    const native = await this.nativeSessions();
+    if (native.some((s) => s.id === id && s.busyElsewhere)) {
+      throw new Error(`${id} is open in its CLI`);
+    }
     const { provider, nativeId } = splitId(id);
     await this.drivers[provider].remove?.(nativeId, this.profile(meta.profile));
+    this.store.dropMeta(id);
   }
 
   /** Only an ask's saved session, never one the user had listed, may be kept or discarded. */
@@ -888,22 +906,18 @@ export class Pan implements PanClient {
 
   /** An abort releases the ephemeral session at once: the race keeps a send or turn wait in flight from holding it. */
   private async askOne(spec: AskSpec, input: Input, signal?: AbortSignal): Promise<AskResult> {
-    const { profileId } = spec;
     let live: LiveSession | null = null;
     try {
       signal?.throwIfAborted();
       live = await this.openAsk(spec);
       signal?.throwIfAborted();
-      const error = await Promise.race([replyOf(live, input), abortOf(signal)]);
-      const text = live.lastReply();
       return {
-        profile: profileId,
-        ok: !error,
-        text: error ? `${text}\n\n[error: ${error}]`.trim() : text,
-        ...(spec.keep ? { id: live.info.id } : {}),
+        profile: spec.profileId,
+        ...(await answerOf(live, input, signal)),
+        ...keptId(spec, live),
       };
     } catch (error) {
-      return { profile: profileId, ok: false, text: errorText(error) };
+      return { profile: spec.profileId, ok: false, text: errorText(error), ...keptId(spec, live) };
     } finally {
       if (live?.handle) {
         await this.releaseLive(live);

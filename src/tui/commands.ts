@@ -62,7 +62,7 @@ const LIST_HELP: HelpRow[] = [
   ["opt+h  opt+l", "back / forward through the sessions selected this run (composer too)"],
   [
     "ctrl+y  opt+o  opt+O",
-    "an /ask answer: dismiss (deletes it) / list its session / list and open it",
+    "an /ask answer: ok (deletes its session) / continue (lists it) / open (lists and selects it)",
   ],
   ["opt+u", "hide / show the usage panel (its summary goes to the status line)"],
   ["q  ctrl+c", "quit (sessions keep running in the host)"],
@@ -175,6 +175,9 @@ function askRequests(profiles: Set<string>, arg: string, cwd: string): AskReques
 
 /** Answers go above the composer; the transcript stays. */
 const askCmd: Handler = async (client, state, arg) => {
+  if (!arg.trim()) {
+    throw new Error(usage("ask"));
+  }
   state.notice = "asking…";
   const known = await client.profiles();
   const profiles = new Set(known.map((p) => p.id));

@@ -54,7 +54,7 @@ pan kill                              # stop the host and its sessions
 
 ### info
 
-`ls`: ● live | ▶ running | ? waiting for you | ◆ open in CLI | · not attached
+`ls`: ● live | ▶ running | ? waiting for you | ◆ open in its CLI (in the foreground or the background) | · not attached
 
 `ID`: a short unique native-id, interchangeable with `provider:id`
 
@@ -101,8 +101,9 @@ plain `pan` opens host TUI (OpenTUI):
 - `/handoff`: tbd
 - `/consult`: tbd
 - `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else from `askProfile`, shown above the composer
-  (the transcript stays): `ctrl+y` dismisses one and deletes its session, `opt+o` (`œ`) lists its session,
-  `opt+shift+o` (`Œ`) lists and opens it
+  (the transcript stays), its markdown rendered: `ctrl+y` ok (dismisses it, deletes its session; also when pan
+  quits), `opt+o` (`œ`) continue (lists its session), `opt+shift+o` (`Œ`) open (lists and selects it). opt+shift+o
+  sent as meta is `ESC O`, which terminals use as a key prefix: it works typed as `Œ` or with the kitty protocol
 - `/img`: tbd
 - `/cd`: tbd
 - `/filter` (`ctrl+f`): sessions whose title, latest message, folder or profile contain the text

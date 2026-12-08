@@ -164,6 +164,10 @@ export class Store {
       );
   }
 
+  dropMeta(id: string) {
+    this.db.query("delete from sessions where id = ?1").run(id);
+  }
+
   setPermissions(id: string, permissions: PermissionMode) {
     this.db.query("update sessions set permissions = ?2 where id = ?1").run(id, permissions);
   }

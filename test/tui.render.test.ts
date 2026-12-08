@@ -11,6 +11,7 @@ import type {
   PanClient,
   PanEvent,
   PermissionMode,
+  SessionQuery,
   ToolAction,
   ToolItem,
 } from "../src/types.ts";
@@ -40,6 +41,9 @@ interface RigOptions {
   permissions?: PermissionMode;
   /** the seeded codex session's saved transcript */
   items?: Item[];
+  /** the first frame the test starts from; default: the session list loaded */
+  ready?: (frame: string) => boolean;
+  listRefreshMs?: number;
 }
 
 /** When a held-back detail() takes its snapshot: before or after the events that arrive while it is held. */
@@ -106,6 +110,7 @@ afterEach(async () => {
 
 async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const { height = 30, wrap = (c: PanClient) => c, permissions = "ask", items = [] } = options;
+  const { ready = (f: string) => f.includes("sessions (1)"), listRefreshMs = 60_000 } = options;
   const home = tempHome();
   const { pan, world } = fakePan(home, [
     { provider: "codex", session: { title: WIDE, updatedAt: Date.now() - 60_000 }, items },
@@ -124,7 +129,12 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     status: () => {},
     beside: null,
   };
-  const app = new TuiApp(wrap(pan), t.renderer, { cwd: home, permissions }, terminal);
+  const app = new TuiApp(
+    wrap(pan),
+    t.renderer,
+    { cwd: home, permissions, listRefreshMs },
+    terminal,
+  );
   const done = app.run();
   const frame = async () => {
     await Bun.sleep(50);
@@ -142,7 +152,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   };
   const r = { home, t, pan, world, done, frame, until, bells: () => bells, title: () => title };
   rigs.push(r);
-  await until((f) => f.includes("sessions (1)"), "the session list");
+  await until(ready, "the first frame");
   return r;
 }
 
@@ -429,6 +439,67 @@ describe("keys", () => {
     await r.until((f) => f.includes("claude ·"), "opt+h as meta");
   });
 
+  test("a draft isn't swapped while recalling sent lines' unsent text, nor while sessions are marked", async () => {
+    const r = await rig(100);
+    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
+    await r.until((f) => f.includes("sessions (2)") && f.includes("codex ·"), "two sessions");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("sent line");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("codex heard: sent line"), "the reply");
+    await r.t.mockInput.typeText("unsent");
+    r.t.mockInput.pressArrow("up");
+    await r.until((f) => composerRow(f).includes("sent line "), "the recalled line");
+    r.t.mockInput.pressKey("j", { meta: true });
+    await r.until((f) => f.includes("claude ·") && emptyComposer(f), "claude's empty draft");
+    r.t.mockInput.pressKey("k", { meta: true });
+    await r.until((f) => composerRow(f).includes("unsent "), "the unsent text back");
+    r.t.mockInput.pressEscape();
+    await r.until((f) => / list /u.test(statusRow(f)), "the list focused");
+    r.t.mockInput.pressKey(" ");
+    await r.until(
+      (f) => f.includes("1 marked") && composerRow(f).includes("unsent "),
+      "kept while marked",
+    );
+  });
+
+  test("sessions started outside pan join the list every listRefreshMs", async () => {
+    const r = await rig(100, { listRefreshMs: 200 });
+    const { session } = [...r.world.saved.values()][0]!;
+    const outside = { ...session, nativeId: "outside", title: "started outside" };
+    r.world.saved.set("claude:outside", { session: outside, items: [] });
+    await r.until(
+      (f) => f.includes("sessions (2)") && f.includes("started outside"),
+      "the new session",
+    );
+  });
+
+  test("text typed before the session list loads stays in the composer", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const wrap = (client: PanClient) =>
+      new Proxy(client, {
+        get: (target, key, receiver) =>
+          key === "sessions"
+            ? async (query?: SessionQuery) => {
+                await gate;
+                return target.sessions(query);
+              }
+            : Reflect.get(target, key, receiver),
+      });
+    const r = await rig(100, { wrap, ready: (f) => f.includes("sessions (0)") });
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("early");
+    await r.until((f) => composerRow(f).includes("early "), "the early text");
+    release();
+    await r.until(
+      (f) => f.includes("codex ·") && composerRow(f).includes("early "),
+      "the list, the text kept",
+    );
+  });
+
   test("/ask answers above the composer: ctrl+y dismisses and deletes its session, opt+o lists it, opt+shift+o opens it (Finnish layout: œ Œ)", async () => {
     const r = await rig(100);
     await r.until((f) => f.includes("sessions (1)") && f.includes("codex ·"), "the seeded session");
@@ -455,6 +526,30 @@ describe("keys", () => {
     await r.until((f) => f.includes("agy heard: third"), "agy's answer");
     await r.t.mockInput.typeText("Œ");
     await r.until((f) => f.includes("sessions (3)") && f.includes("agy ·"), "kept and opened");
+  });
+
+  test("an /ask answer renders markdown and leaves room for command hints; empty /ask is refused; quitting deletes answers still shown", async () => {
+    const r = await rig(100, { height: 24 });
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/ask");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("usage: /ask"), "the usage notice");
+    await r.t.mockInput.typeText("/ask is **this** bold");
+    r.t.mockInput.pressEnter();
+    const answered = await r.until(
+      (f) => f.includes("codex heard: is this bold"),
+      "the rendered answer",
+    );
+    expect(linesOf(answered).find((l) => l.includes("heard:"))).not.toContain("**");
+    await r.t.mockInput.typeText("/mo");
+    await r.until(
+      (f) => f.includes("/model") && f.includes("heard: is this bold"),
+      "hints beside the answer",
+    );
+    expect(r.world.saved.size).toBe(2);
+    r.t.mockInput.pressCtrlC();
+    await r.done;
+    expect(r.world.saved.size).toBe(1);
   });
 
   test("each session keeps its own draft: switching away and back brings it back, sending elsewhere leaves it", async () => {

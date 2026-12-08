@@ -12,22 +12,21 @@ import {
   twoDigits,
   until,
 } from "../shared/format.ts";
-import { CODE_GUTTER, markdownLines, parseMarkdown } from "../shared/markdown.ts";
+import { parseMarkdown } from "../shared/markdown.ts";
 import type {
-  CodeBlock,
   Group,
   Item,
   MdBlock,
   NoticeItem,
-  Segment,
   SessionInfo,
   TextItem,
   UsageReport,
   UsageWindow,
 } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
-import { cells, clipCells, clipStart, fit, splitCells, wrapCells, wrapWords } from "./cells.ts";
+import { cells, clipCells, clipStart, fit, splitCells, wrapWords } from "./cells.ts";
 import type { Columns, Layout } from "./layout.ts";
+import { TAB, markdownRows } from "./md.ts";
 import { HELP_KEYS } from "./slash.ts";
 import {
   type Output,
@@ -58,10 +57,6 @@ const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", 
 /** The glyph of a turn in progress at animation frame `frame`. */
 export function spinner(frame: number) {
   return SPINNER[frame % SPINNER.length] ?? "";
-}
-
-function lineChunks(line: Segment[]) {
-  return [...line.map(segmentChunk), chunk(NL)];
 }
 
 const WAITING = segmentChunk(STATE_MARK.waiting);
@@ -224,19 +219,8 @@ interface TranscriptView {
   lead: TextChunk;
 }
 
-const TAB = "    ";
-
-/** Code lines wrap to rows that fit behind the gutter; tabs become spaces. */
-function wrapCode(block: CodeBlock, width: number): CodeBlock {
-  const lines = block.lines.flatMap((line) =>
-    wrapCells(line.replaceAll("\t", TAB), width - cells(CODE_GUTTER)),
-  );
-  return { ...block, lines };
-}
-
 function markdownChunks(blocks: MdBlock[], width: number) {
-  const wrapped = blocks.map((b) => (b.kind === "code" ? wrapCode(b, width) : b));
-  return markdownLines(wrapped, width).flatMap(lineChunks);
+  return markdownRows(blocks, width).flatMap((row) => [...row, chunk(NL)]);
 }
 
 /** The lead goes on a line of its own above a reply that opens with code, so the gutter stays aligned. */
@@ -475,7 +459,7 @@ function helpLine(line: string): TextChunk[] {
   return [TONE.accent.fg(keys), chunk(about), chunk(NL)];
 }
 
-/** Help as rows of keys; an /ask answer renders like a reply. */
+/** Help as rows of keys. */
 function outputText({ text }: Output) {
   return new StyledText(trimEnd(text.split(NL).flatMap(helpLine)));
 }

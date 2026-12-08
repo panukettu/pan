@@ -107,6 +107,7 @@ refetch its state.
   "permissions": "ask",
   "bridge": true,
   "askProfile": "codex",
+  "listRefreshMs": 10000,
   "handoffChars": 48000,
   "allowedOrigins": ["views://"],
   "img": {
@@ -132,7 +133,8 @@ refetch its state.
 ```
 
 Built-in profiles: `claude`, `codex`, `agy`; `zai` and `openrouter` appear when `ZAI_API_KEY` / `OPENROUTER_API_KEY`
-are set; a profile with a built-in's id replaces it. `"$NAME"` values read the environment.
+are set; a profile with a built-in's id replaces it. `"$NAME"` values read the environment. `listRefreshMs`: how often
+the TUI re-reads the session list, so sessions started outside pan (a CLI, sub-agents) show up.
 
 A claude profile's `config` is its Claude Code config dir (login, settings, sessions), passed as `CLAUDE_CONFIG_DIR`
 unless it is the default (`$CLAUDE_CONFIG_DIR` or `~/.claude`). Without it, a profile with `ANTHROPIC_BASE_URL` gets

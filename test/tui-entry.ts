@@ -23,6 +23,6 @@ pan.terminal = async () => ({
 });
 /** what `O` asks Rex to run, before `open ID` */
 const PAN_CLI = [process.execPath, path.join(import.meta.dir, "..", "src", "cli", "cli.ts")];
-await runTui(pan, { cwd: home, permissions: "ask" }, PAN_CLI);
+await runTui(pan, { cwd: home, permissions: "ask", listRefreshMs: 10_000 }, PAN_CLI);
 await pan.dispose();
 process.exit(0);

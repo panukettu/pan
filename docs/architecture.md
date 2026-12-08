@@ -11,7 +11,8 @@
 - `src/core/`: the service (`Pan`), live-session state (`LiveSession`), usage board, prompts for handoff/consult,
   image generation, store. Imports nothing from `server/`, `mcp/`, `cli/`, `tui/` (lint-enforced).
 - `src/providers/<name>/`: one `Driver` per provider: list native sessions, read native history, open/resume a live
-  session (`Handle`: send, interrupt, answer, close), usage, native resume command.
+  session (`Handle`: send, interrupt, answer, close), usage, native resume command, delete a saved session (null for
+  agy, which can't).
 - `src/shared/`: pure helpers every layer may use: formatting plus the glyph, color and usage-level tables both
   terminal UIs share (`format.ts`), markdown parsing and its layout into styled segments (`markdown.ts`), segments
   as ANSI with 24-bit or xterm-256 colors (`ansi.ts`), transcript text, RPC method list, `wire`.
@@ -102,7 +103,10 @@ concurrent reads, refreshes included, join the fetch already running.
 | full | `--dangerously-skip-permissions`           | `never` + danger-full-access          | `auto` + pan approves every request     |
 
 Asks/consults run read-only: claude `dontAsk` with only `--tools Read,Grep,Glob`, codex `read-only` sandbox, agy
-`plan` mode with requests rejected (cancelled when no reject option is offered). They are ephemeral: hidden from listings, and only their prompts and usage reach the event stream.
+`plan` mode with requests rejected (cancelled when no reject option is offered). They are ephemeral: hidden from listings, and only their prompts and usage reach the event stream. Consults and CLI
+asks aren't saved by the provider (claude `--no-session-persistence`, codex ephemeral threads; agy saves every
+conversation). The TUI's `/ask` passes `keep`: the provider saves the session, still unlisted, until `keep(id)` lists
+it or `discard(id)` deletes it; a session open in its CLI isn't deleted.
 
 ## Multi-agent
 

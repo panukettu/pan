@@ -283,6 +283,7 @@ export class TuiApp {
   private closed: (() => void) | null = null;
   private unsubscribe: (() => void) | null = null;
   private readonly terminal: Terminal;
+  private readonly listRefreshMs: number;
   private title = "";
   /** a native CLI has the terminal */
   private suspended = false;
@@ -297,6 +298,7 @@ export class TuiApp {
     this.client = client;
     this.renderer = renderer;
     this.terminal = terminal;
+    this.listRefreshMs = init.listRefreshMs;
     this.state = initialState(init);
     this.status = programStatus(this.state, "idle");
     this.w = layout(renderer);
@@ -332,13 +334,14 @@ export class TuiApp {
     this.w.composer.onSubmit = () => this.guard(this.submit());
   }
 
-  /** Usage and the cwd's git state are read now, then again on their own clocks. */
+  /** Usage and the cwd's git state are read now, then again on their own clocks; the session list on its own too. */
   private poll() {
     this.guard(this.refreshUsage(false));
     this.guard(this.refreshGit());
     return [
       setInterval(() => this.guard(this.refreshUsage(false)), USAGE_REFRESH_MS),
       setInterval(() => this.guard(this.refreshGit()), GIT_REFRESH_MS),
+      setInterval(() => this.guard(this.refresh()), this.listRefreshMs),
     ];
   }
 
@@ -574,25 +577,29 @@ export class TuiApp {
 
   /** Allows the selected session's prompt; without one, dismisses the /ask answer shown and deletes its session. */
   private async okKey() {
-    const [answer] = this.state.answers;
+    const answer = this.shownAnswer();
     if (selectedPrompt(this.state) || !answer) {
       return this.quickAnswer("y");
     }
-    this.state.answers.shift();
-    this.scheduleRedraw();
     if (answer.result.id) {
       await this.client.discard(answer.result.id);
     }
+    this.state.answers.shift();
+  }
+
+  /** The /ask answer above the composer; a prompt of the selected session hides it. */
+  private shownAnswer() {
+    return selectedPrompt(this.state) ? undefined : this.state.answers[0];
   }
 
   /** The shown /ask answer's session joins the list; returns its id. */
   private async keepAnswer() {
-    const id = this.state.answers[0]?.result.id;
+    const id = this.shownAnswer()?.result.id;
     if (!id) {
       return null;
     }
-    this.state.answers.shift();
     await this.client.keep(id);
+    this.state.answers.shift();
     await this.refresh();
     return id;
   }
@@ -602,6 +609,13 @@ export class TuiApp {
     if (id) {
       await this.select(id);
     }
+  }
+
+  /** Answers still shown when pan quits go like dismissed ones. */
+  private async discardAnswers() {
+    const ids = this.state.answers.flatMap((a) => (a.result.id ? [a.result.id] : []));
+    this.state.answers = [];
+    await Promise.all(ids.map(async (id) => this.client.discard(id)));
   }
 
   private async quickAnswer(key: QuickKey) {
@@ -630,7 +644,7 @@ export class TuiApp {
   }
 
   private readonly ctrlActions: Actions = {
-    c: () => this.quit(),
+    c: async () => this.quit(),
     g: async () => this.jumpWaiting(),
     y: async () => this.okKey(),
     n: async () => this.quickAnswer("n"),
@@ -800,7 +814,7 @@ export class TuiApp {
         this.state.output === null
           ? this.apply(runComposer(this.client, this.state, "/help"))
           : this.closeOutput(),
-      q: () => this.quit(),
+      q: async () => this.quit(),
     };
   }
 
@@ -1040,7 +1054,7 @@ export class TuiApp {
     this.scrollForOutput();
   }
 
-  /** Help and /ask output open at their top; the transcript goes back to its latest output when they close. */
+  /** Help opens at its top; the transcript goes back to its latest output when it closes. */
   private scrollForOutput() {
     const { output } = this.state;
     if (output === this.drawnOutput) {
@@ -1146,7 +1160,8 @@ export class TuiApp {
     this.state.unseen = false;
   }
 
-  private quit() {
+  private async quit() {
+    await this.attempt(this.discardAnswers());
     this.unsubscribe?.();
     this.stopTick();
     if (this.redrawTimer) {

@@ -1,5 +1,6 @@
 import type {
   AskResult,
+  Config,
   ConnectionState,
   Group,
   Item,
@@ -55,7 +56,7 @@ export interface Trail {
   at: number;
 }
 
-/** Text shown instead of the transcript: help as rows of keys, an /ask answer as markdown. */
+/** Text shown instead of the transcript: help as rows of keys. */
 export interface Output {
   text: string;
 }
@@ -93,8 +94,8 @@ export interface TuiState {
   draft: string;
   /** /ask answers above the composer, oldest first */
   answers: Answer[];
-  /** what was left unsent in the composer, per session (null: none selected) */
-  drafts: Map<string | null, string>;
+  /** what was left unsent in the composer, per session */
+  drafts: Map<string, string>;
   /** the usage panel, else its summary in the status line */
   usageShown: boolean;
   history: History;
@@ -108,9 +109,12 @@ export interface TuiState {
   unseen: boolean;
 }
 
-export type TuiInit = Pick<TuiState, "cwd" | "permissions">;
+export type TuiInit = Pick<TuiState, "cwd" | "permissions"> & Pick<Config, "listRefreshMs">;
 
-export function initialState({ cwd, permissions }: TuiInit): TuiState {
+export function initialState({
+  cwd,
+  permissions,
+}: Pick<TuiState, "cwd" | "permissions">): TuiState {
   return {
     sessions: [],
     selected: null,
@@ -410,17 +414,38 @@ export function toggleGroupMarks(state: TuiState, group: Group) {
   return !all;
 }
 
-/** Selects `id`: keeps the composer's `text` for the session left, returns the one kept for `id`. */
+/**
+ * Selects `id`: keeps the composer's `text` for the session left and returns the draft kept for `id`. Text written
+ * with no listed session selected, or to the marked sessions, stays in the composer.
+ */
 export function selectDraft(state: TuiState, text: string, id: string | null) {
-  if (text) {
-    state.drafts.set(state.selected, text);
-  } else {
-    state.drafts.delete(state.selected);
-  }
+  const unsent = unsentText(state.history, text);
+  const owner = draftOwner(state);
   state.selected = id;
   state.history.at = state.history.lines.length;
   state.history.draft = "";
-  return state.drafts.get(id) ?? "";
+  const kept = (id && state.drafts.get(id)) ?? "";
+  if (owner === null) {
+    return unsent || kept;
+  }
+  if (unsent) {
+    state.drafts.set(owner, unsent);
+  } else {
+    state.drafts.delete(owner);
+  }
+  return kept;
+}
+
+/** The session the composer's text belongs to; none while nothing listed is selected or sessions are marked. */
+function draftOwner(state: TuiState) {
+  const listed = state.sessions.some((s) => s.id === state.selected);
+  return listed && state.marked.size === 0 ? state.selected : null;
+}
+
+/** The composer's text, or the text a recalled sent line stands in for. */
+function unsentText(history: History, text: string) {
+  const recalled = history.at < history.lines.length && text === history.lines[history.at];
+  return recalled ? history.draft : text;
 }
 
 /** Keep a sent line for recall; a repeat of the last one is kept once. */

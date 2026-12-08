@@ -533,6 +533,8 @@ export interface Config {
   bridge: boolean;
   permissions: PermissionMode;
   askProfile: string;
+  /** how often the TUI re-reads the session list, for sessions started outside pan */
+  listRefreshMs: number;
   profiles: Profile[];
   img: ImgConfig;
   handoffChars: number;

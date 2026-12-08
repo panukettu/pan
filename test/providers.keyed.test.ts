@@ -83,6 +83,23 @@ test("a claude profile's config dir: its agents run there, its sessions, transcr
   await pan.dispose();
 });
 
+test("a session a claude CLI has open, in the foreground or in the background, is busy elsewhere", async () => {
+  const dir = path.join(tempHome(), "claude");
+  for (const nativeId of ["front", "back", "idle"]) {
+    seedSession(dir, nativeId);
+  }
+  for (const [nativeId, kind] of [
+    ["front", "interactive"],
+    ["back", "bg"],
+  ] as const) {
+    const marker = { kind, entrypoint: "cli", pid: process.pid, sessionId: nativeId };
+    await Bun.write(path.join(dir, "sessions", `${nativeId}.json`), JSON.stringify(marker));
+  }
+  const listed = await claudeDriver([dir]).list();
+  const busy = listed.filter((s) => s.busyElsewhere).map((s) => s.nativeId);
+  expect(busy.toSorted()).toEqual(["back", "front"]);
+});
+
 function seedSession(configDir: string, nativeId: string) {
   const projects = path.join(configDir, "projects", "-work");
   mkdirSync(projects, { recursive: true });

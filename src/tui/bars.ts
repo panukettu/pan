@@ -1,8 +1,10 @@
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { PROVIDER_COLOR } from "../shared/format.ts";
+import { parseMarkdown } from "../shared/markdown.ts";
 import type { PendingPrompt } from "../types.ts";
-import { cells, clipCells, wrapWords } from "./cells.ts";
+import { cells, clipCells } from "./cells.ts";
+import { markdownRows } from "./md.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
   selectedPrompt,
@@ -38,7 +40,11 @@ const RAIL = "▌ ";
 const LABEL_CELLS = 32;
 const DETAIL_ROWS = 3;
 const ANSWER_ROWS = 8;
-const ANSWER_KEYS = "ctrl+y ok   opt+o continue   opt+shift+o open";
+/** A failed ask may have no saved session to continue. */
+const ANSWER_KEYS = {
+  saved: "ctrl+y ok   opt+o continue   opt+shift+o open",
+  unsaved: "ctrl+y ok",
+};
 
 /** The info line under the bar names the session; a question can also be answered in words. */
 const PROMPT_TEXT: Record<PendingPrompt["kind"], { mark: string; keys: string }> = {
@@ -140,15 +146,14 @@ function promptBlock(state: TuiState, width: number, rows: number): Row[] {
   return block.map((row) => [TONE.yellow.fg(RAIL), ...tinted(row, inner)]);
 }
 
-/** The answer's lines wrapped to `width`, at most `rows` of them; the last one counts the lines left out. */
+/** The answer as markdown in `width` cells, at most `rows` rows; a last row counts the rows left out. */
 function answerRows(text: string, width: number, rows: number): Row[] {
-  const lines = text.split(NL).flatMap((line) => wrapWords(line, width));
-  const shown = lines.slice(0, Math.max(0, rows));
-  const hidden = lines.length - shown.length;
-  return shown.map((line, i) => {
-    const more = hidden > 0 && i === shown.length - 1 ? `  (+${hidden} lines)` : "";
-    return [chunk(INDENT + clipCells(line, width - cells(more))), TONE.subtle.fg(more)];
-  });
+  const all = markdownRows(parseMarkdown(text), width);
+  if (all.length <= rows) {
+    return all;
+  }
+  const shown = all.slice(0, Math.max(0, rows - 1));
+  return [...shown, [TONE.subtle.fg(`(+${all.length - shown.length} lines)`)]];
 }
 
 /** The oldest /ask answer behind a rail: who answered what, the answer, the keys that dismiss, keep or open it. */
@@ -168,8 +173,12 @@ function answerBlock(state: TuiState, width: number, rows: number): Row[] {
     TONE.subtle.fg(more),
   ];
   const body = answerRows(result.text, inner - INDENT.length, Math.min(ANSWER_ROWS, rows - 2));
-  const keys: Row = [chunk(INDENT), TONE.subtle.fg(ANSWER_KEYS)];
-  return [head, ...body, keys].map((row) => [tone.fg(RAIL), ...tinted(row, inner)]);
+  const keys = result.id ? ANSWER_KEYS.saved : ANSWER_KEYS.unsaved;
+  return [
+    head,
+    ...body.map((row) => [chunk(INDENT), ...row]),
+    [chunk(INDENT), TONE.subtle.fg(keys)],
+  ].map((row) => [tone.fg(RAIL), ...tinted(row, inner)]);
 }
 
 /**
@@ -221,15 +230,16 @@ function elsewhereRows(state: TuiState, width: number): Row[] {
  */
 export function promptBar(state: TuiState, room: BarRoom) {
   const elsewhere = elsewhereRows(state, room.width);
-  const shown = promptBlock(state, room.width, room.rows - elsewhere.length);
-  const prompt =
-    shown.length > 0 ? shown : answerBlock(state, room.width, room.rows - elsewhere.length);
+  const rows = room.rows - elsewhere.length;
+  const prompt = promptBlock(state, room.width, rows);
   const slash = state.focus === "composer" ? slashRows(state, room.width) : [];
   const hints = slash.slice(0, Math.max(0, room.spare - prompt.length - elsewhere.length));
-  const limit = Math.min(room.most, Math.max(room.rows, prompt.length));
-  const rows = [...prompt, ...hints, ...elsewhere].slice(0, limit);
-  const chunks = rows.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));
-  return { content: new StyledText(chunks), lines: rows.length };
+  // An answer waits until dismissed, so it takes the rows the hints leave.
+  const block = prompt.length > 0 ? prompt : answerBlock(state, room.width, rows - hints.length);
+  const limit = Math.min(room.most, Math.max(room.rows, block.length + hints.length));
+  const shown = [...block, ...hints, ...elsewhere].slice(0, limit);
+  const chunks = shown.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));
+  return { content: new StyledText(chunks), lines: shown.length };
 }
 
 /** Only with nothing to write to: the info line names the target, the status line the keys. */

@@ -434,12 +434,11 @@ const ask: Command = {
       images: list(values.i).map((p) => nodePath.resolve(p)),
     };
     await withAny(config, async (client) => {
-      const targets = profiles.length > 0 ? profiles : [config.askProfile];
-      const results = await Promise.all(
-        targets.map(async (profile) => client.ask({ ...req, profile })),
-      );
+      const requests =
+        profiles.length > 0 ? profiles.map((profile) => ({ ...req, profile })) : [req];
+      const results = await Promise.all(requests.map(async (r) => client.ask(r)));
       for (const r of results) {
-        out(targets.length > 1 ? `${answerText(r, COLOR)}\n` : markdown(r.text, COLOR));
+        out(results.length > 1 ? `${answerText(r, COLOR)}\n` : markdown(r.text, COLOR));
       }
       if (results.some((r) => !r.ok)) {
         process.exitCode = 1;
@@ -551,7 +550,8 @@ const tui: Command = {
   run: async (_argv, config) => {
     const client = await ensureHost(config);
     try {
-      await runTui(client, { cwd: process.cwd(), permissions: config.permissions }, SELF);
+      const { permissions, listRefreshMs } = config;
+      await runTui(client, { cwd: process.cwd(), permissions, listRefreshMs }, SELF);
     } finally {
       client.close();
     }

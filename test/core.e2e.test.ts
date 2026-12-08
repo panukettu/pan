@@ -372,6 +372,43 @@ describe("pan core over the websocket API", () => {
     expect(world.opened.at(-1)?.resume).toBe(id.split(":")[1]);
   });
 
+  test("a kept ask is saved unlisted: keep lists it, discard deletes it, and neither touches other sessions", async () => {
+    const listed = await startOne("a listed one");
+    const before = world.saved.size;
+    const plain = await client.ask({ cwd: "/work", text: "FAST plain" });
+    expect([plain.profile, plain.id, world.saved.size]).toEqual(["codex", undefined, before]);
+    const kept = await client.ask({
+      profile: "claude",
+      cwd: "/work",
+      text: "FAST kept",
+      keep: true,
+    });
+    const keptId = kept.id ?? "";
+    expect(world.saved.has(keptId)).toBe(true);
+    expect((await client.sessions()).map((s) => s.id)).not.toContain(keptId);
+    await expect(client.discard(listed)).rejects.toThrow("not a kept answer");
+    await client.keep(keptId);
+    expect((await client.sessions()).map((s) => s.id)).toContain(keptId);
+    await expect(client.discard(keptId)).rejects.toThrow("not a kept answer");
+    const gone = (await client.ask({ cwd: "/work", text: "FAST gone", keep: true })).id ?? "";
+    await client.discard(gone);
+    expect(world.saved.has(gone)).toBe(false);
+    await expect(client.discard(gone)).rejects.toThrow("not a kept answer");
+  });
+
+  test("a kept ask whose send fails can still be discarded; one open in its CLI can't", async () => {
+    const failed = await client.ask({ cwd: "/work", text: "BADSEND", keep: true });
+    expect(failed.ok).toBe(false);
+    await client.discard(failed.id ?? "");
+    const busy = (await client.ask({ cwd: "/work", text: "FAST busy", keep: true })).id ?? "";
+    const saved = world.saved.get(busy);
+    if (saved) {
+      saved.session.busyElsewhere = true;
+    }
+    await expect(client.discard(busy)).rejects.toThrow("open in its CLI");
+    expect(world.saved.has(busy)).toBe(true);
+  });
+
   test("usage, profiles and the plain HTTP endpoint", async () => {
     const usage = await client.usage();
     expect(usage.map((u) => u.source).toSorted()).toEqual(["agy", "claude", "codex"]);

@@ -19,6 +19,7 @@ export function testConfig(home: string): Config {
     bridge: false,
     permissions: "ask",
     askProfile: "codex",
+    listRefreshMs: 10_000,
     profiles: [
       { id: "claude", provider: "claude", label: "Claude Code" },
       { id: "codex", provider: "codex", label: "Codex" },

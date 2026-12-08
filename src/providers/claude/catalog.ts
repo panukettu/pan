@@ -101,10 +101,13 @@ function isAlive(pid: number) {
   }
 }
 
-/** An interactive terminal `claude`; headless ones (pan's own included) report entrypoint "sdk-cli". */
+/** Kinds of a `claude` someone works in: in a terminal, or in the background (`claude --bg`, agents). */
+const HUMAN_KINDS = new Set(["interactive", "bg"]);
+
+/** A `claude` a person drives; headless ones (pan's own included) report entrypoint "sdk-cli". */
 function isHumanSession(marker: LiveMarker) {
   return (
-    marker.kind === "interactive" &&
+    HUMAN_KINDS.has(marker.kind ?? "") &&
     marker.entrypoint === "cli" &&
     marker.pid !== undefined &&
     isAlive(marker.pid)
@@ -209,8 +212,11 @@ export async function findSessionFile(dirs: string[], nativeId: string) {
 async function matchesIn(dir: string, place: string) {
   try {
     return await Array.fromAsync(new Bun.Glob(place).scan({ cwd: dir, onlyFiles: true }));
-  } catch {
-    return [];
+  } catch (error) {
+    if (Error.isError(error) && "code" in error && error.code === "ENOENT") {
+      return [];
+    }
+    throw error;
   }
 }
 
