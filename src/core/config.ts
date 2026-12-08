@@ -63,25 +63,37 @@ export function expandEnv(value: string) {
   return process.env[value.slice(1)] ?? "";
 }
 
-function defaultClaudeDirs() {
-  return [process.env["CLAUDE_CONFIG_DIR"] ?? nodePath.join(homedir(), ".claude")];
+function defaultClaudeDir() {
+  return process.env["CLAUDE_CONFIG_DIR"] ?? nodePath.join(homedir(), ".claude");
 }
 
-/** A claude profile that talks to another vendor's endpoint gets its own config dir and a scrubbed env. */
+/** A claude profile that talks to another vendor's endpoint: a scrubbed env and, unless set, a config dir of its own. */
 export function isIsolated(profile: Profile) {
-  const env = profile.env ?? {};
-  return (
-    profile.provider === "claude" && Boolean(env["ANTHROPIC_BASE_URL"]) && !env["CLAUDE_CONFIG_DIR"]
-  );
+  return profile.provider === "claude" && Boolean(profile.env?.["ANTHROPIC_BASE_URL"]);
 }
 
-export function profileDir(profile: Profile) {
-  return nodePath.join(panHome(), "profiles", profile.id);
+/** Where a claude profile's login and sessions live. */
+export function claudeDir(profile: Profile) {
+  if (profile.config) {
+    return expandHome(profile.config);
+  }
+  return isIsolated(profile)
+    ? nodePath.join(panHome(), "profiles", profile.id)
+    : defaultClaudeDir();
 }
 
-/** Session stores for every isolated profile, so listing/history/resume find their sessions. */
-function isolatedDirs(profiles: Profile[]) {
-  return profiles.filter(isIsolated).map(profileDir);
+/** The claude profile's own config dir; null on the default one, which Claude Code finds by itself. */
+export function ownClaudeDir(profile: Profile) {
+  if (profile.provider !== "claude") {
+    return null;
+  }
+  const dir = claudeDir(profile);
+  return dir === defaultClaudeDir() ? null : dir;
+}
+
+/** Every claude profile's config dir, so listing/history/resume find their sessions. */
+export function claudeDirs(profiles: Profile[]) {
+  return [...new Set(profiles.filter((p) => p.provider === "claude").map(claudeDir))];
 }
 
 function mergeProfiles(custom: Profile[]) {
@@ -96,7 +108,6 @@ function mergeProfiles(custom: Profile[]) {
 function defaults(): Omit<Config, "home" | "profiles" | "img"> {
   return {
     port: Number(process.env["PAN_PORT"] ?? 7433),
-    claudeDirs: defaultClaudeDirs(),
     bridge: true,
     permissions: "ask",
     askProfile: "codex",
@@ -114,14 +125,11 @@ export async function loadConfig(): Promise<Config> {
   const file = Bun.file(nodePath.join(home, "config.json"));
   const raw: ConfigFile = (await file.exists()) ? await file.json() : {};
   const { profiles, img, ...rest } = raw;
-  const merged = { ...defaults(), ...rest };
-  const all = mergeProfiles(profiles ?? []);
-  const claudeDirs = [...merged.claudeDirs.map(expandHome), ...isolatedDirs(all)];
   return {
-    ...merged,
+    ...defaults(),
+    ...rest,
     home,
-    claudeDirs: [...new Set(claudeDirs)],
-    profiles: all,
+    profiles: mergeProfiles(profiles ?? []),
     img: imgConfig(home, img),
   };
 }
@@ -147,14 +155,14 @@ export function profileEnv(
   profile: Profile,
   inherited: Record<string, string | undefined> = process.env,
 ) {
-  const isolated = isIsolated(profile);
-  const env: Record<string, string> = isolated ? scrubbedEnv(inherited) : {};
+  const env: Record<string, string> = isIsolated(profile) ? scrubbedEnv(inherited) : {};
   for (const [k, v] of Object.entries(profile.env ?? {})) {
     env[k] = expandEnv(v);
   }
-  if (isolated) {
-    env["CLAUDE_CONFIG_DIR"] = profileDir(profile);
-    mkdirSync(env["CLAUDE_CONFIG_DIR"], { recursive: true });
+  const dir = ownClaudeDir(profile);
+  if (dir) {
+    env["CLAUDE_CONFIG_DIR"] = dir;
+    mkdirSync(dir, { recursive: true });
   }
   return env;
 }

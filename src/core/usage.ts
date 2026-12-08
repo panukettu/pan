@@ -1,10 +1,8 @@
 import { openRouterUsage, failedReport, zaiUsage } from "../providers/keyed.ts";
 import type { Driver, Profile, ProviderId, UsageReport } from "../types.ts";
-import { expandEnv } from "./config.ts";
+import { expandEnv, isIsolated, ownClaudeDir } from "./config.ts";
 
 const TTL_MS = 60_000;
-/** The report Claude Code's live rate-limit events update. */
-const LIVE_SOURCE: ProviderId = "claude";
 
 type Fetcher = () => Promise<UsageReport>;
 
@@ -16,23 +14,23 @@ async function fetchReport(source: string, fetcher: Fetcher) {
   }
 }
 
-/** Usage per source; one source per provider plus the key-based ones. Cached briefly. */
+/** Usage per source: one per provider, per claude config dir and per key. Cached briefly. */
 export class UsageBoard {
   private readonly cache = new Map<string, UsageReport>();
   private readonly fetchers = new Map<string, Fetcher>();
   private readonly inflight = new Map<string, Promise<UsageReport>>();
-  /** ids of the profiles whose live snapshots update LIVE_SOURCE: those on the default account */
-  private readonly liveProfiles = new Set<string>();
+  /** profiles on an Anthropic account by id: their live snapshots update their account's source */
+  private readonly accounts = new Map<string, Profile>();
 
   constructor(profiles: Profile[], drivers: Record<ProviderId, Driver>) {
     for (const profile of profiles) {
       const fetcher = fetcherFor(profile, drivers[profile.provider]);
-      const source = profile.id === profile.provider ? profile.provider : profile.id;
+      const source = sourceOf(profile);
       if (fetcher && !this.fetchers.has(source)) {
         this.fetchers.set(source, fetcher);
       }
-      if (onDefaultClaudeAccount(profile)) {
-        this.liveProfiles.add(profile.id);
+      if (onClaudeAccount(profile)) {
+        this.accounts.set(profile.id, profile);
       }
     }
   }
@@ -42,24 +40,27 @@ export class UsageBoard {
     return Promise.all(sources.map(async (source) => this.get(source, refresh)));
   }
 
-  /** Merge a live snapshot tagged with its profile id (Claude Code's rate-limit event) into LIVE_SOURCE. */
+  /** Merge a live snapshot tagged with its profile id (Claude Code's rate-limit event) into its account's source. */
   merge(report: UsageReport) {
-    if (!this.liveProfiles.has(report.source)) {
+    const profile = this.accounts.get(report.source);
+    if (!profile) {
       return null;
     }
-    const current = this.cache.get(LIVE_SOURCE);
+    const source = sourceOf(profile);
+    const current = this.cache.get(source);
     const windows = new Map((current?.windows ?? []).map((w) => [w.label, w]));
     for (const window of report.windows) {
       windows.set(window.label, window);
     }
     const merged = {
       ...(current ?? report),
-      source: LIVE_SOURCE,
+      source,
+      label: current?.label ?? profile.label,
       windows: [...windows.values()],
       fetchedAt: report.fetchedAt,
       error: null,
     };
-    this.cache.set(LIVE_SOURCE, merged);
+    this.cache.set(source, merged);
     return merged;
   }
 
@@ -93,11 +94,14 @@ export class UsageBoard {
   }
 }
 
-/** A claude profile with no config dir or Anthropic vars of its own runs on the user's default account. */
-function onDefaultClaudeAccount(profile: Profile) {
-  const keys = Object.keys(profile.env ?? {});
-  const own = keys.some((k) => k === "CLAUDE_CONFIG_DIR" || k.startsWith("ANTHROPIC_"));
-  return profile.provider === "claude" && !own;
+/** A claude profile signed in to an Anthropic account, the one its config dir holds. */
+function onClaudeAccount(profile: Profile) {
+  return profile.provider === "claude" && !isIsolated(profile);
+}
+
+/** The default claude config dir's account is `claude`, whichever profiles use it; any other source is its profile's. */
+function sourceOf(profile: Profile) {
+  return onClaudeAccount(profile) && !ownClaudeDir(profile) ? "claude" : profile.id;
 }
 
 function keyOf(profile: Profile) {
@@ -111,6 +115,13 @@ function fetcherFor(profile: Profile, driver: Driver): Fetcher | null {
   }
   if (base.includes("openrouter.ai")) {
     return async () => openRouterUsage(keyOf(profile));
+  }
+  if (onClaudeAccount(profile)) {
+    return async () => ({
+      ...(await driver.usage(profile)),
+      source: sourceOf(profile),
+      label: profile.label,
+    });
   }
   if (profile.id !== profile.provider) {
     return null;

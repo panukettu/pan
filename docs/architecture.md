@@ -48,8 +48,8 @@ CLI, driven through the interface that vendor ships for programmatic use:
 | Antigravity      | `agy acp` (Agent Client Protocol, official `@agentclientprotocol/sdk`)                        | documented headless/ACP use                                     |
 | Z.ai, OpenRouter | the `claude` binary with `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` as each vendor documents | API-key billing, not a subscription                             |
 
-Usage comes from the vendors' own commands/endpoints: `claude -p /usage` (plus live `rate_limit_event`s, counted only
-from claude profiles on the default account: no `CLAUDE_CONFIG_DIR` or `ANTHROPIC_*` in their `env`), codex `account/rateLimits/read`, `agy usage`, Z.ai quota API, OpenRouter `/api/v1/key`. Neither spends model tokens. Reports are cached 60 s per source;
+Usage comes from the vendors' own commands/endpoints: `claude -p /usage` (plus live `rate_limit_event`s, counted per
+claude config dir, i.e. account; not from profiles with `ANTHROPIC_BASE_URL`), codex `account/rateLimits/read`, `agy usage`, Z.ai quota API, OpenRouter `/api/v1/key`. Neither spends model tokens. Reports are cached 60 s per source;
 concurrent reads, refreshes included, join the fetch already running.
 
 ## Sessions

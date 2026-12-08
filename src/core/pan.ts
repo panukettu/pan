@@ -34,7 +34,7 @@ import type {
   StartResult,
   TerminalCommand,
 } from "../types.ts";
-import { isIsolated, profileDir, profileEnv, scrubbedPrefixes } from "./config.ts";
+import { claudeDir, claudeDirs, profileEnv, scrubbedPrefixes } from "./config.ts";
 import { generateImages } from "./img.ts";
 import { latestMessage } from "./items.ts";
 import { LiveSession } from "./live.ts";
@@ -292,7 +292,7 @@ export class Pan implements PanClient {
     this.config = options.config;
     this.store = new Store(options.config.home);
     this.drivers = options.drivers ?? {
-      claude: claudeDriver(options.config.claudeDirs),
+      claude: claudeDriver(claudeDirs(options.config.profiles)),
       codex: codexDriver(),
       agy: agyDriver(),
     };
@@ -548,7 +548,7 @@ export class Pan implements PanClient {
       Object.values(this.drivers).map(async (driver) => {
         const sessions = await orEmpty(async () => driver.list());
         return sessions.map((s) => {
-          const found = meta.get(`${driver.provider}:${s.nativeId}`) ?? this.isolatedMeta(s);
+          const found = meta.get(`${driver.provider}:${s.nativeId}`) ?? this.ownerMeta(s);
           return nativeInfo(driver.provider, s, found, memory);
         });
       }),
@@ -556,10 +556,10 @@ export class Pan implements PanClient {
     return lists.flat();
   }
 
-  /** A session found in an isolated profile's config dir belongs to that profile even if pan didn't start it. */
-  private isolatedMeta(session: NativeSession): MetaFields | undefined {
+  /** A session found in a claude profile's config dir belongs to that profile even if pan didn't start it. */
+  private ownerMeta(session: NativeSession): MetaFields | undefined {
     const profile = this.config.profiles.find(
-      (p) => isIsolated(p) && session.configDir === profileDir(p),
+      (p) => p.provider === "claude" && session.configDir === claudeDir(p),
     );
     return profile
       ? { profile: profile.id, groupId: null, parentId: null, ephemeral: false, permissions: null }

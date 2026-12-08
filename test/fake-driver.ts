@@ -233,7 +233,6 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
   return {
     home,
     port: 0,
-    claudeDirs: [],
     bridge: true,
     permissions: "ask",
     askProfile: "codex",

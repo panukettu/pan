@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
-import { loadConfig, profileEnv } from "../src/core/config.ts";
+import { claudeDirs, loadConfig, profileEnv } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import { claudeDriver } from "../src/providers/claude/index.ts";
 import type { Profile } from "../src/types.ts";
@@ -49,28 +49,53 @@ test("keyed profile env scrubs inherited Anthropic vars and isolates its config 
     CLAUDE_CONFIG_DIR: path.join(home, "profiles", "zai"),
   });
   expect(env["PATH"]).toBeUndefined();
-  expect(config.claudeDirs).toContain(path.join(home, "profiles", "zai"));
+  expect(claudeDirs(config.profiles)).toContain(path.join(home, "profiles", "zai"));
 });
 
-test("the plain claude profile inherits the user's env untouched", () => {
+test("a claude profile on the default config dir inherits the user's env untouched", () => {
   const claude: Profile = { id: "claude", provider: "claude", label: "Claude Code" };
   expect(profileEnv(claude, inherited)).toEqual({});
+  const named = { ...claude, config: process.env["CLAUDE_CONFIG_DIR"] ?? "~/.claude" };
+  expect(profileEnv(named, inherited)).toEqual({});
 });
+
+test("a claude profile's config dir: its agents run there, its sessions and usage are its own", async () => {
+  const own = tempHome();
+  process.env["PAN_HOME"] = own;
+  const dir = path.join(own, "hobby");
+  const hobby: Profile = { id: "hobby", provider: "claude", label: "claude-hobby", config: dir };
+  await Bun.write(path.join(own, "config.json"), JSON.stringify({ profiles: [hobby] }));
+  const config = await loadConfig();
+  expect(profileEnv(hobby, inherited)).toEqual({ CLAUDE_CONFIG_DIR: dir });
+  seedSession(dir, "hobby-1");
+  const { drivers } = fakeDrivers();
+  const claude = { ...claudeDriver(claudeDirs(config.profiles)), usage: drivers.claude.usage };
+  const pan = new Pan({ config: { ...config, home: own }, drivers: { ...drivers, claude } });
+  const sessions = await pan.sessions({ provider: "claude", limit: 500 });
+  expect(sessions.find((s) => s.nativeId === "hobby-1")?.profile).toBe("hobby");
+  const usage = await pan.usage(false);
+  expect(usage.find((u) => u.source === "hobby")?.label).toBe("claude-hobby");
+  await pan.dispose();
+});
+
+function seedSession(configDir: string, nativeId: string) {
+  const projects = path.join(configDir, "projects", "-work");
+  mkdirSync(projects, { recursive: true });
+  copyFileSync(
+    path.join(import.meta.dir, "fixtures", "claude-compacted.jsonl"),
+    path.join(projects, `${nativeId}.jsonl`),
+  );
+}
 
 test("a session found in an isolated profile's config dir is listed under that profile", async () => {
   process.env["PAN_HOME"] = home;
   process.env["ZAI_API_KEY"] = "zai-key";
   const config = await loadConfig();
-  const projects = path.join(home, "profiles", "zai", "projects", "-work");
-  mkdirSync(projects, { recursive: true });
-  copyFileSync(
-    path.join(import.meta.dir, "fixtures", "claude-compacted.jsonl"),
-    path.join(projects, "zai-1.jsonl"),
-  );
+  seedSession(path.join(home, "profiles", "zai"), "zai-1");
   const { drivers } = fakeDrivers();
   const pan = new Pan({
     config: { ...config, home },
-    drivers: { ...drivers, claude: claudeDriver(config.claudeDirs) },
+    drivers: { ...drivers, claude: claudeDriver(claudeDirs(config.profiles)) },
   });
   const sessions = await pan.sessions({ provider: "claude", limit: 500 });
   expect(sessions.find((s) => s.nativeId === "zai-1")?.profile).toBe("zai");

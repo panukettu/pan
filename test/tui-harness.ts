@@ -16,7 +16,6 @@ export function testConfig(home: string): Config {
   return {
     home,
     port: 0,
-    claudeDirs: [],
     bridge: false,
     permissions: "ask",
     askProfile: "codex",

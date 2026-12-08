@@ -106,7 +106,6 @@ refetch its state.
   "permissions": "ask",
   "bridge": true,
   "askProfile": "codex",
-  "claudeDirs": ["~/.claude"],
   "handoffChars": 48000,
   "allowedOrigins": ["views://"],
   "img": {
@@ -115,6 +114,7 @@ refetch its state.
     "aspectRatio": "16:9"
   },
   "profiles": [
+    { "id": "claude-pk", "provider": "claude", "label": "claude-hobby", "config": "~/.claude-pk" },
     {
       "id": "glm",
       "provider": "claude",
@@ -131,4 +131,9 @@ refetch its state.
 ```
 
 Built-in profiles: `claude`, `codex`, `agy`; `zai` and `openrouter` appear when `ZAI_API_KEY` / `OPENROUTER_API_KEY`
-are set. `claudeDirs` defaults to `$CLAUDE_CONFIG_DIR` or `~/.claude`. `"$NAME"` values read the environment.
+are set; a profile with a built-in's id replaces it. `"$NAME"` values read the environment.
+
+A claude profile's `config` is its Claude Code config dir (login, settings, sessions), passed as `CLAUDE_CONFIG_DIR`
+unless it is the default (`$CLAUDE_CONFIG_DIR` or `~/.claude`). Without it, a profile with `ANTHROPIC_BASE_URL` gets
+`~/.pan/profiles/<id>`, any other the default. pan lists the sessions of every claude profile's dir, under the first
+profile using that dir; each dir is an account with its own usage row (the default dir's is `claude`).

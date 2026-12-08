@@ -12,6 +12,8 @@ export interface Profile {
   model?: string;
   env?: Record<string, string>;
   args?: string[];
+  /** claude only: its config dir (login, settings, sessions); `~/.claude` unless an isolated profile's own */
+  config?: string;
 }
 
 export interface SessionInfo {
@@ -432,7 +434,7 @@ export interface NativeSession {
   effort: string | null;
   context: ContextUse | null;
   busyElsewhere: boolean;
-  /** Claude only: the config dir holding the session, so sessions of isolated profiles map back to them. */
+  /** Claude only: the config dir holding the session, so it maps back to the profile using that dir. */
   configDir?: string;
   /** Claude only: the session a sub-agent ran in; a sub-agent's transcript takes no messages. */
   parent?: string;
@@ -517,7 +519,6 @@ export interface ImgConfig {
 export interface Config {
   home: string;
   port: number;
-  claudeDirs: string[];
   bridge: boolean;
   permissions: PermissionMode;
   askProfile: string;
