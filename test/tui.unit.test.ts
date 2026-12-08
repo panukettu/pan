@@ -270,12 +270,10 @@ describe("layout", () => {
     expect(3 + meta + profile + title + cwd + model + spare).toBe(list);
   });
 
-  test("the message keeps 32 cells; narrow lists drop the model first, then the folder, then the age", () => {
-    expect(layoutFor(160).columns).toMatchObject({ title: 33, cwd: 33, model: 16 });
-    expect(layoutFor(80).columns).toMatchObject({ title: 33, model: 16 });
-    expect(layoutFor(70).columns).toMatchObject({ title: 33, model: 0 });
-    expect(layoutFor(70).columns.cwd).toBeGreaterThan(0);
-    expect(layoutFor(60).columns).toMatchObject({ title: 33, cwd: 0, model: 0 });
+  test("message and folder keep 32 and 24 cells; narrow lists drop the model first, then the folder, then the age", () => {
+    expect(layoutFor(140).columns).toMatchObject({ title: 33, cwd: 25, model: 16 });
+    expect(layoutFor(80).columns).toMatchObject({ title: 33, cwd: 25, model: 0 });
+    expect(layoutFor(70).columns).toMatchObject({ title: 33, cwd: 0, model: 0 });
     expect(layoutFor(50).columns.meta).toBe(5);
     expect(layoutFor(40).columns.meta).toBe(0);
   });

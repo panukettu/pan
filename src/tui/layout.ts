@@ -47,23 +47,21 @@ function usageFor(width: number): Layout["usage"] {
 }
 
 const TITLE = 33;
+const CWD = 25;
 const MODEL = 16;
-const CWD_MIN = 8;
-const CWD_MAX = 33;
 
 /**
- * Row columns for a list `inner` cells wide: the message keeps 32 cells while it can, the folder takes what's left
- * up to its most, the model goes to the end; short of room the model goes first, then the folder, then the age.
+ * Row columns for a list `inner` cells wide: message and folder keep 32 and 24 cells, the model goes to the end;
+ * short of room the model goes first, then the folder, then the age.
  */
 export function columnsFor(inner: number): Columns {
   const meta = inner >= 44 ? 5 : 0;
   const profile = inner >= 36 ? 10 : 7;
   const room = inner - LEAD - meta - profile;
-  const model = room >= TITLE + CWD_MIN + MODEL ? MODEL : 0;
-  const title = Math.max(1, Math.min(TITLE, room - model));
-  const left = room - title - model;
-  const cwd = left >= CWD_MIN ? Math.min(CWD_MAX, left) : 0;
-  return { meta, profile, title, cwd, model, spare: Math.max(0, left - cwd) };
+  const model = room >= TITLE + CWD + MODEL ? MODEL : 0;
+  const cwd = room - model >= TITLE + CWD ? CWD : 0;
+  const title = Math.max(1, Math.min(TITLE, room - cwd - model));
+  return { meta, profile, title, cwd, model, spare: Math.max(0, room - title - cwd - model) };
 }
 
 /** `panel` false puts the usage panel's summary into the status line. */
