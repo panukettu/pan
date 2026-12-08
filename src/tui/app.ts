@@ -66,6 +66,7 @@ import {
   visibleGroups,
   visibleSessions,
   withSnapshot,
+  selectDraft,
   stepTrail,
   visit,
 } from "./state.ts";
@@ -426,7 +427,7 @@ export class TuiApp {
   }
 
   private async select(id: string | null) {
-    this.state.selected = id;
+    this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
     this.state.output = null;
     this.toBottom();
     this.scheduleRedraw();

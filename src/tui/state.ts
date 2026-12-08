@@ -85,6 +85,8 @@ export interface TuiState {
   output: Output | null;
   /** the composer's text */
   draft: string;
+  /** what was left unsent in the composer, per session (null: none selected) */
+  drafts: Map<string | null, string>;
   /** the usage panel, else its summary in the status line */
   usageShown: boolean;
   history: History;
@@ -122,6 +124,7 @@ export function initialState({ cwd, permissions }: TuiInit): TuiState {
     notice: "",
     output: null,
     draft: "",
+    drafts: new Map(),
     usageShown: true,
     history: { lines: [], at: 0, draft: "" },
     trail: { ids: [], at: -1 },
@@ -396,6 +399,19 @@ export function toggleGroupMarks(state: TuiState, group: Group) {
   const all = groupMarked(state, group);
   state.marked = all ? new Set() : new Set(group.sessionIds);
   return !all;
+}
+
+/** Selects `id`: keeps the composer's `text` for the session left, returns the one kept for `id`. */
+export function selectDraft(state: TuiState, text: string, id: string | null) {
+  if (text) {
+    state.drafts.set(state.selected, text);
+  } else {
+    state.drafts.delete(state.selected);
+  }
+  state.selected = id;
+  state.history.at = state.history.lines.length;
+  state.history.draft = "";
+  return state.drafts.get(id) ?? "";
 }
 
 /** Keep a sent line for recall; a repeat of the last one is kept once. */

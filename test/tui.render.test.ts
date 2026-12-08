@@ -411,7 +411,6 @@ describe("keys", () => {
     await r.pan.start({ profiles: ["agy"], cwd: "/work", text: "beta" });
     await r.until((f) => f.includes("sessions (3)") && f.includes("codex ·"), "three sessions");
     r.t.mockInput.pressTab();
-    await r.t.mockInput.typeText("draft");
     const steps: [string, string][] = [
       ["ª", "claude"],
       ["√", "codex"],
@@ -428,7 +427,28 @@ describe("keys", () => {
     }
     r.t.mockInput.pressKey("h", { meta: true });
     await r.until((f) => f.includes("claude ·"), "opt+h as meta");
-    expect(composerRow(await r.frame())).toContain("draft ");
+  });
+
+  test("each session keeps its own draft: switching away and back brings it back, sending elsewhere leaves it", async () => {
+    const r = await rig(100);
+    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
+    await r.until((f) => f.includes("sessions (2)") && f.includes("codex ·"), "two sessions");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("for codex");
+    r.t.mockInput.pressKey("k", { meta: true });
+    await r.until((f) => f.includes("claude ·") && emptyComposer(f), "claude's empty draft");
+    await r.t.mockInput.typeText("for claude");
+    r.t.mockInput.pressKey("j", { meta: true });
+    await r.until((f) => composerRow(f).includes("for codex "), "codex's draft back");
+    r.t.mockInput.pressKey("k", { meta: true });
+    await r.until((f) => composerRow(f).includes("for claude "), "claude's draft back");
+    r.t.mockInput.pressEnter();
+    await r.until(
+      (f) => f.includes("claude heard: for claude") && emptyComposer(f),
+      "the sent draft",
+    );
+    r.t.mockInput.pressKey("j", { meta: true });
+    await r.until((f) => composerRow(f).includes("for codex "), "codex's draft kept");
   });
 
   test("shift+tab steps the selected session's permission mode, next to the mode chip; / starts a command, ctrl+f the filter", async () => {
