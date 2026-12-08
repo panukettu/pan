@@ -286,13 +286,15 @@ function connectionChunk(state: TuiState) {
 }
 
 /** The model on a pill filled by the context use; the name alone while that is unknown. */
+/** `model@effort`, filled with the context use when it is known. */
 function modelChunks(session: SessionInfo): TextChunk[] {
   const name = session.model ? modelName(session.model) : "";
+  const label = [name, session.effort ?? ""].filter(Boolean).join("@");
   const percent = contextPercent(session.context);
   if (percent === null) {
-    return [TONE.cream.fg(name)];
+    return [TONE.cream.fg(label)];
   }
-  return pill(` ${name || "context"} `, percent);
+  return pill(` ${label || "context"} `, percent);
 }
 
 const DAY = 86_400_000;
@@ -330,18 +332,14 @@ function bracketed(parts: TextChunk[][]): TextChunk[] {
   return [TONE.subtle.fg("["), ...body, TONE.subtle.fg("]")];
 }
 
-/** `[model · effort · 5h%:reset · 7d%]` of the selected session; nothing while marks choose the targets. */
+/** `[model@effort · 5h%:reset · 7d%]` of the selected session; nothing while marks choose the targets. */
 function sessionChunks(state: TuiState, now: number): TextChunk[] {
   const session = state.sessions.find((s) => s.id === state.selected);
   if (!session || state.marked.size > 0) {
     return [];
   }
   const windows = usageOf(state, session)?.windows.slice(0, LIMITS) ?? [];
-  return bracketed([
-    modelChunks(session),
-    [bold(TONE.cream.fg(session.effort ?? ""))],
-    ...windows.map((w) => limitChunks(w, now)),
-  ]);
+  return bracketed([modelChunks(session), ...windows.map((w) => limitChunks(w, now))]);
 }
 
 function modeOf(state: TuiState): Mode {

@@ -402,7 +402,7 @@ describe("layout", () => {
     expect(plain(statusLine(state, layoutFor(140)))).not.toContain("42%");
   });
 
-  test("status line: the selection's model, effort and its account's limits in one bracket", () => {
+  test("status line: the selection's model@effort and its account's limits in one bracket", () => {
     const at = new Date(2026, 0, 5, 12, 0).getTime();
     const state = stateWith("a", [prompt("b"), prompt("c"), prompt("c", "p2")]);
     state.sessions[0] = {
@@ -422,7 +422,7 @@ describe("layout", () => {
       },
     ];
     const line = plain(statusLine(state, layoutFor(140), at));
-    expect(line).toContain("[ opus 5.5  · high · 31%:15:20 · 4%]");
+    expect(line).toContain("[ opus 5.5@high  · 31%:15:20 · 4%]");
     expect(line).toContain("⚑ 2 waiting");
     expect(line).toMatch(/^ list +ask +⚑ 2 waiting +\[ opus/u);
     expect(line).not.toContain("/work");
