@@ -78,6 +78,8 @@ export interface TuiState {
   output: Output | null;
   /** the composer's text */
   draft: string;
+  /** the usage panel, else its summary in the status line */
+  usageShown: boolean;
   history: History;
   focus: Focus;
   /** animation frame, counted up while a session runs a turn */
@@ -112,6 +114,7 @@ export function initialState({ cwd, permissions }: TuiInit): TuiState {
     notice: "",
     output: null,
     draft: "",
+    usageShown: true,
     history: { lines: [], at: 0, draft: "" },
     focus: "list",
     spin: 0,

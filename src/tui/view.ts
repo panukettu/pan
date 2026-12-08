@@ -27,6 +27,7 @@ import type {
   UsageReport,
   UsageWindow,
 } from "../types.ts";
+import { type Row, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart, fit, splitCells, wrapCells, wrapWords } from "./cells.ts";
 import type { Columns, Layout } from "./layout.ts";
 import { HELP_KEYS } from "./slash.ts";
@@ -357,7 +358,17 @@ const WINDOW_TEXT = 7;
 /** " ↻23h59m" */
 const RESET_CELLS = 8;
 
-/** One row per window, at most `inner` cells: label, meter, percent, time to reset. */
+/** `text` in rows of at most `inner` cells, each after a space. */
+function indented(text: string, inner: number) {
+  return wrapWords(text, inner - 1)
+    .map((line) => ` ${line}${NL}`)
+    .join("");
+}
+
+/**
+ * One row per window, at most `inner` cells: label, meter, percent, time to reset. A label too long for its column
+ * gets the row above.
+ */
 function usageWindow(report: UsageReport, inner: number) {
   const longest = Math.max(LABEL_MIN, ...report.windows.map((w) => cells(w.label)));
   const fixed = WINDOW_TEXT + RESET_CELLS;
@@ -365,7 +376,8 @@ function usageWindow(report: UsageReport, inner: number) {
   const width = Math.max(METER_MIN, Math.min(METER_MAX, inner - fixed - label));
   const room = inner - label - width - WINDOW_TEXT;
   return report.windows.flatMap((w) => [
-    TONE.subtle.fg(` ${fit(w.label, label)} `),
+    TONE.subtle.fg(cells(w.label) > label ? indented(w.label, inner) : ""),
+    TONE.subtle.fg(` ${fit(cells(w.label) > label ? "" : w.label, label)} `),
     ...meter(w.usedPercent, width),
     levelTone(w.usedPercent).fg(` ${String(Math.round(w.usedPercent)).padStart(3)}%`),
     TONE.subtle.fg(w.resetsAt ? clipCells(` ↻${until(w.resetsAt)}`, room) : ""),
@@ -383,7 +395,7 @@ export function usagePanel(reports: UsageReport[], width: number) {
     bold(TONE.cream.fg(clipCells(r.label, inner))),
     TONE.subtle.fg(r.note ? clipCells(` ${r.note}`, Math.max(0, inner - cells(r.label))) : ""),
     chunk(NL),
-    ...(r.error ? [TONE.red.fg(`${clipCells(` ${r.error}`, inner)}${NL}`)] : usageWindow(r, inner)),
+    ...(r.error ? [TONE.red.fg(indented(r.error, inner))] : usageWindow(r, inner)),
   ]);
   return new StyledText(chunks);
 }
@@ -399,21 +411,30 @@ function windowChunks(w: UsageWindow): TextChunk[] {
   ];
 }
 
-/** The usage panel above the list, `width` cells incl. its border: a row per source, its windows side by side. */
+/** A source's rows: its label, then its windows (or error) side by side, wrapping under the label. */
+function sourceRows(report: UsageReport, label: number, inner: number): Row[] {
+  const entries = report.error
+    ? wrapWords(report.error, inner - label - 2).map((line) => [TONE.red.fg(`  ${line}`)])
+    : report.windows.map((w) => windowChunks(w));
+  const rows: Row[] = [];
+  let row: Row = [bold(TONE.cream.fg(fit(report.label, label)))];
+  for (const entry of entries) {
+    if (row.length > 1 && widthOf(row) + widthOf(entry) > inner) {
+      rows.push(row);
+      row = [chunk(" ".repeat(label))];
+    }
+    row = [...row, ...entry];
+  }
+  return [...rows, row].map((r) => clipRow(r, inner));
+}
+
+/** The usage panel above the list, `width` cells incl. its border: rows per source, its windows side by side. */
 export function usageRows(reports: UsageReport[], width: number) {
   if (reports.length === 0) {
     return usagePanel(reports, width);
   }
   const label = Math.min(ROW_LABEL, Math.max(...reports.map((r) => cells(r.label))));
-  const rows = reports.map((r) =>
-    clipRow(
-      [
-        bold(TONE.cream.fg(fit(r.label, label))),
-        ...(r.error ? [TONE.red.fg(`  ${r.error}`)] : r.windows.flatMap((w) => windowChunks(w))),
-      ],
-      width - 2,
-    ),
-  );
+  const rows = reports.flatMap((r) => sourceRows(r, label, width - 2));
   return new StyledText(rows.flatMap((row, i) => (i === 0 ? row : [chunk(NL), ...row])));
 }
 

@@ -23,7 +23,7 @@ import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
 import { answerPrompt, type CommandResult, runComposer, setPermissions } from "./commands.ts";
 import { gitInfo } from "./git.ts";
-import { keyName } from "./keys.ts";
+import { keyName, optionLetter } from "./keys.ts";
 import {
   barRows,
   BORDER,
@@ -180,12 +180,8 @@ function transcriptPane(ctx: RenderContext) {
   return { scroll, log };
 }
 
-/**
- * Enter sends; alt+enter (shift+enter where the terminal tells it apart) starts a new line; ctrl+a selects the
- * whole draft (home moves to the line start).
- */
+/** Enter sends; alt+enter (shift+enter where the terminal tells it apart) starts a new line. */
 const COMPOSER_KEYS: KeyBinding[] = [
-  { name: "a", ctrl: true, action: "select-all" },
   { name: "return", action: "submit" },
   { name: "kpenter", action: "submit" },
   { name: "linefeed", action: "submit" },
@@ -569,23 +565,27 @@ export class TuiApp {
 
   /** Global keys first (they work while the composer has focus), then focus-specific ones. */
   private async onKey(key: KeyEvent) {
-    if (key.ctrl && key.name === "c") {
-      key.preventDefault();
-      return this.copyOrQuit();
+    const action = this.globalAction(key);
+    if (!action) {
+      return this.onPlainKey(key);
     }
-    if (key.ctrl && key.name in this.ctrlActions) {
-      key.preventDefault();
-      await this.ctrlActions[key.name]?.();
-      return this.scheduleRedraw();
+    key.preventDefault();
+    await action();
+    return this.scheduleRedraw();
+  }
+
+  private globalAction(key: KeyEvent) {
+    if (key.ctrl) {
+      return this.ctrlActions[key.name];
     }
     if (key.shift && key.name === "tab") {
-      key.preventDefault();
-      return this.cyclePermissions();
+      return async () => this.cyclePermissions();
     }
-    return this.onPlainKey(key);
+    return this.optionActions[optionLetter(key) ?? ""];
   }
 
   private readonly ctrlActions: Actions = {
+    c: () => this.quit(),
     g: async () => this.jumpWaiting(),
     y: async () => this.quickAnswer("y"),
     n: async () => this.quickAnswer("n"),
@@ -598,17 +598,23 @@ export class TuiApp {
     await this.apply(setPermissions(this.client, this.state, mode));
   }
 
-  /** ctrl+c copies the composer's selection or the screen's; with nothing selected it quits. */
-  private copyOrQuit() {
+  /** In the list and the composer alike. */
+  private readonly optionActions: Actions = {
+    a: () => this.w.composer.selectAll(),
+    c: () => this.copySelected(),
+    u: () => {
+      this.state.usageShown = !this.state.usageShown;
+    },
+  };
+
+  /** The composer's selection, else the screen's. */
+  private copySelected() {
     const draft = this.w.composer.hasSelection() ? this.w.composer.getSelectedText() : "";
-    const selection = this.renderer.getSelection()?.getSelectedText() ?? "";
-    const text = draft || selection;
-    if (!text) {
-      this.quit();
-      return;
+    const text = draft || (this.renderer.getSelection()?.getSelectedText() ?? "");
+    if (text) {
+      this.copy(text);
+      this.renderer.clearSelection();
     }
-    this.copy(text);
-    this.renderer.clearSelection();
   }
 
   /** A finished drag (over the transcript, say) copies what it selected. */
@@ -910,7 +916,7 @@ export class TuiApp {
     if (this.renderer.isDestroyed) {
       return;
     }
-    const wide = layoutFor(this.renderer.width);
+    const wide = layoutFor(this.renderer.width, this.state.usageShown);
     const { pane, rows } = this.drawUsage(wide);
     const bar = this.drawBar(wide, pane);
     const { top, log } = paneFit(this.renderer.height, pane, bar);

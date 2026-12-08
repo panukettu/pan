@@ -141,12 +141,14 @@ the placeholder indicates where message is sent:
 - typing `/` suggests commands with descriptions, the selected session's own after pan's
 - tab completes commands, and after `/model ` / `/effort ` the selected session's models / its model's efforts
   (listed as you type)
-- `ctrl+a` selects the whole draft: `ctrl+c` copies it, backspace clears it
+- `opt+a` selects the whole draft: `opt+c` copies it, backspace clears it
 
 #### copy
 
 - dragging over text (the transcript, say) selects it and copies it when you let go (OSC 52 clipboard write;
-  some terminals need it allowed). `ctrl+c` copies a selection again instead of quitting.
+  some terminals need it allowed). `opt+c` copies a selection again.
+- option keys work whether the terminal sends option as meta or types the Finnish Mac layout's character
+  (opt+a ``, opt+c `ç`, opt+u `ü`).
 
 #### output/thinking
 
@@ -160,10 +162,11 @@ the placeholder indicates where message is sent:
 
 - layout follows terminal size
 - listing pane size equals it's rows (max. 42% of the screen)
-- usage panel shrinks <130 columns; below 100 it moves above the sessions, a row per source
-  - without rows for it, the status line shows a one-line usage summary
+- usage panel shrinks <130 columns; below 100 it moves above the sessions, a source's windows side by side,
+  wrapping under its label; window labels too long for the panel beside the list get their own row
+  - `opt+u` hides / shows it; hidden, or without rows for it, the status line shows a one-line usage summary
 - narrow lines drop parts by priority: status line keeps the mode chip + bracket, info line keeps target + notice
-- `q` or `ctrl+c` quits (`ctrl+c` copies a selection first)
+- `q` or `ctrl+c` quits
 
 ### dev
 

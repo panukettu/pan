@@ -26,6 +26,7 @@ import {
   transcript,
   transcriptKey,
   usagePanel,
+  usageRows,
 } from "../src/tui/view.ts";
 import type {
   AskResult,
@@ -289,16 +290,40 @@ describe("layout", () => {
     expect(plain(sessionList(state, layoutFor(80), 5))).toContain('no sessions match "zzz"');
   });
 
-  test("the usage panel's rows fit inside its box at 100-129 columns", () => {
+  test("the usage panel's rows fit inside its box at 100-129 columns; a long window label gets a row of its own", () => {
     const resetsAt = Date.now() + (23 * 60 + 45) * 60_000 + 30_000;
     const report = {
       ...usage,
-      windows: [{ label: "five hour window", usedPercent: 100, resetsAt }],
+      windows: [
+        { label: "five hour window", usedPercent: 100, resetsAt },
+        { label: "Claude and GPT · five hour", usedPercent: 7, resetsAt: null },
+      ],
     };
     const { width } = layoutFor(110).usage;
     const text = plain(usagePanel([report], width));
     expect(text).toContain("↻23h45m");
+    expect(text).toContain("Claude and GPT · five hour\n");
+    expect(text).toMatch(/Claude and GPT · five hour\n +\S+ +7%/u);
     for (const row of text.split("\n")) expect(cells(row)).toBeLessThanOrEqual(width - 2);
+  });
+
+  test("the usage rows above a narrow list wrap a source's windows under its label, cutting none", () => {
+    const resetsAt = Date.now() + (2 * 60 + 11) * 60_000 + 30_000;
+    const windows = ["Gemini · weekly", "Gemini · five hour", "Claude and GPT · week"].map(
+      (label, i) => ({ label, usedPercent: 10 * i, resetsAt }),
+    );
+    const reports = [
+      { ...usage, label: "Antigravity", windows },
+      { ...usage, label: "zai", windows: [], error: "authentication failed, the key was refused" },
+    ];
+    const rows = plain(usageRows(reports, 50)).split("\n");
+    for (const row of rows) expect(cells(row)).toBeLessThanOrEqual(48);
+    const text = rows.join("\n");
+    for (const w of windows)
+      expect(text).toContain(`${w.label} ${String(w.usedPercent).padStart(3)}% ↻2h11m`);
+    expect(text.replace(/\s+/gu, " ")).toContain("authentication failed, the key was refused");
+    expect(rows[1]).toMatch(/^ {11} /u);
+    expect(text).not.toContain("…");
   });
 
   test("without rows for the usage panel the status line carries a usage summary and the first key hints", () => {

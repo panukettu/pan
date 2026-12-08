@@ -191,6 +191,17 @@ describe("layout at different widths", () => {
     },
   );
 
+  test("opt+u hides the usage panel, its summary goes to the status line; again shows it (Finnish layout: ü)", async () => {
+    const r = await rig(140);
+    await r.until((f) => f.includes(" usage ") && f.includes("week"), "usage panel");
+    await r.t.mockInput.typeText("ü");
+    const hidden = await r.until((f) => !f.includes(" usage "), "the panel hidden");
+    expect(statusRow(hidden)).toContain("Claude Code 42%");
+    expect(listBoxWidth(hidden)).toBe(140);
+    r.t.mockInput.pressKey("u", { meta: true });
+    await r.until((f) => f.includes(" usage "), "the panel again");
+  });
+
   test("redraws on resize: the usage panel moves above the list, then to the status line when rows run out", async () => {
     const r = await rig(140);
     await r.until((f) => f.includes(" usage ") && f.includes("week"), "usage panel");
@@ -311,7 +322,7 @@ describe("keys", () => {
     expect(r.t.renderer.isDestroyed).toBe(true);
   });
 
-  test("a drag over the transcript copies its text; ctrl+c copies a selection instead of quitting", async () => {
+  test("a drag over the transcript copies its text; opt+c copies the selection again, ctrl+c quits all the same", async () => {
     const r = await rig(100, { items: [assistant("copy this line please")] });
     const copied: string[] = [];
     spyOn(r.t.renderer, "copyToClipboardOSC52").mockImplementation((text: string) => {
@@ -324,15 +335,15 @@ describe("keys", () => {
     await r.t.mockMouse.drag(x, y, x + 13, y);
     await r.until((f) => f.includes("copied"), "the copy notice");
     expect(copied).toEqual(["copy this line"]);
-    r.t.mockInput.pressCtrlC();
+    r.t.mockInput.pressKey("c", { meta: true });
     await r.frame();
-    expect(r.t.renderer.isDestroyed).toBe(false);
     expect(copied).toEqual(["copy this line", "copy this line"]);
     r.t.mockInput.pressCtrlC();
     await r.done;
+    expect(copied).toHaveLength(2);
   });
 
-  test("ctrl+a selects the whole draft: ctrl+c copies it, backspace clears it", async () => {
+  test("opt+a selects the whole draft: opt+c copies it, backspace clears it (Finnish layout: , ç)", async () => {
     const r = await rig(100);
     const copied: string[] = [];
     spyOn(r.t.renderer, "copyToClipboardOSC52").mockImplementation((text: string) => {
@@ -341,12 +352,12 @@ describe("keys", () => {
     });
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("first line");
-    r.t.mockInput.pressKey("a", { ctrl: true });
-    r.t.mockInput.pressCtrlC();
+    await r.t.mockInput.typeText("\uF8FF");
+    await r.t.mockInput.typeText("ç");
     await r.until((f) => f.includes("copied"), "the copy notice");
     expect(copied).toEqual(["first line"]);
-    expect(r.t.renderer.isDestroyed).toBe(false);
-    r.t.mockInput.pressKey("a", { ctrl: true });
+    expect(composerRow(await r.frame())).toContain("first line ");
+    r.t.mockInput.pressKey("a", { meta: true });
     r.t.mockInput.pressBackspace();
     await r.until((f) => composerRow(f).includes("message codex"), "the empty composer");
   });
@@ -477,6 +488,11 @@ describe("keys", () => {
 });
 
 /** Rows of the list box, borders included. */
+function listBoxWidth(frame: string) {
+  const top = frame.split("\n").find((l) => l.includes(" sessions ("))!;
+  return Bun.stringWidth(top.slice(0, top.lastIndexOf("╮") + 1));
+}
+
 function listBoxRows(frame: string) {
   const lines = frame.split("\n");
   const top = lines.findIndex((l) => l.includes(" sessions ("));

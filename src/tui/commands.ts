@@ -48,8 +48,12 @@ const LIST_HELP: HelpRow[] = [
   ["x  R", "interrupt the turn; release pan's process"],
   ["r", "refresh list, usage and git state"],
   ["click", "a row selects it, the composer writes"],
-  ["drag", "select text, e.g. in the transcript: copied when you let go"],
-  ["q  ctrl+c", "quit (sessions keep running in the host); ctrl+c copies a selection first"],
+  [
+    "drag  opt+c",
+    "select text, e.g. in the transcript: copied when you let go; opt+c copies again",
+  ],
+  ["opt+u", "hide / show the usage panel (its summary goes to the status line)"],
+  ["q  ctrl+c", "quit (sessions keep running in the host)"],
 ];
 
 const COMPOSER_HELP: HelpRow[] = [
@@ -57,7 +61,7 @@ const COMPOSER_HELP: HelpRow[] = [
   ["alt+enter", "new line (a pasted text keeps its lines)"],
   ["esc  ←  tab", "back to the list (← and tab in an empty composer)"],
   ["↑ ↓", "recall lines sent this run (on the first / last line)"],
-  ["ctrl+a", "select the whole draft: ctrl+c copies it, backspace clears it"],
+  ["opt+a", "select the whole draft: opt+c copies it, backspace clears it"],
   ["/", "pan's commands, then the session's own (//name: only its own); tab completes"],
 ];
 

@@ -12,3 +12,14 @@ export function keyName(key: Pick<KeyEvent, "name" | "sequence" | "shift" | "ctr
   }
   return key.shift && key.name.length === 1 ? key.name.toUpperCase() : key.name;
 }
+
+/** What option+letter types on a Finnish Mac layout when the terminal doesn't send option as meta. */
+const OPTION_TYPED: Record<string, string> = { "": "a", ç: "c", ü: "u" };
+
+/** The letter of an option+letter key: sent as meta (ESC letter), or as the character the layout types. */
+export function optionLetter(key: Pick<KeyEvent, "name" | "sequence" | "ctrl" | "meta">) {
+  if (key.meta && !key.ctrl && key.name.length === 1) {
+    return key.name;
+  }
+  return OPTION_TYPED[key.sequence] ?? null;
+}

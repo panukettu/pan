@@ -52,8 +52,9 @@ export function columnsFor(inner: number): Columns {
   return { meta, profile, model, cwd, title: Math.max(1, rest - cwd) };
 }
 
-export function layoutFor(width: number): Layout {
-  const usage = usageFor(width);
+/** `panel` false puts the usage panel's summary into the status line. */
+export function layoutFor(width: number, panel = true): Layout {
+  const usage: Layout["usage"] = panel ? usageFor(width) : { place: "status", width: 0 };
   const beside = usage.place === "beside" ? usage.width : 0;
   const list = Math.max(1, width - beside - BORDER);
   return { width, usage, list, columns: columnsFor(list) };
