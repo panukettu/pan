@@ -83,6 +83,13 @@ const APPROVAL_OPTIONS: PromptOption[] = [
   { id: "decline", label: "Deny", kind: "deny" },
 ];
 
+/** Requests to run, change or reach something; codex asks them under the policy its turn started with. */
+const APPROVALS = new Set([
+  "item/commandExecution/requestApproval",
+  "item/fileChange/requestApproval",
+  "item/permissions/requestApproval",
+]);
+
 interface Waiting {
   requestId: string;
   request: ServerRequest;
@@ -153,6 +160,8 @@ export class CodexSession implements Handle {
   private cwd = "";
   /** what `configure` asked for; every `turn/start` carries it */
   private overrides: TurnOverrides = {};
+  /** the mode chosen last; null for a read-only session */
+  private mode: OpenOptions["permissions"] | null = null;
   private skills: SkillMetadata[] = [];
   private unlisten: (() => void) | null = null;
 
@@ -176,12 +185,13 @@ export class CodexSession implements Handle {
     this.nativeId = response.thread.id;
     this.model = response.model;
     this.cwd = opts.cwd;
+    this.mode = opts.readOnly ? null : opts.permissions;
     const effort = response.reasoningEffort ? { effort: response.reasoningEffort } : {};
     this.sink({ type: "meta", model: response.model, ...effort });
     this.unlisten = this.host.listen(this.nativeId, {
       notify: (message) => this.onNotification(message),
       request: (message, respond) => {
-        this.ask({ requestId: String(message.id), request: message, answers: [], respond });
+        this.onRequest({ requestId: String(message.id), request: message, answers: [], respond });
       },
       exit: (error) => this.sink({ type: "exit", error }),
     });
@@ -222,9 +232,40 @@ export class CodexSession implements Handle {
       this.model = found.model;
     }
     const chosen = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
-    const policy = permissions ? TURN_POLICIES[permissions] : {};
-    this.overrides = { ...this.overrides, ...chosen, ...policy };
-    this.sink({ type: "meta", ...chosen, ...(permissions ? { permissions } : {}) });
+    this.overrides = { ...this.overrides, ...chosen };
+    this.sink({ type: "meta", ...chosen });
+    if (permissions) {
+      this.switchMode(permissions);
+    }
+  }
+
+  /** From the next turn on codex runs the mode's policy; until then full mode grants what the running turn asks. */
+  private switchMode(permissions: OpenOptions["permissions"]) {
+    this.mode = permissions;
+    this.overrides = { ...this.overrides, ...TURN_POLICIES[permissions] };
+    this.sink({ type: "meta", permissions });
+    if (permissions === "full") {
+      this.grantWaiting();
+    }
+  }
+
+  /** A running turn keeps the policy it started with: in full mode pan grants what it still asks. */
+  private onRequest(waiting: Waiting) {
+    if (this.mode === "full" && APPROVALS.has(waiting.request.method)) {
+      waiting.respond(reply(waiting.request, "accept"));
+      return;
+    }
+    this.ask(waiting);
+  }
+
+  private grantWaiting() {
+    for (const [promptId, waiting] of this.waiting) {
+      if (APPROVALS.has(waiting.request.method)) {
+        waiting.respond(reply(waiting.request, "accept"));
+        this.waiting.delete(promptId);
+        this.sink({ type: "prompt_resolved", promptId });
+      }
+    }
   }
 
   async answer(promptId: string, optionId: string, text?: string) {

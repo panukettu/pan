@@ -106,6 +106,21 @@ test("codex approval requests round-trip an allow and a deny, refusing unlisted 
   await driver.dispose();
 });
 
+test("switched to full, codex's running turn has its approvals granted, the one waiting too; questions still ask", async () => {
+  const { driver, handle, rec } = await open();
+  await handle.send({ text: "PERMIT" });
+  const waiting = await rec.prompt((p) => p.kind === "permission");
+  await handle.configure({ permissions: "full" });
+  expect(await rec.reply(1)).toBe("accept");
+  expect(rec.events).toContainEqual({ type: "prompt_resolved", promptId: waiting.id });
+  await handle.send({ text: "PERMIT" });
+  expect(await rec.reply(2)).toBe("accept");
+  expect(rec.prompts()).toHaveLength(1);
+  await handle.send({ text: "ASK" });
+  await rec.prompt((p) => p.kind === "question");
+  await driver.dispose();
+});
+
 test("codex asks several questions one prompt at a time and replies with every answer", async () => {
   const { driver, handle, rec } = await open();
   await handle.send({ text: "ASK" });

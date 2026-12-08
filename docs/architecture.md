@@ -76,7 +76,8 @@ concurrent reads, refreshes included, join the fetch already running.
   (`default`/`auto`/`bypassPermissions`; every claude session pan runs is launched with
   `--allow-dangerously-skip-permissions`, which the CLI requires to switch to bypassPermissions later). codex: model
   and effort checked against `model/list`; they and the mode's `approvalPolicy` + `sandboxPolicy` go on every
-  `turn/start`. agy: `session/set_config_option` on the options of category `model` and `thought_level`;
+  `turn/start`; a turn running keeps the policy it started with, so in full mode pan grants its approval requests,
+  those already waiting included. agy: `session/set_config_option` on the options of category `model` and `thought_level`;
   `session/set_mode` (full: pan approves what agy still asks).
 - Commands (`SessionCommand`: name, description, hint) come from the running session and replace the last list
   (`commands` event, `detail().commands`): claude the `initialize` reply's `commands` and `system/commands_changed`;
