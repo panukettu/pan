@@ -52,6 +52,8 @@ const LIST_HELP: HelpRow[] = [
     "drag  opt+c",
     "select text, e.g. in the transcript: copied when you let go; opt+c copies again",
   ],
+  ["opt+j  opt+k", "select the session above / below (composer too)"],
+  ["opt+h  opt+l", "back / forward through the sessions selected this run (composer too)"],
   ["opt+u", "hide / show the usage panel (its summary goes to the status line)"],
   ["q  ctrl+c", "quit (sessions keep running in the host)"],
 ];

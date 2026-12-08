@@ -66,6 +66,8 @@ import {
   visibleGroups,
   visibleSessions,
   withSnapshot,
+  stepTrail,
+  visit,
 } from "./state.ts";
 import { TONE, type Tone } from "./theme.ts";
 import {
@@ -431,6 +433,7 @@ export class TuiApp {
     if (!id) {
       return;
     }
+    visit(this.state.trail, id);
     const timeline = this.state.timelines.get(id);
     const session = this.state.sessions.find((s) => s.id === id);
     if (timeline?.loaded && session?.attached) {
@@ -478,6 +481,13 @@ export class TuiApp {
     const next = sessions[Math.max(0, Math.min(sessions.length - 1, index + delta))];
     if (next) {
       this.guard(this.select(next.id));
+    }
+  }
+
+  private retrace(delta: number) {
+    const id = stepTrail(this.state, delta);
+    if (id) {
+      this.guard(this.select(id));
     }
   }
 
@@ -603,6 +613,10 @@ export class TuiApp {
   private readonly optionActions: Actions = {
     a: () => this.w.composer.selectAll(),
     c: () => this.copySelected(),
+    j: () => this.move(-1),
+    k: () => this.move(1),
+    h: () => this.retrace(-1),
+    l: () => this.retrace(1),
     u: () => {
       this.state.usageShown = !this.state.usageShown;
     },

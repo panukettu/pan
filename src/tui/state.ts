@@ -41,6 +41,13 @@ export interface History {
   draft: string;
 }
 
+/** Sessions selected this run, oldest first: opt+h / opt+l step through them. */
+export interface Trail {
+  ids: string[];
+  /** the index of the selected session */
+  at: number;
+}
+
 /** Text shown instead of the transcript: help as rows of keys, an /ask answer as markdown. */
 export interface Output {
   text: string;
@@ -81,6 +88,7 @@ export interface TuiState {
   /** the usage panel, else its summary in the status line */
   usageShown: boolean;
   history: History;
+  trail: Trail;
   focus: Focus;
   /** animation frame, counted up while a session runs a turn */
   spin: number;
@@ -116,11 +124,37 @@ export function initialState({ cwd, permissions }: TuiInit): TuiState {
     draft: "",
     usageShown: true,
     history: { lines: [], at: 0, draft: "" },
+    trail: { ids: [], at: -1 },
     focus: "list",
     spin: 0,
     git: null,
     unseen: false,
   };
+}
+
+/** Records a selection; one made by stepping the trail is already at its place. */
+export function visit(trail: Trail, id: string) {
+  if (trail.ids[trail.at] === id) {
+    return;
+  }
+  trail.ids = [...trail.ids.slice(0, trail.at + 1), id];
+  trail.at = trail.ids.length - 1;
+}
+
+/** The nearest session back (-1) or forward (1) in the trail that is still listed; null at its end. */
+export function stepTrail(state: TuiState, delta: number) {
+  const listed = new Set(visibleSessions(state).map((s) => s.id));
+  const { trail } = state;
+  let at = trail.at + delta;
+  while (at >= 0 && at < trail.ids.length && !listed.has(trail.ids[at] ?? "")) {
+    at += delta;
+  }
+  const id = trail.ids[at];
+  if (id === undefined) {
+    return null;
+  }
+  trail.at = at;
+  return id;
 }
 
 /** Shown sessions newest first, each followed by those started from it. */

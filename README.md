@@ -149,13 +149,15 @@ composer itself stays empty (with no session, it suggests `/new`). a message to 
 - tab completes commands, and after `/model ` / `/effort ` the selected session's models / its model's efforts
   (listed as you type)
 - `opt+a` selects the whole draft: `opt+c` copies it, backspace clears it
+- `opt+j` / `opt+k` select the session above / below, `opt+h` / `opt+l` go back / forward through the sessions
+  selected this run; the draft stays (the list too)
 
 #### copy
 
 - dragging over text (the transcript, say) selects it and copies it when you let go (OSC 52 clipboard write;
   some terminals need it allowed). `opt+c` copies a selection again.
 - option keys work whether the terminal sends option as meta or types the Finnish Mac layout's character
-  (opt+a ``, opt+c `ç`, opt+u `ü`).
+  (opt+a ``, opt+c `ç`, opt+u `ü`, opt+j `√`, opt+k `ª`, opt+h `˛`, opt+l `ﬁ`).
 
 #### output/thinking
 

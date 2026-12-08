@@ -405,6 +405,32 @@ describe("keys", () => {
     await r.until((f) => emptyComposer(f), "the empty composer");
   });
 
+  test("from the composer opt+j/k step up / down the list, opt+h/l go back / forward (Finnish layout: √ ª ˛ ﬁ)", async () => {
+    const r = await rig(100);
+    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
+    await r.pan.start({ profiles: ["agy"], cwd: "/work", text: "beta" });
+    await r.until((f) => f.includes("sessions (3)") && f.includes("codex ·"), "three sessions");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("draft");
+    const steps: [string, string][] = [
+      ["√", "claude"],
+      ["ª", "codex"],
+      ["√", "claude"],
+      ["√", "agy"],
+      ["˛", "claude"],
+      ["˛", "codex"],
+      ["ﬁ", "claude"],
+      ["ﬁ", "agy"],
+    ];
+    for (const [key, profile] of steps) {
+      await r.t.mockInput.typeText(key);
+      await r.until((f) => f.includes(`${profile} ·`), `${key} shows ${profile}`);
+    }
+    r.t.mockInput.pressKey("h", { meta: true });
+    await r.until((f) => f.includes("claude ·"), "opt+h as meta");
+    expect(composerRow(await r.frame())).toContain("draft ");
+  });
+
   test("shift+tab steps the selected session's permission mode, next to the mode chip; / starts a command, ctrl+f the filter", async () => {
     const r = await rig(120);
     const id = (await r.pan.sessions())[0]!.id;
