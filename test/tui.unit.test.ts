@@ -194,7 +194,7 @@ describe("answers apply only to the selected session", () => {
     const state = stateWith("a", [{ ...prompt("a"), detail, options }]);
     const bar = promptBar(state, { width: 60, ...TALL });
     const rows = plain(bar.content).split("\n");
-    expect(rows[0]).toBe("▌ ⚠ run Bash");
+    expect(rows[0]?.trimEnd()).toBe("▌ ⚠ run Bash");
     expect(rows.slice(1, 4).map((r) => r.slice(1).trim())).toEqual([
       "rm -rf build",
       "cd dist",
@@ -202,7 +202,16 @@ describe("answers apply only to the selected session", () => {
     ]);
     expect(rows[4]).toContain("/1  Allow ctrl+y   /2  Always allow   /3  Deny ctrl+n");
     expect(bar.lines).toBe(rows.length);
-    for (const row of rows) expect(cells(row)).toBeLessThanOrEqual(60);
+    for (const row of rows) expect(cells(row)).toBe(60);
+    // tinted like a user message after the rail, the option caps keep their own color
+    const surface = TONE.surface.color.toString();
+    const body = bar.content.chunks.filter((c) => c.text !== "▌ " && c.text !== "\n");
+    expect(body.every((c) => c.bg !== undefined)).toBe(true);
+    expect(body.filter((c) => c.bg?.toString() !== surface).map((c) => c.text.trim())).toEqual([
+      "/1",
+      "/2",
+      "/3",
+    ]);
     state.prompts = [{ ...prompt("a"), kind: "question", title: "Which database?", detail: "" }];
     const question = plain(promptBar(state, { width: 60, ...TALL }).content);
     expect(question).toContain("? Which database?");

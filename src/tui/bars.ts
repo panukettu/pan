@@ -14,7 +14,7 @@ import {
   waitingElsewhere,
   waitingIds,
 } from "./state.ts";
-import { TONE, type Tone, chunk, painted } from "./theme.ts";
+import { TONE, type Tone, chunk, over, painted } from "./theme.ts";
 
 /** One terminal row of chunks, no newline. */
 export type Row = TextChunk[];
@@ -115,6 +115,12 @@ function optionRows(prompt: PendingPrompt, width: number): Row[] {
   return wrap(entries, width - INDENT.length).map((row) => [chunk(INDENT), ...row]);
 }
 
+/** The row across `width` cells on the user messages' tint; chunks with a background of their own keep it. */
+function tinted(row: Row, width: number): Row {
+  const pad = chunk(" ".repeat(Math.max(0, width - widthOf(row))));
+  return over([...row, pad], TONE.surface);
+}
+
 /** The selected session's oldest prompt behind a rail: who asks what, the detail lines `rows` leaves room for, the options. */
 function promptBlock(state: TuiState, width: number, rows: number): Row[] {
   const prompt = selectedPrompt(state);
@@ -125,7 +131,7 @@ function promptBlock(state: TuiState, width: number, rows: number): Row[] {
   const options = optionRows(prompt, inner);
   const detail = detailRows(prompt.detail, inner, rows - 1 - options.length);
   const block = [askerRow(state, prompt, inner), ...detail, ...options];
-  return block.map((row) => [TONE.yellow.fg(RAIL), ...row]);
+  return block.map((row) => [TONE.yellow.fg(RAIL), ...tinted(row, inner)]);
 }
 
 /**
