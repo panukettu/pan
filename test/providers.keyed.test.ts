@@ -59,12 +59,13 @@ test("a claude profile on the default config dir inherits the user's env untouch
   expect(profileEnv(named, inherited)).toEqual({});
 });
 
-test("a claude profile's config dir: its agents run there, its sessions and usage are its own", async () => {
+test("a claude profile's config dir: its agents run there, its sessions, transcripts and usage are its own", async () => {
   const own = tempHome();
   process.env["PAN_HOME"] = own;
   const dir = path.join(own, "hobby");
   const hobby: Profile = { id: "hobby", provider: "claude", label: "claude-hobby", config: dir };
-  await Bun.write(path.join(own, "config.json"), JSON.stringify({ profiles: [hobby] }));
+  const unused: Profile = { ...hobby, id: "unused", config: path.join(own, "never-created") };
+  await Bun.write(path.join(own, "config.json"), JSON.stringify({ profiles: [unused, hobby] }));
   const config = await loadConfig();
   expect(profileEnv(hobby, inherited)).toEqual({ CLAUDE_CONFIG_DIR: dir });
   seedSession(dir, "hobby-1");
@@ -73,6 +74,7 @@ test("a claude profile's config dir: its agents run there, its sessions and usag
   const pan = new Pan({ config: { ...config, home: own }, drivers: { ...drivers, claude } });
   const sessions = await pan.sessions({ provider: "claude", limit: 500 });
   expect(sessions.find((s) => s.nativeId === "hobby-1")?.profile).toBe("hobby");
+  expect((await pan.detail("claude:hobby-1")).items.length).toBeGreaterThan(0);
   const usage = await pan.usage(false);
   expect(usage.find((u) => u.source === "hobby")?.label).toBe("claude-hobby");
   await pan.dispose();

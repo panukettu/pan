@@ -197,12 +197,21 @@ export async function findSessionFile(dirs: string[], nativeId: string) {
   const places = [`projects/*/${nativeId}.jsonl`, `projects/*/*/subagents/${nativeId}.jsonl`];
   const found = dirs.flatMap((dir) => places.map((place) => ({ dir, place })));
   for (const { dir, place } of found) {
-    const [match] = await Array.fromAsync(new Bun.Glob(place).scan({ cwd: dir, onlyFiles: true }));
+    const [match] = await matchesIn(dir, place);
     if (match) {
       return nodePath.join(dir, match);
     }
   }
   return null;
+}
+
+/** None while the dir doesn't exist: a profile's config dir appears when its agent first runs. */
+async function matchesIn(dir: string, place: string) {
+  try {
+    return await Array.fromAsync(new Bun.Glob(place).scan({ cwd: dir, onlyFiles: true }));
+  } catch {
+    return [];
+  }
 }
 
 export async function readClaudeHistory(dirs: string[], nativeId: string) {
