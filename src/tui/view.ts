@@ -102,21 +102,6 @@ function modelCell(session: SessionInfo, width: number): TextChunk[] {
   return [...body, chunk(" ")];
 }
 
-/** `profile@directory` against the right of `width` cells, the directory clipped from its start. */
-function originChunks(session: SessionInfo, width: number): TextChunk[] {
-  if (width <= 0) {
-    return [];
-  }
-  const profile = clipCells(session.profile, width - 1);
-  const room = width - 1 - cells(profile);
-  const place = room > 1 ? `@${clipStart(tildify(session.cwd), room - 1)}` : "";
-  return [
-    chunk(" ".repeat(room - cells(place))),
-    painted(profile, PROVIDER_COLOR[session.provider]),
-    TONE.subtle.fg(`${place} `),
-  ];
-}
-
 function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, waiting: Set<string>) {
   const message = cell(session.lastMessage || session.title || session.id, columns.title);
   const selected = session.id === state.selected;
@@ -124,8 +109,9 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, wai
     leadChunk(state, state.marked.has(session.id), selected),
     stateChunk(state, session, waiting.has(session.id)),
     TONE.subtle.fg(` ${cell(ago(session.updatedAt), columns.meta)}`),
-    ...originChunks(session, columns.origin),
+    painted(cell(session.profile, columns.profile), PROVIDER_COLOR[session.provider]),
     session.attached ? bold(message) : chunk(message),
+    TONE.subtle.fg(cell(clipStart(tildify(session.cwd), columns.cwd - 1), columns.cwd)),
     chunk(" ".repeat(columns.spare)),
     ...modelCell(session, columns.model),
     chunk(NL),

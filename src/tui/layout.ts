@@ -3,10 +3,11 @@ import { wrapCells } from "./cells.ts";
 /** Column widths for one session row, each including its trailing space; 0 hides the column. */
 export interface Columns {
   meta: number;
-  /** `profile@directory` */
-  origin: number;
+  profile: number;
   /** the latest message */
   title: number;
+  /** the working directory */
+  cwd: number;
   /** the model, filled by its context use */
   model: number;
   /** blank cells before the model */
@@ -45,23 +46,24 @@ function usageFor(width: number): Layout["usage"] {
   return width >= SHORT_FROM ? { place: "beside", width: USAGE_SHORT } : { place: "above", width };
 }
 
-const ORIGIN = 33;
 const TITLE = 33;
 const MODEL = 16;
-const ORIGIN_MIN = 12;
+const CWD_MIN = 8;
+const CWD_MAX = 41;
 
 /**
- * Row columns for a list `inner` cells wide: origin and message keep 32 cells while they can, the model goes to the
- * end; short of room the model goes first, then the age, then the origin shrinks.
+ * Row columns for a list `inner` cells wide: the message keeps 32 cells while it can, the folder takes what's left
+ * up to its most, the model goes to the end; short of room the model goes first, then the folder, then the age.
  */
 export function columnsFor(inner: number): Columns {
   const meta = inner >= 44 ? 5 : 0;
-  const room = inner - LEAD - meta;
-  const model = room >= ORIGIN + TITLE + MODEL ? MODEL : 0;
-  const least = Math.min(ORIGIN_MIN, Math.floor(room / 3));
-  const origin = Math.min(ORIGIN, Math.max(least, room - TITLE - model));
-  const title = Math.max(1, Math.min(TITLE, room - origin - model));
-  return { meta, origin, title, model, spare: Math.max(0, room - origin - title - model) };
+  const profile = inner >= 36 ? 10 : 7;
+  const room = inner - LEAD - meta - profile;
+  const model = room >= TITLE + CWD_MIN + MODEL ? MODEL : 0;
+  const title = Math.max(1, Math.min(TITLE, room - model));
+  const left = room - title - model;
+  const cwd = left >= CWD_MIN ? Math.min(CWD_MAX, left) : 0;
+  return { meta, profile, title, cwd, model, spare: Math.max(0, left - cwd) };
 }
 
 /** `panel` false puts the usage panel's summary into the status line. */

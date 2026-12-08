@@ -78,10 +78,10 @@ plain `pan` opens host TUI (OpenTUI):
 
 - list:
   - ● live | ⠹ running | ◆ open elsewhere | ? waiting for you | ✓ marked.
-  - a row: age, `profile@directory` (32 cells, to the right), the latest message (32 cells), the model at the row's
-    end; the name's background fills with the context use (purple, yellow from 50%, red from 80%). a claude
-    transcript has no window size: pan uses the one it last saw for the session or its model.
-    narrow lists drop the model first, then the age.
+  - a row: age, profile, the latest message (32 cells), folder, the model at the row's end; the name's background
+    fills with the context use (purple, yellow from 50%, red from 80%). a claude transcript has no window size: pan
+    uses the one it last saw for the session or its model. narrow lists drop the model first, then the folder, then
+    the age.
 - usage panel
 - live transcript (no border)
 - info line in the composer's top border (like the `sessions (N)` title): folder (`repo/worktree` in a worktree) + git branch `●` dirty `↑`ahead `↓`behind, the target and its state (`→ claude · <title> · ⠹ running 12s`, `→ 3 marked`), filter, last notice, `↓ new output · end` while scrolled up.

@@ -266,19 +266,22 @@ describe("layout", () => {
     const layout = layoutFor(width);
     expect(layout.usage).toEqual({ place, width: usageWidth });
     expect(layout.list).toBe(list);
-    const { meta, origin, title, model, spare } = layout.columns;
-    expect(3 + meta + origin + title + model + spare).toBe(list);
+    const { meta, profile, title, cwd, model, spare } = layout.columns;
+    expect(3 + meta + profile + title + cwd + model + spare).toBe(list);
   });
 
-  test("origin and message keep 32 cells; narrow lists drop the model first, then the age", () => {
-    expect(layoutFor(140).columns).toMatchObject({ origin: 33, title: 33, model: 16 });
-    expect(layoutFor(80).columns).toMatchObject({ origin: 33, title: 33, model: 0 });
-    expect(layoutFor(60).columns).toMatchObject({ title: 33, model: 0 });
+  test("the message keeps 32 cells; narrow lists drop the model first, then the folder, then the age", () => {
+    expect(layoutFor(140).columns).toMatchObject({ title: 33, model: 16 });
+    expect(layoutFor(140).columns.cwd).toBeGreaterThan(0);
+    expect(layoutFor(80).columns).toMatchObject({ title: 33, model: 16 });
+    expect(layoutFor(70).columns).toMatchObject({ title: 33, model: 0 });
+    expect(layoutFor(70).columns.cwd).toBeGreaterThan(0);
+    expect(layoutFor(60).columns).toMatchObject({ title: 33, cwd: 0, model: 0 });
     expect(layoutFor(50).columns.meta).toBe(5);
     expect(layoutFor(40).columns.meta).toBe(0);
   });
 
-  test("a row reads: age, profile@directory to the right, the latest message, the model at the end on its context use", () => {
+  test("a row reads: age, profile, the latest message, folder, the model at the end on its context use", () => {
     const state = stateWith("a", []);
     const listed = session("b", "the title");
     state.sessions.push({
@@ -294,8 +297,8 @@ describe("layout", () => {
     const row =
       plain(list)
         .split("\n")
-        .find((r) => r.includes("agy@")) ?? "";
-    expect(row).toMatch(/^ \S \S+ +agy@~\/projects\/w the latest words +opus 4\.5 +$/u);
+        .find((r) => r.includes("latest")) ?? "";
+    expect(row).toMatch(/^ \S \S+ +agy +the latest words +~\/projects\/w +opus 4\.5 +$/u);
     expect(row.slice(-layout.columns.model).trim()).toBe("opus 4.5");
     const filled = list.chunks.filter(
       (c) => c.bg && c.text.trim() && "opus 4.5".includes(c.text.trim()),
