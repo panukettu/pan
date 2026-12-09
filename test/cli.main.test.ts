@@ -54,7 +54,7 @@ describe("pan CLI", () => {
     expect(JSON.parse((await cli(["config"], home)).stdout)).toEqual(saved);
   });
 
-  test("a default that changed since pan last ran overwrites its value in the config file", async () => {
+  test("when defaults change, the config file gets the changed and missing ones and keeps the rest", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");
     await Bun.write(file, JSON.stringify({ askProfile: "mine", handoffChars: 1 }));
@@ -65,7 +65,12 @@ describe("pan CLI", () => {
       askProfile: "codex",
       handoffChars: 1,
     });
-    expect(await Bun.file(file).json()).toEqual({ askProfile: "codex", handoffChars: 1 });
+    expect(await Bun.file(file).json()).toMatchObject({
+      askProfile: "codex",
+      handoffChars: 1,
+      listRefreshMs: 10000,
+      img: { model: expect.any(String) },
+    });
   });
 
   test("an unknown command points to `pan help` on stderr and exits 1", async () => {

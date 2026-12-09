@@ -116,7 +116,7 @@ const DEFAULTS = {
 
 const IMG_MODEL = "google/gemini-3.1-flash-image";
 
-/** Defaults pan records in `defaults.json`; one that changes overwrites its value in the config file. */
+/** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */
 const TRACKED_DEFAULTS = { ...DEFAULTS, img: { model: IMG_MODEL } };
 
 type Json = Record<string, unknown>;
@@ -142,14 +142,14 @@ function isJson(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The file's values whose default differs from `seen` take the current default. */
-function overwriteChanged(file: Json, seen: Json, current: Json): Json {
+/** The file with missing defaults added and values whose default differs from `seen` set to the current one. */
+function withDefaults(file: Json, seen: Json, current: Json): Json {
   const next = { ...file };
   for (const [key, value] of Object.entries(current)) {
     const own = file[key];
-    if (isJson(value) && isJson(own)) {
-      next[key] = overwriteChanged(own, isJson(seen[key]) ? seen[key] : {}, value);
-    } else if (key in file && seen[key] !== value) {
+    if (isJson(value)) {
+      next[key] = withDefaults(isJson(own) ? own : {}, isJson(seen[key]) ? seen[key] : {}, value);
+    } else if (!(key in file) || seen[key] !== value) {
       next[key] = value;
     }
   }
@@ -160,7 +160,7 @@ function jsonText(value: unknown) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-/** Records the current defaults; values whose default changed since the last record are overwritten in the file. */
+/** Records the current defaults; when they changed since the last record, the file gets them (see `withDefaults`). */
 async function syncDefaults(home: string, raw: Json) {
   const seenFile = Bun.file(nodePath.join(home, "defaults.json"));
   const seen: Json | null = (await seenFile.exists()) ? await seenFile.json() : null;
@@ -168,7 +168,7 @@ async function syncDefaults(home: string, raw: Json) {
     return raw;
   }
   await Bun.write(seenFile, jsonText(TRACKED_DEFAULTS));
-  const next = seen ? overwriteChanged(raw, seen, TRACKED_DEFAULTS) : raw;
+  const next = seen ? withDefaults(raw, seen, TRACKED_DEFAULTS) : raw;
   if (jsonText(next) !== jsonText(raw)) {
     await Bun.write(configPath(home), jsonText(next));
   }

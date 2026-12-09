@@ -103,7 +103,8 @@ refetch its state.
 
 `pan config` prints the file with every default filled in (its path on stderr); `pan config --write` saves that to it,
 keeping the values already there. Built-in profiles stay out of it (`pan profiles` lists them). pan records its
-defaults in `~/.pan/defaults.json`; when a default changes, its value in `config.json` is overwritten with the new one.
+defaults in `~/.pan/defaults.json`; when they change, `config.json` gets every changed default (overwriting its value)
+and every missing one, and keeps the rest.
 
 ```json
 {
