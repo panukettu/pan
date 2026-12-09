@@ -536,6 +536,23 @@ export interface ImgConfig {
   aspectRatio?: string;
 }
 
+/** `none`: new sessions run in the folder they are started in; `worktree`: each in a git worktree of its own. */
+export type WorktreeMode = "none" | "worktree";
+
+/** What `release` does with a session's worktree: `delete` removes it unless it has changes; `keep` leaves it. */
+export type WorktreeCleanup = "keep" | "delete";
+
+/** A session's worktree: a branch off `base` at `baseCommit`, checked out at `path` beside the `repo` it came from. */
+export interface Worktree {
+  repo: string;
+  path: string;
+  /** the session's folder: `path`, or the same subfolder of it the session was started from */
+  cwd: string;
+  branch: string;
+  base: string;
+  baseCommit: string;
+}
+
 export interface Config {
   home: string;
   port: number;
@@ -547,6 +564,8 @@ export interface Config {
   profiles: Profile[];
   img: ImgConfig;
   handoffChars: number;
+  worktree: WorktreeMode;
+  worktreeCleanup: WorktreeCleanup;
   /** extra browser origins the server accepts besides loopback, e.g. `views://` (a bare `scheme://` matches any) */
   allowedOrigins?: string[];
 }

@@ -112,7 +112,8 @@ it or `discard(id)` deletes it; a session open in its CLI isn't deleted.
 
 ## Multi-agent
 
-- `start` with several profiles creates a group; `send` takes any set of ids (CLI: `g:<group>` expands).
+- `start` with several profiles creates a group; `send` takes any set of ids (CLI: `g:<group>` expands). With
+  `worktree: "worktree"` each started session gets its own git worktree (see [api.md](api.md#config-panconfigjson-pan_home-to-move-it)).
 - `handoff(from, to, instruction)`: new session on `to`, same folder, first message = transcript (budget
   `handoffChars`) + the folder's `git status --short --branch` (bounded) + instruction; `parentId` links them.
 - `consult(id, profiles, question, deliver)`: read-only asks with the source transcript; `deliver` posts the answers

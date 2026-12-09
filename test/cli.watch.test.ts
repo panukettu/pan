@@ -284,6 +284,7 @@ describe("id prefixes", () => {
       "effort",
       "perm",
       "run",
+      "rename",
       "release",
       "answer",
       "handoff",

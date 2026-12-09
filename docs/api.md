@@ -107,6 +107,15 @@ keeping the values already there. Built-in profiles stay out of it (`pan profile
 defaults in `~/.pan/defaults.json`; when they change, `config.json` gets every changed default (overwriting its value)
 and every missing one, and keeps the rest.
 
+`worktree`: `"none"` runs new sessions (`start`: `/new`, `pan new`, groups, `start_sessions`) in the folder they are
+started in; `"worktree"` gives each one a branch `pan/<base>/<profile>/<dd-mm>/<hh-mm>` (`-2`… on a clash) off the
+current commit, checked out under `~/.pan/worktrees/<repo>/`, and runs it in the same subfolder there. Outside a git
+repo (or in one without commits) the session runs in place. Uncommitted changes of the folder aren't carried over. The
+worktree, its branch and the base (branch and commit) are recorded in `pan.db`; a handoff works in its source's
+worktree. `worktreeCleanup`: on `release`, `"delete"` removes the worktree unless it has uncommitted changes or
+untracked files or a live session still works in it, and deletes its branch when that has no commits beyond the base;
+`"keep"` leaves both. Resuming a session whose worktree was removed checks it out again at the same path.
+
 ```json
 {
   "port": 7433,
@@ -115,6 +124,8 @@ and every missing one, and keeps the rest.
   "askProfile": "codex",
   "listRefreshMs": 10000,
   "handoffChars": 48000,
+  "worktree": "none",
+  "worktreeCleanup": "keep",
   "allowedOrigins": ["views://"],
   "img": {
     "model": "google/gemini-3.1-flash-image",

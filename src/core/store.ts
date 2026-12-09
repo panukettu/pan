@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import nodePath from "node:path";
 
 import { wire } from "../shared/wire.ts";
-import type { ContextUse, Group, PermissionMode } from "../types.ts";
+import type { ContextUse, Group, PermissionMode, Worktree } from "../types.ts";
 
 export interface SessionMeta {
   id: string;
@@ -37,6 +37,16 @@ interface SeenRow {
   last_message: string;
   used_tokens: number | null;
   window_tokens: number | null;
+}
+
+interface WorktreeRow {
+  id: string;
+  repo: string;
+  path: string;
+  cwd: string;
+  branch: string;
+  base: string;
+  base_commit: string;
 }
 
 interface LeaseRow {
@@ -75,6 +85,15 @@ create table if not exists seen (
 create table if not exists names (
   id text primary key,
   name text not null
+);
+create table if not exists worktrees (
+  id text primary key,
+  repo text not null,
+  path text not null,
+  cwd text not null,
+  branch text not null,
+  base text not null,
+  base_commit text not null
 );
 create table if not exists windows (
   model text primary key,
@@ -251,6 +270,26 @@ export class Store {
   allNames() {
     const rows = this.db.query<{ id: string; name: string }, []>("select * from names").all();
     return new Map(rows.map((r) => [r.id, r.name]));
+  }
+
+  putWorktree(id: string, tree: Worktree) {
+    this.db
+      .query(
+        `insert or replace into worktrees (id, repo, path, cwd, branch, base, base_commit)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+      )
+      .run(id, tree.repo, tree.path, tree.cwd, tree.branch, tree.base, tree.baseCommit);
+  }
+
+  worktree(id: string): Worktree | undefined {
+    const row = this.db
+      .query<WorktreeRow, [string]>("select * from worktrees where id = ?1")
+      .get(id);
+    if (!row) {
+      return undefined;
+    }
+    const { repo, path, cwd, branch, base } = row;
+    return { repo, path, cwd, branch, base, baseCommit: row.base_commit };
   }
 
   /** The context window a model reported, for sessions of it whose listing doesn't tell. */

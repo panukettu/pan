@@ -112,6 +112,8 @@ const DEFAULTS = {
   askProfile: "codex",
   listRefreshMs: 10_000,
   handoffChars: 48_000,
+  worktree: "none",
+  worktreeCleanup: "keep",
 } satisfies Omit<Config, "home" | "profiles" | "img">;
 
 const IMG_MODEL = "google/gemini-3.1-flash-image";

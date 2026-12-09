@@ -34,6 +34,7 @@ import type {
   StartRequest,
   StartResult,
   TerminalCommand,
+  Worktree,
 } from "../types.ts";
 import { claudeDir, claudeDirs, profileEnv, scrubbedPrefixes } from "./config.ts";
 import { generateImages } from "./img.ts";
@@ -49,6 +50,12 @@ import {
 } from "./prompts.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
+import {
+  createWorktree,
+  removeCleanWorktree,
+  removeWorktree,
+  restoreWorktree,
+} from "./worktree.ts";
 
 const LIST_TTL_MS = 3000;
 const DEFAULT_LIMIT = 200;
@@ -367,23 +374,7 @@ export class Pan implements PanClient {
   async start(req: StartRequest): Promise<StartResult> {
     const profiles = expandAll(req.profiles).map((p) => this.profile(p));
     const group = profiles.length > 1 ? newGroup(req) : null;
-    const spec = { cwd: req.cwd, resume: null, ...this.lineage(req) };
-    const opened = await Promise.allSettled(
-      profiles.map(async (profile) =>
-        this.open({
-          ...spec,
-          profile,
-          model: req.model ?? null,
-          ephemeral: false,
-          readOnly: false,
-          groupId: group?.id ?? null,
-        }),
-      ),
-    );
-    const lives = opened.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
-    const errors = opened.flatMap((r, i) =>
-      r.status === "rejected" ? [`${profiles[i]?.id}: ${errorText(r.reason)}`] : [],
-    );
+    const { lives, errors } = await this.openAll(req, profiles, group?.id ?? null);
     const first = await this.sendFirst(lives, req);
     const saved = group ? { ...group, sessionIds: first.started.map((l) => l.info.id) } : null;
     if (saved) {
@@ -445,12 +436,24 @@ export class Pan implements PanClient {
     await this.requireLive(req.sessionId).handle?.answer(req.promptId, req.optionId, req.text);
   }
 
+  /** With `worktreeCleanup: "delete"`, the session's worktree goes too unless it has changes. */
   async release(id: string) {
-    await this.releaseLive(this.requireLive(id));
+    const live = this.requireLive(id);
+    await this.releaseLive(live);
+    const tree = this.store.worktree(live.info.id);
+    if (tree && this.config.worktreeCleanup === "delete" && !this.inUse(tree)) {
+      await removeCleanWorktree(tree);
+    }
+  }
+
+  /** A live session (a handoff's, say) still works in the worktree. */
+  private inUse(tree: Worktree) {
+    return [...this.live.values()].some((l) => l.info.cwd.startsWith(tree.path));
   }
 
   async handoff(req: HandoffRequest) {
     const source = await this.contextOf(req.from);
+    const tree = await this.restoredWorktree(source.session.id);
     const git = await gitSnapshot(source.session.cwd);
     const target = this.profile(req.to);
     const live = await this.open({
@@ -464,6 +467,9 @@ export class Pan implements PanClient {
       groupId: null,
       parentId: source.session.id,
     });
+    if (tree) {
+      this.store.putWorktree(live.info.id, tree);
+    }
     await live.handle?.send({
       text: handoffPrompt({ ...source, git }, target.label, req.instruction),
     });
@@ -741,6 +747,7 @@ export class Pan implements PanClient {
     if (!info.cwd) {
       throw new Error(`unknown session ${id}`);
     }
+    await this.restoredWorktree(info.id);
     return this.open({
       profile: this.profile(info.profile),
       cwd: info.cwd,
@@ -753,6 +760,62 @@ export class Pan implements PanClient {
       parentId: info.parentId,
       known: info,
     });
+  }
+
+  /** The sessions `start` opens, one per profile; those that failed to open become errors. */
+  private async openAll(req: StartRequest, profiles: Profile[], groupId: string | null) {
+    const spec = { cwd: req.cwd, resume: null, model: req.model ?? null, ...this.lineage(req) };
+    const trees = await this.newWorktrees(req.cwd, profiles);
+    const opened = await Promise.allSettled(
+      profiles.map(async (profile, i) =>
+        this.openNew(
+          { ...spec, profile, ephemeral: false, readOnly: false, groupId },
+          trees[i] ?? null,
+        ),
+      ),
+    );
+    const lives = opened.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    const errors = opened.flatMap((r, i) =>
+      r.status === "rejected" ? [`${profiles[i]?.id}: ${errorText(r.reason)}`] : [],
+    );
+    return { lives, errors };
+  }
+
+  /** The session's worktree, checked out again if `release` removed it. */
+  private async restoredWorktree(id: string) {
+    const tree = this.store.worktree(id);
+    if (tree) {
+      await restoreWorktree(tree);
+    }
+    return tree;
+  }
+
+  /** One worktree per new session in `worktree` mode, made one after another so git isn't raced; else none. */
+  private async newWorktrees(cwd: string, profiles: Profile[]) {
+    const trees: (Worktree | null)[] = [];
+    if (this.config.worktree !== "worktree") {
+      return trees;
+    }
+    const at = new Date();
+    for (const profile of profiles) {
+      trees.push(await createWorktree({ cwd, home: this.config.home, label: profile.id, at }));
+    }
+    return trees;
+  }
+
+  /** A new session, in `tree` when there is one: recorded with it, or, when it fails to open, without it. */
+  private async openNew(spec: OpenSpec, tree: Worktree | null) {
+    if (!tree) {
+      return this.open(spec);
+    }
+    try {
+      const live = await this.open({ ...spec, cwd: tree.cwd });
+      this.store.putWorktree(live.info.id, tree);
+      return live;
+    } catch (error) {
+      await removeWorktree(tree);
+      throw error;
+    }
   }
 
   private refuseDisposed() {

@@ -27,6 +27,8 @@ export function testConfig(home: string): Config {
     ],
     img: { model: "x", dir: home },
     handoffChars: 10_000,
+    worktree: "none",
+    worktreeCleanup: "keep",
   };
 }
 
