@@ -727,6 +727,14 @@ export const COMMANDS: Record<string, Command> = {
   effort: settingCommand("effort", "LEVEL"),
   perm,
   run,
+  rename: simple(
+    {
+      group: "sessions",
+      args: "ID [NAME]",
+      about: "the session's name in lists, instead of its text; without NAME clears it",
+    },
+    async (c, a) => c.rename({ id: a[0] ?? "", name: a.slice(1).join(" ") }),
+  ),
   release: simple(
     { group: "sessions", args: "ID", about: "stop pan's process for a session" },
     async (c, a) => c.release(a[0] ?? ""),

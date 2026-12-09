@@ -40,6 +40,7 @@ pan answer 6fac96 p1 allow            # allow a thing
 pan model 6fac96 opus                 # model / effort from the next turn (one session)
 pan effort 6fac96 high
 pan perm 6fac96 auto                  # permission mode of a running or stopped session; kept on resume
+pan rename 6fac96 release notes       # name shown in lists instead of its text; no name clears it
 pan run 6fac96 compact                # a session's own command / skill as a turn
 pan handoff 6fac96 agy "execute this plan"               # handoff to another agent
 pan consult 6fac96 codex,agy "is this design sound?"      # claude uses codex/agy as read-only consult
