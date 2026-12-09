@@ -21,6 +21,7 @@ export const COMMANDS = {
     usage: "ask|auto|full",
     about: "the selected session's permission mode, and new sessions'",
   },
+  rename: { usage: "[NAME]", about: "the selected session's name in the list; alone clears it" },
   filter: { usage: "TEXT", about: "filter the list" },
   version: { usage: "", about: "this TUI's version and the host's" },
   help: { usage: "", about: "all keys and commands" },

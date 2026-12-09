@@ -107,7 +107,8 @@ plain `pan` opens host TUI (OpenTUI):
   sent as meta is `ESC O`, which terminals use as a key prefix: it works typed as `Œ` or with the kitty protocol
 - `/img`: tbd
 - `/cd`: tbd
-- `/filter` (`ctrl+f`): sessions whose title, latest message, folder or profile contain the text
+- `/rename [NAME]`: the selected session's name, shown in the list instead of its latest message; alone clears it
+- `/filter` (`ctrl+f`): sessions whose name, title, latest message, folder or profile contain the text
 - `o`: opens the session in its own
   CLI.
 - `O`: in Rex, opens it in its own CLI in a pane beside pan's (`pan open ID`), pan keeps running.

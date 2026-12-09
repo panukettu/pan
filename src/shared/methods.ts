@@ -8,6 +8,7 @@ const METHOD_SET = {
   send: true,
   interrupt: true,
   configure: true,
+  rename: true,
   runCommand: true,
   answer: true,
   release: true,

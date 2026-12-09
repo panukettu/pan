@@ -148,7 +148,7 @@ export function sessionTable(view: SessionView) {
   const rows = view.items.map((s, i) => [
     ...(fixed[i] ?? []),
     seg(clipStart(tildify(s.cwd), widths.cwd), "dim"),
-    seg(clipCells(s.title || s.id, widths.title)),
+    seg(clipCells(s.name || s.title || s.id, widths.title)),
   ]);
   return aligned([SESSION_HEADER, ...rows], painter(view.color));
 }
@@ -205,7 +205,7 @@ function promptSession(id: string, all: SessionInfo[], paint: Paint) {
     return id;
   }
   const profile = paint(session.profile, PROVIDER_COLOR[session.provider]);
-  return `${shortId(session, all)}${GAP}${profile}${GAP}${session.title}`;
+  return `${shortId(session, all)}${GAP}${profile}${GAP}${session.name || session.title}`;
 }
 
 /** `pending`: per prompt its session (short id, profile, title), then what `pan answer` needs. */
@@ -274,7 +274,7 @@ export function transcriptLines(detail: SessionDetail, color: ColorMode) {
   const { session } = detail;
   const meta = paint(` · ${tildify(session.cwd)} · ${session.id}`, "dim");
   return [
-    paint(session.title || session.id, "bold"),
+    paint(session.name || session.title || session.id, "bold"),
     `${paint(session.profile, PROVIDER_COLOR[session.provider])}${meta}`,
     ...detail.items.map((item) => itemText(item, color)).filter((line) => line.length > 0),
     ...detail.prompts.map((prompt) => promptText(prompt, color)),

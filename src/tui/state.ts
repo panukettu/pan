@@ -181,7 +181,10 @@ export function visibleSessions(state: TuiState) {
     (s) =>
       !s.ephemeral &&
       (!filter ||
-        `${s.title} ${s.lastMessage} ${s.cwd} ${s.profile}`.toLowerCase().includes(filter)),
+        [s.name, s.title, s.lastMessage, s.cwd, s.profile]
+          .join(" ")
+          .toLowerCase()
+          .includes(filter)),
   );
   const ids = new Set(shown.map((s) => s.id));
   const children = Map.groupBy(shown, (s) => s.parentId ?? "");
@@ -481,7 +484,7 @@ export function recall(history: History, current: string, delta: number) {
 /** "profile · title" of a session; the id when it is not listed. */
 export function sessionLabel(state: TuiState, id: string) {
   const session = state.sessions.find((s) => s.id === id);
-  return session ? `${session.profile} · ${session.title || session.nativeId}` : id;
+  return session ? `${session.profile} · ${session.name || session.title || session.nativeId}` : id;
 }
 
 /** What the selected session offers; empty while unknown. */

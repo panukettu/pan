@@ -46,6 +46,7 @@ function session(id: string, title: string, updatedAt = Date.now()): SessionInfo
     profile: "claude",
     nativeId: id,
     title,
+    name: null,
     lastMessage: "",
     cwd: "/work/project",
     updatedAt,

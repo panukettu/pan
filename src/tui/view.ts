@@ -113,7 +113,7 @@ interface RowMarks {
 }
 
 function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, marks: RowMarks) {
-  const text = session.lastMessage || session.title || session.id;
+  const text = session.name || session.lastMessage || session.title || session.id;
   const message = cell(marks.children.has(session.id) ? `↳ ${text}` : text, columns.title);
   const selected = session.id === state.selected;
   const model = showsModel(session, columns);

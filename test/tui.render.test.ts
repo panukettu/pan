@@ -547,6 +547,22 @@ describe("keys", () => {
     );
   });
 
+  test("/rename shows the name in the list instead of the session's text; /rename alone clears it", async () => {
+    const r = await rig(100);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/rename release notes");
+    r.t.mockInput.pressEnter();
+    const named = await r.until(
+      (f) => emptyComposer(f) && f.includes("release notes"),
+      "the name in the list",
+    );
+    expect(named).not.toContain(WIDE);
+    expect((await r.pan.sessions())[0]?.name).toBe("release notes");
+    await r.t.mockInput.typeText("/rename");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => !f.includes("release notes") && f.includes(WIDE), "the name cleared");
+  });
+
   test("/ask answers above the composer: ctrl+y dismisses and deletes its session, opt+o lists it, opt+shift+o opens it (Finnish layout: œ Œ)", async () => {
     const r = await rig(100);
     await r.until((f) => f.includes("sessions (1)") && f.includes("codex ·"), "the seeded session");
@@ -962,7 +978,10 @@ describe("composer and list pane", () => {
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("claude heard: hello"), "the claude session");
     await r.t.mockInput.typeText("/re");
-    const hints = await r.until((f) => f.includes("/review"), "the session's command");
+    const both = await r.until((f) => f.includes("/review"), "the session's command");
+    expect(both).toMatch(/\/rename \[NAME\] +\/review/u);
+    await r.t.mockInput.typeText("v");
+    const hints = await r.until((f) => f.includes("/review —"), "only the session's command");
     expect(hints).toContain("/review — review the changes");
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("now");

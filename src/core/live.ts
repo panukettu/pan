@@ -247,6 +247,11 @@ export class LiveSession {
     this.publishInfo();
   }
 
+  rename(name: string | null) {
+    this.info = { ...this.info, name };
+    this.publishInfo();
+  }
+
   private publishInfo() {
     this.publish({ type: "session", session: this.info });
   }

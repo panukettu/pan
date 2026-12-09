@@ -23,6 +23,8 @@ export interface SessionInfo {
   profile: string;
   nativeId: string;
   title: string;
+  /** the name given with `rename`, which lists show instead of the title; null when unnamed */
+  name: string | null;
   /** the latest user or agent message in one line; empty while unknown */
   lastMessage: string;
   cwd: string;
@@ -276,6 +278,12 @@ export interface ConfigureRequest extends SessionSettings {
   id: string;
 }
 
+export interface RenameRequest {
+  id: string;
+  /** empty clears the name */
+  name: string;
+}
+
 export interface AnswerRequest {
   sessionId: string;
   promptId: string;
@@ -351,6 +359,7 @@ export interface PanApi {
   send: (req: SendRequest) => Promise<void>;
   interrupt: (id: string) => Promise<void>;
   configure: (req: ConfigureRequest) => Promise<void>;
+  rename: (req: RenameRequest) => Promise<void>;
   runCommand: (req: CommandRequest) => Promise<void>;
   answer: (req: AnswerRequest) => Promise<void>;
   release: (id: string) => Promise<void>;

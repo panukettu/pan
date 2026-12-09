@@ -11,6 +11,7 @@ import type {
   CommandRequest,
   Config,
   ConfigureRequest,
+  RenameRequest,
   ConsultRequest,
   Driver,
   Group,
@@ -93,9 +94,16 @@ interface AskSpec {
   keep: boolean;
 }
 
-type Known = Pick<SessionInfo, "title" | "lastMessage" | "model" | "effort" | "context">;
+type Known = Pick<SessionInfo, "title" | "name" | "lastMessage" | "model" | "effort" | "context">;
 
-const UNKNOWN: Known = { title: "", lastMessage: "", model: null, effort: null, context: null };
+const UNKNOWN: Known = {
+  title: "",
+  name: null,
+  lastMessage: "",
+  model: null,
+  effort: null,
+  context: null,
+};
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -175,7 +183,8 @@ function matches(info: SessionInfo, query: SessionQuery) {
     return false;
   }
   const search = query.search?.toLowerCase();
-  return !search || `${info.title} ${info.cwd} ${info.profile}`.toLowerCase().includes(search);
+  const text = [info.name, info.title, info.cwd, info.profile].join(" ");
+  return !search || text.toLowerCase().includes(search);
 }
 
 type MetaFields = Pick<
@@ -198,6 +207,7 @@ function metaOrDefault(provider: ProviderId, meta: MetaFields | undefined): Meta
 /** What pan saw of sessions it ran or read, and the context window each model reported. */
 interface Memory {
   seen: Map<string, Seen>;
+  names: Map<string, string>;
   windows: Map<string, number>;
 }
 
@@ -227,13 +237,15 @@ function nativeInfo(
   memory: Memory,
 ): SessionInfo {
   const meta = metaOrDefault(provider, found);
-  const seen = memory.seen.get(`${provider}:${session.nativeId}`);
+  const id = `${provider}:${session.nativeId}`;
+  const seen = memory.seen.get(id);
   return {
-    id: `${provider}:${session.nativeId}`,
+    id,
     provider,
     profile: meta.profile,
     nativeId: session.nativeId,
     title: session.title,
+    name: memory.names.get(id) ?? null,
     lastMessage: session.lastMessage || (seen?.lastMessage ?? ""),
     cwd: session.cwd,
     updatedAt: session.updatedAt,
@@ -275,6 +287,7 @@ function placeholder(spec: OpenSpec): SessionInfo {
     profile: spec.profile.id,
     nativeId: spec.resume ?? "",
     title: known.title,
+    name: known.name,
     lastMessage: known.lastMessage,
     cwd: spec.cwd,
     updatedAt: Date.now(),
@@ -407,6 +420,20 @@ export class Pan implements PanClient {
     if (settings.permissions) {
       this.store.setPermissions(live.info.id, settings.permissions);
     }
+  }
+
+  /** Lists show the name instead of the session's title; an empty name clears it. */
+  async rename(req: RenameRequest) {
+    const id = this.resolveId(req.id);
+    const name = req.name.trim();
+    this.store.setName(id, name);
+    const live = this.live.get(id);
+    if (live) {
+      live.rename(name || null);
+    } else {
+      this.emit({ type: "session", session: { ...(await this.findInfo(id)), name: name || null } });
+    }
+    this.listCache = null;
   }
 
   async runCommand(req: CommandRequest) {
@@ -685,7 +712,11 @@ export class Pan implements PanClient {
   }
 
   private memory(): Memory {
-    return { seen: this.store.allSeen(), windows: this.store.allWindows() };
+    return {
+      seen: this.store.allSeen(),
+      names: this.store.allNames(),
+      windows: this.store.allWindows(),
+    };
   }
 
   private async ensureLive(id: string) {

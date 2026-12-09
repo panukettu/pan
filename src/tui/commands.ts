@@ -240,6 +240,11 @@ function showPermissions(state: TuiState, id: string, mode: PermissionMode | nul
   state.sessions = state.sessions.map((s) => (s.id === id ? { ...s, permissions: mode } : s));
 }
 
+const renameCmd: Handler = async (client, state, arg) => {
+  await client.rename({ id: selectedOrThrow(state), name: arg });
+  return {};
+};
+
 const filterCmd: Handler = async (_client, state, arg) => {
   state.filter = arg;
   const [first] = visibleSessions(state);
@@ -292,6 +297,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   img: imgCmd,
   cd: cdCmd,
   perm: permCmd,
+  rename: renameCmd,
   filter: filterCmd,
   version: versionCmd,
   help: helpCmd,

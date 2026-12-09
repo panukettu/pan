@@ -155,6 +155,7 @@ describe("show -f", () => {
       profile: "claude",
       nativeId: A.slice(7),
       title: "t",
+      name: null,
       cwd: "/work",
       updatedAt: 1,
       lastMessage: "",

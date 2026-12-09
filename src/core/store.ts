@@ -72,6 +72,10 @@ create table if not exists seen (
   used_tokens integer,
   window_tokens integer
 );
+create table if not exists names (
+  id text primary key,
+  name text not null
+);
 create table if not exists windows (
   model text primary key,
   window_tokens integer not null
@@ -233,6 +237,20 @@ export class Store {
   allSeen() {
     const rows = this.db.query<SeenRow, []>("select * from seen").all();
     return new Map(rows.map((r) => [r.id, toSeen(r)]));
+  }
+
+  /** An empty name clears it. */
+  setName(id: string, name: string) {
+    if (name) {
+      this.db.query("insert or replace into names (id, name) values (?1, ?2)").run(id, name);
+    } else {
+      this.db.query("delete from names where id = ?1").run(id);
+    }
+  }
+
+  allNames() {
+    const rows = this.db.query<{ id: string; name: string }, []>("select * from names").all();
+    return new Map(rows.map((r) => [r.id, r.name]));
   }
 
   /** The context window a model reported, for sessions of it whose listing doesn't tell. */
