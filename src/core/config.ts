@@ -105,19 +105,28 @@ function mergeProfiles(custom: Profile[]) {
   return [...byId.values()];
 }
 
+const DEFAULTS = {
+  port: 7433,
+  bridge: true,
+  permissions: "ask",
+  askProfile: "codex",
+  listRefreshMs: 10_000,
+  handoffChars: 48_000,
+} satisfies Omit<Config, "home" | "profiles" | "img">;
+
+const IMG_MODEL = "google/gemini-3.1-flash-image";
+
+/** Defaults pan records in `defaults.json`; one that changes overwrites its value in the config file. */
+const TRACKED_DEFAULTS = { ...DEFAULTS, img: { model: IMG_MODEL } };
+
+type Json = Record<string, unknown>;
+
 function defaults(): Omit<Config, "home" | "profiles" | "img"> {
-  return {
-    port: Number(process.env["PAN_PORT"] ?? 7433),
-    bridge: true,
-    permissions: "ask",
-    askProfile: "codex",
-    listRefreshMs: 10_000,
-    handoffChars: 48_000,
-  };
+  return { ...DEFAULTS, port: Number(process.env["PAN_PORT"] ?? DEFAULTS.port) };
 }
 
 function imgDefaults(home: string, raw: Partial<ImgConfig> | undefined): ImgConfig {
-  return { model: "google/gemini-3.1-flash-image", dir: nodePath.join(home, "img"), ...raw };
+  return { model: IMG_MODEL, dir: nodePath.join(home, "img"), ...raw };
 }
 
 function imgConfig(home: string, raw: Partial<ImgConfig> | undefined): ImgConfig {
@@ -129,9 +138,49 @@ function configPath(home: string) {
   return nodePath.join(home, "config.json");
 }
 
-async function readConfigFile(path: string): Promise<ConfigFile> {
-  const file = Bun.file(path);
-  return (await file.exists()) ? await file.json() : {};
+function isJson(value: unknown): value is Json {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The file's values whose default differs from `seen` take the current default. */
+function overwriteChanged(file: Json, seen: Json, current: Json): Json {
+  const next = { ...file };
+  for (const [key, value] of Object.entries(current)) {
+    const own = file[key];
+    if (isJson(value) && isJson(own)) {
+      next[key] = overwriteChanged(own, isJson(seen[key]) ? seen[key] : {}, value);
+    } else if (key in file && seen[key] !== value) {
+      next[key] = value;
+    }
+  }
+  return next;
+}
+
+function jsonText(value: unknown) {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+/** Records the current defaults; values whose default changed since the last record are overwritten in the file. */
+async function syncDefaults(home: string, raw: Json) {
+  const seenFile = Bun.file(nodePath.join(home, "defaults.json"));
+  const seen: Json | null = (await seenFile.exists()) ? await seenFile.json() : null;
+  if (jsonText(seen) === jsonText(TRACKED_DEFAULTS)) {
+    return raw;
+  }
+  await Bun.write(seenFile, jsonText(TRACKED_DEFAULTS));
+  const next = seen ? overwriteChanged(raw, seen, TRACKED_DEFAULTS) : raw;
+  if (jsonText(next) !== jsonText(raw)) {
+    await Bun.write(configPath(home), jsonText(next));
+  }
+  return next;
+}
+
+async function readConfigFile(home: string): Promise<ConfigFile> {
+  const file = Bun.file(configPath(home));
+  if (!(await file.exists())) {
+    return {};
+  }
+  return syncDefaults(home, await file.json());
 }
 
 /** The config file with every default filled in; built-in and keyed profiles stay out. */
@@ -139,7 +188,7 @@ export async function filledConfigFile() {
   const home = panHome();
   const path = configPath(home);
   const exists = await Bun.file(path).exists();
-  const raw = await readConfigFile(path);
+  const raw = await readConfigFile(home);
   const content = {
     ...defaults(),
     ...raw,
@@ -151,7 +200,7 @@ export async function filledConfigFile() {
 
 export async function loadConfig(): Promise<Config> {
   const home = panHome();
-  const raw = await readConfigFile(configPath(home));
+  const raw = await readConfigFile(home);
   const { profiles, img, ...rest } = raw;
   return {
     ...defaults(),
