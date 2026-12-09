@@ -101,6 +101,9 @@ refetch its state.
 
 ## Config (`~/.pan/config.json`, `PAN_HOME` to move it)
 
+`pan config` prints the file with every default filled in (its path on stderr); `pan config --write` saves that to it,
+keeping the values already there. Built-in profiles stay out of it (`pan profiles` lists them).
+
 ```json
 {
   "port": 7433,

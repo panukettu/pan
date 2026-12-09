@@ -2,7 +2,7 @@ import nodePath from "node:path";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
 import { connect } from "../client/client.ts";
-import { loadConfig } from "../core/config.ts";
+import { filledConfigFile, loadConfig } from "../core/config.ts";
 import { Pan } from "../core/pan.ts";
 import { runMcp } from "../mcp/server.ts";
 import { painter } from "../shared/ansi.ts";
@@ -584,6 +584,24 @@ const version: Command = {
   },
 };
 
+const configCmd: Command = {
+  group: "info",
+  args: "[--write]",
+  about: "the config file with every default filled in; --write saves that to it",
+  run: async (argv) => {
+    const { values } = parse(argv, { write: { type: "boolean" } });
+    const { path, exists, content } = await filledConfigFile();
+    const json = `${JSON.stringify(content, null, 2)}\n`;
+    if (values.write) {
+      await Bun.write(path, json);
+      out(`wrote ${path}`);
+      return;
+    }
+    process.stderr.write(exists ? `${path}\n` : `${path} (missing)\n`);
+    process.stdout.write(json);
+  },
+};
+
 const TAGLINE = "pan — Claude Code, Codex and Antigravity sessions in one place";
 
 function commandOf(name: string) {
@@ -783,6 +801,7 @@ export const COMMANDS: Record<string, Command> = {
     load: async (c) => c.profiles(),
     lines: async (profiles) => Promise.resolve(profileTable(profiles, COLOR)),
   }),
+  config: configCmd,
   version,
   help,
   serve: serveCmd,

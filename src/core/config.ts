@@ -116,15 +116,42 @@ function defaults(): Omit<Config, "home" | "profiles" | "img"> {
   };
 }
 
+function imgDefaults(home: string, raw: Partial<ImgConfig> | undefined): ImgConfig {
+  return { model: "google/gemini-3.1-flash-image", dir: nodePath.join(home, "img"), ...raw };
+}
+
 function imgConfig(home: string, raw: Partial<ImgConfig> | undefined): ImgConfig {
-  const img = { model: "google/gemini-3.1-flash-image", dir: nodePath.join(home, "img"), ...raw };
+  const img = imgDefaults(home, raw);
   return { ...img, dir: expandHome(img.dir) };
+}
+
+function configPath(home: string) {
+  return nodePath.join(home, "config.json");
+}
+
+async function readConfigFile(path: string): Promise<ConfigFile> {
+  const file = Bun.file(path);
+  return (await file.exists()) ? await file.json() : {};
+}
+
+/** The config file with every default filled in; built-in and keyed profiles stay out. */
+export async function filledConfigFile() {
+  const home = panHome();
+  const path = configPath(home);
+  const exists = await Bun.file(path).exists();
+  const raw = await readConfigFile(path);
+  const content = {
+    ...defaults(),
+    ...raw,
+    img: imgDefaults(home, raw.img),
+    profiles: raw.profiles ?? [],
+  };
+  return { path, exists, content };
 }
 
 export async function loadConfig(): Promise<Config> {
   const home = panHome();
-  const file = Bun.file(nodePath.join(home, "config.json"));
-  const raw: ConfigFile = (await file.exists()) ? await file.json() : {};
+  const raw = await readConfigFile(configPath(home));
   const { profiles, img, ...rest } = raw;
   return {
     ...defaults(),

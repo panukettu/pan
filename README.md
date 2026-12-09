@@ -47,6 +47,7 @@ pan usage                             # check usages
 pan ask -p codex,claude "why is the sky blue"             # 1shots
 pan img a red paper boat on a pond    # 1shot gfx -> ~/.pan/img
 pan open 019a2b3c                     # native cli
+pan config                            # config with defaults filled in; --write saves it to ~/.pan/config.json
 pan help                              # duping: `pan ls --help`
 pan version                           # pan + running host version (also -v, --version)
 pan kill                              # stop the host and its sessions
@@ -70,7 +71,7 @@ session commands start a daemon (port 7433, logs `~/.pan/daemon.log`). also star
 
 it keeps sessions alive when TUI/CLI is quit. only one daemon is needed. client authentication uses a per-start bearer token (`~/.pan/daemon.json`, mode 0600).
 
-- read: [docs/api.md](docs/api.md)
+- read: [docs/api.md](docs/api.md), config: [docs/api.md#config](docs/api.md#config-panconfigjson-pan_home-to-move-it)
 
 plain `pan` opens host TUI (OpenTUI):
 

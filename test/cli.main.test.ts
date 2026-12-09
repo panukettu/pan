@@ -14,8 +14,7 @@ function freePort() {
 }
 
 /** Run the CLI against a scratch home and a port no host listens on. */
-async function cli(args: string[]) {
-  const home = tempHome();
+async function cli(args: string[], home = tempHome()) {
   const proc = Bun.spawn([process.execPath, CLI, ...args], {
     stdout: "pipe",
     stderr: "pipe",
@@ -31,6 +30,30 @@ async function cli(args: string[]) {
 }
 
 describe("pan CLI", () => {
+  test("`config` prints the defaults without writing; `--write` saves them, keeping the file's own values", async () => {
+    const home = tempHome();
+    const file = path.join(home, "config.json");
+    const shown = await cli(["config"], home);
+    expect(shown.code).toBe(0);
+    expect(shown.stderr).toBe(`${file} (missing)\n`);
+    expect(JSON.parse(shown.stdout)).toMatchObject({
+      askProfile: "codex",
+      listRefreshMs: 10000,
+      profiles: [],
+    });
+    expect(existsSync(file)).toBe(false);
+    await Bun.write(file, JSON.stringify({ askProfile: "agy" }));
+    const written = await cli(["config", "--write"], home);
+    expect(written.stdout).toBe(`wrote ${file}\n`);
+    const saved = await Bun.file(file).json();
+    expect(saved).toMatchObject({
+      askProfile: "agy",
+      listRefreshMs: 10000,
+      img: { model: expect.any(String) },
+    });
+    expect(JSON.parse((await cli(["config"], home)).stdout)).toEqual(saved);
+  });
+
   test("an unknown command points to `pan help` on stderr and exits 1", async () => {
     const run = await cli(["bogus"]);
     expect(run.code).toBe(1);
