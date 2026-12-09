@@ -8,6 +8,7 @@ import {
   contextPercent,
   modelName,
   sessionMark,
+  shortId,
   tildify,
   twoDigits,
   until,
@@ -106,6 +107,11 @@ function folderCell(session: SessionInfo, columns: Columns, model: boolean) {
   return room > 0 ? `${" ".repeat(Math.max(0, room - 1 - cells(folder)))}${folder} ` : "";
 }
 
+/** The id `pan` commands take: its shortest unique prefix. */
+function idCell(state: TuiState, session: SessionInfo, width: number) {
+  return width > 0 ? cell(shortId(session, state.sessions), width) : "";
+}
+
 /** Listed sessions that wait for an answer, and those listed under the session they were started from. */
 interface RowMarks {
   waiting: Set<string>;
@@ -122,6 +128,7 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, mar
     stateChunk(state, session, marks.waiting.has(session.id)),
     TONE.subtle.fg(` ${cell(ago(session.updatedAt), columns.meta)}`),
     painted(cell(session.profile, columns.profile), PROVIDER_COLOR[session.provider]),
+    TONE.subtle.fg(idCell(state, session, columns.id)),
     session.attached ? bold(message) : chunk(message),
     TONE.subtle.fg(folderCell(session, columns, model)),
     ...(model ? modelCell(session, columns.model) : []),

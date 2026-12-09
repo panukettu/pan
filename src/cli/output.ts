@@ -7,6 +7,7 @@ import {
   bar,
   levelStyle,
   sessionMark,
+  shortId,
   tildify,
   until,
 } from "../shared/format.ts";
@@ -85,25 +86,6 @@ interface ListView<T> {
 
 interface SessionView extends ListView<SessionInfo> {
   width: number;
-}
-
-/** Whether `prefix` picks `session` by its id or native id, as the CLI resolves id prefixes. */
-export function matchesPrefix(session: SessionInfo, prefix: string) {
-  return session.id.startsWith(prefix) || session.nativeId.startsWith(prefix);
-}
-
-const MIN_ID = 6;
-
-/** The shortest native-id prefix (6+ chars) that picks only `session` among `all`; the full id when none does. */
-function shortId(session: SessionInfo, all: SessionInfo[]) {
-  const others = all.filter((s) => s.id !== session.id);
-  for (let length = MIN_ID; length < session.nativeId.length; length += 1) {
-    const prefix = session.nativeId.slice(0, length);
-    if (!others.some((s) => matchesPrefix(s, prefix))) {
-      return prefix;
-    }
-  }
-  return session.id;
 }
 
 const SESSION_HEADER = header(["", "ID", "AGE", "PROFILE", "CWD", "TITLE"]);

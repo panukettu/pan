@@ -80,7 +80,7 @@ plain `pan` opens host TUI (OpenTUI):
 
 - list:
   - ● live | ⠹ running | ◆ open elsewhere | ? waiting for you | ✓ marked.
-  - a row: age, profile, the latest message (32 cells), folder (24 cells) flush right against the model at the row's end (against the end itself with no model); the name's background
+  - a row: age, profile, short id (as `pan` commands take it), the name or latest message (32 cells), folder (24 cells) flush right against the model at the row's end (against the end itself with no model); short of room the model goes first, then the id, then the folder; the name's background
     fills with the context use (purple, yellow from 50%, red from 80%). a claude transcript has no window size: pan
     uses the one it last saw for the session or its model. narrow lists drop the model first, then the folder, then
     the age.

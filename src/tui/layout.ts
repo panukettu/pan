@@ -4,6 +4,8 @@ import { wrapCells } from "./cells.ts";
 export interface Columns {
   meta: number;
   profile: number;
+  /** the short id `pan` commands take */
+  id: number;
   /** the latest message */
   title: number;
   /** the working directory */
@@ -47,21 +49,24 @@ function usageFor(width: number): Layout["usage"] {
 }
 
 const TITLE = 33;
+const ID = 9;
 const CWD = 25;
 const MODEL = 16;
 
 /**
- * Row columns for a list `inner` cells wide: message and folder keep 32 and 24 cells, the model goes to the end;
- * short of room the model goes first, then the folder, then the age.
+ * Row columns for a list `inner` cells wide: the message keeps 33 cells, then what fits beside it, in order: the
+ * folder, the short id, the model (only with the folder); the age goes on the narrowest.
  */
 export function columnsFor(inner: number): Columns {
   const meta = inner >= 44 ? 5 : 0;
   const profile = inner >= 36 ? 10 : 7;
   const room = inner - LEAD - meta - profile;
-  const model = room >= TITLE + CWD + MODEL ? MODEL : 0;
-  const cwd = room - model >= TITLE + CWD ? CWD : 0;
-  const title = Math.max(1, Math.min(TITLE, room - cwd - model));
-  return { meta, profile, title, cwd, model, spare: Math.max(0, room - title - cwd - model) };
+  const title = Math.max(1, Math.min(TITLE, room));
+  const cwd = room - title >= CWD ? CWD : 0;
+  const id = room - title - cwd >= ID ? ID : 0;
+  const model = cwd > 0 && room - title - cwd - id >= MODEL ? MODEL : 0;
+  const spare = Math.max(0, room - title - cwd - id - model);
+  return { meta, profile, id, title, cwd, model, spare };
 }
 
 /** `panel` false puts the usage panel's summary into the status line. */

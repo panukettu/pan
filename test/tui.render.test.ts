@@ -318,7 +318,7 @@ describe("prompts", () => {
 describe("model and context", () => {
   test("a row's model fills with its context use; the status line brackets it as model@effort with the account's limits", async () => {
     const spy = new Spy();
-    const r = await rig(140, { wrap: spy.wrap });
+    const r = await rig(160, { wrap: spy.wrap });
     const [codex] = await r.pan.sessions();
     const context = { usedTokens: 100_000, windowTokens: 200_000 };
     const session = { ...codex!, model: "claude-opus-5-5", effort: "high", context };
@@ -545,6 +545,14 @@ describe("keys", () => {
       (f) => f.includes("codex ·") && composerRow(f).includes("early "),
       "the list, the text kept",
     );
+  });
+
+  test("a list row shows the session's short id, the one `pan` commands take", async () => {
+    const r = await rig(100);
+    const [session] = await r.pan.sessions();
+    const short = session?.nativeId.slice(0, 6) ?? "";
+    const frame = await r.until((f) => f.includes(WIDE), "the seeded session");
+    expect(frame).toMatch(new RegExp(`codex +${short} +日本語`, "u"));
   });
 
   test("/rename shows the name in the list instead of the session's text; /rename alone clears it", async () => {

@@ -7,6 +7,7 @@ import { Pan } from "../core/pan.ts";
 import { runMcp } from "../mcp/server.ts";
 import { painter } from "../shared/ansi.ts";
 import { terminalEnv } from "../shared/env.ts";
+import { matchesPrefix } from "../shared/format.ts";
 import { isPermissionMode, isProvider } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import { runTui } from "../tui/app.ts";
@@ -37,7 +38,6 @@ import {
   groupRef,
   groupTable,
   markdown,
-  matchesPrefix,
   pendingLines,
   profileTable,
   sessionTable,
