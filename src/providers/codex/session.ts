@@ -101,8 +101,8 @@ interface Waiting {
 function threadParams(opts: OpenOptions) {
   const config: Record<string, unknown> = {};
   if (opts.bridge) {
-    config["mcp_servers.pan.command"] = opts.bridge.command;
-    config["mcp_servers.pan.args"] = opts.bridge.args;
+    config["mcp_servers.pan.url"] = opts.bridge.url;
+    config["mcp_servers.pan.http_headers"] = opts.bridge.headers;
     config["mcp_servers.pan.tool_timeout_sec"] = BRIDGE_TIMEOUT_SEC;
   }
   return {

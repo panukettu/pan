@@ -31,6 +31,7 @@ function fakeHost(respond: Respond = () => ({})) {
   };
   const host = {
     agent: async () => Promise.resolve(agent),
+    hasListener: (id: string) => listeners.has(id),
     listen: (id: string, listener: AcpListener) => {
       listeners.set(id, listener);
       return () => {
@@ -65,9 +66,12 @@ test("agy timeline coalesces chunks and folds tool updates", () => {
   expect(meta).toEqual([{ type: "meta", title: "List files" }]);
 });
 
-test("agy history read leaves a live session's listener and process alone", async () => {
+test("agy shares one host across list, history, and live sessions while protecting live listeners", async () => {
   const hosts: ReturnType<typeof fakeHost>[] = [];
-  const replay: Respond = () => ({ sessionId: "live-1" });
+  const replay: Respond = (method, params) =>
+    method === "session/list"
+      ? { sessions: [{ sessionId: "live-1", cwd: "/w", title: "Live" }], nextCursor: null }
+      : { sessionId: String(params["sessionId"] ?? "live-1") };
   const driver = agyDriver({
     host: () => {
       const made = fakeHost(replay);
@@ -88,19 +92,32 @@ test("agy history read leaves a live session's listener and process alone", asyn
     readOnly: false,
     model: null,
   };
+  await driver.list();
   await driver.open(opts, (e) => events.push(e));
-  const [catalog, live] = hosts;
-  const liveListener = live?.listeners.get("live-1");
+  expect(hosts).toHaveLength(1);
+  const [shared] = hosts;
+  const liveListener = shared?.listeners.get("live-1");
   expect(liveListener).toBeDefined();
 
-  await driver.history("live-1", "/w");
-
-  expect(live?.listeners.get("live-1")).toBe(liveListener);
-  expect(live?.calls.map((c) => c.method)).toEqual(["session/resume", "session/set_mode"]);
-  expect(catalog?.calls.map((c) => c.method)).toEqual(["session/load", "session/close"]);
+  // History read for a live session skips session/load+close so the live listener stays intact.
+  expect(await driver.history("live-1", "/w")).toEqual([]);
+  expect(shared?.listeners.get("live-1")).toBe(liveListener);
+  expect(shared?.calls.map((c) => c.method)).toEqual([
+    "session/list",
+    "session/resume",
+    "session/set_mode",
+  ]);
   const note = { sessionId: "live-1", update: updates[5] } as SessionNotification;
   liveListener?.update(note);
   expect(events.some((e) => e.type === "delta" && e.text === "Two files: ")).toBe(true);
+
+  // History read for a closed session reuses the same host.
+  await driver.history("closed-1", "/w");
+  expect(hosts).toHaveLength(1);
+  expect(shared?.calls.slice(-2).map((c) => [c.method, c.params["sessionId"]])).toEqual([
+    ["session/load", "closed-1"],
+    ["session/close", "closed-1"],
+  ]);
 });
 
 test("agy open that fails after session/new closes the new session on the shared agy acp", async () => {

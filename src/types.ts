@@ -408,11 +408,15 @@ export interface ConnectOptions {
   events?: EventFilter;
 }
 
+export type McpHandler = (request: Request, sessionToken: string) => Promise<Response>;
+
 export interface ServeOptions {
   /** required as `Authorization: Bearer <token>` or the `pan.bearer.<token>` WebSocket subprotocol */
   token: string;
   /** app-level heartbeat period (default 10 s); clients drop a socket after three silent periods */
   heartbeatMs?: number;
+  /** optional Streamable HTTP MCP handler mounted at `/mcp` */
+  mcp?: McpHandler;
 }
 
 /** Position in the server's event stream: `epoch` changes when the core restarts, `seq` counts its events. */
@@ -494,8 +498,8 @@ export interface Question {
 }
 
 export interface McpBridge {
-  command: string;
-  args: string[];
+  url: string;
+  headers: Record<string, string>;
 }
 
 export interface OpenOptions {

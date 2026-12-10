@@ -5,8 +5,6 @@ import nodePath from "node:path";
 import type { Subprocess } from "bun";
 
 import { connect } from "../client/client.ts";
-import { Pan } from "../core/pan.ts";
-import { serve } from "../server/server.ts";
 import { wire } from "../shared/wire.ts";
 import type { Config, DaemonInfo, PanClient } from "../types.ts";
 
@@ -50,45 +48,6 @@ export async function removeDaemonInfo(home: string) {
   const info = await readDaemonInfo(home);
   if (info?.pid === process.pid) {
     rmSync(infoPath(home), { force: true });
-  }
-}
-
-/** Run the core and serve it with a fresh token; sessions get the MCP bridge pointing back at this home. */
-export function startHost(config: Config) {
-  const pan = new Pan({
-    config,
-    bridge: (token) => ({
-      command: process.execPath,
-      args: [...SELF_ARGS, "mcp", "--session", token, "--home", config.home],
-    }),
-  });
-  const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
-  const server = serve(pan, config.port, { token });
-  const info: DaemonInfo = {
-    port: server.port ?? config.port,
-    pid: process.pid,
-    token,
-    home: config.home,
-  };
-  writeDaemonInfo(info);
-  return { pan, server, info };
-}
-
-export type Host = ReturnType<typeof startHost>;
-
-/**
- * Stop serving, drain the sessions, then unpublish `daemon.json`, all under the launch lock: a launcher that comes
- * in meanwhile waits and then starts a fresh daemon, never one beside this one while its CLIs are still exiting.
- */
-export async function stopHost({ pan, server, info }: Host) {
-  const lock = lockLaunch(info.home);
-  try {
-    await server.stop(true);
-    await pan.dispose();
-    await removeDaemonInfo(info.home);
-    lock.run("COMMIT");
-  } finally {
-    lock.close();
   }
 }
 
@@ -180,7 +139,7 @@ async function waitLive(home: string, proc: Subprocess) {
 }
 
 /** An IMMEDIATE transaction on `<home>/launch.db`: one holder per home across processes, the rest queue. */
-function lockLaunch(home: string) {
+export function lockLaunch(home: string) {
   mkdirSync(home, { recursive: true });
   const lock = new Database(nodePath.join(home, "launch.db"));
   lock.run(`PRAGMA busy_timeout = ${LOCK_WAIT_MS}`);

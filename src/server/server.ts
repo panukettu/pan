@@ -3,7 +3,7 @@ import type { ServerWebSocket } from "bun";
 import type { Pan } from "../core/pan.ts";
 import { isMethod, parseFrame } from "../shared/methods.ts";
 import { wire } from "../shared/wire.ts";
-import type { EventFilter, RpcRequest, ServeOptions, StreamCursor } from "../types.ts";
+import type { EventFilter, McpHandler, RpcRequest, ServeOptions, StreamCursor } from "../types.ts";
 import { authorized, upgradeHeaders } from "./auth.ts";
 import { hostAllowed, originAllowed, preflight, withCors } from "./origin.ts";
 import { join, leave, sendFrame, type SocketData, type Stream, streamOf } from "./stream.ts";
@@ -16,6 +16,7 @@ interface Host {
   token: string;
   heartbeatMs: number;
   stream: Stream;
+  mcp?: McpHandler;
 }
 
 type Upgrader = Bun.Server<SocketData>;
@@ -86,10 +87,17 @@ function upgrade(request: Request, server: Upgrader, url: URL) {
     resume: resumeOf(url),
     heartbeat: undefined,
   };
-  if (server.upgrade(request, { data, headers: upgradeHeaders(request) })) {
+  const headers = upgradeHeaders(request);
+  const options = Object.keys(headers).length > 0 ? { data, headers } : { data };
+  if (server.upgrade(request, options)) {
     return undefined;
   }
   return new Response("websocket upgrade expected", { status: 400 });
+}
+
+async function onMcp(mcp: McpHandler, request: Request) {
+  const session = request.headers.get("x-pan-session");
+  return session ? mcp(request, session) : new Response("missing x-pan-session", { status: 400 });
 }
 
 async function route(host: Host, request: Request, server: Upgrader) {
@@ -102,6 +110,9 @@ async function route(host: Host, request: Request, server: Upgrader) {
   }
   if (url.pathname === "/ws") {
     return upgrade(request, server, url);
+  }
+  if (url.pathname === "/mcp" && host.mcp) {
+    return onMcp(host.mcp, request);
   }
   if (url.pathname.startsWith("/rpc/")) {
     return onHttp(host.pan, request, url.pathname.slice(5));
@@ -134,10 +145,12 @@ export function serve(pan: Pan, port: number, options: ServeOptions) {
     token: options.token,
     heartbeatMs: options.heartbeatMs ?? HEARTBEAT_MS,
     stream: streamOf(pan),
+    ...(options.mcp ? { mcp: options.mcp } : {}),
   };
   return Bun.serve<SocketData>({
     hostname: "127.0.0.1",
     port,
+    idleTimeout: 0,
     fetch: async (request, server) => onRequest(host, request, server),
     websocket: {
       idleTimeout: 0,

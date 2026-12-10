@@ -57,6 +57,40 @@ test("claude listing shows the latest message and the main thread's last model, 
   });
 });
 
+test("claude listing caches unchanged files by mtime/size and refreshes busyElsewhere", async () => {
+  const dir = tempHome();
+  const file = path.join(dir, "projects", "app", "s1.jsonl");
+  mkdirSync(path.dirname(file), { recursive: true });
+  copyFileSync(fixture, file);
+  const first = await listClaude([dir]);
+  expect(first[0]?.busyElsewhere).toBe(false);
+
+  // Add a live session marker without touching s1.jsonl: busyElsewhere updates from live marker.
+  mkdirSync(path.join(dir, "sessions"), { recursive: true });
+  await Bun.write(
+    path.join(dir, "sessions", "live.json"),
+    JSON.stringify({ sessionId: "s1", pid: process.pid, kind: "interactive", entrypoint: "cli" }),
+  );
+  const second = await listClaude([dir]);
+  expect(second[0]?.busyElsewhere).toBe(true);
+  expect(second[0]?.lastMessage).toBe("Added test/foo.test.ts.");
+
+  // Modify s1.jsonl: cache invalidates and picks up the new assistant message.
+  const extra = JSON.stringify({
+    type: "assistant",
+    cwd: "/work",
+    message: {
+      role: "assistant",
+      model: "claude-opus-4-5",
+      content: [{ type: "text", text: "Updated reply." }],
+    },
+  });
+  await Bun.write(file, `${await Bun.file(file).text()}\n${extra}\n`);
+  const third = await listClaude([dir]);
+  expect(third[0]?.lastMessage).toBe("Updated reply.");
+  expect(third[0]?.busyElsewhere).toBe(true);
+});
+
 const SUB_AGENT = [
   { type: "user", message: { role: "user", content: "Review the store" } },
   {

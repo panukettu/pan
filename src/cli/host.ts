@@ -1,0 +1,46 @@
+import { Pan } from "../core/pan.ts";
+import { mcpHttpHandler } from "../mcp/server.ts";
+import { serve } from "../server/server.ts";
+import type { Config, DaemonInfo } from "../types.ts";
+import { lockLaunch, removeDaemonInfo, writeDaemonInfo } from "./daemon.ts";
+
+/** Run the core and serve it with a fresh token and Streamable HTTP MCP bridge on `/mcp`. */
+export function startHost(config: Config) {
+  const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+  let { port } = config;
+  const pan = new Pan({
+    config,
+    bridge: (sessionToken) => ({
+      url: `http://127.0.0.1:${port}/mcp`,
+      headers: { authorization: `Bearer ${token}`, "x-pan-session": sessionToken },
+    }),
+  });
+  const server = serve(pan, config.port, { token, mcp: mcpHttpHandler(pan) });
+  port = server.port ?? config.port;
+  const info: DaemonInfo = {
+    port,
+    pid: process.pid,
+    token,
+    home: config.home,
+  };
+  writeDaemonInfo(info);
+  return { pan, server, info };
+}
+
+export type Host = ReturnType<typeof startHost>;
+
+/**
+ * Stop serving, drain the sessions, then unpublish `daemon.json`, all under the launch lock: a launcher that comes
+ * in meanwhile waits and then starts a fresh daemon, never one beside this one while its CLIs are still exiting.
+ */
+export async function stopHost({ pan, server, info }: Host) {
+  const lock = lockLaunch(info.home);
+  try {
+    await server.stop(true);
+    await pan.dispose();
+    await removeDaemonInfo(info.home);
+    lock.run("COMMIT");
+  } finally {
+    lock.close();
+  }
+}

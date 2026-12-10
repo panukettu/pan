@@ -20,7 +20,7 @@
 - `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a
   numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, heartbeats.
 - `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core.
-- `src/mcp/`: stdio MCP server injected into every session pan runs, so agents can ask/hand off to each other.
+- `src/mcp/`: Streamable HTTP MCP handler mounted at `/mcp` on `pan serve`, so agents can ask/hand off to each other without per-session subprocesses.
 - `src/cli/`: the composition root: `pan` commands and daemon start-up (`ensureHost`: `<home>/daemon.json` with
   port + token, re-read before every redial; one launcher at a time via a SQLite lock, which shutdown also holds
   until the sessions are released; a daemon that dies while booting fails the launcher at once); one-shot commands run the
@@ -120,14 +120,12 @@ it or `discard(id)` deletes it; a session open in its CLI isn't deleted.
   back into the source session. An agent's `ask_agents` runs `withTurn`: when the calling session's turn ends (e.g.
   interrupted) or its process exits, the asks are released and answer "cancelled with the asking turn". CLI and TUI
   consults run to completion.
-- MCP bridge (`pan mcp`, injected when `bridge: true`): tools `ask_agents`, `handoff`, `start_sessions`,
-  `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (model and effort only, so an agent can't change a permission mode; the caller's own session when no id is given). The calling session is identified by a per-process token.
+- MCP bridge (Streamable HTTP at `/mcp` on `pan serve`, injected when `bridge: true`): tools `ask_agents`, `handoff`, `start_sessions`,
+  `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (model and effort only, so an agent can't change a permission mode; the caller's own session when no id is given). The calling session is identified by `x-pan-session` alongside the daemon's bearer token.
   `start_sessions` and `send_to_sessions` take `images` (paths from the caller's folder).
   `start_sessions` records the caller as `parentId` and starts the children in its permission mode; lineage only,
   cancelling or releasing the parent leaves them running.
-  Requests run concurrently; on stdin EOF the bridge writes every reply still in flight before it exits.
-  `pan mcp --session TOKEN --home DIR` reads the daemon's port and token from `DIR/daemon.json` and subscribes to
-  no events.
+  `POST /mcp` streams SSE replies (with keepalive comments) when `Accept` includes `text/event-stream` and returns JSON otherwise; notifications return 202, `DELETE` returns 204, `GET` returns 405.
 
 ## Layer boundaries (lint-enforced)
 

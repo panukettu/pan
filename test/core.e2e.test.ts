@@ -15,7 +15,10 @@ const { world, drivers } = fakeDrivers();
 const pan = new Pan({
   config,
   drivers,
-  bridge: (token) => ({ command: "bridge", args: [token] }),
+  bridge: (token) => ({
+    url: "http://127.0.0.1:7433/mcp",
+    headers: { "x-pan-session": token },
+  }),
 });
 const token = "e2e-token";
 const server = serve(pan, 0, { token });
@@ -73,7 +76,7 @@ describe("pan core over the websocket API", () => {
     expect(await lastAssistant(ids[2] ?? "")).toMatchObject({ text: "agy heard: hello all" });
     const listed = await client.sessions();
     expect(listed.filter((s) => ids.includes(s.id)).map((s) => s.title)).toContain("title claude");
-    expect(world.opened.every((o) => o.bridge?.command === "bridge")).toBe(true);
+    expect(world.opened.every((o) => o.bridge?.url === "http://127.0.0.1:7433/mcp")).toBe(true);
 
     events.length = 0;
     await client.send({ ids: ids.slice(0, 2), text: "only two" });
@@ -316,7 +319,7 @@ describe("pan core over the websocket API", () => {
     const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "CRASH bridge" });
     const id = result.sessions[0]?.id ?? "";
     await turnsEnded([id]);
-    const token = world.opened.at(-1)?.bridge?.args[0] ?? "";
+    const token = world.opened.at(-1)?.bridge?.headers["x-pan-session"] ?? "";
     const error = await client.detail(`bridge:${token}`).catch((e: unknown) => String(e));
     expect(error).toContain("no longer attached");
   });
@@ -446,7 +449,7 @@ describe("pan core over the websocket API", () => {
       permissions: "auto",
     });
     const parent = started.sessions[0]?.id ?? "";
-    const bridgeToken = world.opened.at(-1)?.bridge?.args[0] ?? "";
+    const bridgeToken = world.opened.at(-1)?.bridge?.headers["x-pan-session"] ?? "";
     const child = await client.start({
       profiles: ["agy"],
       cwd: "/work",

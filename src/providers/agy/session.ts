@@ -50,7 +50,8 @@ export function mcpServers(opts: OpenOptions): McpServer[] {
   if (!opts.bridge) {
     return [];
   }
-  return [{ name: "pan", command: opts.bridge.command, args: opts.bridge.args, env: [] }];
+  const headers = Object.entries(opts.bridge.headers).map(([name, value]) => ({ name, value }));
+  return [{ type: "http", name: "pan", url: opts.bridge.url, headers }];
 }
 
 export async function promptBlocks(input: Input): Promise<ContentBlock[]> {

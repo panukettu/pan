@@ -1,16 +1,12 @@
 import nodePath from "node:path";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
-import { connect } from "../client/client.ts";
 import { filledConfigFile, loadConfig, saveFilter } from "../core/config.ts";
-import { Pan } from "../core/pan.ts";
-import { runMcp } from "../mcp/server.ts";
 import { painter } from "../shared/ansi.ts";
 import { terminalEnv } from "../shared/env.ts";
 import { matchesPrefix } from "../shared/format.ts";
 import { isImgProvider, isPermissionMode, isProvider } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
-import { runTui } from "../tui/app.ts";
 import type {
   Group,
   Config,
@@ -21,18 +17,8 @@ import type {
   StartRequest,
   StartResult,
 } from "../types.ts";
-import {
-  NO_HOST,
-  ensureHost,
-  healthy,
-  type Host,
-  killHost,
-  readDaemonInfo,
-  SELF,
-  startHost,
-  stopHost,
-  wsUrl,
-} from "./daemon.ts";
+import { ensureHost, healthy, killHost, SELF, wsUrl } from "./daemon.ts";
+import type { Host } from "./host.ts";
 import {
   answerText,
   groupRef,
@@ -121,6 +107,7 @@ async function withAny(config: Config, fn: (client: PanClient) => Promise<void>)
   if (await healthy(config)) {
     return withHost(config, fn);
   }
+  const { Pan } = await import("../core/pan.ts");
   const pan = new Pan({ config: { ...config, bridge: false } });
   try {
     await fn(pan);
@@ -514,8 +501,8 @@ const open: Command = {
 };
 
 /** Stop the host, then let the signal terminate the process as it would have without a handler. */
-async function shutdown(host: Host, signal: NodeJS.Signals) {
-  await stopHost(host);
+async function shutdown(host: Host, stop: (h: Host) => Promise<void>, signal: NodeJS.Signals) {
+  await stop(host);
   process.removeAllListeners(signal);
   process.kill(process.pid, signal);
 }
@@ -525,34 +512,17 @@ const serveCmd: Command = {
   args: "",
   about: "run the host in the foreground",
   run: async (_argv, config) => {
+    const { startHost, stopHost } = await import("./host.ts");
     const host = startHost(config);
     out(`pan listening on ${host.server.url.href} (ws: ${wsUrl(host.info.port)})`);
     /** the first signal's shutdown: a repeated one while it drains changes nothing */
     let stopping: Promise<void> | null = null;
     const onSignal = (signal: NodeJS.Signals) => {
-      stopping ??= shutdown(host, signal);
+      stopping ??= shutdown(host, stopHost, signal);
     };
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
     await new Promise(() => undefined);
-  },
-};
-
-const mcp: Command = {
-  group: "internal",
-  args: "--session TOKEN [--home DIR]",
-  about: "MCP bridge for agent sessions",
-  run: async (argv, config) => {
-    const { values } = parse(argv, { session: { type: "string" }, home: { type: "string" } });
-    const info = await readDaemonInfo(values.home ?? config.home);
-    if (!info) {
-      throw new Error(NO_HOST);
-    }
-    const client = await connect(wsUrl(info.port), { token: info.token, events: "none" });
-    await runMcp(client, `bridge:${String(values.session)}`, {
-      input: Bun.stdin.stream(),
-      write: (line) => process.stdout.write(line),
-    });
   },
 };
 
@@ -561,6 +531,7 @@ const tui: Command = {
   args: "",
   about: "the terminal UI (the default)",
   run: async (_argv, config) => {
+    const { runTui } = await import("../tui/app.ts");
     const client = await ensureHost(config);
     try {
       const { permissions, listRefreshMs, home, filter = "" } = config;
@@ -829,7 +800,6 @@ export const COMMANDS: Record<string, Command> = {
   help,
   serve: serveCmd,
   kill,
-  mcp,
 };
 
 const HELP_FLAGS = new Set(["--help", "-h"]);

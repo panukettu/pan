@@ -20,8 +20,8 @@ export function collector() {
 }
 
 /**
- * Replays saved conversations through `session/load` on a host of its own, so a read never
- * replaces a live session's listener or closes it on the host that runs live sessions.
+ * Replays saved conversations through `session/load` on the shared host, skipping any session
+ * that already has a live listener so a history read never replaces or closes an active session.
  * Concurrent reads of one conversation share a single load.
  */
 export class AgyHistory {
@@ -33,6 +33,9 @@ export class AgyHistory {
   }
 
   async read(nativeId: string, cwd: string) {
+    if (this.host.hasListener(nativeId)) {
+      return [];
+    }
     const pending = this.reads.get(nativeId) ?? this.load(nativeId, cwd);
     this.reads.set(nativeId, pending);
     try {
@@ -46,6 +49,9 @@ export class AgyHistory {
     const { collect, items } = collector();
     const timeline = new AcpTimeline(collect, true);
     const agent = await this.host.agent();
+    if (this.host.hasListener(nativeId)) {
+      return [];
+    }
     const unlisten = this.host.listen(nativeId, {
       update: (n) => timeline.apply(n.update),
       permission: async () => Promise.resolve({ outcome: { outcome: "cancelled" } }),

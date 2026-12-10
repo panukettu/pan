@@ -62,6 +62,7 @@ import {
   samePrompt,
   sessionOffer,
   setSessions,
+  setTimeline,
   shownPermissions,
   toggleGroupMarks,
   type TuiInit,
@@ -466,9 +467,14 @@ export class TuiApp {
       return;
     }
     visit(this.state.trail, id);
+    await this.ensureTimeline(id);
+  }
+
+  private async ensureTimeline(id: string) {
     const timeline = this.state.timelines.get(id);
     const session = this.state.sessions.find((s) => s.id === id);
     if (timeline?.loaded && session?.attached) {
+      setTimeline(this.state, id, timeline);
       return;
     }
     await this.loadTimeline(id);
@@ -481,11 +487,11 @@ export class TuiApp {
    */
   private async loadTimeline(id: string) {
     const loading = loadingTimeline();
-    this.state.timelines.set(id, loading);
+    setTimeline(this.state, id, loading);
     const items = await this.fetchItems(id);
     const current = this.state.timelines.get(id) === loading;
     if (current && items) {
-      this.state.timelines.set(id, withSnapshot(loading, items));
+      setTimeline(this.state, id, withSnapshot(loading, items));
     } else if (current) {
       this.state.timelines.delete(id);
     }

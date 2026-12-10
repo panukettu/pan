@@ -93,7 +93,8 @@ refetch its state.
   the core's events; reconnecting with the last `epoch` and `since=<seq>` replays the missed events right after the
   hello, or answers `resync: true`. Frames that aren't JSON objects are ignored on both sides.
 - HTTP: `POST /rpc/<method>` with `content-type: application/json` and a JSON array of args → `{result}` /
-  `{error}`. Other methods → 405, other content types → 415.
+  `{error}`. Other methods → 405, other content types → 415. `POST /mcp` (with `x-pan-session` header) serves
+  Streamable HTTP MCP (`text/event-stream` or `application/json`, `202` for notifications, `DELETE` → 204, `GET` → 405).
 - Origins: requests without `Origin` (CLI, MCP bridge) and from loopback web origins (`http(s)://localhost`,
   `127.0.0.1`, `[::1]`, any port) are served, plus `allowedOrigins` from the config (exact, or a bare `scheme://`
   such as `views://` for any origin of that scheme). Anything else gets 403, WebSocket upgrades included. Allowed

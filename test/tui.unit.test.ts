@@ -15,6 +15,7 @@ import {
   initialState,
   nextWaiting,
   selectedPrompt,
+  setTimeline,
   toggleGroupMarks,
   type TuiState,
   visibleGroups,
@@ -646,6 +647,18 @@ describe("transcript", () => {
     const hugeChunk = shown.chunks.find((c) => c.text === "huge");
     expect(planChunk?.link).toEqual({ url: "vscode://file/a/plan.md" });
     expect(hugeChunk?.link).toBeUndefined();
+  });
+
+  test("setTimeline evicts oldest idle timelines past cap while keeping selected and running ones", () => {
+    const state = stateWith("s1", []);
+    state.turns.set("s2", Date.now());
+    setTimeline(state, "s1", { items: [], loaded: true }, 3);
+    setTimeline(state, "s2", { items: [], loaded: true }, 3);
+    setTimeline(state, "s3", { items: [], loaded: true }, 3);
+    setTimeline(state, "s4", { items: [], loaded: true }, 3);
+    expect([...state.timelines.keys()]).toEqual(["s1", "s2", "s4"]);
+    setTimeline(state, "s5", { items: [], loaded: true }, 3);
+    expect([...state.timelines.keys()]).toEqual(["s1", "s2", "s5"]);
   });
 });
 

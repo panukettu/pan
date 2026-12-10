@@ -45,8 +45,8 @@ export function preflight(origin: string | null) {
     status: 204,
     headers: {
       ...corsHeaders(origin),
-      "access-control-allow-methods": "GET, POST, OPTIONS",
-      "access-control-allow-headers": "authorization, content-type",
+      "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+      "access-control-allow-headers": "authorization, content-type, x-pan-session, mcp-session-id",
       "access-control-max-age": "600",
     },
   });

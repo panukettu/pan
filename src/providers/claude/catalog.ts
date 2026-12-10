@@ -15,15 +15,28 @@ import {
 const HEAD_BYTES = 48 * 1024;
 const TAIL_BYTES = 96 * 1024;
 const MAX_SESSIONS = 400;
+const CACHE_MAX = MAX_SESSIONS * 2;
+const DESCRIBE_CONCURRENCY = 12;
 
 interface SessionFile {
   configDir: string;
   path: string;
   nativeId: string;
   mtime: number;
+  size: number;
+  metaMtime: number;
   /** a sub-agent's: the session it ran in */
   parent?: string;
 }
+
+interface CachedSession {
+  mtime: number;
+  size: number;
+  metaMtime: number;
+  session: NativeSession | null;
+}
+
+const catalogCache = new Map<string, CachedSession>();
 
 interface AgentMeta {
   description?: string;
@@ -65,11 +78,28 @@ async function listFiles(dir: string): Promise<SessionFile[]> {
   return nested.flat();
 }
 
+async function metaMtime(path: string) {
+  try {
+    const info = await stat(path.replace(/\.jsonl$/u, ".meta.json"));
+    return info.mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
 async function sessionFile(configDir: string, path: string): Promise<SessionFile> {
   const info = await stat(path);
   const nativeId = nodePath.basename(path, ".jsonl");
-  const file = { configDir, path, nativeId, mtime: info.mtimeMs };
-  return isSubAgent(path)
+  const subAgent = isSubAgent(path);
+  const file: SessionFile = {
+    configDir,
+    path,
+    nativeId,
+    mtime: info.mtimeMs,
+    size: info.size,
+    metaMtime: subAgent ? await metaMtime(path) : 0,
+  };
+  return subAgent
     ? { ...file, parent: nodePath.basename(nodePath.dirname(nodePath.dirname(path))) }
     : file;
 }
@@ -159,7 +189,7 @@ function lastReply(lines: Line[]): ReplyMeta {
   return { model, effort: reply.effort ?? null, context };
 }
 
-async function describe(file: SessionFile, live: Set<string>): Promise<NativeSession | null> {
+async function describe(file: SessionFile): Promise<NativeSession | null> {
   const { head, tail } = await readEdges(file.path);
   const cwd = head.find((l) => l.cwd)?.cwd ?? tail.find((l) => l.cwd)?.cwd;
   if (!cwd) {
@@ -178,9 +208,73 @@ async function describe(file: SessionFile, live: Set<string>): Promise<NativeSes
     cwd,
     updatedAt: file.mtime,
     ...lastReply(all),
-    busyElsewhere: live.has(file.nativeId),
+    busyElsewhere: false,
     configDir: file.configDir,
   };
+}
+
+function cacheHit(file: SessionFile) {
+  const entry = catalogCache.get(file.path);
+  if (!entry) {
+    return undefined;
+  }
+  if (
+    entry.mtime !== file.mtime ||
+    entry.size !== file.size ||
+    entry.metaMtime !== file.metaMtime
+  ) {
+    return undefined;
+  }
+  catalogCache.delete(file.path);
+  catalogCache.set(file.path, entry);
+  return entry;
+}
+
+function cachePut(file: SessionFile, session: NativeSession | null) {
+  catalogCache.delete(file.path);
+  catalogCache.set(file.path, {
+    mtime: file.mtime,
+    size: file.size,
+    metaMtime: file.metaMtime,
+    session,
+  });
+  for (const key of catalogCache.keys()) {
+    if (catalogCache.size <= CACHE_MAX) {
+      break;
+    }
+    catalogCache.delete(key);
+  }
+}
+
+async function describeCached(file: SessionFile) {
+  const hit = cacheHit(file);
+  if (hit) {
+    return hit.session;
+  }
+  const session = await describe(file);
+  cachePut(file, session);
+  return session;
+}
+
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = Array.from<R>({ length: items.length });
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      const item = items[i];
+      if (item !== undefined) {
+        results[i] = await fn(item);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 export async function listClaude(dirs: string[]): Promise<NativeSession[]> {
@@ -191,8 +285,10 @@ export async function listClaude(dirs: string[]): Promise<NativeSession[]> {
     .slice(0, MAX_SESSIONS);
   const liveSets = await Promise.all(dirs.map(liveIds));
   const live = new Set(liveSets.flatMap((s) => [...s]));
-  const described = await Promise.all(recent.map(async (f) => describe(f, live)));
-  return described.filter((s) => s !== null);
+  const described = await mapLimit(recent, DESCRIBE_CONCURRENCY, describeCached);
+  return described
+    .filter((s): s is NativeSession => s !== null)
+    .map((s) => ({ ...s, busyElsewhere: live.has(s.nativeId) }));
 }
 
 /** A session's file, or a sub-agent's under the session it ran in. */

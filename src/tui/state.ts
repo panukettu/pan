@@ -236,8 +236,24 @@ function appendDelta(state: TuiState, sessionId: string, itemId: string, text: s
   timeline.items[at] = { ...item, text: item.text + text };
 }
 
+const MAX_TIMELINES = 15;
+
 export function loadingTimeline(): Timeline {
   return { items: [], loaded: false };
+}
+
+/** Store a timeline as most recent and evict oldest idle timelines past `max`. */
+export function setTimeline(state: TuiState, id: string, timeline: Timeline, max = MAX_TIMELINES) {
+  state.timelines.delete(id);
+  state.timelines.set(id, timeline);
+  for (const key of state.timelines.keys()) {
+    if (state.timelines.size <= max) {
+      break;
+    }
+    if (key !== state.selected && !state.turns.has(key)) {
+      state.timelines.delete(key);
+    }
+  }
 }
 
 /**

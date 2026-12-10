@@ -106,12 +106,11 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
     hosts.set(profile.id, host);
     return host;
   };
-  // Listing and history replay run on their own `agy acp`, apart from the hosts of live sessions.
-  const catalog = makeHost(profileEnv({ id: "agy", provider: "agy", label: "Antigravity" }));
-  const history = new AgyHistory(catalog);
+  const defaultHost = hostFor({ id: "agy", provider: "agy", label: "Antigravity" });
+  const history = new AgyHistory(defaultHost);
   return {
     provider: "agy",
-    list: async () => listSessions(catalog, runningConversations(options.summaries)),
+    list: async () => listSessions(defaultHost, runningConversations(options.summaries)),
     history: async (nativeId, cwd) => history.read(nativeId, cwd),
     // agy doesn't offer session/delete
     remove: null,
@@ -123,7 +122,7 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
     usage: agyUsage,
     terminal: (nativeId, profile) => ["agy", "--conversation", nativeId, ...(profile.args ?? [])],
     dispose: async () => {
-      await Promise.all([catalog, ...hosts.values()].map(async (h) => h.dispose()));
+      await Promise.all([...hosts.values()].map(async (h) => h.dispose()));
     },
   };
 }

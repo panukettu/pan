@@ -1,6 +1,6 @@
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
-import type { PanClient } from "../types.ts";
+import type { McpHandler, PanApi } from "../types.ts";
 import { TOOLS, type ToolContext } from "./tools.ts";
 
 type Id = number | string;
@@ -13,7 +13,6 @@ interface McpParams {
 
 type Params = McpParams | undefined;
 
-/** A parsed line's fields before they are checked; anything but a JSON object has none. */
 interface Envelope {
   id?: unknown;
   method?: unknown;
@@ -22,16 +21,24 @@ interface Envelope {
 
 type Reply = { result: unknown } | { error: { code: number; message: string } };
 
-/** Where the server reads requests and writes replies: stdin and stdout for `pan mcp`. */
-export interface McpIo {
-  input: AsyncIterable<Uint8Array>;
-  write: (text: string) => void;
+interface StreamSpec {
+  ctx: ToolContext;
+  sessionToken: string;
+  id: Id;
+  method: string;
+  params: Params;
 }
 
 const PROTOCOL_VERSION = "2025-06-18";
+const JSON_TYPE = "application/json";
+const SSE_TYPE = "text/event-stream";
+const KEEPALIVE_MS = 15_000;
 const PARSE_ERROR = -32_700;
 const INVALID_REQUEST = -32_600;
 const METHOD_NOT_FOUND = -32_601;
+
+const ENCODER = new TextEncoder();
+const KEEPALIVE = ENCODER.encode(": keepalive\n\n");
 
 function toolList() {
   return {
@@ -81,10 +88,6 @@ async function reply(ctx: ToolContext, name: string, params: Params): Promise<Re
   return { result: await method(params, ctx) };
 }
 
-function send(io: McpIo, id: Id | null, message: Reply) {
-  io.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...message })}\n`);
-}
-
 function envelopeOf(message: unknown): Envelope {
   const isObject = typeof message === "object" && message !== null && !Array.isArray(message);
   return isObject ? wire<Envelope>(message) : {};
@@ -94,51 +97,103 @@ function isId(id: unknown): id is Id {
   return typeof id === "string" || typeof id === "number";
 }
 
-/** A request needs a string method and, unless it is a notification, a string or number id. */
-async function onMessage(ctx: ToolContext, io: McpIo, { id, method, params }: Envelope) {
+function mediaType(request: Request) {
+  const [type = ""] = (request.headers.get("content-type") ?? "").split(";");
+  return type.trim().toLowerCase();
+}
+
+function acceptsSse(request: Request) {
+  return (request.headers.get("accept") ?? "").toLowerCase().includes(SSE_TYPE);
+}
+
+function jsonRpc(id: Id | null, message: Reply, sessionToken: string, status = 200) {
+  return Response.json(
+    { jsonrpc: "2.0", id, ...message },
+    { status, headers: { "mcp-session-id": sessionToken } },
+  );
+}
+
+function sseResponse({ ctx, sessionToken, id, method, params }: StreamSpec) {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start: async (controller) => {
+      timer = setInterval(() => {
+        if (!closed) {
+          controller.enqueue(KEEPALIVE);
+        }
+      }, KEEPALIVE_MS);
+      try {
+        const result = await reply(ctx, method, params);
+        if (!closed) {
+          const payload = JSON.stringify({ jsonrpc: "2.0", id, ...result });
+          controller.enqueue(ENCODER.encode(`event: message\ndata: ${payload}\n\n`));
+          closed = true;
+          controller.close();
+        }
+      } finally {
+        clearInterval(timer);
+      }
+    },
+    cancel: () => {
+      closed = true;
+      clearInterval(timer);
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "content-type": SSE_TYPE,
+      "cache-control": "no-cache",
+      "mcp-session-id": sessionToken,
+    },
+  });
+}
+
+async function parseBody(request: Request) {
+  try {
+    return { ok: true as const, value: JSON.parse(await request.text()) as unknown };
+  } catch {
+    return { ok: false as const, value: undefined };
+  }
+}
+
+async function dispatchPost(api: PanApi, request: Request, sessionToken: string, parsed: unknown) {
+  const { id, method, params } = envelopeOf(parsed);
   const replyId = isId(id) ? id : null;
   if (typeof method !== "string" || (id !== undefined && replyId === null)) {
-    send(io, replyId, failure(INVALID_REQUEST, "invalid request"));
-  } else if (replyId !== null) {
-    send(io, replyId, await reply(ctx, method, params));
+    return jsonRpc(replyId, failure(INVALID_REQUEST, "invalid request"), sessionToken, 400);
   }
+  if (replyId === null) {
+    return new Response(null, { status: 202, headers: { "mcp-session-id": sessionToken } });
+  }
+  const ctx: ToolContext = { api, self: `bridge:${sessionToken}` };
+  if (acceptsSse(request)) {
+    return sseResponse({ ctx, sessionToken, id: replyId, method, params });
+  }
+  return jsonRpc(replyId, await reply(ctx, method, params), sessionToken);
 }
 
-async function onLine(ctx: ToolContext, io: McpIo, line: string) {
-  let message: unknown;
-  try {
-    message = JSON.parse(line);
-  } catch {
-    send(io, null, failure(PARSE_ERROR, "parse error"));
-    return;
+async function onPost(api: PanApi, request: Request, sessionToken: string) {
+  if (mediaType(request) !== JSON_TYPE) {
+    return new Response(`expected ${JSON_TYPE}`, { status: 415 });
   }
-  await onMessage(ctx, io, envelopeOf(message));
+  const body = await parseBody(request);
+  if (!body.ok) {
+    return jsonRpc(null, failure(PARSE_ERROR, "parse error"), sessionToken, 400);
+  }
+  return dispatchPost(api, request, sessionToken, body.value);
 }
 
-/** The input's lines; the last one counts even without a trailing newline. */
-async function* lines(input: AsyncIterable<Uint8Array>) {
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for await (const chunk of input) {
-    const parts = (buffer + decoder.decode(chunk, { stream: true })).split("\n");
-    buffer = parts.pop() ?? "";
-    yield* parts;
-  }
-  yield buffer + decoder.decode();
-}
-
-/**
- * MCP server (JSON-RPC lines) that lets an agent session use pan: ask peers, hand off, coordinate. Requests run
- * concurrently; when the input ends, every reply still in flight is written before the client closes.
- */
-export async function runMcp(client: PanClient, self: string, io: McpIo) {
-  const ctx: ToolContext = { api: client, self };
-  const replies: Promise<void>[] = [];
-  for await (const line of lines(io.input)) {
-    if (line.trim()) {
-      replies.push(onLine(ctx, io, line));
+/** Streamable HTTP MCP handler (`POST` JSON/SSE, `DELETE` session end, `GET` 405) backed by `api`. */
+export function mcpHttpHandler(api: PanApi): McpHandler {
+  return async (request, sessionToken) => {
+    if (request.method === "POST") {
+      return onPost(api, request, sessionToken);
     }
-  }
-  await Promise.allSettled(replies);
-  client.close();
+    if (request.method === "DELETE") {
+      return new Response(null, { status: 204 });
+    }
+    return new Response("method not allowed", { status: 405, headers: { allow: "POST, DELETE" } });
+  };
 }

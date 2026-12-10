@@ -140,7 +140,7 @@ export function claudeArgs(opts: OpenOptions, nativeId: string) {
 }
 
 function bridgeConfig(bridge: NonNullable<OpenOptions["bridge"]>) {
-  return { mcpServers: { pan: { type: "stdio", command: bridge.command, args: bridge.args } } };
+  return { mcpServers: { pan: { type: "http", url: bridge.url, headers: bridge.headers } } };
 }
 
 export async function userContent(input: Input) {

@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 
 import { Pan } from "../src/core/pan.ts";
-import { runMcp } from "../src/mcp/server.ts";
+import { mcpHttpHandler } from "../src/mcp/server.ts";
 import { wire } from "../src/shared/wire.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
@@ -11,13 +11,16 @@ interface McpReply {
   error?: { code: number };
 }
 
-/** An in-process core with one running session, and that session's bridge identity. */
+/** An in-process core with one running session, and that session's bridge token. */
 async function rig() {
   const { world, drivers } = fakeDrivers();
   const pan = new Pan({
     config: testConfig(tempHome()),
     drivers,
-    bridge: (token) => ({ command: "bridge", args: [token] }),
+    bridge: (token) => ({
+      url: "http://127.0.0.1:7433/mcp",
+      headers: { "x-pan-session": token },
+    }),
   });
   // FAST: the source's own turn is over before a tool call starts, so it can't cancel an ask_agents consult.
   const started = await pan.start({
@@ -25,76 +28,114 @@ async function rig() {
     cwd: "/work",
     text: "FAST source task",
   });
-  const token = world.opened.at(-1)?.bridge?.args[0] ?? "";
-  return { world, pan, source: started.sessions[0]?.id ?? "", self: `bridge:${token}` };
+  const token = world.opened.at(-1)?.bridge?.headers["x-pan-session"] ?? "";
+  return {
+    world,
+    pan,
+    token,
+    source: started.sessions[0]?.id ?? "",
+    self: `bridge:${token}`,
+    handle: mcpHttpHandler(pan),
+  };
 }
 
-/** Run the MCP server on a stdin that holds `lines` and ends right after the last one, which has no newline. */
-async function exchange(pan: Pan, self: string, lines: string[]) {
-  const written: string[] = [];
-  const input = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode(lines.join("\n")));
-      controller.close();
-    },
+function post(body: string, accept = "application/json, text/event-stream") {
+  return new Request("http://127.0.0.1:7433/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept },
+    body,
   });
-  await runMcp(pan, self, { input, write: (text) => written.push(text) });
-  return written
-    .join("")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => wire<McpReply>(JSON.parse(line)));
 }
 
-function request(id: number, method: string, params: object = {}) {
+async function parseSse(response: Response): Promise<McpReply[]> {
+  const text = await response.text();
+  return text.split("\n\n").flatMap((chunk) =>
+    chunk
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => wire<McpReply>(JSON.parse(line.slice(5).trim()))),
+  );
+}
+
+async function send(
+  handle: ReturnType<typeof mcpHttpHandler>,
+  token: string,
+  body: string,
+  accept = "application/json, text/event-stream",
+) {
+  const response = await handle(post(body, accept), token);
+  const type = response.headers.get("content-type") ?? "";
+  if (type.includes("text/event-stream")) {
+    return { response, replies: await parseSse(response) };
+  }
+  const text = await response.text();
+  return { response, replies: text ? [wire<McpReply>(JSON.parse(text))] : [] };
+}
+
+function rpc(id: number, method: string, params: object = {}) {
   return JSON.stringify({ jsonrpc: "2.0", id, method, params });
 }
 
 function call(id: number, name: string, args: object) {
-  return request(id, "tools/call", { name, arguments: args });
+  return rpc(id, "tools/call", { name, arguments: args });
 }
 
-describe("MCP server", () => {
-  test("a tool call still running when stdin ends gets its reply", async () => {
-    const { pan, self } = await rig();
+describe("MCP Streamable HTTP server", () => {
+  test("streams SSE replies for text/event-stream Accept, JSON otherwise, and handles GET/DELETE", async () => {
+    const { pan, token, handle } = await rig();
     const consult = spyOn(pan, "consult");
-    const replies = await exchange(pan, self, [
+    const streamed = await send(
+      handle,
+      token,
       call(1, "ask_agents", { agents: ["codex"], question: "slow?" }),
-    ]);
-    expect(replies).toHaveLength(1);
-    expect(replies[0]?.result?.content?.[0]?.text).toContain("## codex\n\ncodex heard:");
+    );
+    expect(streamed.response.status).toBe(200);
+    expect(streamed.response.headers.get("content-type")).toStartWith("text/event-stream");
+    expect(streamed.response.headers.get("mcp-session-id")).toBe(token);
+    expect(streamed.replies).toHaveLength(1);
+    expect(streamed.replies[0]?.result?.content?.[0]?.text).toContain("## codex\n\ncodex heard:");
     expect(consult.mock.calls[0]?.[0]).toMatchObject({ withTurn: true });
+
+    const plain = await send(handle, token, rpc(2, "ping"), "application/json");
+    expect(plain.response.headers.get("content-type")).toStartWith("application/json");
+    expect(plain.replies[0]?.result).toEqual({});
+
+    const get = await handle(new Request("http://127.0.0.1:7433/mcp", { method: "GET" }), token);
+    expect(get.status).toBe(405);
+    const del = await handle(new Request("http://127.0.0.1:7433/mcp", { method: "DELETE" }), token);
+    expect(del.status).toBe(204);
   });
 
-  test("unknown methods and malformed lines get JSON-RPC errors; notifications get no reply", async () => {
-    const { pan, self } = await rig();
-    const replies = await exchange(pan, self, [
+  test("unknown methods and malformed JSON get JSON-RPC errors; notifications return 202", async () => {
+    const { token, handle } = await rig();
+    const note = await send(
+      handle,
+      token,
       JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
-      request(1, "resources/list"),
-      JSON.stringify({ jsonrpc: "2.0", id: 2 }),
-      JSON.stringify({ jsonrpc: "2.0", id: {}, method: "ping" }),
-      "{not json",
-      "42",
-      '"x"',
-      "[1]",
-      "null",
-    ]);
-    expect(replies.map((r) => [r.id, r.error?.code]).toSorted()).toEqual([
-      [null, -32_600],
-      [null, -32_600],
-      [null, -32_600],
-      [null, -32_600],
-      [null, -32_600],
-      [null, -32_700],
-      [1, -32_601],
-      [2, -32_600],
-    ]);
+    );
+    expect(note.response.status).toBe(202);
+    expect(note.replies).toEqual([]);
+
+    const cases: [string, number | null, number][] = [
+      [rpc(1, "resources/list"), 1, -32_601],
+      [JSON.stringify({ jsonrpc: "2.0", id: 2 }), 2, -32_600],
+      [JSON.stringify({ jsonrpc: "2.0", id: {}, method: "ping" }), null, -32_600],
+      ["{not json", null, -32_700],
+      ["42", null, -32_600],
+      ['"x"', null, -32_600],
+      ["[1]", null, -32_600],
+      ["null", null, -32_600],
+    ];
+    for (const [body, id, code] of cases) {
+      const { replies } = await send(handle, token, body, "application/json");
+      expect([replies[0]?.id, replies[0]?.error?.code]).toEqual([id, code]);
+    }
   });
 
   test("every tool runs against the core as the calling session", async () => {
-    const { world, pan, source, self } = await rig();
-    const replies = await exchange(pan, self, [
-      request(1, "tools/list"),
+    const { world, pan, token, source, self, handle } = await rig();
+    const requests = [
+      rpc(1, "tools/list"),
       call(2, "list_sessions", {}),
       call(3, "read_session", { session_id: source }),
       call(4, "send_to_sessions", {
@@ -111,7 +152,10 @@ describe("MCP server", () => {
       call(6, "handoff", { agent: "agy", instruction: "take over" }),
       call(7, "configure_session", { model: "opus" }),
       call(8, "configure_session", { session_id: source, effort: "low" }),
-    ]);
+    ];
+    const replies = (
+      await Promise.all(requests.map(async (body) => (await send(handle, token, body)).replies))
+    ).flat();
     const text = (id: number) => replies.find((r) => r.id === id)?.result?.content?.[0]?.text;
     expect(replies.find((r) => r.id === 1)?.result?.tools?.map((t) => t.name)).toEqual([
       "ask_agents",
@@ -144,12 +188,14 @@ describe("MCP server", () => {
 
   // its own core: the peer message above starts a turn on the source whose end would cancel the consult
   test("ask_agents without context sends the bare question", async () => {
-    const { pan, self } = await rig();
-    const [reply] = await exchange(pan, self, [
+    const { token, handle } = await rig();
+    const { replies } = await send(
+      handle,
+      token,
       call(1, "ask_agents", { agents: ["all"], question: "opinions?", include_context: false }),
-    ]);
+    );
     for (const agent of ["claude", "codex", "agy"]) {
-      expect(reply?.result?.content?.[0]?.text).toContain(
+      expect(replies[0]?.result?.content?.[0]?.text).toContain(
         `## ${agent}\n\n${agent} heard: opinions?`,
       );
     }
