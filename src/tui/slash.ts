@@ -22,7 +22,11 @@ export const COMMANDS = {
     about: "the selected session's permission mode, and new sessions'",
   },
   rename: { usage: "[NAME]", about: "the selected session's name in the list; alone clears it" },
-  filter: { usage: "TEXT", about: "filter the list" },
+  filter: {
+    usage: "[TEXT|PROFILE|2d]…",
+    about:
+      "filter the list by text, profile, age (2d: active in under 3 days); --set-default …, --clear-default, --clear",
+  },
   version: { usage: "", about: "this TUI's version and the host's" },
   help: { usage: "", about: "all keys and commands" },
 } as const;

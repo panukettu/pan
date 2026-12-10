@@ -1,0 +1,138 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json",
+  "title": "pan config",
+  "description": "Configuration file for pan (~/.pan/config.json; PAN_HOME moves it). `pan config` prints it with every default filled in.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URI for editor validation and autocomplete."
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "default": 7433,
+      "description": "Port the host listens on (127.0.0.1). PAN_PORT overrides it."
+    },
+    "bridge": {
+      "type": "boolean",
+      "default": true,
+      "description": "Inject pan's MCP server into every session pan runs, so agents can ask and hand off to each other."
+    },
+    "permissions": {
+      "enum": ["ask", "auto", "full"],
+      "default": "ask",
+      "description": "Permission mode new sessions start in."
+    },
+    "askProfile": {
+      "type": "string",
+      "minLength": 1,
+      "default": "codex",
+      "description": "Profile /ask uses when no profile is named."
+    },
+    "listRefreshMs": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 10000,
+      "description": "How often the TUI re-reads the session list, so sessions started outside pan show up; 0 turns it off."
+    },
+    "handoffChars": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 48000,
+      "description": "Most characters of a session's transcript a handoff carries to the next agent."
+    },
+    "worktree": {
+      "enum": ["none", "worktree"],
+      "default": "none",
+      "description": "\"none\": new sessions run in the folder they are started in; \"worktree\": each in a git worktree of its own under ~/.pan/worktrees/."
+    },
+    "worktreeCleanup": {
+      "enum": ["keep", "delete"],
+      "default": "keep",
+      "description": "On release, \"delete\" removes a clean worktree (and its branch when it has no commits beyond the base); \"keep\" leaves both."
+    },
+    "allowedOrigins": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Extra browser origins the server accepts besides loopback, e.g. \"views://\" (a bare \"scheme://\" matches any)."
+    },
+    "filter": {
+      "type": "string",
+      "description": "The TUI's session-list filter at start, as /filter takes it: text, profiles or providers (\"codex\", \"claude,agy\"), an age (\"12h\": active in under 13 hours, \"2d\": under 3 days; m, h, d, w). /filter --set-default writes it."
+    },
+    "img": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Image generation via OpenRouter (/img).",
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "default": "google/gemini-3.1-flash-image",
+          "description": "OpenRouter model id."
+        },
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "default": "~/.pan/img",
+          "description": "Folder images are saved to (~ expands)."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Aspect ratio sent with each request, e.g. \"16:9\"."
+        }
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "default": [],
+      "description": "Profiles besides the built-in claude, codex and agy (zai and openrouter appear when ZAI_API_KEY / OPENROUTER_API_KEY are set). A profile with a built-in's id replaces it.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "provider", "label"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Name used in commands, e.g. /new ID,codex …"
+          },
+          "provider": {
+            "enum": ["claude", "codex", "agy"],
+            "description": "The CLI the profile runs."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Name shown in lists."
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Model new sessions of this profile start with."
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Environment for the profile's process; a \"$NAME\" value reads NAME from the environment. With ANTHROPIC_BASE_URL a claude profile is isolated from the user's own account."
+          },
+          "args": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Extra arguments for the profile's CLI."
+          },
+          "config": {
+            "type": "string",
+            "minLength": 1,
+            "description": "claude only: its Claude Code config dir (login, settings, sessions), passed as CLAUDE_CONFIG_DIR; ~ expands."
+          }
+        }
+      }
+    }
+  }
+}

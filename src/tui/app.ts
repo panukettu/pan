@@ -289,7 +289,8 @@ export class TuiApp {
   private closed: (() => void) | null = null;
   private unsubscribe: (() => void) | null = null;
   private readonly terminal: Terminal;
-  private readonly listRefreshMs: number;
+  /** the list refresh interval and the default filter's store */
+  private readonly host: Pick<TuiInit, "listRefreshMs" | "saveFilter">;
   private quitting: Promise<void> | null = null;
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
@@ -307,7 +308,7 @@ export class TuiApp {
     this.client = client;
     this.renderer = renderer;
     this.terminal = terminal;
-    this.listRefreshMs = init.listRefreshMs;
+    this.host = init;
     this.state = initialState(init);
     this.status = programStatus(this.state, "idle");
     this.w = layout(renderer);
@@ -351,8 +352,8 @@ export class TuiApp {
     return [
       setInterval(() => this.guard(this.refreshUsage(false)), USAGE_REFRESH_MS),
       setInterval(() => this.guard(this.refreshGit()), GIT_REFRESH_MS),
-      ...(this.listRefreshMs > 0
-        ? [setInterval(() => this.guard(this.refresh()), this.listRefreshMs)]
+      ...(this.host.listRefreshMs > 0
+        ? [setInterval(() => this.guard(this.refresh()), this.host.listRefreshMs)]
         : []),
     ];
   }
@@ -1000,6 +1001,9 @@ export class TuiApp {
       this.state.notice = result.notice ?? "";
       if (result.output !== undefined) {
         this.state.output = result.output;
+      }
+      if (result.defaultFilter !== undefined) {
+        await this.host.saveFilter(result.defaultFilter);
       }
       if (result.select) {
         await this.select(result.select);

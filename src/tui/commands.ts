@@ -24,6 +24,8 @@ export interface CommandResult {
   notice?: string;
   output?: Output;
   select?: string;
+  /** the filter the TUI starts with from now on; null: none */
+  defaultFilter?: string | null;
 }
 
 type Handler = (client: PanClient, state: TuiState, arg: string) => Promise<CommandResult>;
@@ -245,11 +247,43 @@ const renameCmd: Handler = async (client, state, arg) => {
   return {};
 };
 
+/** What `/filter` changes: the list's filter, the saved default, or both. */
+interface FilterChange {
+  filter?: string;
+  defaultFilter?: string | null;
+  notice?: string;
+}
+
+function filterChange(arg: string): FilterChange {
+  const { head, rest } = splitFirst(arg);
+  if (!head.startsWith("--")) {
+    return { filter: arg.trim() };
+  }
+  if (head === "--set-default" && rest) {
+    return { filter: rest, defaultFilter: rest, notice: `default filter "${rest}"` };
+  }
+  if (head === "--clear-default" && !rest) {
+    return { defaultFilter: null, notice: "default filter cleared" };
+  }
+  if (head === "--clear" && !rest) {
+    return { filter: "", defaultFilter: null, notice: "filters cleared" };
+  }
+  throw new Error(usage("filter"));
+}
+
+/** The first shown session when the filter hides the selected one. */
+function reselect(state: TuiState) {
+  const shown = visibleSessions(state);
+  const hidden = !shown.some((s) => s.id === state.selected);
+  return hidden && shown[0] ? { select: shown[0].id } : {};
+}
+
 const filterCmd: Handler = async (_client, state, arg) => {
-  state.filter = arg;
-  const [first] = visibleSessions(state);
-  const hidden = !visibleSessions(state).some((s) => s.id === state.selected);
-  return Promise.resolve(hidden && first ? { select: first.id } : {});
+  const { filter, ...change } = filterChange(arg);
+  if (filter !== undefined) {
+    state.filter = filter;
+  }
+  return Promise.resolve({ ...change, ...reselect(state) });
 };
 
 const helpCmd: Handler = async () => Promise.resolve({ output: { text: HELP } });

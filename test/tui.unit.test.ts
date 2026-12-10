@@ -89,7 +89,7 @@ const usage: UsageReport = {
 };
 
 function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState {
-  const state = initialState({ cwd: "/work", permissions: "ask" });
+  const state = initialState({ cwd: "/work", permissions: "ask", filter: "" });
   state.sessions = [session("a", "alpha", 3), session("b", "beta", 2), session("c", "gamma", 1)];
   state.selected = selected;
   state.prompts = prompts;
@@ -626,6 +626,63 @@ describe("transcript", () => {
     expect(sameKey(before, transcriptKey(state, 80))).toBe(true);
     applyEvent(state, { type: "delta", sessionId: "a", itemId: "a1", text: " world" });
     expect(sameKey(before, transcriptKey(state, 80))).toBe(false);
+  });
+});
+
+const HOUR = 3_600_000;
+
+describe("/filter", () => {
+  function aged(id: string, profile: string, hours: number, lastMessage = ""): SessionInfo {
+    const provider = profile === "work" ? "claude" : (profile as SessionInfo["provider"]);
+    return {
+      ...session(id, id, Date.now() - hours * HOUR),
+      provider,
+      profile,
+      lastMessage,
+    };
+  }
+
+  function listed(filter: string) {
+    const state = initialState({ cwd: "/work", permissions: "ask", filter });
+    state.sessions = [
+      aged("codex-12h", "codex", 12.5),
+      aged("codex-2d", "codex", 2.5 * 24),
+      aged("codex-old", "codex", 3.5 * 24),
+      aged("claude-new", "claude", 1, "ask codex about it"),
+      aged("work-new", "work", 13.5),
+    ];
+    return visibleSessions(state).map((s) => s.id);
+  }
+
+  test("an age keeps sessions active within it, its last unit included; a profile or provider keeps its own", () => {
+    expect(listed("2d")).toEqual(["codex-12h", "codex-2d", "claude-new", "work-new"]);
+    expect(listed("12h")).toEqual(["codex-12h", "claude-new"]);
+    expect(listed("codex")).toEqual(["codex-12h", "codex-2d", "codex-old"]);
+    expect(listed("codex 12h")).toEqual(["codex-12h"]);
+    expect(listed("claude 1d")).toEqual(["claude-new", "work-new"]);
+    expect(listed("work,codex 2d")).toEqual(["codex-12h", "codex-2d", "work-new"]);
+    expect(listed("about 2d")).toEqual(["claude-new"]);
+  });
+
+  test("--set-default saves a filter and applies it; --clear-default only drops the saved one; --clear drops both", async () => {
+    const client = {} as PanClient;
+    const state = initialState({ cwd: "/work", permissions: "ask", filter: "" });
+    expect(await runComposer(client, state, "/filter --set-default agy 12h")).toMatchObject({
+      defaultFilter: "agy 12h",
+    });
+    expect(state.filter).toBe("agy 12h");
+    expect(await runComposer(client, state, "/filter --clear-default")).toMatchObject({
+      defaultFilter: null,
+    });
+    expect(state.filter).toBe("agy 12h");
+    const cleared = await runComposer(client, state, "/filter --clear");
+    expect(cleared).toMatchObject({ defaultFilter: null });
+    expect(state.filter).toBe("");
+    expect(await runComposer(client, state, "/filter 2d")).not.toHaveProperty("defaultFilter");
+    await expect(runComposer(client, state, "/filter --set-default")).rejects.toThrow(
+      "usage: /filter",
+    );
+    await expect(runComposer(client, state, "/filter --nope")).rejects.toThrow("usage: /filter");
   });
 });
 

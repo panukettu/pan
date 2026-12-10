@@ -12,6 +12,7 @@ import type {
   SessionInfo,
   UsageReport,
 } from "../types.ts";
+import { groupMatches, knownSources, parseFilter, sessionMatches } from "./filter.ts";
 import type { Offer } from "./slash.ts";
 
 export interface Timeline {
@@ -111,10 +112,14 @@ export interface TuiState {
   unseen: boolean;
 }
 
-type TuiStart = Pick<TuiState, "cwd" | "permissions">;
-export type TuiInit = TuiStart & Pick<Config, "listRefreshMs">;
+type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter">;
+export type TuiInit = TuiStart &
+  Pick<Config, "listRefreshMs"> & {
+    /** records the filter the TUI starts with; null drops it */
+    saveFilter: (filter: string | null) => Promise<void>;
+  };
 
-export function initialState({ cwd, permissions }: TuiStart): TuiState {
+export function initialState({ cwd, permissions, filter }: TuiStart): TuiState {
   return {
     sessions: [],
     selected: null,
@@ -122,7 +127,7 @@ export function initialState({ cwd, permissions }: TuiStart): TuiState {
     groupCursor: null,
     connection: "open",
     marked: new Set(),
-    filter: "",
+    filter,
     timelines: new Map(),
     prompts: [],
     usage: [],
@@ -174,18 +179,15 @@ export function stepTrail(state: TuiState, delta: number) {
   return id;
 }
 
+function listFilter(state: TuiState) {
+  return parseFilter(state.filter, knownSources(state.sessions));
+}
+
 /** Shown sessions newest first, each followed by those started from it. */
 export function visibleSessions(state: TuiState) {
-  const filter = state.filter.toLowerCase();
-  const shown = state.sessions.filter(
-    (s) =>
-      !s.ephemeral &&
-      (!filter ||
-        [s.name, s.title, s.lastMessage, s.cwd, s.profile]
-          .join(" ")
-          .toLowerCase()
-          .includes(filter)),
-  );
+  const filter = listFilter(state);
+  const now = Date.now();
+  const shown = state.sessions.filter((s) => !s.ephemeral && sessionMatches(filter, s, now));
   const ids = new Set(shown.map((s) => s.id));
   const children = Map.groupBy(shown, (s) => s.parentId ?? "");
   const roots = shown.filter((s) => !s.parentId || !ids.has(s.parentId));
@@ -388,9 +390,10 @@ export function nextWaiting(state: TuiState) {
 
 /** Groups newest first, filtered like sessions. */
 export function visibleGroups(state: TuiState) {
-  const filter = state.filter.toLowerCase();
+  const filter = listFilter(state);
+  const now = Date.now();
   return state.groups
-    .filter((g) => !filter || g.title.toLowerCase().includes(filter))
+    .filter((g) => groupMatches(filter, g, state.sessions, now))
     .toSorted((a, b) => b.createdAt - a.createdAt);
 }
 

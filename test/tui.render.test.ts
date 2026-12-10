@@ -34,6 +34,8 @@ interface Rig {
   bells: () => number;
   /** the terminal title the TUI set last */
   title: () => string;
+  /** the default filters /filter saved, in order (null: cleared) */
+  saved: (string | null)[];
 }
 
 interface RigOptions {
@@ -47,6 +49,8 @@ interface RigOptions {
   listRefreshMs?: number;
   /** the image ctrl+v finds in the clipboard, saved to a file */
   clipboard?: () => Promise<string | null>;
+  /** the default filter the TUI starts with */
+  filter?: string;
 }
 
 /** When a held-back detail() takes its snapshot: before or after the events that arrive while it is held. */
@@ -114,7 +118,8 @@ afterEach(async () => {
 async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const { height = 30, wrap = (c: PanClient) => c, permissions = "ask", items = [] } = options;
   const { ready = (f: string) => f.includes("sessions (1)"), listRefreshMs = 60_000 } = options;
-  const { clipboard = async () => null } = options;
+  const { clipboard = async () => null, filter = "" } = options;
+  const saved: (string | null)[] = [];
   const home = tempHome();
   const { pan, world } = fakePan(home, [
     { provider: "codex", session: { title: WIDE, updatedAt: Date.now() - 60_000 }, items },
@@ -137,7 +142,15 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const app = new TuiApp(
     wrap(pan),
     t.renderer,
-    { cwd: home, permissions, listRefreshMs },
+    {
+      cwd: home,
+      permissions,
+      listRefreshMs,
+      filter,
+      saveFilter: async (next: string | null) => {
+        saved.push(next);
+      },
+    },
     terminal,
   );
   const done = app.run();
@@ -155,7 +168,18 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     }
     throw new Error(`timed out waiting for ${what}:\n${last}`);
   };
-  const r = { home, t, pan, world, done, frame, until, bells: () => bells, title: () => title };
+  const r = {
+    home,
+    t,
+    pan,
+    world,
+    done,
+    frame,
+    until,
+    saved,
+    bells: () => bells,
+    title: () => title,
+  };
   rigs.push(r);
   await until(ready, "the first frame");
   return r;
@@ -703,6 +727,18 @@ describe("keys", () => {
     await r.t.mockInput.typeText("zzz");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes('no sessions match "zzz"'), "the filtered list");
+  });
+
+  test("the list starts with the default filter; /filter --set-default saves a new one and applies it", async () => {
+    const r = await rig(120, {
+      filter: "agy",
+      ready: (f) => f.includes('no sessions match "agy"'),
+    });
+    r.t.mockInput.pressKey("f", { ctrl: true });
+    await r.t.mockInput.typeText("--set-default codex 2d");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("sessions (1)"), "the codex session listed");
+    expect(r.saved).toEqual(["codex 2d"]);
   });
 
   test("shift+G opens the groups view; space marks a group as send targets", async () => {

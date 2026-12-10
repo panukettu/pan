@@ -21,7 +21,7 @@
   numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, heartbeats.
 - `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core.
 - `src/mcp/`: stdio MCP server injected into every session pan runs, so agents can ask/hand off to each other.
-- `src/cli/`: the composition root: `pan` commands and daemon start-up (`ensureHost`: `<home>/daemon.json` with
+- `src/cli/`: the composition root: `pan` commands, the TUI's default filter in `config.json` (`config-file.ts`), and daemon start-up (`ensureHost`: `<home>/daemon.json` with
   port + token, re-read before every redial; one launcher at a time via a SQLite lock, which shutdown also holds
   until the sessions are released; a daemon that dies while booting fails the launcher at once); one-shot commands run the
   core in-process when no host is running. `new` exits 1 when a profile failed; a bounded `-w` watch exits 1 when a
@@ -34,7 +34,7 @@
 - `src/tui/`: OpenTUI terminal UI over a `PanClient` (`state.ts` pure state + event reducer, `theme.ts` the
   palette every TUI color comes from plus the model pill and meters, `view.ts` styled list, transcript and usage
   text, `bars.ts` prompt bar and terminal title, `lines.ts` info line (the composer's top border) and status line, `git.ts` the cwd's branch
-  state from `git status`, `slash.ts` slash command table and completion, `attach.ts` images from the clipboard
+  state from `git status`, `slash.ts` slash command table and completion, `filter.ts` what a `/filter` text keeps, `attach.ts` images from the clipboard
   (`osascript`) and from dropped paths, `md.ts` markdown as rows,
   `commands.ts` composer commands and help, `layout.ts` widths and pane heights, `rex.ts` the program status
   (OSC 7501) and Rex panes, `app.ts` widgets, keys and mouse).

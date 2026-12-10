@@ -21,6 +21,7 @@ import type {
   StartRequest,
   StartResult,
 } from "../types.ts";
+import { readFilter, saveFilter, withSchema } from "./config-file.ts";
 import {
   NO_HOST,
   ensureHost,
@@ -550,8 +551,11 @@ const tui: Command = {
   run: async (_argv, config) => {
     const client = await ensureHost(config);
     try {
-      const { permissions, listRefreshMs } = config;
-      await runTui(client, { cwd: process.cwd(), permissions, listRefreshMs }, SELF);
+      const { permissions, listRefreshMs, home } = config;
+      const filter = await readFilter(home);
+      const save = async (next: string | null) => saveFilter(home, next);
+      const init = { cwd: process.cwd(), permissions, listRefreshMs, filter, saveFilter: save };
+      await runTui(client, init, SELF);
     } finally {
       client.close();
     }
@@ -591,7 +595,7 @@ const configCmd: Command = {
   run: async (argv) => {
     const { values } = parse(argv, { write: { type: "boolean" } });
     const { path, exists, content } = await filledConfigFile();
-    const json = `${JSON.stringify(content, null, 2)}\n`;
+    const json = `${JSON.stringify(withSchema(content), null, 2)}\n`;
     if (values.write) {
       await Bun.write(path, json);
       out(`wrote ${path}`);

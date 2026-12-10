@@ -103,7 +103,9 @@ refetch its state.
 ## Config (`~/.pan/config.json`, `PAN_HOME` to move it)
 
 `pan config` prints the file with every default filled in (its path on stderr); `pan config --write` saves that to it,
-keeping the values already there. Built-in profiles stay out of it (`pan profiles` lists them). pan records its
+keeping the values already there. Its `$schema` is
+[`schemas/config.schema.json`](../schemas/config.schema.json), published at
+`https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json` for editors. Built-in profiles stay out of it (`pan profiles` lists them). pan records its
 defaults in `~/.pan/defaults.json`; when they change, `config.json` gets every changed default (overwriting its value)
 and every missing one, and keeps the rest.
 
@@ -118,6 +120,7 @@ untracked files or a live session still works in it, and deletes its branch when
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json",
   "port": 7433,
   "permissions": "ask",
   "bridge": true,
@@ -127,6 +130,7 @@ untracked files or a live session still works in it, and deletes its branch when
   "worktree": "none",
   "worktreeCleanup": "keep",
   "allowedOrigins": ["views://"],
+  "filter": "codex 2d",
   "img": {
     "model": "google/gemini-3.1-flash-image",
     "dir": "~/.pan/img",
@@ -152,6 +156,8 @@ untracked files or a live session still works in it, and deletes its branch when
 Built-in profiles: `claude`, `codex`, `agy`; `zai` and `openrouter` appear when `ZAI_API_KEY` / `OPENROUTER_API_KEY`
 are set; a profile with a built-in's id replaces it. `"$NAME"` values read the environment. `listRefreshMs`: how often
 the TUI re-reads the session list, so sessions started outside pan (a CLI, sub-agents) show up; `0` turns it off.
+`filter`: the TUI's list filter at start, as `/filter` takes it; `/filter --set-default` writes it, `--clear-default` and
+`--clear` remove it.
 
 A claude profile's `config` is its Claude Code config dir (login, settings, sessions), passed as `CLAUDE_CONFIG_DIR`
 unless it is the default (`$CLAUDE_CONFIG_DIR` or `~/.claude`). Without it, a profile with `ANTHROPIC_BASE_URL` gets
