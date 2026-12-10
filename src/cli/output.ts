@@ -212,10 +212,13 @@ export function usageLines(report: UsageReport, color: ColorMode) {
   const paint = painter(color);
   const note = report.note ? paint(`  (${stripTerminalEscapes(report.note)})`, "dim") : "";
   const title = `${paint(stripTerminalEscapes(report.label), "bold")}${note}`;
-  if (report.error) {
+  if (report.error && report.windows.length === 0) {
     return [title, paint(`  error: ${stripTerminalEscapes(report.error)}`, "red")];
   }
-  return [title, ...report.windows.map((w) => `  ${windowText(w, paint)}`)];
+  const stale = report.error
+    ? [paint(`  stale: ${stripTerminalEscapes(report.error)}`, "dim")]
+    : [];
+  return [title, ...report.windows.map((w) => `  ${windowText(w, paint)}`), ...stale];
 }
 
 /** Agent markdown for a terminal, styled like the TUI's transcript with color; without, as written. */

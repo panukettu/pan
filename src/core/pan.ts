@@ -71,6 +71,7 @@ import {
 
 const LIST_TTL_MS = 3000;
 const DEFAULT_LIMIT = 200;
+const INTERRUPT_TIMEOUT_MS = 5000;
 const BRIDGE_PREFIX = "bridge:";
 /** Asks and consults stay off the event stream except their prompts and usage. */
 const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>([
@@ -150,6 +151,18 @@ async function abortOf(signal: AbortSignal | undefined): Promise<never> {
       stop();
     }
   });
+}
+
+async function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Sends the prompt and waits for the turn it starts; resolves to that turn's error. */
@@ -440,7 +453,15 @@ export class Pan implements PanClient {
   }
 
   async interrupt(id: string) {
-    await this.requireLive(id).handle?.interrupt();
+    const { handle } = this.requireLive(id);
+    if (!handle) {
+      return;
+    }
+    await withTimeout(
+      handle.interrupt(),
+      INTERRUPT_TIMEOUT_MS,
+      `interrupt timed out after ${INTERRUPT_TIMEOUT_MS / 1000}s; press R (or run \`pan release\`) to reset the session`,
+    );
   }
 
   /** A changed permission mode is stored too, so a later resume keeps it. */

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { mkdirSync, utimesSync } from "node:fs";
 import path from "node:path";
 
@@ -660,6 +660,65 @@ describe("pan core over the websocket API", () => {
     await core.usage(true);
     expect(reads).toBe(2);
     await core.dispose();
+  });
+
+  test("failed usage refresh keeps previous windows with error and retries without waiting 60s", async () => {
+    const fakes = fakeDrivers();
+    const { usage } = fakes.drivers.codex;
+    let fail = false;
+    let reads = 0;
+    fakes.drivers.codex.usage = async (profile) => {
+      reads += 1;
+      if (fail) {
+        throw new Error("network down");
+      }
+      return usage(profile);
+    };
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    try {
+      const first = (await core.usage(true)).find((r) => r.source === "codex");
+      expect(first?.error).toBeNull();
+      expect(first?.windows).toHaveLength(1);
+
+      fail = true;
+      const stale = (await core.usage(true)).find((r) => r.source === "codex");
+      expect(stale?.error).toContain("network down");
+      expect(stale?.windows).toEqual(first?.windows);
+
+      fail = false;
+      const recovered = (await core.usage(false)).find((r) => r.source === "codex");
+      expect(reads).toBe(3);
+      expect(recovered?.error).toBeNull();
+      expect(recovered?.windows).toEqual(first?.windows);
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("interrupt() times out on a wedged session handle and suggests releasing it", async () => {
+    const fakes = fakeDrivers();
+    const baseOpen = fakes.drivers.codex.open;
+    fakes.drivers.codex.open = async (opts, sink) => {
+      const handle = await baseOpen(opts, sink);
+      handle.send = async () => {
+        sink({ type: "turn", phase: "started", error: null });
+        await Promise.resolve();
+      };
+      handle.interrupt = async () => new Promise(() => undefined);
+      return handle;
+    };
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    try {
+      const started = await core.start({ profiles: ["codex"], cwd: "/work", text: "hang" });
+      const id = started.sessions[0]?.id ?? "";
+      jest.useFakeTimers();
+      const interrupting = core.interrupt(id);
+      jest.advanceTimersByTime(5001);
+      await expect(interrupting).rejects.toThrow("press R");
+    } finally {
+      jest.useRealTimers();
+      await core.dispose();
+    }
   });
 
   test("an interrupted turn cancels the consult it started; other consults keep running", async () => {

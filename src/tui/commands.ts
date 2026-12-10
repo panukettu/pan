@@ -50,6 +50,7 @@ const LIST_HELP: HelpRow[] = [
     "the selected session's permission mode, and new sessions': ask, auto, full (composer too)",
   ],
   ["e", "expand / collapse every tool call and thought"],
+  ["-", "expand / collapse a session's sub-agents"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
   ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],

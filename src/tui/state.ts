@@ -89,6 +89,8 @@ export interface TuiState {
   models: Map<string, SessionModel[]>;
   /** sessions whose tool output is shown in full */
   expanded: Set<string>;
+  /** parent sessions whose child / sub-agent rows are expanded in the list */
+  expandedParents: Set<string>;
   /** sessions with a turn running → when the TUI saw it start */
   turns: Map<string, number>;
   notice: string;
@@ -123,6 +125,19 @@ export type TuiInit = TuiStart &
     saveFilter: (filter: string | null) => Promise<void>;
   };
 
+function initialCollections() {
+  return {
+    marked: new Set<string>(),
+    timelines: new Map<string, Timeline>(),
+    commands: new Map<string, SessionCommand[]>(),
+    models: new Map<string, SessionModel[]>(),
+    expanded: new Set<string>(),
+    expandedParents: new Set<string>(),
+    turns: new Map<string, number>(),
+    drafts: new Map<string, string>(),
+  };
+}
+
 export function initialState({ cwd, permissions, filter }: TuiStart): TuiState {
   return {
     sessions: [],
@@ -130,25 +145,18 @@ export function initialState({ cwd, permissions, filter }: TuiStart): TuiState {
     view: "sessions",
     groupCursor: null,
     connection: "open",
-    marked: new Set(),
     filter,
-    timelines: new Map(),
     prompts: [],
     usage: [],
     profiles: [],
     groups: [],
     cwd,
     permissions,
-    commands: new Map(),
-    models: new Map(),
-    expanded: new Set(),
-    turns: new Map(),
     notice: "",
     output: null,
     draft: "",
     answers: [],
     images: [],
-    drafts: new Map(),
     usageShown: true,
     history: { lines: [], at: 0, draft: "" },
     trail: { ids: [], at: -1 },
@@ -157,6 +165,7 @@ export function initialState({ cwd, permissions, filter }: TuiStart): TuiState {
     git: null,
     unseen: false,
     amphetamine: { active: false, lidClosed: false },
+    ...initialCollections(),
   };
 }
 
@@ -189,20 +198,103 @@ function listFilter(state: TuiState) {
   return parseFilter(state.filter, knownSources(state.sessions, state.profiles));
 }
 
-/** Shown sessions newest first, each followed by those started from it. */
-export function visibleSessions(state: TuiState) {
+export interface ChildSummary {
+  count: number;
+  waiting: boolean;
+  running: boolean;
+}
+
+function filteredSessions(state: TuiState) {
   const filter = listFilter(state);
   const now = Date.now();
-  const shown = state.sessions.filter((s) => !s.ephemeral && sessionMatches(filter, s, now));
+  return state.sessions.filter((s) => !s.ephemeral && sessionMatches(filter, s, now));
+}
+
+function withChildren(
+  session: SessionInfo,
+  children: Map<string, SessionInfo[]>,
+  expanded: Set<string>,
+  seen = new Set<string>(),
+): SessionInfo[] {
+  seen.add(session.id);
+  if (!expanded.has(session.id)) {
+    return [session];
+  }
+  const under = (children.get(session.id) ?? []).filter((c) => !seen.has(c.id));
+  return [session, ...under.flatMap((c) => withChildren(c, children, expanded, seen))];
+}
+
+/** Shown sessions newest first, each followed by its expanded child / sub-agent sessions. */
+export function visibleSessions(state: TuiState) {
+  const shown = filteredSessions(state);
   const ids = new Set(shown.map((s) => s.id));
   const children = Map.groupBy(shown, (s) => s.parentId ?? "");
   const roots = shown.filter((s) => !s.parentId || !ids.has(s.parentId));
-  return roots.flatMap((s) => withChildren(s, children));
+  return roots.flatMap((s) => withChildren(s, children, state.expandedParents));
 }
 
-function withChildren(session: SessionInfo, children: Map<string, SessionInfo[]>): SessionInfo[] {
-  const under = children.get(session.id) ?? [];
-  return [session, ...under.flatMap((c) => withChildren(c, children))];
+function descendantsOf(
+  id: string,
+  children: Map<string, SessionInfo[]>,
+  seen = new Set<string>([id]),
+): SessionInfo[] {
+  const direct = (children.get(id) ?? []).filter((c) => !seen.has(c.id));
+  for (const child of direct) {
+    seen.add(child.id);
+  }
+  return direct.flatMap((c) => [c, ...descendantsOf(c.id, children, seen)]);
+}
+
+/** Per parent in the filtered list: total descendant count and whether any descendant waits or runs. */
+export function sessionChildrenInfo(state: TuiState): Map<string, ChildSummary> {
+  const shown = filteredSessions(state);
+  const children = Map.groupBy(shown, (s) => s.parentId ?? "");
+  const waiting = new Set(waitingIds(state));
+  const result = new Map<string, ChildSummary>();
+  for (const session of shown) {
+    const descendants = descendantsOf(session.id, children);
+    if (descendants.length > 0) {
+      result.set(session.id, {
+        count: descendants.length,
+        waiting: descendants.some((d) => waiting.has(d.id)),
+        running: descendants.some((d) => d.attached && d.state === "running"),
+      });
+    }
+  }
+  return result;
+}
+
+/** Expand ancestors of `id` so it appears in `visibleSessions` when present in `state.sessions`. */
+export function expandAncestors(state: TuiState, id: string) {
+  const byId = new Map(state.sessions.map((s) => [s.id, s]));
+  const seen = new Set<string>([id]);
+  let parentId = byId.get(id)?.parentId ?? null;
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId);
+    state.expandedParents.add(parentId);
+    parentId = byId.get(parentId)?.parentId ?? null;
+  }
+}
+
+function toggleSet(set: Set<string>, id: string) {
+  if (!set.delete(id)) {
+    set.add(id);
+  }
+}
+
+/**
+ * Toggle children of `id`, or collapse `id`'s expanded parent when `id` has no children of its own.
+ * Returns the session id that should stay selected, or null when nothing toggled.
+ */
+export function toggleChildren(state: TuiState, id: string): string | null {
+  const shown = filteredSessions(state);
+  const hasChildren = shown.some((s) => s.parentId === id);
+  if (hasChildren) {
+    toggleSet(state.expandedParents, id);
+    return id;
+  }
+  const parentId = shown.find((s) => s.id === id)?.parentId ?? null;
+  return parentId && state.expandedParents.delete(parentId) ? parentId : null;
 }
 
 function upsertSession(state: TuiState, session: SessionInfo) {

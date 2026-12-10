@@ -52,7 +52,7 @@ CLI, driven through the interface that vendor ships for programmatic use:
 | Z.ai, OpenRouter | the `claude` binary with `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` as each vendor documents | API-key billing, not a subscription                             |
 
 Usage comes from the vendors' own commands/endpoints: `claude -p /usage` (plus live `rate_limit_event`s, counted per
-claude config dir, i.e. account; not from profiles with `ANTHROPIC_BASE_URL`), codex `account/rateLimits/read`, `agy usage`, Z.ai quota API, OpenRouter `/api/v1/key`. Neither spends model tokens. Reports are cached 60 s per source;
+claude config dir, i.e. account; not from profiles with `ANTHROPIC_BASE_URL`), codex `account/rateLimits/read`, `agy usage`, Z.ai quota API, OpenRouter `/api/v1/key`. Neither spends model tokens. Reports are cached 60 s per source (failed refreshes preserve previous windows with `error` and retry on the next read);
 concurrent reads, refreshes included, join the fetch already running.
 
 ## Sessions

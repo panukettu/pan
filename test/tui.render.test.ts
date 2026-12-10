@@ -1212,4 +1212,55 @@ describe("transcript", () => {
     const frame = await r.until((f) => f.includes("See big"), "the long link");
     expect(frame).toContain("https://example.com/");
   });
+
+  test("sub-agents start collapsed with a count badge on their root and toggle with `-`", async () => {
+    const spy = new Spy();
+    const r = await rig(100, { wrap: spy.wrap });
+    const [root] = await r.pan.sessions();
+    const now = Date.now();
+    spy.emit({
+      type: "session",
+      session: {
+        ...root!,
+        id: "codex:sub-1",
+        nativeId: "sub-1",
+        title: "Subagent Alpha",
+        parentId: root!.id,
+        transcriptOnly: true,
+        updatedAt: now,
+      },
+    });
+    spy.emit({
+      type: "session",
+      session: {
+        ...root!,
+        id: "codex:sub-2",
+        nativeId: "sub-2",
+        title: "Subagent Beta",
+        parentId: root!.id,
+        transcriptOnly: true,
+        updatedAt: now - 1000,
+      },
+    });
+    const collapsed = await r.until((f) => f.includes("▸2 "), "the collapsed sub-agent count");
+    expect(collapsed).toContain("sessions (1)");
+    expect(collapsed).not.toContain("Subagent Alpha");
+
+    r.t.mockInput.pressKey("-");
+    const expanded = await r.until((f) => f.includes("Subagent Alpha"), "expanded sub-agents");
+    expect(expanded).toContain("sessions (3)");
+    expect(expanded).toContain("▾2 ");
+    expect(expanded).toContain("↳ Subagent Alpha");
+    expect(expanded).toContain("↳ Subagent Beta");
+
+    // Pressing `-` while on a sub-agent collapses back onto its parent.
+    r.t.mockInput.pressKey("j");
+    await r.until((f) => /▌.*↳ Subagent Alpha/u.test(f), "sub-agent selected");
+    r.t.mockInput.pressKey("-");
+    const refolded = await r.until(
+      (f) => f.includes("▸2 ") && !f.includes("Subagent Alpha"),
+      "refolded onto root",
+    );
+    expect(refolded).toContain("sessions (1)");
+  });
 });

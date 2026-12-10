@@ -64,6 +64,8 @@ import {
   setSessions,
   setTimeline,
   shownPermissions,
+  expandAncestors,
+  toggleChildren,
   toggleGroupMarks,
   type TuiInit,
   type Answer,
@@ -551,6 +553,17 @@ export class TuiApp {
     this.move(1);
   }
 
+  private async toggleChildren() {
+    const id = this.state.selected;
+    if (!id) {
+      return;
+    }
+    const next = toggleChildren(this.state, id);
+    if (next && next !== id) {
+      await this.select(next);
+    }
+  }
+
   private toggleToolOutput() {
     const id = this.state.selected;
     if (!id) {
@@ -613,9 +626,10 @@ export class TuiApp {
     await this.reveal(id);
   }
 
-  /** Selects `id` in the session list, without a filter that would hide it. */
+  /** Selects `id` in the session list, expanding collapsed parents and dropping a filter only if needed. */
   private async reveal(id: string) {
     this.state.view = "sessions";
+    expandAncestors(this.state, id);
     if (!visibleSessions(this.state).some((s) => s.id === id)) {
       this.state.filter = "";
     }
@@ -886,6 +900,7 @@ export class TuiApp {
       pageup: () => this.w.scroll.scrollBy(-this.renderer.height / 2),
       end: () => this.toBottom(),
       space: () => this.toggleMark(),
+      "-": async () => this.toggleChildren(),
       e: () => this.toggleToolOutput(),
       g: () => this.markGroup(),
       G: () => this.setView(this.state.view === "groups" ? "sessions" : "groups"),
@@ -1024,6 +1039,7 @@ export class TuiApp {
         this.state.output = result.output;
       }
       if (result.select) {
+        expandAncestors(this.state, result.select);
         await this.select(result.select);
       }
       if (result.defaultFilter !== undefined) {

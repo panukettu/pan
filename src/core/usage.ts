@@ -66,7 +66,7 @@ export class UsageBoard {
 
   private async get(source: string, refresh: boolean) {
     const cached = this.cache.get(source);
-    if (cached && !refresh && Date.now() - cached.fetchedAt < TTL_MS) {
+    if (cached && !cached.error && !refresh && Date.now() - cached.fetchedAt < TTL_MS) {
       return cached;
     }
     // A fetch already running is the fresh read, even for a refresh.
@@ -83,9 +83,17 @@ export class UsageBoard {
     return load;
   }
 
+  private keepWindowsOnError(source: string, report: UsageReport) {
+    const prev = this.cache.get(source);
+    if (!report.error || !prev || prev.windows.length === 0) {
+      return report;
+    }
+    return { ...prev, error: report.error };
+  }
+
   private async load(source: string, fetcher: Fetcher) {
     try {
-      const report = await fetchReport(source, fetcher);
+      const report = this.keepWindowsOnError(source, await fetchReport(source, fetcher));
       this.cache.set(source, report);
       return report;
     } finally {

@@ -30,10 +30,12 @@ import type { Columns, Layout } from "./layout.ts";
 import { TAB, markdownRows } from "./md.ts";
 import { HELP_KEYS } from "./slash.ts";
 import {
+  type ChildSummary,
   type Output,
   type TuiState,
   cursorGroup,
   groupMarked,
+  sessionChildrenInfo,
   visibleGroups,
   visibleSessions,
   waitingIds,
@@ -112,15 +114,52 @@ function idCell(state: TuiState, session: SessionInfo, width: number) {
   return width > 0 ? cell(shortId(session, state.sessions), width) : "";
 }
 
-/** Listed sessions that wait for an answer, and those listed under the session they were started from. */
+/** Listed sessions that wait for an answer, child markers, and parent descendant summaries. */
 interface RowMarks {
   waiting: Set<string>;
   children: Set<string>;
+  groups: Map<string, ChildSummary>;
+  expanded: Set<string>;
+}
+
+function badgeTone(info: ChildSummary, expanded: boolean) {
+  if (expanded) {
+    return TONE.subtle;
+  }
+  if (info.waiting) {
+    return TONE.yellow;
+  }
+  return info.running ? TONE.cyan : TONE.accent;
+}
+
+function badgeChunk(id: string, room: number, marks: RowMarks): TextChunk[] {
+  const info = marks.groups.get(id);
+  if (!info || room <= 0) {
+    return [];
+  }
+  const expanded = marks.expanded.has(id);
+  const tag = clipCells(`${expanded ? "▾" : "▸"}${info.count} `, room);
+  return tag ? [badgeTone(info, expanded).fg(tag)] : [];
+}
+
+function titleChunks(session: SessionInfo, width: number, marks: RowMarks): TextChunk[] {
+  if (width <= 0) {
+    return [];
+  }
+  const text = session.name || session.lastMessage || session.title || session.id;
+  const room = width - 1;
+  const lead = marks.children.has(session.id) ? clipCells("↳ ", room) : "";
+  const badge = badgeChunk(session.id, room - cells(lead), marks);
+  const used = cells(lead) + widthOf(badge);
+  const body = fit(text, Math.max(0, room - used));
+  return [
+    ...(lead ? [TONE.subtle.fg(lead)] : []),
+    ...badge,
+    session.attached ? bold(`${body} `) : chunk(`${body} `),
+  ];
 }
 
 function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, marks: RowMarks) {
-  const text = session.name || session.lastMessage || session.title || session.id;
-  const message = cell(marks.children.has(session.id) ? `↳ ${text}` : text, columns.title);
   const selected = session.id === state.selected;
   const model = showsModel(session, columns);
   const row = [
@@ -129,7 +168,7 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, mar
     TONE.subtle.fg(` ${cell(ago(session.updatedAt), columns.meta)}`),
     painted(cell(session.profile, columns.profile), PROVIDER_COLOR[session.provider]),
     TONE.subtle.fg(idCell(state, session, columns.id)),
-    session.attached ? bold(message) : chunk(message),
+    ...titleChunks(session, columns.title, marks),
     TONE.subtle.fg(folderCell(session, columns, model)),
     ...(model ? modelCell(session, columns.model) : []),
     chunk(NL),
@@ -177,9 +216,11 @@ export function sessionList(state: TuiState, layout: Layout, height: number) {
   }
   const ids = new Set(sessions.map((s) => s.id));
   const children = sessions.filter((s) => s.parentId !== null && ids.has(s.parentId));
-  const marks = {
+  const marks: RowMarks = {
     waiting: new Set(waitingIds(state)),
     children: new Set(children.map((s) => s.id)),
+    groups: sessionChildrenInfo(state),
+    expanded: state.expandedParents,
   };
   const rows = shown(sessions, state.selected, height).flatMap((s) =>
     sessionRow(state, s, layout.columns, marks),
@@ -336,18 +377,32 @@ function usageWindow(report: UsageReport, inner: number) {
   ]);
 }
 
+function usageNote(report: UsageReport) {
+  if (!report.error || report.windows.length === 0) {
+    return report.note;
+  }
+  return report.note ? `${report.note} · stale` : "stale";
+}
+
 /** The usage panel, `width` cells including its border. */
 export function usagePanel(reports: UsageReport[], width: number) {
   if (reports.length === 0) {
     return new StyledText([TONE.subtle.fg("usage: loading…")]);
   }
   const inner = width - 2;
-  const chunks = reports.flatMap((r) => [
-    bold(TONE.cream.fg(clipCells(r.label, inner))),
-    TONE.subtle.fg(r.note ? clipCells(` ${r.note}`, Math.max(0, inner - cells(r.label))) : ""),
-    chunk(NL),
-    ...(r.error ? [TONE.red.fg(indented(r.error, inner))] : usageWindow(r, inner)),
-  ]);
+  const chunks = reports.flatMap((r) => {
+    const note = usageNote(r);
+    const body =
+      r.error && r.windows.length === 0
+        ? [TONE.red.fg(indented(r.error, inner))]
+        : usageWindow(r, inner);
+    return [
+      bold(TONE.cream.fg(clipCells(r.label, inner))),
+      TONE.subtle.fg(note ? clipCells(` ${note}`, Math.max(0, inner - cells(r.label))) : ""),
+      chunk(NL),
+      ...body,
+    ];
+  });
   return new StyledText(chunks);
 }
 
@@ -364,9 +419,13 @@ function windowChunks(w: UsageWindow): TextChunk[] {
 
 /** A source's rows: its label, then its windows (or error) side by side, wrapping under the label. */
 function sourceRows(report: UsageReport, label: number, inner: number): Row[] {
-  const entries = report.error
-    ? wrapWords(report.error, inner - label - 2).map((line) => [TONE.red.fg(`  ${line}`)])
-    : report.windows.map((w) => windowChunks(w));
+  const entries =
+    report.error && report.windows.length === 0
+      ? wrapWords(report.error, inner - label - 2).map((line) => [TONE.red.fg(`  ${line}`)])
+      : [
+          ...report.windows.map((w) => windowChunks(w)),
+          ...(report.error ? [[TONE.subtle.fg("  stale")]] : []),
+        ];
   const rows: Row[] = [];
   let row: Row = [bold(TONE.cream.fg(fit(report.label, label)))];
   for (const entry of entries) {
@@ -396,10 +455,11 @@ function peak(report: UsageReport) {
 /** A source's fullest window in a few cells, for narrow terminals. */
 export function usageSummary(report: UsageReport): TextChunk[] {
   const level = levelTone(peak(report));
-  return [
-    TONE.subtle.fg(`${clipCells(report.label, 12)} `),
-    report.error ? TONE.red.fg("!") : level.fg(`${Math.round(peak(report))}%`),
-  ];
+  const value =
+    report.error && report.windows.length === 0
+      ? TONE.red.fg("!")
+      : level.fg(`${Math.round(peak(report))}%`);
+  return [TONE.subtle.fg(`${clipCells(report.label, 12)} `), value];
 }
 
 type Entry = Item | Work;

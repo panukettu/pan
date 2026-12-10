@@ -308,7 +308,7 @@ describe("layout", () => {
     expect(filled.length).toBeGreaterThan(0);
   });
 
-  test("a session started from another lists right under it, marked", () => {
+  test("child sessions collapse under their parent with a count indicator and expand on toggle", () => {
     const state = stateWith("a", []);
     const now = Date.now();
     state.sessions = [
@@ -316,10 +316,17 @@ describe("layout", () => {
       { ...session("o", "other"), updatedAt: now - 1000 },
       { ...session("p", "parent"), updatedAt: now - 2000 },
     ];
+    expect(visibleSessions(state).map((s) => s.id)).toEqual(["o", "p"]);
+    const collapsed = plain(sessionList(state, layoutFor(140), 10)).split("\n");
+    expect(collapsed[1]).toContain("▸1 parent");
+    expect(collapsed.join("\n")).not.toContain("the child's words");
+
+    state.expandedParents.add("p");
     expect(visibleSessions(state).map((s) => s.id)).toEqual(["o", "p", "c"]);
-    const rows = plain(sessionList(state, layoutFor(140), 10)).split("\n");
-    expect(rows[2]).toContain("↳ the child's words");
-    expect(rows[1]).not.toContain("↳");
+    const expanded = plain(sessionList(state, layoutFor(140), 10)).split("\n");
+    expect(expanded[1]).toContain("▾1 parent");
+    expect(expanded[2]).toContain("↳ the child's words");
+    expect(expanded[1]).not.toContain("↳");
   });
 
   test("the folder sits right before the model, or at the row's end without one", () => {
@@ -394,6 +401,20 @@ describe("layout", () => {
     expect(text.replace(/\s+/gu, " ")).toContain("authentication failed, the key was refused");
     expect(rows[1]).toMatch(/^ {11} /u);
     expect(text).not.toContain("…");
+  });
+
+  test("stale usage report with error still renders its previous windows in panel, rows, and summary", () => {
+    const stale = { ...usage, label: "Codex", error: "network down" };
+    const panel = plain(usagePanel([stale], 40));
+    expect(panel).toContain("42%");
+    expect(panel).toContain("stale");
+    const rows = plain(usageRows([stale], 50));
+    expect(rows).toContain("42%");
+    expect(rows).toContain("stale");
+    const state = stateWith("b", []);
+    state.usage = [stale];
+    const summary = plain(statusLine(state, fitUsage(layoutFor(80), 3, 1)));
+    expect(summary).toContain("Codex 42%");
   });
 
   test("without rows for the usage panel the status line carries a usage summary and the first key hints", () => {
