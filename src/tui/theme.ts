@@ -1,4 +1,14 @@
-import { RGBA, type TextChunk, bg, bold, fg, italic, underline } from "@opentui/core";
+import {
+  MAX_LINK_URL_BYTES,
+  RGBA,
+  type TextChunk,
+  bg,
+  bold,
+  fg,
+  italic,
+  link,
+  underline,
+} from "@opentui/core";
 
 import { isHex } from "../shared/format.ts";
 import type { Hex, NamedStyle, Segment, Style } from "../types.ts";
@@ -67,7 +77,11 @@ export function painted(text: string, ...styles: Style[]) {
 }
 
 export function segmentChunk(segment: Segment) {
-  return painted(segment.text, ...segment.styles);
+  const out = painted(segment.text, ...segment.styles);
+  if (!segment.url || Buffer.byteLength(segment.url) > MAX_LINK_URL_BYTES) {
+    return out;
+  }
+  return link(segment.url)(out);
 }
 
 /** `bg` behind every chunk that has no background of its own. */

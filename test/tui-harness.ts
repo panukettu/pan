@@ -25,7 +25,7 @@ export function testConfig(home: string): Config {
       { id: "codex", provider: "codex", label: "Codex" },
       { id: "agy", provider: "agy", label: "Antigravity" },
     ],
-    img: { model: "x", dir: home },
+    img: { provider: "openrouter", model: "x", dir: home },
     handoffChars: 10_000,
     worktree: "none",
     worktreeCleanup: "keep",

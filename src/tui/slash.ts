@@ -15,7 +15,7 @@ export const COMMANDS = {
   answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
   model: { usage: "NAME", about: "the selected session's model from its next turn" },
   effort: { usage: "LEVEL", about: "the selected session's reasoning effort from its next turn" },
-  img: { usage: "PROMPT", about: "image via OpenRouter" },
+  img: { usage: "PROMPT", about: "generate an image (OpenRouter or agy)" },
   cd: { usage: "DIR", about: "the cwd for new sessions" },
   perm: {
     usage: "ask|auto|full",

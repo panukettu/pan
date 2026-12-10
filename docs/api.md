@@ -35,7 +35,7 @@ const client = await connect("ws://127.0.0.1:7433/ws", { token, events: [session
 | `consult({id, profiles, question, context, deliver, withTurn})`             | read-only peer opinions, with the source's conversation unless `context: false`; optionally posted back; `withTurn`: cancelled when the source's running turn ends or it detaches (`{ok: false, text: "cancelled with the asking turn"}`) |
 | `ask({profile, cwd, text, files, images, keep})`                            | one-shot read-only answer; `profile` defaults to `askProfile`; `keep`: its session is saved, unlisted, and the result carries its `id`                                                                                                    |
 | `keep(id)` / `discard(id)`                                                  | list / delete a kept ask's session (only such a session; agy can't delete, so it stays unlisted)                                                                                                                                          |
-| `img({prompt, models, dir, aspectRatio})`                                   | images via OpenRouter, saved to `img.dir`                                                                                                                                                                                                 |
+| `img({prompt, provider, models, dir, aspectRatio})`                         | images via OpenRouter or an ephemeral `agy` session (`img.provider`), saved to `img.dir`                                                                                                                                                  |
 | `usage(refresh)`                                                            | per-source windows `{label, usedPercent, resetsAt}`; cached 60 s; concurrent reads of a source, refreshes included, share one fetch                                                                                                       |
 | `profiles()` · `groups()` · `pending()` · `terminal(id)` · `version()`      | config profiles · groups · waiting prompts · native resume command · host version                                                                                                                                                         |
 
@@ -132,6 +132,7 @@ untracked files or a live session still works in it, and deletes its branch when
   "allowedOrigins": ["views://"],
   "filter": "codex 2d",
   "img": {
+    "provider": "openrouter",
     "model": "google/gemini-3.1-flash-image",
     "dir": "~/.pan/img",
     "aspectRatio": "16:9"

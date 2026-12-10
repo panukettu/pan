@@ -31,8 +31,8 @@ const INLINE = new RegExp(
     String.raw`\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)\)`,
     String.raw`(?<![\w*])\*(?<star>[^*\s](?:[^*]*[^*\s])?)\*(?![\w*])`,
     String.raw`(?<!\w)_(?<under>[^_\s](?:[^_]*[^_\s])?)_(?!\w)`,
-    String.raw`<(?<auto>https?:\/\/[^>\s]+)>`,
-    String.raw`(?<bare>https?:\/\/[^\s<>()]*[^\s<>().,;:!?'"])`,
+    String.raw`<(?<auto>[a-z][a-z0-9+.-]*:\/\/[^>\s]+)>`,
+    String.raw`(?<bare>(?:https?|vscode|file):\/\/[^\s<>()]*[^\s<>().,;:!?'"])`,
   ].join("|"),
   "gu",
 );
@@ -42,9 +42,35 @@ const INLINE_STYLES: [string, MdStyle][] = [
   ["bold", "bold"],
   ["star", "italic"],
   ["under", "italic"],
-  ["auto", "link"],
-  ["bare", "link"],
 ];
+
+const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/iu;
+
+function hasControl(text: string) {
+  for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function linkSpans(text: string, rawUrl: string): MdSpan[] {
+  if (!rawUrl || hasControl(rawUrl)) {
+    return [{ text, style: "link" }];
+  }
+  if (URI_SCHEME.test(rawUrl)) {
+    return [{ text, style: "link", url: rawUrl }];
+  }
+  if (text === rawUrl) {
+    return [{ text, style: "link" }];
+  }
+  return [
+    { text, style: "link" },
+    { text: ` (${rawUrl})`, style: "plain" },
+  ];
+}
 
 function plain(spans: MdSpan[], text: string) {
   if (text) {
@@ -52,20 +78,13 @@ function plain(spans: MdSpan[], text: string) {
   }
 }
 
-/** `[label](url)` keeps the url visible: terminals can't follow a hidden target. */
-function linkSpans(label: string, url: string): MdSpan[] {
-  if (label === url) {
-    return [{ text: url, style: "link" }];
-  }
-  return [
-    { text: label, style: "link" },
-    { text: ` (${url})`, style: "plain" },
-  ];
-}
-
 function matchSpans(groups: Groups): MdSpan[] {
   if (groups["label"] !== undefined && groups["url"] !== undefined) {
     return linkSpans(groups["label"], groups["url"]);
+  }
+  const url = groups["auto"] ?? groups["bare"];
+  if (url !== undefined) {
+    return linkSpans(url, url);
   }
   for (const [name, style] of INLINE_STYLES) {
     const text = groups[name];
@@ -211,7 +230,10 @@ const SPAN_STYLES: Record<MdStyle, Style[]> = {
 };
 
 function spanSegments(spans: MdSpan[], ...base: Style[]): Segment[] {
-  return spans.map((span) => ({ text: span.text, styles: [...base, ...SPAN_STYLES[span.style]] }));
+  return spans.map((span) => {
+    const styles = [...base, ...SPAN_STYLES[span.style]];
+    return span.url ? { text: span.text, styles, url: span.url } : { text: span.text, styles };
+  });
 }
 
 function dim(text: string): Segment {

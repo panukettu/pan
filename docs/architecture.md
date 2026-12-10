@@ -15,7 +15,7 @@
   agy, which can't).
 - `src/shared/`: pure helpers every layer may use: formatting plus the glyph, color and usage-level tables both
   terminal UIs share (`format.ts`), markdown parsing and its layout into styled segments (`markdown.ts`), segments
-  as ANSI with 24-bit or xterm-256 colors (`ansi.ts`), the image types providers take (`images.ts`), transcript text,
+  as ANSI with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), the image types providers take (`images.ts`), transcript text,
   RPC method list, `wire`.
 - `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a
   numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, heartbeats.

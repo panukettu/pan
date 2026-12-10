@@ -261,7 +261,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
       { id: "agy", provider: "agy", label: "Antigravity" },
       { id: "work", provider: "claude", label: "Claude (work account)" },
     ],
-    img: { model: "x", dir: home },
+    img: { provider: "openrouter", model: "x", dir: home },
     handoffChars: 10_000,
     worktree: "none",
     worktreeCleanup: "keep",

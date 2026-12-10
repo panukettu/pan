@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
 import nodePath from "node:path";
 
+import { getLinkId } from "@opentui/core";
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
 import { TuiApp } from "../src/tui/app.ts";
@@ -1136,7 +1137,7 @@ describe("transcript", () => {
         {
           id: "a1",
           kind: "assistant",
-          text: "## Plan\n```ts\nconst x = 1;\n```\n- **lex** chunks",
+          text: "## Plan\n```ts\nconst x = 1;\n```\n- **lex** chunks [spec](vscode://file/a/spec.md)",
           at,
         },
       ],
@@ -1147,8 +1148,16 @@ describe("transcript", () => {
     expect(collapsed).not.toContain("TAIL");
     expect(collapsed).toContain("╭ ts");
     expect(collapsed).toContain("│ const x = 1;");
-    expect(collapsed).toContain("• lex chunks");
+    expect(collapsed).toContain("• lex chunks spec");
+    expect(collapsed).not.toContain("vscode://file/a/spec.md");
     expect(collapsed).not.toMatch(/```|##|\*\*/u);
+    const lines = collapsed.split("\n");
+    const row = lines.findIndex((line) => line.includes("• lex chunks spec"));
+    const col = lines[row]!.indexOf("spec");
+    const linkId = r.t.renderer.currentRenderBuffer.withBuffers((buf) =>
+      getLinkId(buf.attributes[row * 100 + col] ?? 0),
+    );
+    expect(linkId).toBeGreaterThan(0);
     r.t.mockInput.pressKey("e");
     await r.until((f) => f.includes("TAIL"), "the whole thinking");
   });

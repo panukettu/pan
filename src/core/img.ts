@@ -13,9 +13,17 @@ interface Completion {
   choices?: { message?: { images?: ImagePart[]; content?: string } }[];
 }
 
+export interface AgyImageTarget {
+  target: string;
+  dir: string;
+  prompt: string;
+  model: string;
+}
+
 const DATA_URL = /^data:image\/(?<ext>[a-z0-9+]+);base64,(?<data>.+)$/su;
+const IMAGE_PATH = /(?:file:\/\/)?(?<file>\/[^\s"'`<>()[\]]+\.(?:png|jpe?g|webp|svg))/giu;
 const SLUG_MAX = 48;
-const TIMEOUT_MS = 180_000;
+export const IMG_TIMEOUT_MS = 180_000;
 
 function slug(text: string) {
   return text
@@ -29,6 +37,68 @@ function stamp(date = new Date()) {
   return `${date.getFullYear()}${twoDigits(date.getMonth() + 1)}${twoDigits(date.getDate())}-${twoDigits(date.getHours())}${twoDigits(date.getMinutes())}${twoDigits(date.getSeconds())}`;
 }
 
+export function imageFileName(model: string, prompt: string, ext: string) {
+  const name = model.split("/").at(-1) ?? model;
+  return `${stamp()}-${slug(prompt)}-${slug(name)}.${ext}`;
+}
+
+export function agyImagePrompt(prompt: string, target: string, aspectRatio?: string) {
+  return [
+    "Generate one image now using the `image-generator` subagent (Nano Banana). Do not write a plan or ask clarifying questions.",
+    `Brief: ${prompt}`,
+    ...(aspectRatio ? [`Aspect ratio: ${aspectRatio}`] : []),
+    `When \`image-generator\` finishes, copy the saved image file to \`${target}\` (keeping its own extension if not PNG) and reply with only the final file path.`,
+  ].join("\n");
+}
+
+function normalizedExt(filePath: string) {
+  const ext = nodePath.extname(filePath).slice(1).toLowerCase();
+  return ext === "jpeg" ? "jpg" : ext || "png";
+}
+
+function insideDir(filePath: string, dir: string) {
+  const rel = nodePath.relative(nodePath.resolve(dir), nodePath.resolve(filePath));
+  return Boolean(rel) && !rel.startsWith("..") && !nodePath.isAbsolute(rel);
+}
+
+function candidatePaths(texts: string[]) {
+  return texts.flatMap((text) =>
+    [...text.matchAll(IMAGE_PATH)]
+      .map((m) => m.groups?.["file"] ?? "")
+      .filter(Boolean)
+      .toReversed(),
+  );
+}
+
+async function findExistingImage(texts: string[]) {
+  for (const file of candidatePaths(texts)) {
+    if (await Bun.file(file).exists()) {
+      return file;
+    }
+  }
+  return null;
+}
+
+/** Resolves the image an agy session produced: at `target`, inside `dir`, or copied into `dir` from its output. */
+export async function collectAgyImage(texts: string[], spec: AgyImageTarget): Promise<ImgResult> {
+  if (await Bun.file(spec.target).exists()) {
+    return { model: spec.model, path: spec.target, error: null };
+  }
+  const found = await findExistingImage(texts);
+  if (!found) {
+    return { model: spec.model, path: null, error: texts[0] || "agy returned no image" };
+  }
+  if (insideDir(found, spec.dir)) {
+    return { model: spec.model, path: found, error: null };
+  }
+  const dest = nodePath.join(
+    spec.dir,
+    imageFileName(spec.model, spec.prompt, normalizedExt(found)),
+  );
+  await Bun.write(dest, Bun.file(found));
+  return { model: spec.model, path: dest, error: null };
+}
+
 async function generate(model: string, req: ImgRequest, key: string): Promise<Completion> {
   const aspect = req.aspectRatio;
   const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -40,7 +110,7 @@ async function generate(model: string, req: ImgRequest, key: string): Promise<Co
       modalities: ["image", "text"],
       ...(aspect ? { image_config: { aspect_ratio: aspect } } : {}),
     }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(IMG_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}: ${await response.text()}`);
@@ -76,15 +146,10 @@ function decodeImage(completion: Completion): Decoded {
   return { ext: ext === "jpeg" ? "jpg" : ext, data };
 }
 
-function fileName(model: string, prompt: string, ext: string) {
-  const name = model.split("/").at(-1) ?? model;
-  return `${stamp()}-${slug(prompt)}-${slug(name)}.${ext}`;
-}
-
 async function one(model: string, req: ImgRequest, dir: string, key: string): Promise<ImgResult> {
   try {
     const image = decodeImage(await generate(model, req, key));
-    const path = nodePath.join(dir, fileName(model, req.prompt, image.ext));
+    const path = nodePath.join(dir, imageFileName(model, req.prompt, image.ext));
     await Bun.write(path, Buffer.from(image.data, "base64"));
     return { model, path, error: null };
   } catch (error) {

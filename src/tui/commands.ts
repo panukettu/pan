@@ -199,8 +199,13 @@ const askCmd: Handler = async (client, state, arg) => {
   return {};
 };
 
-const imgCmd: Handler = async (client, _state, arg) => {
-  const results = await client.img({ prompt: arg });
+const imgCmd: Handler = async (client, state, arg) => {
+  const prompt = arg.trim();
+  if (!prompt) {
+    throw new Error(usage("img"));
+  }
+  state.notice = "generating image…";
+  const results = await client.img({ prompt });
   return { notice: results.map((r) => r.path ?? `${r.model}: ${r.error}`).join(" · ") };
 };
 

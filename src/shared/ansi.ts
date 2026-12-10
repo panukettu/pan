@@ -93,9 +93,20 @@ export function painter(mode: ColorMode): Paint {
   return PAINTERS[mode];
 }
 
+function paintSegment(segment: Segment, paint: Paint) {
+  const styled = paint(segment.text, ...segment.styles);
+  if (!segment.url) {
+    return styled;
+  }
+  if (paint === PAINTERS.none) {
+    return segment.url === segment.text ? styled : `${styled} (${segment.url})`;
+  }
+  return `\u001B]8;;${segment.url}\u001B\\${styled}\u001B]8;;\u001B\\`;
+}
+
 /** Segments as one ANSI-styled string. */
 export function paintSegments(segments: Segment[], paint: Paint) {
-  return segments.map((s) => paint(s.text, ...s.styles)).join("");
+  return segments.map((s) => paintSegment(s, paint)).join("");
 }
 
 /** An output stream: `isTTY` is unset when it isn't a terminal. */

@@ -113,6 +113,7 @@ export type MdStyle = "plain" | "bold" | "italic" | "code" | "link";
 export interface MdSpan {
   text: string;
   style: MdStyle;
+  url?: string;
 }
 
 export type MdBlock =
@@ -148,6 +149,7 @@ export type Style = NamedStyle | Hex;
 export interface Segment {
   text: string;
   styles: Style[];
+  url?: string;
 }
 
 /** The colors a terminal shows: none, the xterm 256-color palette, or 24-bit. */
@@ -330,6 +332,8 @@ export interface AskResult {
 
 export interface ImgRequest {
   prompt: string;
+  /** overrides `img.provider` */
+  provider?: ImgProvider;
   /** OpenRouter model ids; defaults to the config's img.model */
   models?: string[];
   dir?: string;
@@ -530,7 +534,11 @@ export interface Driver {
 
 /* ---------- config ---------- */
 
+/** `openrouter`: OpenRouter image-output models; `agy`: an ephemeral Antigravity session using `image-generator`. */
+export type ImgProvider = "openrouter" | "agy";
+
 export interface ImgConfig {
+  provider: ImgProvider;
   model: string;
   dir: string;
   aspectRatio?: string;

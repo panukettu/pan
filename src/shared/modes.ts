@@ -1,10 +1,15 @@
-import type { PermissionMode, ProviderId } from "../types.ts";
+import type { ImgProvider, PermissionMode, ProviderId } from "../types.ts";
 
 const PROVIDERS: readonly ProviderId[] = ["claude", "codex", "agy"];
+const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
 const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
 
 export function isProvider(value: string): value is ProviderId {
   return PROVIDERS.some((p) => p === value);
+}
+
+export function isImgProvider(value: string): value is ImgProvider {
+  return IMG_PROVIDERS.some((p) => p === value);
 }
 
 export function isPermissionMode(value: string): value is PermissionMode {

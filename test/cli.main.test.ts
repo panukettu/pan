@@ -51,7 +51,7 @@ describe("pan CLI", () => {
     expect(saved).toMatchObject({
       askProfile: "agy",
       listRefreshMs: 10000,
-      img: { model: expect.any(String) },
+      img: { provider: "openrouter", model: expect.any(String) },
     });
     expect(JSON.parse((await cli(["config"], home)).stdout)).toEqual(saved);
   });
@@ -134,5 +134,9 @@ describe("pan CLI", () => {
       'pan: unknown permission mode "sometimes" (ask, auto, full)\nusage: pan perm ID MODE\n',
     );
     expect(existsSync(path.join(perm.home, "daemon.json"))).toBe(false);
+    const imgBad = await cli(["img", "-p", "bogus", "red boat"]);
+    expect(imgBad.code).toBe(1);
+    expect(imgBad.stderr).toContain('unknown img provider "bogus"');
+    expect(existsSync(path.join(imgBad.home, "daemon.json"))).toBe(false);
   });
 });

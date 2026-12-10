@@ -1,3 +1,6 @@
+import { mkdir } from "node:fs/promises";
+import nodePath from "node:path";
+
 import { agyDriver } from "../providers/agy/index.ts";
 import { claudeDriver } from "../providers/claude/index.ts";
 import { codexDriver } from "../providers/codex/index.ts";
@@ -18,6 +21,7 @@ import type {
   Handle,
   HandoffRequest,
   ImgRequest,
+  ImgResult,
   Input,
   Listener,
   McpBridge,
@@ -37,7 +41,14 @@ import type {
   Worktree,
 } from "../types.ts";
 import { claudeDir, claudeDirs, profileEnv, scrubbedPrefixes } from "./config.ts";
-import { generateImages } from "./img.ts";
+import {
+  type AgyImageTarget,
+  IMG_TIMEOUT_MS,
+  agyImagePrompt,
+  collectAgyImage,
+  generateImages,
+  imageFileName,
+} from "./img.ts";
 import { latestMessage } from "./items.ts";
 import { LiveSession } from "./live.ts";
 import {
@@ -151,6 +162,13 @@ async function answerOf(live: LiveSession, input: Input, signal?: AbortSignal) {
   const error = await Promise.race([replyOf(live, input), abortOf(signal)]);
   const text = live.lastReply();
   return { ok: !error, text: error ? `${text}\n\n[error: ${error}]`.trim() : text };
+}
+
+async function runAgyImg(live: LiveSession, spec: AgyImageTarget, aspectRatio?: string) {
+  const text = agyImagePrompt(spec.prompt, spec.target, aspectRatio);
+  const reply = await answerOf(live, { text }, AbortSignal.timeout(IMG_TIMEOUT_MS));
+  const outputs = live.timeline().flatMap((i) => (i.kind === "tool" ? [i.output] : []));
+  return collectAgyImage([reply.text, ...outputs], spec);
 }
 
 /** A kept ask's session id, failed asks' too, so it can still be kept or discarded. */
@@ -542,6 +560,10 @@ export class Pan implements PanClient {
   }
 
   async img(req: ImgRequest) {
+    const provider = req.provider ?? this.config.img.provider;
+    if (provider === "agy") {
+      return [await this.imgWithAgy(req)];
+    }
     return generateImages(this.config.img, req);
   }
 
@@ -1017,6 +1039,53 @@ export class Pan implements PanClient {
       };
     } catch (error) {
       return { profile: spec.profileId, ok: false, text: errorText(error), ...keptId(spec, live) };
+    } finally {
+      if (live?.handle) {
+        await this.releaseLive(live);
+      }
+    }
+  }
+
+  private agyProfile() {
+    const profile =
+      this.config.profiles.find((p) => p.id === "agy") ??
+      this.config.profiles.find((p) => p.provider === "agy");
+    if (!profile) {
+      throw new Error("no agy profile configured");
+    }
+    return profile;
+  }
+
+  private async openAgyImg(profile: Profile, cwd: string) {
+    return this.open({
+      profile,
+      cwd,
+      resume: null,
+      permissions: "full",
+      model: null,
+      ephemeral: true,
+      readOnly: false,
+      groupId: null,
+      parentId: null,
+    });
+  }
+
+  private async imgWithAgy(req: ImgRequest): Promise<ImgResult> {
+    const profile = this.agyProfile();
+    const dir = req.dir ?? this.config.img.dir;
+    const spec = {
+      target: nodePath.join(dir, imageFileName(profile.id, req.prompt, "png")),
+      dir,
+      prompt: req.prompt,
+      model: profile.id,
+    };
+    let live: LiveSession | null = null;
+    try {
+      await mkdir(dir, { recursive: true });
+      live = await this.openAgyImg(profile, dir);
+      return await runAgyImg(live, spec, req.aspectRatio ?? this.config.img.aspectRatio);
+    } catch (error) {
+      return { model: profile.id, path: null, error: errorText(error) };
     } finally {
       if (live?.handle) {
         await this.releaseLive(live);

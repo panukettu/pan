@@ -47,7 +47,7 @@ pan handoff 6fac96 agy "execute this plan"               # handoff to another ag
 pan consult 6fac96 codex,agy "is this design sound?"      # claude uses codex/agy as read-only consult
 pan usage                             # check usages
 pan ask -p codex,claude "why is the sky blue"             # 1shots
-pan img a red paper boat on a pond    # 1shot gfx -> ~/.pan/img
+pan img a red paper boat on a pond    # 1shot gfx -> ~/.pan/img (-p agy|openrouter)
 pan open 019a2b3c                     # native cli
 pan config                            # config with defaults filled in; --write saves it to ~/.pan/config.json
 pan help                              # duping: `pan ls --help`
@@ -107,7 +107,7 @@ plain `pan` opens host TUI (OpenTUI):
   (the transcript stays), its markdown rendered: `ctrl+y` ok (dismisses it, deletes its session; also when pan
   quits), `opt+o` (`œ`) continue (lists its session), `opt+shift+o` (`Œ`) open (lists and selects it). opt+shift+o
   sent as meta is `ESC O`, which terminals use as a key prefix: it works typed as `Œ` or with the kitty protocol
-- `/img`: tbd
+- `/img PROMPT`: generates an image into `img.dir` via `img.provider` (`openrouter` or `agy`'s `image-generator` subagent)
 - `/cd`: tbd
 - `/rename [NAME]`: the selected session's name, shown in the list instead of its latest message; alone clears it
 - `/filter` (`ctrl+f`): words combine. A profile or provider (`codex`, `work,agy`) keeps its sessions; an age keeps

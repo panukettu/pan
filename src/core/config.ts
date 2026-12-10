@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
-import type { Config, ImgConfig, Profile } from "../types.ts";
+import type { Config, ImgConfig, ImgProvider, Profile } from "../types.ts";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
 
@@ -116,10 +116,11 @@ const DEFAULTS = {
   worktreeCleanup: "keep",
 } satisfies Omit<Config, "home" | "profiles" | "img">;
 
+const IMG_PROVIDER: ImgProvider = "openrouter";
 const IMG_MODEL = "google/gemini-3.1-flash-image";
 
 /** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */
-const TRACKED_DEFAULTS = { ...DEFAULTS, img: { model: IMG_MODEL } };
+const TRACKED_DEFAULTS = { ...DEFAULTS, img: { provider: IMG_PROVIDER, model: IMG_MODEL } };
 
 type Json = Record<string, unknown>;
 
@@ -128,7 +129,7 @@ function defaults(): Omit<Config, "home" | "profiles" | "img"> {
 }
 
 function imgDefaults(home: string, raw: Partial<ImgConfig> | undefined): ImgConfig {
-  return { model: IMG_MODEL, dir: nodePath.join(home, "img"), ...raw };
+  return { provider: IMG_PROVIDER, model: IMG_MODEL, dir: nodePath.join(home, "img"), ...raw };
 }
 
 function imgConfig(home: string, raw: Partial<ImgConfig> | undefined): ImgConfig {

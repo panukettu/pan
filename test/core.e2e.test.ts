@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import path from "node:path";
 
 import { connect } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
@@ -493,5 +494,79 @@ describe("pan core over the websocket API", () => {
     expect([...fakes.world.alive].filter((key) => key.startsWith("codex:"))).toEqual([]);
     expect((await plain)[0]).toMatchObject({ profile: "agy", ok: true });
     await core.dispose();
+  });
+
+  test("img with provider agy runs an ephemeral full-permission agy session and collects the generated image", async () => {
+    const home = tempHome();
+    const outDir = path.join(home, "out");
+    const artifact = path.join(home, "artifact.png");
+    const fakes = fakeDrivers();
+    const prompts: string[] = [];
+    let mode: "target" | "artifact" | "none" = "target";
+    const baseOpen = fakes.drivers.agy.open;
+    fakes.drivers.agy.open = async (opts, sink) => {
+      const handle = await baseOpen(opts, sink);
+      handle.send = async (input) => {
+        prompts.push(input.text);
+        sink({
+          type: "item",
+          item: { id: crypto.randomUUID(), kind: "user", text: input.text, at: Date.now() },
+        });
+        sink({ type: "turn", phase: "started", error: null });
+        const match = /`(?<dest>[^`]+\.png)`/u.exec(input.text)?.groups?.["dest"];
+        let reply = "no image produced";
+        if (mode === "target" && match) {
+          await Bun.write(match, "PNG-TARGET");
+          reply = match;
+        } else if (mode === "artifact") {
+          await Bun.write(artifact, "PNG-ARTIFACT");
+          reply = `saved at ${artifact}`;
+        }
+        sink({
+          type: "item",
+          item: { id: crypto.randomUUID(), kind: "assistant", text: reply, at: Date.now() },
+        });
+        sink({ type: "turn", phase: "ended", error: null });
+      };
+      return handle;
+    };
+    const agyConfig = {
+      ...testConfig(home),
+      img: { provider: "agy" as const, model: "x", dir: outDir, aspectRatio: "16:9" },
+    };
+    const core = new Pan({ config: agyConfig, drivers: fakes.drivers });
+    try {
+      const first = await core.img({ prompt: "red boat" });
+      expect(first).toHaveLength(1);
+      expect(first[0]?.error).toBeNull();
+      expect(first[0]?.model).toBe("agy");
+      expect(first[0]?.path?.startsWith(outDir)).toBe(true);
+      expect(await Bun.file(first[0]?.path ?? "").text()).toBe("PNG-TARGET");
+      expect(fakes.world.opened.at(-1)).toMatchObject({
+        ephemeral: true,
+        readOnly: false,
+        permissions: "full",
+        bridge: null,
+        cwd: outDir,
+      });
+      expect(prompts[0]).toContain("image-generator");
+      expect(prompts[0]).toContain("16:9");
+      expect([...fakes.world.alive]).toEqual([]);
+      expect(await core.sessions()).toEqual([]);
+
+      mode = "artifact";
+      const second = await core.img({ prompt: "blue pond" });
+      expect(second[0]?.error).toBeNull();
+      expect(second[0]?.path?.startsWith(outDir)).toBe(true);
+      expect(second[0]?.path).not.toBe(artifact);
+      expect(await Bun.file(second[0]?.path ?? "").text()).toBe("PNG-ARTIFACT");
+
+      mode = "none";
+      const third = await core.img({ prompt: "missing" });
+      expect(third[0]).toMatchObject({ model: "agy", path: null });
+      expect(third[0]?.error).toContain("no image");
+    } finally {
+      await core.dispose();
+    }
   });
 });

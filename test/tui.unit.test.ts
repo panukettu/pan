@@ -628,6 +628,25 @@ describe("transcript", () => {
     applyEvent(state, { type: "delta", sessionId: "a", itemId: "a1", text: " world" });
     expect(sameKey(before, transcriptKey(state, 80))).toBe(false);
   });
+
+  test("markdown links carry hyperlink targets and skip targets over OpenTUI's byte limit", () => {
+    const longUrl = `https://example.com/${"a".repeat(520)}`;
+    const state = withItems([
+      {
+        id: "a1",
+        kind: "assistant",
+        text: `See [plan](vscode://file/a/plan.md) and [huge](${longUrl})`,
+        at: 1,
+      },
+    ]);
+    const shown = transcript(state, 80);
+    expect(plain(shown)).toContain("See plan and huge");
+    expect(plain(shown)).not.toContain("vscode://file/a/plan.md");
+    const planChunk = shown.chunks.find((c) => c.text === "plan");
+    const hugeChunk = shown.chunks.find((c) => c.text === "huge");
+    expect(planChunk?.link).toEqual({ url: "vscode://file/a/plan.md" });
+    expect(hugeChunk?.link).toBeUndefined();
+  });
 });
 
 const HOUR = 3_600_000;
@@ -734,6 +753,7 @@ describe("/filter", () => {
       "--set-default",
     );
     await expect(runComposer(client, state, "/filter --nope")).rejects.toThrow("--clear-default");
+    await expect(runComposer(client, state, "/img")).rejects.toThrow("usage: /img PROMPT");
   });
 });
 

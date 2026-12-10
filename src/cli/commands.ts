@@ -8,7 +8,7 @@ import { runMcp } from "../mcp/server.ts";
 import { painter } from "../shared/ansi.ts";
 import { terminalEnv } from "../shared/env.ts";
 import { matchesPrefix } from "../shared/format.ts";
-import { isPermissionMode, isProvider } from "../shared/modes.ts";
+import { isImgProvider, isPermissionMode, isProvider } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import { runTui } from "../tui/app.ts";
 import type {
@@ -447,20 +447,33 @@ const ask: Command = {
   },
 };
 
+function imgProviderArg(value: string | undefined) {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!isImgProvider(value)) {
+    throw new UsageError(`unknown img provider "${value}" (openrouter, agy)`);
+  }
+  return value;
+}
+
 const img: Command = {
   group: "one-shot",
-  args: "[-m model]… [-o dir] [-a aspect] PROMPT",
-  about: "generate images (OpenRouter)",
+  args: "[-p provider] [-m model]… [-o dir] [-a aspect] PROMPT",
+  about: "generate images (OpenRouter or agy)",
   run: async (argv, config) => {
     const { values, positionals } = parse(argv, {
+      p: { type: "string" },
       m: { type: "string", multiple: true },
       o: { type: "string" },
       a: { type: "string" },
     });
     const prompt = text(positionals);
+    const provider = imgProviderArg(values.p);
     await withAny(config, async (client) => {
       const results = await client.img({
         prompt,
+        ...(provider ? { provider } : {}),
         models: list(values.m),
         ...(values.o ? { dir: nodePath.resolve(values.o) } : {}),
         ...(values.a ? { aspectRatio: values.a } : {}),

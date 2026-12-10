@@ -42,7 +42,7 @@ beforeAll(async () => {
   group = await pan.start({
     profiles: ["claude", "codex"],
     cwd: "/work/pan",
-    text: "FAST **bold** `code`",
+    text: "FAST **bold** `code` [a](vscode://x)",
   });
   const permit = await pan.start({ profiles: ["claude"], cwd: "/work/other", text: "PERMIT x" });
   asking = permit.sessions[0]!;
@@ -196,10 +196,12 @@ describe("pan show", () => {
   test("assistant markdown stays as written when piped and is rendered with color", async () => {
     const id = group.sessions[0]!.id;
     const plain = await cli(["show", id]);
-    expect(plain.stdout).toContain("claude heard: FAST **bold** `code`");
+    expect(plain.stdout).toContain("claude heard: FAST **bold** `code` [a](vscode://x)");
     const colored = await cli(["show", id], { FORCE_COLOR: "1", COLORTERM: "truecolor" });
+    const osc = "\u001B]8;;vscode://x\u001B\\";
+    const end = "\u001B]8;;\u001B\\";
     expect(colored.stdout).toContain(
-      `claude heard: FAST ${ESC}1mbold${ESC}0m ${ESC}38;2;224;175;104mcode${ESC}0m`,
+      `claude heard: FAST ${ESC}1mbold${ESC}0m ${ESC}38;2;224;175;104mcode${ESC}0m ${osc}${ESC}38;2;122;162;247;4ma${ESC}0m${end}\n`,
     );
   });
 });
