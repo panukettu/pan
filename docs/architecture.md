@@ -21,7 +21,7 @@
   numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, heartbeats.
 - `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core.
 - `src/mcp/`: stdio MCP server injected into every session pan runs, so agents can ask/hand off to each other.
-- `src/cli/`: the composition root: `pan` commands, the TUI's default filter in `config.json` (`config-file.ts`), and daemon start-up (`ensureHost`: `<home>/daemon.json` with
+- `src/cli/`: the composition root: `pan` commands and daemon start-up (`ensureHost`: `<home>/daemon.json` with
   port + token, re-read before every redial; one launcher at a time via a SQLite lock, which shutdown also holds
   until the sessions are released; a daemon that dies while booting fails the launcher at once); one-shot commands run the
   core in-process when no host is running. `new` exits 1 when a profile failed; a bounded `-w` watch exits 1 when a

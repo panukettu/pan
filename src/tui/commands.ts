@@ -254,12 +254,10 @@ interface FilterChange {
   notice?: string;
 }
 
-function filterChange(arg: string): FilterChange {
-  const { head, rest } = splitFirst(arg);
-  if (!head.startsWith("--")) {
-    return { filter: arg.trim() };
-  }
-  if (head === "--set-default" && rest) {
+const FILTER_FLAG_USAGE = "usage: /filter --set-default … | --clear-default | --clear";
+
+function filterFlag(head: string, rest: string): FilterChange {
+  if (head === "--set-default" && rest && !rest.startsWith("--")) {
     return { filter: rest, defaultFilter: rest, notice: `default filter "${rest}"` };
   }
   if (head === "--clear-default" && !rest) {
@@ -268,7 +266,12 @@ function filterChange(arg: string): FilterChange {
   if (head === "--clear" && !rest) {
     return { filter: "", defaultFilter: null, notice: "filters cleared" };
   }
-  throw new Error(usage("filter"));
+  throw new Error(FILTER_FLAG_USAGE);
+}
+
+function filterChange(arg: string): FilterChange {
+  const { head, rest } = splitFirst(arg);
+  return head.startsWith("--") ? filterFlag(head, rest) : { filter: arg.trim() };
 }
 
 /** The first shown session when the filter hides the selected one. */

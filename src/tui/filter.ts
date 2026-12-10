@@ -1,15 +1,17 @@
 import type { Group, ProviderId, SessionInfo } from "../types.ts";
 
-/** What a `/filter` text keeps: sessions of these profiles or providers, active within an age, containing a text. */
+/** What a `/filter` text keeps: sessions of these profiles or providers, active within an age, containing every term. */
 export interface ListFilter {
   sources: Set<string>;
   /** sessions last active this long ago or longer are hidden; null keeps every age */
   maxAgeMs: number | null;
-  text: string;
+  /** lower-cased text terms that must all appear; a quoted span is one literal term */
+  terms: string[];
 }
 
 const UNIT_MS = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 } as const;
 const AGE = /^(?<count>\d+)(?<unit>[mhdw])$/u;
+const TOKEN = /"(?<quoted>[^"]*)"?|(?<word>\S+)/gu;
 const PROVIDERS: ProviderId[] = ["claude", "codex", "agy"];
 
 function isUnit(unit: string): unit is keyof typeof UNIT_MS {
@@ -22,27 +24,39 @@ function ageMs(word: string) {
   return isUnit(unit) ? (Number(count) + 1) * UNIT_MS[unit] : null;
 }
 
-/** The profiles the sessions run and every provider: the words a filter reads as a source. */
-export function knownSources(sessions: SessionInfo[]) {
-  return new Set<string>([...PROVIDERS, ...sessions.map((s) => s.profile)]);
+/** Every provider, configured profile, and profile seen on listed sessions: the words a filter reads as a source. */
+export function knownSources(sessions: SessionInfo[], profiles: string[] = []) {
+  return new Set<string>([...PROVIDERS, ...profiles, ...sessions.map((s) => s.profile)]);
 }
 
-/** Words `2d`, `12h`, `30m`, `1w` are an age; a known profile or provider (`a,b` for either) a source; the rest is text. */
+function addWord(parsed: ListFilter, word: string, known: Set<string>) {
+  const age = ageMs(word);
+  if (age !== null) {
+    parsed.maxAgeMs = age;
+    return;
+  }
+  const sources = word.split(",");
+  if (sources.every((s) => known.has(s))) {
+    parsed.sources = new Set([...parsed.sources, ...sources]);
+    return;
+  }
+  parsed.terms.push(word.toLowerCase());
+}
+
+/**
+ * Words `2d`, `12h`, `30m`, `1w` are an age; a known profile or provider (`a,b` for either) a source; quoted text is a
+ * literal phrase; the rest are text terms that all combine.
+ */
 export function parseFilter(filter: string, known: Set<string>): ListFilter {
-  const parsed: ListFilter = { sources: new Set(), maxAgeMs: null, text: "" };
-  const text: string[] = [];
-  for (const word of filter.trim().split(/\s+/u).filter(Boolean)) {
-    const age = ageMs(word);
-    const sources = word.split(",");
-    if (age !== null) {
-      parsed.maxAgeMs = age;
-    } else if (sources.every((s) => known.has(s))) {
-      parsed.sources = new Set([...parsed.sources, ...sources]);
-    } else {
-      text.push(word);
+  const parsed: ListFilter = { sources: new Set(), maxAgeMs: null, terms: [] };
+  for (const { groups } of filter.matchAll(TOKEN)) {
+    const quoted = groups?.["quoted"];
+    if (quoted) {
+      parsed.terms.push(quoted.toLowerCase());
+    } else if (quoted === undefined) {
+      addWord(parsed, groups?.["word"] ?? "", known);
     }
   }
-  parsed.text = text.join(" ").toLowerCase();
   return parsed;
 }
 
@@ -58,6 +72,10 @@ function fromSource(filter: ListFilter, session: SessionInfo) {
   );
 }
 
+function containsAll(haystack: string, terms: string[]) {
+  return terms.every((term) => haystack.includes(term));
+}
+
 function sessionText(s: SessionInfo) {
   return [s.name, s.title, s.lastMessage, s.cwd, s.profile].join(" ").toLowerCase();
 }
@@ -66,11 +84,15 @@ export function sessionMatches(filter: ListFilter, session: SessionInfo, now: nu
   return (
     recent(filter, session.updatedAt, now) &&
     fromSource(filter, session) &&
-    sessionText(session).includes(filter.text)
+    containsAll(sessionText(session), filter.terms)
   );
 }
 
-/** A group matches by its title and start; a source keeps it when one of its sessions is from there. */
+function groupUpdatedAt(group: Group, members: SessionInfo[]) {
+  return Math.max(group.createdAt, ...members.map((s) => s.updatedAt));
+}
+
+/** A group matches by its title and latest activity; a source keeps it when one of its sessions is from there. */
 export function groupMatches(
   filter: ListFilter,
   group: Group,
@@ -79,8 +101,8 @@ export function groupMatches(
 ) {
   const members = sessions.filter((s) => group.sessionIds.includes(s.id));
   return (
-    recent(filter, group.createdAt, now) &&
+    recent(filter, groupUpdatedAt(group, members), now) &&
     (filter.sources.size === 0 || members.some((s) => fromSource(filter, s))) &&
-    group.title.toLowerCase().includes(filter.text)
+    containsAll(group.title.toLowerCase(), filter.terms)
   );
 }

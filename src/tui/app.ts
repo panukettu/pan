@@ -433,8 +433,7 @@ export class TuiApp {
   private async refresh() {
     this.refreshes += 1;
     const run = this.refreshes;
-    this.state.groups = await this.client.groups();
-    this.state.prompts = await this.client.pending();
+    await this.refreshMeta();
     const sessions = await this.client.sessions({ limit: 300 });
     if (run !== this.refreshes) {
       return;
@@ -444,6 +443,13 @@ export class TuiApp {
       await this.select(visibleSessions(this.state)[0]?.id ?? null);
     }
     this.scheduleRedraw();
+  }
+
+  private async refreshMeta() {
+    const profiles = await this.client.profiles();
+    this.state.profiles = profiles.map((p) => p.id);
+    this.state.groups = await this.client.groups();
+    this.state.prompts = await this.client.pending();
   }
 
   private async refreshUsage(force: boolean) {
@@ -1002,11 +1008,11 @@ export class TuiApp {
       if (result.output !== undefined) {
         this.state.output = result.output;
       }
-      if (result.defaultFilter !== undefined) {
-        await this.host.saveFilter(result.defaultFilter);
-      }
       if (result.select) {
         await this.select(result.select);
+      }
+      if (result.defaultFilter !== undefined) {
+        await this.host.saveFilter(result.defaultFilter);
       }
     } catch (error) {
       this.state.notice = error instanceof Error ? error.message : String(error);

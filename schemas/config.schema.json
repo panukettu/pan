@@ -62,7 +62,7 @@
     },
     "filter": {
       "type": "string",
-      "description": "The TUI's session-list filter at start, as /filter takes it: text, profiles or providers (\"codex\", \"claude,agy\"), an age (\"12h\": active in under 13 hours, \"2d\": under 3 days; m, h, d, w). /filter --set-default writes it."
+      "description": "The TUI's session-list filter at start, as /filter takes it: words, quoted phrases, profiles or providers (\"codex\", \"claude,agy\"), an age (\"12h\": active in under 13 hours, \"2d\": under 3 days; m, h, d, w). /filter --set-default writes it."
     },
     "img": {
       "type": "object",

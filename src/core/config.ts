@@ -185,28 +185,50 @@ async function readConfigFile(home: string): Promise<ConfigFile> {
   return syncDefaults(home, await file.json());
 }
 
+/** The published schema of `config.json`; editors fetch it from the repository. */
+export const SCHEMA_URL =
+  "https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json";
+
+function withSchema(config: Json) {
+  return { $schema: SCHEMA_URL, ...config };
+}
+
+/** Sets (null: removes) the TUI's default filter in the config file, keeping the rest of it as it is. */
+export async function saveFilter(home: string, filter: string | null) {
+  const file = Bun.file(configPath(home));
+  const exists = await file.exists();
+  if (!exists && filter === null) {
+    return;
+  }
+  const raw: Json = exists ? await file.json() : {};
+  const { filter: _old, ...rest } = raw;
+  const next = withSchema({ ...rest, ...(filter === null ? {} : { filter }) });
+  await Bun.write(file, jsonText(next));
+}
+
 /** The config file with every default filled in; built-in and keyed profiles stay out. */
 export async function filledConfigFile() {
   const home = panHome();
   const path = configPath(home);
   const exists = await Bun.file(path).exists();
   const raw = await readConfigFile(home);
-  const content = {
+  const content = withSchema({
     ...defaults(),
     ...raw,
     img: imgDefaults(home, raw.img),
     profiles: raw.profiles ?? [],
-  };
+  });
   return { path, exists, content };
 }
 
 export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
-  const { profiles, img, ...rest } = raw;
+  const { profiles, img, filter, ...rest } = raw;
   return {
     ...defaults(),
     ...rest,
+    ...(typeof filter === "string" ? { filter } : {}),
     home,
     profiles: mergeProfiles(profiles ?? []),
     img: imgConfig(home, img),

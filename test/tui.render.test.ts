@@ -51,6 +51,8 @@ interface RigOptions {
   clipboard?: () => Promise<string | null>;
   /** the default filter the TUI starts with */
   filter?: string;
+  /** overrides default-filter persistence; defaults to recording into `rig.saved` */
+  saveFilter?: (filter: string | null) => Promise<void>;
 }
 
 /** When a held-back detail() takes its snapshot: before or after the events that arrive while it is held. */
@@ -118,7 +120,13 @@ afterEach(async () => {
 async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const { height = 30, wrap = (c: PanClient) => c, permissions = "ask", items = [] } = options;
   const { ready = (f: string) => f.includes("sessions (1)"), listRefreshMs = 60_000 } = options;
-  const { clipboard = async () => null, filter = "" } = options;
+  const {
+    clipboard = async () => null,
+    filter = "",
+    saveFilter = async (next: string | null) => {
+      saved.push(next);
+    },
+  } = options;
   const saved: (string | null)[] = [];
   const home = tempHome();
   const { pan, world } = fakePan(home, [
@@ -147,9 +155,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       permissions,
       listRefreshMs,
       filter,
-      saveFilter: async (next: string | null) => {
-        saved.push(next);
-      },
+      saveFilter,
     },
     terminal,
   );
@@ -739,6 +745,23 @@ describe("keys", () => {
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("sessions (1)"), "the codex session listed");
     expect(r.saved).toEqual(["codex 2d"]);
+  });
+
+  test("when saving the default filter fails, the filter still reselects a visible session and reports the error", async () => {
+    const r = await rig(120, {
+      filter: "agy",
+      ready: (f) => f.includes('no sessions match "agy"'),
+      saveFilter: async () => {
+        throw new Error("disk full");
+      },
+    });
+    r.t.mockInput.pressKey("f", { ctrl: true });
+    await r.t.mockInput.typeText("--set-default codex");
+    r.t.mockInput.pressEnter();
+    await r.until(
+      (f) => f.includes("sessions (1)") && f.includes("disk full") && !f.includes("→ none"),
+      "visible session selected and save error shown",
+    );
   });
 
   test("shift+G opens the groups view; space marks a group as send targets", async () => {

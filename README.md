@@ -111,10 +111,11 @@ plain `pan` opens host TUI (OpenTUI):
 - `/cd`: tbd
 - `/rename [NAME]`: the selected session's name, shown in the list instead of its latest message; alone clears it
 - `/filter` (`ctrl+f`): words combine. A profile or provider (`codex`, `work,agy`) keeps its sessions; an age keeps
-  sessions active within it, its last unit included (`12h`: under 13 hours, `2d`: under 3 days; `m` `h` `d` `w`); the
-  rest is text the name, title, latest message, folder or profile contains. `/filter codex 2d`. `--set-default agy 12h`
-  applies a filter and saves it as `filter` in the config, so the list starts with it; `--clear-default` drops the saved
-  one, `--clear` both. `/filter` alone clears the list's filter.
+  sessions active within it, its last unit included (`12h`: under 13 hours, `2d`: under 3 days; `m` `h` `d` `w`); quoted
+  text (`"my phrase"`, `"--json"`) matches literally; the rest are words the name, title, latest message, folder or
+  profile must all contain. `/filter codex 2d`. `--set-default agy 12h` applies a filter and saves it as `filter` in the
+  config, so the list starts with it; `--clear-default` drops the saved one, `--clear` both. `/filter` alone clears the
+  list's filter.
 - `o`: opens the session in its own
   CLI.
 - `O`: in Rex, opens it in its own CLI in a pane beside pan's (`pan open ID`), pan keeps running.

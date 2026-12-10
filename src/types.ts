@@ -568,4 +568,6 @@ export interface Config {
   worktreeCleanup: WorktreeCleanup;
   /** extra browser origins the server accepts besides loopback, e.g. `views://` (a bare `scheme://` matches any) */
   allowedOrigins?: string[];
+  /** the TUI's session-list filter at start, as `/filter` takes it */
+  filter?: string;
 }

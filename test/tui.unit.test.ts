@@ -17,6 +17,7 @@ import {
   selectedPrompt,
   toggleGroupMarks,
   type TuiState,
+  visibleGroups,
   visibleSessions,
 } from "../src/tui/state.ts";
 import { TONE } from "../src/tui/theme.ts";
@@ -664,6 +665,49 @@ describe("/filter", () => {
     expect(listed("about 2d")).toEqual(["claude-new"]);
   });
 
+  test("unquoted words combine across fields; quotes match a literal phrase, including sources, ages and --flags", () => {
+    const state = initialState({ cwd: "/work", permissions: "ask", filter: "" });
+    state.sessions = [
+      aged("codex-12h", "codex", 12.5, "fix --json output"),
+      aged("claude-new", "claude", 1, "ask codex about it"),
+    ];
+    const run = (filter: string) => {
+      state.filter = filter;
+      return visibleSessions(state).map((s) => s.id);
+    };
+    expect(run("ask 2d it")).toEqual(["claude-new"]);
+    expect(run("work about")).toEqual(["claude-new"]);
+    expect(run('"ask codex about"')).toEqual(["claude-new"]);
+    expect(run('"about ask"')).toEqual([]);
+    expect(run('"--json"')).toEqual(["codex-12h"]);
+    state.profiles = ["work"];
+    expect(run("work")).toEqual([]);
+    expect(run("work,codex")).toEqual(["codex-12h"]);
+  });
+
+  test("groups match by source, latest member activity, and text terms", () => {
+    const state = initialState({ cwd: "/work", permissions: "ask", filter: "" });
+    const now = Date.now();
+    state.sessions = [aged("codex-new", "codex", 2), aged("claude-old", "claude", 5 * 24)];
+    state.groups = [
+      {
+        id: "g1",
+        title: "migrate auth",
+        sessionIds: ["codex-new"],
+        createdAt: now - 5 * 24 * HOUR,
+      },
+      { id: "g2", title: "old review", sessionIds: ["claude-old"], createdAt: now - 5 * 24 * HOUR },
+    ];
+    const run = (filter: string) => {
+      state.filter = filter;
+      return visibleGroups(state).map((g) => g.id);
+    };
+    expect(run("2d")).toEqual(["g1"]);
+    expect(run("codex")).toEqual(["g1"]);
+    expect(run('"migrate auth"')).toEqual(["g1"]);
+    expect(run("claude 2d")).toEqual([]);
+  });
+
   test("--set-default saves a filter and applies it; --clear-default only drops the saved one; --clear drops both", async () => {
     const client = {} as PanClient;
     const state = initialState({ cwd: "/work", permissions: "ask", filter: "" });
@@ -679,10 +723,17 @@ describe("/filter", () => {
     expect(cleared).toMatchObject({ defaultFilter: null });
     expect(state.filter).toBe("");
     expect(await runComposer(client, state, "/filter 2d")).not.toHaveProperty("defaultFilter");
-    await expect(runComposer(client, state, "/filter --set-default")).rejects.toThrow(
-      "usage: /filter",
+    expect(await runComposer(client, state, '/filter "--json"')).not.toHaveProperty(
+      "defaultFilter",
     );
-    await expect(runComposer(client, state, "/filter --nope")).rejects.toThrow("usage: /filter");
+    expect(state.filter).toBe('"--json"');
+    await expect(runComposer(client, state, "/filter --set-default")).rejects.toThrow(
+      "--set-default",
+    );
+    await expect(runComposer(client, state, "/filter --set-default --clear")).rejects.toThrow(
+      "--set-default",
+    );
+    await expect(runComposer(client, state, "/filter --nope")).rejects.toThrow("--clear-default");
   });
 });
 

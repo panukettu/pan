@@ -25,7 +25,7 @@ export const COMMANDS = {
   filter: {
     usage: "[TEXT|PROFILE|2d]…",
     about:
-      "filter the list by text, profile, age (2d: active in under 3 days); --set-default …, --clear-default, --clear",
+      'filter by text, "phrase", profile, age (2d: under 3 days); --set-default …, --clear-default, --clear',
   },
   version: { usage: "", about: "this TUI's version and the host's" },
   help: { usage: "", about: "all keys and commands" },

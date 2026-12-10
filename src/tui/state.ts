@@ -76,6 +76,8 @@ export interface TuiState {
   timelines: Map<string, Timeline>;
   prompts: PendingPrompt[];
   usage: UsageReport[];
+  /** configured profile ids reported by the host */
+  profiles: string[];
   groups: Group[];
   cwd: string;
   /** the mode new sessions start in */
@@ -131,6 +133,7 @@ export function initialState({ cwd, permissions, filter }: TuiStart): TuiState {
     timelines: new Map(),
     prompts: [],
     usage: [],
+    profiles: [],
     groups: [],
     cwd,
     permissions,
@@ -180,7 +183,7 @@ export function stepTrail(state: TuiState, delta: number) {
 }
 
 function listFilter(state: TuiState) {
-  return parseFilter(state.filter, knownSources(state.sessions));
+  return parseFilter(state.filter, knownSources(state.sessions, state.profiles));
 }
 
 /** Shown sessions newest first, each followed by those started from it. */
