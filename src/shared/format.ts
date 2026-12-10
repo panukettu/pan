@@ -174,7 +174,9 @@ export function amphetamineSetup(username: string) {
 /** Concise one-line status for CLI output and TUI notices. */
 export function amphetamineLine(state: AmphetamineState, username: string) {
   if (!state.active) {
-    return "amphetamine off";
+    return state.lidClosed
+      ? "amphetamine off (lid-closed sleep still disabled; run `sudo pmset -a disablesleep 0`)"
+      : "amphetamine off";
   }
   if (state.lidClosed) {
     return "amphetamine on (lid-closed sleep blocked)";

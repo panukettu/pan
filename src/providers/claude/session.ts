@@ -1,3 +1,6 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import nodePath from "node:path";
+
 import type {
   EffortLevel,
   ModelInfo,
@@ -9,7 +12,7 @@ import type {
   SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { profileEnv } from "../../core/config.ts";
+import { panHome, profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, spawnLines } from "../../core/proc.ts";
@@ -109,7 +112,7 @@ function sessionModel(model: ModelInfo): SessionModel {
 
 const READ_ONLY_FLAGS = ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"];
 
-export function claudeArgs(opts: OpenOptions, nativeId: string) {
+export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: string | null) {
   const args = [
     "claude",
     "-p",
@@ -133,14 +136,22 @@ export function claudeArgs(opts: OpenOptions, nativeId: string) {
   if (opts.ephemeral) {
     args.push("--no-session-persistence");
   }
-  if (opts.bridge) {
-    args.push("--mcp-config", JSON.stringify(bridgeConfig(opts.bridge)));
+  if (mcpConfigPath) {
+    args.push("--mcp-config", mcpConfigPath);
   }
   return [...args, ...(opts.profile.args ?? [])];
 }
 
 function bridgeConfig(bridge: NonNullable<OpenOptions["bridge"]>) {
   return { mcpServers: { pan: { type: "http", url: bridge.url, headers: bridge.headers } } };
+}
+
+function writeBridgeConfig(bridge: NonNullable<OpenOptions["bridge"]>, nativeId: string) {
+  const dir = nodePath.join(panHome(), "mcp");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = nodePath.join(dir, `${process.pid}-${nativeId}-${crypto.randomUUID()}.json`);
+  writeFileSync(file, JSON.stringify(bridgeConfig(bridge)), { mode: 0o600 });
+  return file;
 }
 
 export async function userContent(input: Input) {
@@ -159,6 +170,7 @@ export class ClaudeSession implements Handle {
   private readonly profileId: string;
   private readonly sink: DriverSink;
   private readonly proc: LineProc;
+  private mcpConfigPath: string | null;
   private readonly tools = new Map<string, ToolItem>();
   private readonly streamed = new Map<string, string[]>();
   private readonly waiting = new Map<string, Waiting>();
@@ -175,13 +187,19 @@ export class ClaudeSession implements Handle {
     this.nativeId = opts.resume ?? crypto.randomUUID();
     this.profileId = opts.profile.id;
     this.sink = sink;
-    this.proc = spawnLines({
-      argv: claudeArgs(opts, this.nativeId),
-      cwd: opts.cwd,
-      env: profileEnv(opts.profile),
-      onLine: (line) => this.onLine(line),
-      onExit: (code, stderr) => this.onExit(code, stderr),
-    });
+    this.mcpConfigPath = opts.bridge ? writeBridgeConfig(opts.bridge, this.nativeId) : null;
+    try {
+      this.proc = spawnLines({
+        argv: claudeArgs(opts, this.nativeId, this.mcpConfigPath),
+        cwd: opts.cwd,
+        env: profileEnv(opts.profile),
+        onLine: (line) => this.onLine(line),
+        onExit: (code, stderr) => this.onExit(code, stderr),
+      });
+    } catch (error) {
+      this.removeMcpConfig();
+      throw error;
+    }
     void this.initialize();
   }
 
@@ -245,8 +263,21 @@ export class ClaudeSession implements Handle {
   async close() {
     this.proc.end();
     const timer = setTimeout(() => this.proc.proc.kill(), 3000);
-    await this.proc.proc.exited;
-    clearTimeout(timer);
+    try {
+      await this.proc.proc.exited;
+    } finally {
+      clearTimeout(timer);
+      this.removeMcpConfig();
+    }
+  }
+
+  private removeMcpConfig() {
+    if (!this.mcpConfigPath) {
+      return;
+    }
+    const file = this.mcpConfigPath;
+    this.mcpConfigPath = null;
+    rmSync(file, { force: true });
   }
 
   /** Asks the next question, or replies with every answer once the last one is in. */
@@ -320,6 +351,7 @@ export class ClaudeSession implements Handle {
   }
 
   private onExit(code: number | null, stderr: string) {
+    this.removeMcpConfig();
     const error = code ? clip(stderr || `claude exited with ${code}`, 400) : null;
     for (const wait of this.controls.values()) {
       wait.reject(new Error(error ?? "claude exited"));

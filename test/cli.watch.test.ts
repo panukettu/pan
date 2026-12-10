@@ -107,6 +107,27 @@ describe("watch output", () => {
     expect(printed).toStartWith("Hello world\n");
   });
 
+  test("raw terminal escapes split across streamed deltas are stripped", async () => {
+    const rawChunks: string[] = [];
+    spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+      rawChunks.push(String(chunk));
+      return true;
+    });
+    const { hand, client } = handClient();
+    const watcher = startWatch(client, false);
+    watcher.track([A]);
+    hand.emit(text(A, "m1", "assistant"));
+    hand.emit(delta(A, "m1", "hi \u001B]52;c;"));
+    hand.emit(delta(A, "m1", "YWJj\u0007\u001B[2Jthere\n"));
+    hand.emit(ended(A));
+    await watcher.done;
+    const raw = rawChunks.join("");
+    expect(raw).not.toContain("52;c;");
+    expect(raw).not.toContain("YWJj");
+    expect(raw).not.toContain("\u001B[2J");
+    expect(raw).toStartWith("hi there\n");
+  });
+
   test("a tool line after streamed text that didn't end its line starts on a new line", async () => {
     const tool: Item = {
       id: "t1",

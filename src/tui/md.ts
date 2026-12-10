@@ -1,7 +1,7 @@
 import { CODE_GUTTER, markdownLines } from "../shared/markdown.ts";
 import type { CodeBlock, MdBlock, Segment } from "../types.ts";
 import { cells, wrapCells } from "./cells.ts";
-import { segmentChunk } from "./theme.ts";
+import { expandOversizeLinks, segmentChunk } from "./theme.ts";
 
 export const TAB = "    ";
 
@@ -15,7 +15,7 @@ function wrapCode(block: CodeBlock, width: number): CodeBlock {
 
 function markdownSegments(blocks: MdBlock[], width: number) {
   const wrapped = blocks.map((b) => (b.kind === "code" ? wrapCode(b, width) : b));
-  return markdownLines(wrapped, width);
+  return markdownLines(wrapped, width).map(expandOversizeLinks);
 }
 
 /** Markdown as rows of chunks: code rows fit `width`, other lines wrap where they're shown. */

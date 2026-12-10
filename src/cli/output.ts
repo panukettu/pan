@@ -1,4 +1,4 @@
-import { type Paint, painter, paintSegments } from "../shared/ansi.ts";
+import { type Paint, painter, paintSegments, stripTerminalEscapes } from "../shared/ansi.ts";
 import {
   NOTICE_MARK,
   PROVIDER_COLOR,
@@ -129,18 +129,18 @@ export function sessionTable(view: SessionView) {
   const widths = flexWidths(view, fixed);
   const rows = view.items.map((s, i) => [
     ...(fixed[i] ?? []),
-    seg(clipStart(tildify(s.cwd), widths.cwd), "dim"),
-    seg(clipCells(s.name || s.title || s.id, widths.title)),
+    seg(clipStart(stripTerminalEscapes(tildify(s.cwd)), widths.cwd), "dim"),
+    seg(clipCells(stripTerminalEscapes(s.name || s.title || s.id), widths.title)),
   ]);
   return aligned([SESSION_HEADER, ...rows], painter(view.color));
 }
 
 export function profileTable(profiles: Profile[], color: ColorMode) {
   const rows = profiles.map((p) => [
-    seg(p.id),
+    seg(stripTerminalEscapes(p.id)),
     seg(p.provider, PROVIDER_COLOR[p.provider]),
-    seg(p.label),
-    seg(p.model ?? "", "dim"),
+    seg(stripTerminalEscapes(p.label)),
+    seg(stripTerminalEscapes(p.model ?? ""), "dim"),
   ]);
   return aligned([header(["ID", "PROVIDER", "LABEL", "MODEL"]), ...rows], painter(color));
 }
@@ -159,18 +159,20 @@ export function groupTable(view: ListView<Group>) {
     seg(groupRef(g)),
     seg(ago(g.createdAt), "dim"),
     seg(memberProfiles(g, view.all)),
-    seg(g.title),
+    seg(stripTerminalEscapes(g.title)),
   ]);
   return aligned([header(["GROUP", "AGE", "PROFILES", "TITLE"]), ...rows], painter(view.color));
 }
 
 /** A prompt's id, title and detail, then its options as `id=label` (free text for a question). */
 function promptBody(prompt: PendingPrompt, paint: Paint) {
-  const options = prompt.options.map((o) => `${paint(o.id, "yellow")}=${o.label}`);
+  const options = prompt.options.map(
+    (o) => `${paint(stripTerminalEscapes(o.id), "yellow")}=${stripTerminalEscapes(o.label)}`,
+  );
   const free = prompt.kind === "question" ? [paint("text=…", "dim")] : [];
-  const detail = prompt.detail ? prompt.detail.trimEnd().split("\n") : [];
+  const detail = prompt.detail ? stripTerminalEscapes(prompt.detail).trimEnd().split("\n") : [];
   return [
-    `  ${paint("?", "yellow", "bold")} ${paint(prompt.id, "yellow")}  ${paint(prompt.title, "bold")}`,
+    `  ${paint("?", "yellow", "bold")} ${paint(stripTerminalEscapes(prompt.id), "yellow")}  ${paint(stripTerminalEscapes(prompt.title), "bold")}`,
     ...detail.map((line) => `${INDENT}${line}`),
     `${INDENT}${[...options, ...free].join(GAP)}`,
   ];
@@ -187,7 +189,7 @@ function promptSession(id: string, all: SessionInfo[], paint: Paint) {
     return id;
   }
   const profile = paint(session.profile, PROVIDER_COLOR[session.provider]);
-  return `${shortId(session, all)}${GAP}${profile}${GAP}${session.name || session.title}`;
+  return `${shortId(session, all)}${GAP}${profile}${GAP}${stripTerminalEscapes(session.name || session.title)}`;
 }
 
 /** `pending`: per prompt its session (short id, profile, title), then what `pan answer` needs. */
@@ -203,25 +205,27 @@ export function pendingLines(view: ListView<PendingPrompt>) {
 function windowText(window: UsageWindow, paint: Paint) {
   const reset = window.resetsAt ? paint(` ↻${until(window.resetsAt)}`, "dim") : "";
   const used = paint(bar(window.usedPercent), levelStyle(window.usedPercent));
-  return `${fit(window.label, LABEL_WIDTH)} ${used} ${String(Math.round(window.usedPercent)).padStart(3)}%${reset}`;
+  return `${fit(stripTerminalEscapes(window.label), LABEL_WIDTH)} ${used} ${String(Math.round(window.usedPercent)).padStart(3)}%${reset}`;
 }
 
 export function usageLines(report: UsageReport, color: ColorMode) {
   const paint = painter(color);
-  const title = `${paint(report.label, "bold")}${report.note ? paint(`  (${report.note})`, "dim") : ""}`;
+  const note = report.note ? paint(`  (${stripTerminalEscapes(report.note)})`, "dim") : "";
+  const title = `${paint(stripTerminalEscapes(report.label), "bold")}${note}`;
   if (report.error) {
-    return [title, paint(`  error: ${report.error}`, "red")];
+    return [title, paint(`  error: ${stripTerminalEscapes(report.error)}`, "red")];
   }
   return [title, ...report.windows.map((w) => `  ${windowText(w, paint)}`)];
 }
 
 /** Agent markdown for a terminal, styled like the TUI's transcript with color; without, as written. */
 export function markdown(text: string, color: ColorMode) {
+  const safe = stripTerminalEscapes(text);
   if (color === "none") {
-    return text;
+    return safe;
   }
   const paint = painter(color);
-  return markdownLines(parseMarkdown(text))
+  return markdownLines(parseMarkdown(safe))
     .map((line) => paintSegments(line, paint))
     .join("\n");
 }
@@ -233,19 +237,19 @@ export function answerText(answer: AskResult, color: ColorMode) {
 
 function noticeText(item: NoticeItem, paint: Paint) {
   const mark = NOTICE_MARK[item.level];
-  return paint(`  ${mark.text} ${item.text}`, ...mark.styles);
+  return paint(`  ${mark.text} ${stripTerminalEscapes(item.text)}`, ...mark.styles);
 }
 
 export function itemText(item: Item, color: ColorMode) {
   const paint = painter(color);
   if (item.kind === "user") {
-    return `\n${paint("› ", "cyan", "bold")}${paint(item.text, "cyan")}`;
+    return `\n${paint("› ", "cyan", "bold")}${paint(stripTerminalEscapes(item.text), "cyan")}`;
   }
   if (item.kind === "assistant") {
     return `\n${markdown(item.text, color)}`;
   }
   if (item.kind === "tool") {
-    return `  ${paintSegments([TOOL_MARK[item.status]], paint)} ${paint(item.name, "dim")} ${item.summary}`;
+    return `  ${paintSegments([TOOL_MARK[item.status]], paint)} ${paint(stripTerminalEscapes(item.name), "dim")} ${stripTerminalEscapes(item.summary)}`;
   }
   return item.kind === "notice" ? noticeText(item, paint) : "";
 }
@@ -254,9 +258,9 @@ export function itemText(item: Item, color: ColorMode) {
 export function transcriptLines(detail: SessionDetail, color: ColorMode) {
   const paint = painter(color);
   const { session } = detail;
-  const meta = paint(` · ${tildify(session.cwd)} · ${session.id}`, "dim");
+  const meta = paint(` · ${stripTerminalEscapes(tildify(session.cwd))} · ${session.id}`, "dim");
   return [
-    paint(session.name || session.title || session.id, "bold"),
+    paint(stripTerminalEscapes(session.name || session.title || session.id), "bold"),
     `${paint(session.profile, PROVIDER_COLOR[session.provider])}${meta}`,
     ...detail.items.map((item) => itemText(item, color)).filter((line) => line.length > 0),
     ...detail.prompts.map((prompt) => promptText(prompt, color)),

@@ -100,6 +100,21 @@ describe("parseMarkdown", () => {
       ],
     });
   });
+
+  test("file:line references are not treated as URI schemes, while mailto: stays a link", () => {
+    const [block] = parseMarkdown("See [pan.ts](pan.ts:42) and [mail](mailto:a@b.com).");
+    expect(block).toEqual({
+      kind: "paragraph",
+      spans: [
+        { text: "See ", style: "plain" },
+        { text: "pan.ts", style: "link" },
+        { text: " (pan.ts:42)", style: "plain" },
+        { text: " and ", style: "plain" },
+        { text: "mail", style: "link", url: "mailto:a@b.com" },
+        { text: ".", style: "plain" },
+      ],
+    });
+  });
 });
 
 describe("markdownLines", () => {

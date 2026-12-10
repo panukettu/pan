@@ -5,6 +5,7 @@ import nodePath from "node:path";
 import type { Subprocess } from "bun";
 
 import { connect } from "../client/client.ts";
+import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type { Config, DaemonInfo, PanClient } from "../types.ts";
 
@@ -173,11 +174,38 @@ async function currentToken(home: string) {
   return info.token;
 }
 
+export interface EnsureHostOptions {
+  checkVersion?: boolean;
+}
+
+async function verifyHostVersion(client: PanClient) {
+  let hostVersion: string;
+  try {
+    hostVersion = await client.version();
+  } catch (error) {
+    client.close();
+    throw error;
+  }
+  if (hostVersion !== VERSION) {
+    client.close();
+    throw new Error(
+      `pan host is running ${hostVersion}, CLI is ${VERSION}; run \`pan kill\` to restart it`,
+    );
+  }
+}
+
 /**
  * Connect to this home's pan host, starting it in the background when it isn't running. Every redial re-reads
  * the token from `daemon.json`, so the client reconnects to a restarted host.
  */
-export async function ensureHost(config: Config): Promise<PanClient> {
+export async function ensureHost(
+  config: Config,
+  options: EnsureHostOptions = {},
+): Promise<PanClient> {
   const info = (await liveDaemon(config.home)) ?? (await launch(config));
-  return connect(wsUrl(info.port), { token: async () => currentToken(config.home) });
+  const client = await connect(wsUrl(info.port), { token: async () => currentToken(config.home) });
+  if (options.checkVersion !== false) {
+    await verifyHostVersion(client);
+  }
+  return client;
 }

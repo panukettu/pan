@@ -22,13 +22,13 @@
 - `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core.
 - `src/mcp/`: Streamable HTTP MCP handler mounted at `/mcp` on `pan serve`, so agents can ask/hand off to each other without per-session subprocesses.
 - `src/cli/`: the composition root: `pan` commands and daemon start-up (`ensureHost`: `<home>/daemon.json` with
-  port + token, re-read before every redial; one launcher at a time via a SQLite lock, which shutdown also holds
+  port + token, re-read before every redial, verified against `client.version()` on connect; one launcher at a time via a SQLite lock, which shutdown also holds
   until the sessions are released; a daemon that dies while booting fails the launcher at once); one-shot commands run the
   core in-process when no host is running. `new` exits 1 when a profile failed; a bounded `-w` watch exits 1 when a
   reconnect lost events or the host stays unreachable for 30 s. Watches (`-w`, `show -f`) stream reply text, not
   reasoning; watching several sessions prints whole lines, each prefixed `profile · <id prefix> │`. `show -f`
   subscribes before fetching the transcript. Output is text for people (`output.ts`: tables sized
-  in terminal cells, transcripts), ANSI-styled (`src/shared/ansi.ts`) on a terminal; `--json` prints the API's data
+  in terminal cells, transcripts), stripped of raw terminal escapes and ANSI-styled (`src/shared/ansi.ts`) on a terminal; `--json` prints the API's data
   for scripts. Unknown options and a missing ID or prompt exit 1 with the command's usage line before any host
   starts.
 - `src/tui/`: OpenTUI terminal UI over a `PanClient` (`state.ts` pure state + event reducer, `theme.ts` the
@@ -120,12 +120,13 @@ it or `discard(id)` deletes it; a session open in its CLI isn't deleted.
   back into the source session. An agent's `ask_agents` runs `withTurn`: when the calling session's turn ends (e.g.
   interrupted) or its process exits, the asks are released and answer "cancelled with the asking turn". CLI and TUI
   consults run to completion.
-- MCP bridge (Streamable HTTP at `/mcp` on `pan serve`, injected when `bridge: true`): tools `ask_agents`, `handoff`, `start_sessions`,
+- MCP bridge (Streamable HTTP at `/mcp` on `pan serve`, injected when `bridge: true`; Claude receives its `--mcp-config`
+  as a `0600` file under `<home>/mcp/` removed on exit): tools `ask_agents`, `handoff`, `start_sessions`,
   `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (model and effort only, so an agent can't change a permission mode; the caller's own session when no id is given). The calling session is identified by `x-pan-session` alongside the daemon's bearer token.
   `start_sessions` and `send_to_sessions` take `images` (paths from the caller's folder).
   `start_sessions` records the caller as `parentId` and starts the children in its permission mode; lineage only,
   cancelling or releasing the parent leaves them running.
-  `POST /mcp` streams SSE replies (with keepalive comments) when `Accept` includes `text/event-stream` and returns JSON otherwise; notifications return 202, `DELETE` returns 204, `GET` returns 405.
+  `POST /mcp` negotiates protocol `2025-06-18` and streams SSE replies (flushing headers immediately with a keepalive comment) when `Accept` includes `text/event-stream`, returning JSON otherwise; notifications return 202, `DELETE` returns 204, `GET` returns 405.
 
 ## Layer boundaries (lint-enforced)
 

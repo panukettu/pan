@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import nodePath from "node:path";
 
 import { twoDigits } from "../shared/format.ts";
@@ -18,11 +18,14 @@ export interface AgyImageTarget {
   dir: string;
   prompt: string;
   model: string;
+  startedAt?: number;
 }
 
 const DATA_URL = /^data:image\/(?<ext>[a-z0-9+]+);base64,(?<data>.+)$/su;
-const IMAGE_PATH = /(?:file:\/\/)?(?<file>\/[^\s"'`<>()[\]]+\.(?:png|jpe?g|webp|svg))/giu;
+const IMAGE_PATH =
+  /(?:^|[\s"'`<>()[\]])(?<scheme>file:\/\/)?(?<file>\/[^\n\r"'`<>()[\]]+?\.(?:png|jpe?g|webp|svg))(?=$|[\s"'`<>()[\],;:.])/giu;
 const SLUG_MAX = 48;
+const MTIME_SLACK_MS = 50;
 export const IMG_TIMEOUT_MS = 180_000;
 
 function slug(text: string) {
@@ -39,7 +42,9 @@ function stamp(date = new Date()) {
 
 export function imageFileName(model: string, prompt: string, ext: string) {
   const name = model.split("/").at(-1) ?? model;
-  return `${stamp()}-${slug(prompt)}-${slug(name)}.${ext}`;
+  const suffix = crypto.randomUUID().slice(0, 6);
+  const base = [stamp(), slug(prompt), slug(name), suffix].filter(Boolean).join("-");
+  return `${base}.${ext}`;
 }
 
 export function agyImagePrompt(prompt: string, target: string, aspectRatio?: string) {
@@ -61,18 +66,60 @@ function insideDir(filePath: string, dir: string) {
   return Boolean(rel) && !rel.startsWith("..") && !nodePath.isAbsolute(rel);
 }
 
+function safeDecode(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function splitSlashCandidates(file: string) {
+  const out: string[] = [];
+  for (let at = file.length; at > 0;) {
+    const slash = file.lastIndexOf(" /", at - 1);
+    if (slash === -1) {
+      break;
+    }
+    out.push(file.slice(slash + 1));
+    at = slash;
+  }
+  out.push(file);
+  return out;
+}
+
+function pathVariants(file: string, isFileUrl: boolean) {
+  const candidates = splitSlashCandidates(file);
+  return candidates.flatMap((c) => {
+    const decoded = isFileUrl || c.includes("%") ? safeDecode(c) : c;
+    return decoded === c ? [c] : [decoded, c];
+  });
+}
+
 function candidatePaths(texts: string[]) {
   return texts.flatMap((text) =>
-    [...text.matchAll(IMAGE_PATH)]
-      .map((m) => m.groups?.["file"] ?? "")
-      .filter(Boolean)
-      .toReversed(),
+    [...text.matchAll(IMAGE_PATH)].toReversed().flatMap((m) => {
+      const file = m.groups?.["file"] ?? "";
+      return file ? pathVariants(file, Boolean(m.groups?.["scheme"])) : [];
+    }),
   );
 }
 
-async function findExistingImage(texts: string[]) {
+async function isFreshImage(file: string, startedAt?: number) {
+  try {
+    const info = await stat(file);
+    if (!info.isFile()) {
+      return false;
+    }
+    return startedAt === undefined || info.mtimeMs >= startedAt - MTIME_SLACK_MS;
+  } catch {
+    return false;
+  }
+}
+
+async function findExistingImage(texts: string[], startedAt?: number) {
   for (const file of candidatePaths(texts)) {
-    if (await Bun.file(file).exists()) {
+    if (await isFreshImage(file, startedAt)) {
       return file;
     }
   }
@@ -81,10 +128,10 @@ async function findExistingImage(texts: string[]) {
 
 /** Resolves the image an agy session produced: at `target`, inside `dir`, or copied into `dir` from its output. */
 export async function collectAgyImage(texts: string[], spec: AgyImageTarget): Promise<ImgResult> {
-  if (await Bun.file(spec.target).exists()) {
+  if (await isFreshImage(spec.target, spec.startedAt)) {
     return { model: spec.model, path: spec.target, error: null };
   }
-  const found = await findExistingImage(texts);
+  const found = await findExistingImage(texts, spec.startedAt);
   if (!found) {
     return { model: spec.model, path: null, error: texts[0] || "agy returned no image" };
   }

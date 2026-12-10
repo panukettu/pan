@@ -1192,4 +1192,24 @@ describe("transcript", () => {
     const bottom = await r.until((f) => f.includes("NEWEST"), "the new output");
     expect(bottom).not.toContain("new output");
   });
+
+  test("an older host rejecting amphetamine() still loads the session list", async () => {
+    const wrap = (client: PanClient) =>
+      new Proxy(client, {
+        get: (target, key, receiver) =>
+          key === "amphetamine"
+            ? async () => Promise.reject(new Error("unknown method amphetamine"))
+            : Reflect.get(target, key, receiver),
+      });
+    const r = await rig(100, { wrap });
+    const frame = await r.frame();
+    expect(frame).toContain("sessions (1)");
+  });
+
+  test("links whose URL exceeds 512 bytes keep the URL visible instead of hiding it", async () => {
+    const longUrl = `https://example.com/${"a".repeat(520)}`;
+    const r = await rig(100, { items: [assistant(`See [big](${longUrl}) now`)] });
+    const frame = await r.until((f) => f.includes("See big"), "the long link");
+    expect(frame).toContain("https://example.com/");
+  });
 });

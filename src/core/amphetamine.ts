@@ -7,11 +7,13 @@ export interface AwakeProcess {
 
 export interface AwakeOps {
   platform: NodeJS.Platform;
+  /** Reads `pmset -g` to check whether `SleepDisabled` is already 1. */
+  readLidClosed: () => Promise<boolean>;
   /** Runs `sudo -n /usr/bin/pmset -a disablesleep 1`; true when passwordless sudoers is configured. */
   enableLidClosed: () => Promise<boolean>;
-  /** Restores `pmset -a disablesleep 0`; idempotent fallback if the child never ran cleanup. */
-  disableLidClosed: () => Promise<void>;
-  /** Spawns a keep-awake child tied to `pid`; when `lidClosed`, restores `disablesleep 0` on exit/SIGTERM. */
+  /** Restores `pmset -a disablesleep 0`; true when sudo/pmset succeeded. */
+  disableLidClosed: () => Promise<boolean>;
+  /** Spawns a keep-awake child tied to `pid`; when `lidClosed`, restores `disablesleep 0` on exit/SIGTERM/SIGHUP. */
   spawn: (lidClosed: boolean, pid: number) => AwakeProcess;
 }
 
@@ -28,12 +30,24 @@ const LID_SCRIPT = [
   "  /usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1",
   "  exit 0",
   "}",
-  "trap cleanup TERM INT",
+  "trap cleanup TERM INT HUP",
   '/usr/bin/caffeinate -dimsu -w "$1" &',
   "pid=$!",
   'wait "$pid"',
   "/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1",
 ].join("\n");
+
+const SLEEP_DISABLED = /^\s*SleepDisabled\s+1\b/mu;
+
+async function readSleepDisabled() {
+  const proc = Bun.spawn(["/usr/bin/pmset", "-g"], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  return code === 0 && SLEEP_DISABLED.test(text);
+}
 
 async function runPmset(value: "0" | "1") {
   const proc = Bun.spawn(["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", value], {
@@ -55,10 +69,9 @@ function spawnKeepAwake(lidClosed: boolean, pid: number): AwakeProcess {
 function defaultAwakeOps(): AwakeOps {
   return {
     platform: process.platform,
+    readLidClosed: readSleepDisabled,
     enableLidClosed: async () => runPmset("1"),
-    disableLidClosed: async () => {
-      await runPmset("0");
-    },
+    disableLidClosed: async () => runPmset("0"),
     spawn: spawnKeepAwake,
   };
 }
@@ -69,6 +82,7 @@ export class Amphetamine {
   private readonly onDrop: (state: AmphetamineState) => void;
   private current: AmphetamineState = OFF;
   private proc: AwakeProcess | null = null;
+  private ownsLidClosed = false;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(onDrop: (state: AmphetamineState) => void, ops: AwakeOps = defaultAwakeOps()) {
@@ -113,52 +127,78 @@ export class Amphetamine {
     if (this.current.active) {
       return { state: this.current, changed: false };
     }
-    const lidClosed = await this.ops.enableLidClosed();
-    const proc = await this.spawnOrRestore(lidClosed);
+    const priorLid = await this.ops.readLidClosed();
+    const owned = !priorLid && (await this.ops.enableLidClosed());
+    const proc = await this.spawnOrRestore(owned);
     this.proc = proc;
-    this.current = { active: true, lidClosed };
+    this.ownsLidClosed = owned;
+    this.current = { active: true, lidClosed: priorLid || owned };
     void this.watchExit(proc);
     return { state: this.current, changed: true };
   }
 
-  private async spawnOrRestore(lidClosed: boolean) {
+  private async spawnOrRestore(owned: boolean) {
     try {
-      return this.ops.spawn(lidClosed, process.pid);
+      return this.ops.spawn(owned, process.pid);
     } catch (error) {
-      if (lidClosed) {
-        await this.ops.disableLidClosed();
-      }
+      await this.rollbackLidClosed(owned);
       throw error;
     }
   }
 
+  private async rollbackLidClosed(owned: boolean) {
+    if (!owned || (await this.ops.disableLidClosed())) {
+      return;
+    }
+    this.ownsLidClosed = true;
+    this.current = { active: false, lidClosed: true };
+    this.onDrop(this.current);
+  }
+
+  private async releaseLidClosed(owned: boolean) {
+    if (!owned || (await this.ops.disableLidClosed())) {
+      return;
+    }
+    this.current = { active: false, lidClosed: true };
+    this.onDrop(this.current);
+    throw new Error("failed to restore pmset disablesleep; run `sudo pmset -a disablesleep 0`");
+  }
+
   private async disableNow(): Promise<AmphetamineTransition> {
-    const { proc } = this;
-    const wasActive = this.current.active;
-    const wasLidClosed = this.current.lidClosed;
+    const { proc, ownsLidClosed } = this;
+    const wasChanged = this.current.active || ownsLidClosed;
     this.proc = null;
-    this.current = OFF;
     if (proc) {
       proc.kill();
       await proc.exited;
     }
-    if (wasLidClosed) {
-      await this.ops.disableLidClosed();
-    }
-    return { state: OFF, changed: wasActive };
+    await this.releaseLidClosed(ownsLidClosed);
+    this.ownsLidClosed = false;
+    this.current = OFF;
+    return { state: OFF, changed: wasChanged };
   }
 
   private async watchExit(proc: AwakeProcess) {
     await proc.exited;
+    const next = this.afterDrop(this.queue, proc);
+    this.queue = this.settle(next);
+    await next;
+  }
+
+  private async afterDrop(prev: Promise<void>, proc: AwakeProcess) {
+    await prev;
+    await this.dropNow(proc);
+  }
+
+  private async dropNow(proc: AwakeProcess) {
     if (this.proc !== proc) {
       return;
     }
-    const wasLidClosed = this.current.lidClosed;
+    const { ownsLidClosed } = this;
     this.proc = null;
-    this.current = OFF;
-    if (wasLidClosed) {
-      await this.ops.disableLidClosed();
-    }
-    this.onDrop(OFF);
+    const restored = ownsLidClosed ? await this.ops.disableLidClosed() : true;
+    this.ownsLidClosed = !restored;
+    this.current = restored ? OFF : { active: false, lidClosed: true };
+    this.onDrop(this.current);
   }
 }

@@ -96,6 +96,8 @@ export interface AgyDriverOptions {
   host?: (env: Record<string, string>) => AcpHost;
   /** agy's conversation index, read for busyElsewhere */
   summaries?: string;
+  /** configured default agy profile so its env applies to the default host */
+  profile?: Profile;
 }
 
 export function agyDriver(options: AgyDriverOptions = {}): Driver {
@@ -106,7 +108,8 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
     hosts.set(profile.id, host);
     return host;
   };
-  const defaultHost = hostFor({ id: "agy", provider: "agy", label: "Antigravity" });
+  const defaultProfile = options.profile ?? { id: "agy", provider: "agy", label: "Antigravity" };
+  const defaultHost = hostFor(defaultProfile);
   const history = new AgyHistory(defaultHost);
   return {
     provider: "agy",

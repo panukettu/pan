@@ -4,13 +4,14 @@ import path from "node:path";
 
 import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
 
+import { Pan } from "../src/core/pan.ts";
 import { runningConversations } from "../src/providers/agy/busy.ts";
 import { collector } from "../src/providers/agy/history.ts";
 import type { AcpHost, AcpListener } from "../src/providers/agy/host.ts";
 import { agyDriver, listSessions } from "../src/providers/agy/index.ts";
 import { AcpTimeline } from "../src/providers/agy/timeline.ts";
 import type { DriverEvent, Profile } from "../src/types.ts";
-import { tempHome } from "./fake-driver.ts";
+import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 import { openOptions } from "./fakes/harness.ts";
 
 const fixture = path.join(import.meta.dir, "fixtures", "agy-updates.json");
@@ -203,4 +204,75 @@ test("agy listing pages through session/list and flags conversations agy reports
     title: "(untitled)",
     updatedAt: Date.parse("2026-12-01T10:00:00Z"),
   });
+});
+
+test("detail() during an agy resume waits for resume instead of returning empty history", async () => {
+  let releaseResume = () => {};
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost(async (method, params) => {
+    if (method === "session/list") {
+      return { sessions: [{ sessionId: "s1", cwd: "/w", title: "Saved" }], nextCursor: null };
+    }
+    if (method === "session/load") {
+      const listener = hostRef.current?.listeners.get("s1");
+      for (const update of updates) {
+        listener?.update({ sessionId: "s1", update } as SessionNotification);
+      }
+      return {};
+    }
+    if (method === "session/resume") {
+      await new Promise<void>((resolve) => {
+        releaseResume = resolve;
+      });
+      return { sessionId: String(params["sessionId"]) };
+    }
+    return { sessionId: String(params["sessionId"] ?? "s1") };
+  });
+  const agy = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const pan = new Pan({
+    config: testConfig(tempHome()),
+    drivers: { ...fakeDrivers().drivers, agy },
+  });
+  try {
+    const sending = pan.send({ ids: ["agy:s1"], text: "next" });
+    const deadline = Date.now() + 2000;
+    while (
+      !hostRef.current.calls.some((c) => c.method === "session/resume") &&
+      Date.now() < deadline
+    ) {
+      await Bun.sleep(5);
+    }
+    const detailPromise = pan.detail("agy:s1");
+    await Bun.sleep(10);
+    releaseResume();
+    const [detail] = await Promise.all([detailPromise, sending]);
+    expect(detail.items.some((i) => i.kind === "assistant" && i.text.includes("Two files"))).toBe(
+      true,
+    );
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("agy default host inherits env from a custom agy profile", async () => {
+  const seenEnvs: Record<string, string>[] = [];
+  const profile: Profile = {
+    id: "agy",
+    provider: "agy",
+    label: "Antigravity Custom",
+    env: { AGY_CUSTOM_FLAG: "enabled" },
+  };
+  const driver = agyDriver({
+    profile,
+    host: (env) => {
+      seenEnvs.push(env);
+      return fakeHost((method) =>
+        method === "session/list" ? { sessions: [], nextCursor: null } : { sessionId: "s1" },
+      ).host;
+    },
+    summaries: "/nonexistent",
+  });
+  await driver.list();
+  await driver.open(openOptions(profile), () => undefined);
+  expect(seenEnvs).toEqual([{ AGY_CUSTOM_FLAG: "enabled" }]);
 });

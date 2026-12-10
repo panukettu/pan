@@ -3,8 +3,10 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { readDaemonInfo, removeDaemonInfo } from "../src/cli/daemon.ts";
-import { tempHome } from "./fake-driver.ts";
+import { readDaemonInfo, removeDaemonInfo, writeDaemonInfo } from "../src/cli/daemon.ts";
+import { Pan } from "../src/core/pan.ts";
+import { serve } from "../src/server/server.ts";
+import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const ENTRY = path.join(import.meta.dir, "launch-entry.ts");
 const CLI = path.join(import.meta.dir, "..", "src", "cli", "cli.ts");
@@ -111,5 +113,30 @@ describe("daemon launcher", () => {
     writeFileSync(path.join(dir, "daemon.json"), JSON.stringify(info));
     await removeDaemonInfo(dir);
     expect(await readDaemonInfo(dir)).toEqual(info);
+  });
+
+  test("version mismatch with a running host fails normal commands with pan kill advice while `version` still reports both", async () => {
+    const dir = tempHome();
+    const pan = new Pan({ config: testConfig(dir), drivers: fakeDrivers().drivers });
+    pan.version = async () => Promise.resolve("0.4.3");
+    const token = "mismatch-token";
+    const server = serve(pan, 0, { token });
+    writeDaemonInfo({ port: server.port ?? 0, pid: process.pid, token, home: dir });
+    try {
+      const { version } = await Bun.file(path.join(import.meta.dir, "..", "package.json")).json();
+      expect(await panCli(dir, ["version"])).toBe(`pan ${version}\nhost 0.4.3\n`);
+      const proc = Bun.spawn([process.execPath, CLI, "ls"], {
+        env: { ...process.env, PAN_HOME: dir },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const stderr = await new Response(proc.stderr).text();
+      expect(await proc.exited).toBe(1);
+      expect(stderr).toContain("0.4.3");
+      expect(stderr).toContain("pan kill");
+    } finally {
+      await server.stop(true);
+      await pan.dispose();
+    }
   });
 });

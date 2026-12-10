@@ -65,8 +65,9 @@ export function fakePan(home: string, seed: Seed[] = []) {
     drivers,
     amphetamine: {
       platform: "darwin",
+      readLidClosed: async () => Promise.resolve(false),
       enableLidClosed: async () => Promise.resolve(true),
-      disableLidClosed: async () => Promise.resolve(),
+      disableLidClosed: async () => Promise.resolve(true),
       spawn: () => {
         let done = () => {};
         const exited = new Promise<number>((resolve) => {

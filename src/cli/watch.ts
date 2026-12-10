@@ -1,4 +1,4 @@
-import { colorMode, painter } from "../shared/ansi.ts";
+import { colorMode, EscapeFilter, painter, stripTerminalEscapes } from "../shared/ansi.ts";
 import { PROVIDER_COLOR } from "../shared/format.ts";
 import { isProvider } from "../shared/modes.ts";
 import type { Item, PanClient, PanEvent, SessionDetail, Style } from "../types.ts";
@@ -45,6 +45,8 @@ interface Printer {
   profiles: Map<string, string>;
   /** Each session's streamed text that hasn't ended a line yet (several sessions only). */
   partial: Map<string, string>;
+  /** Per-item escape filter so sequences split across delta chunks stay stripped. */
+  filters: Map<string, EscapeFilter>;
 }
 
 function write(printer: Printer, text: string) {
@@ -118,16 +120,29 @@ function printItem(printer: Printer, sessionId: string, item: Item) {
   }
 }
 
+function filterFor(printer: Printer, itemId: string) {
+  const existing = printer.filters.get(itemId);
+  if (existing) {
+    return existing;
+  }
+  const created = new EscapeFilter();
+  printer.filters.set(itemId, created);
+  return created;
+}
+
 /** Only reply text streams: reasoning stays out, as do deltas of items the watch never saw start. */
 function printDelta(printer: Printer, event: DeltaEvent) {
   if (printer.kinds.get(event.itemId) === "assistant") {
     printer.shown.add(event.itemId);
-    stream(printer, event.sessionId, event.text);
+    const clean = filterFor(printer, event.itemId).push(event.text);
+    if (clean) {
+      stream(printer, event.sessionId, clean);
+    }
   }
 }
 
 function turnEnd(sessionId: string, error: string | null) {
-  return `\n${paint(`— ${sessionId} turn ended`, "dim")}${error ? paint(`: ${error}`, "red") : ""}`;
+  return `\n${paint(`— ${sessionId} turn ended`, "dim")}${error ? paint(`: ${stripTerminalEscapes(error)}`, "red") : ""}`;
 }
 
 function printEvent(printer: Printer, event: PanEvent) {
@@ -336,6 +351,7 @@ export function startWatch(client: PanClient, follow: boolean): Watch {
       multi: false,
       profiles: new Map(),
       partial: new Map(),
+      filters: new Map(),
     },
     follow,
     giveUp: undefined,

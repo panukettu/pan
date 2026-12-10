@@ -44,7 +44,7 @@ const INLINE_STYLES: [string, MdStyle][] = [
   ["under", "italic"],
 ];
 
-const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/iu;
+const URI_SCHEME = /^(?:[a-z][a-z0-9+.-]*:\/\/|mailto:)/iu;
 
 function hasControl(text: string) {
   for (const ch of text) {

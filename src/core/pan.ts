@@ -167,10 +167,16 @@ async function answerOf(live: LiveSession, input: Input, signal?: AbortSignal) {
 }
 
 async function runAgyImg(live: LiveSession, spec: AgyImageTarget, aspectRatio?: string) {
+  const startedAt = Date.now();
   const text = agyImagePrompt(spec.prompt, spec.target, aspectRatio);
   const reply = await answerOf(live, { text }, AbortSignal.timeout(IMG_TIMEOUT_MS));
-  const outputs = live.timeline().flatMap((i) => (i.kind === "tool" ? [i.output] : []));
-  return collectAgyImage([reply.text, ...outputs], spec);
+  if (!reply.ok) {
+    return { model: spec.model, path: null, error: reply.text || "agy image turn failed" };
+  }
+  const outputs = live
+    .timeline()
+    .flatMap((i) => (i.kind === "tool" && i.action === "delegate" ? [i.output] : []));
+  return collectAgyImage([reply.text, ...outputs], { ...spec, startedAt });
 }
 
 /** A kept ask's session id, failed asks' too, so it can still be kept or discarded. */
@@ -353,10 +359,13 @@ export class Pan implements PanClient {
   constructor(options: PanOptions) {
     this.config = options.config;
     this.store = new Store(options.config.home);
+    const defaultAgy =
+      options.config.profiles.find((p) => p.id === "agy") ??
+      options.config.profiles.find((p) => p.provider === "agy");
     this.drivers = options.drivers ?? {
       claude: claudeDriver(claudeDirs(options.config.profiles)),
       codex: codexDriver(),
-      agy: agyDriver(),
+      agy: agyDriver(defaultAgy ? { profile: defaultAgy } : {}),
     };
     this.board = new UsageBoard(options.config.profiles, this.drivers);
     this.awake = new Amphetamine(
@@ -385,12 +394,17 @@ export class Pan implements PanClient {
   }
 
   async detail(id: string): Promise<SessionDetail> {
-    const live = this.liveOf(id);
+    const resolved = this.resolveId(id);
+    const opening = this.opening.get(resolved);
+    if (opening) {
+      await Promise.allSettled([opening]);
+    }
+    const live = this.live.get(resolved);
     if (live) {
       const offers = { commands: live.commands(), models: live.offeredModels() };
       return { session: live.info, items: live.timeline(), prompts: live.pending(), ...offers };
     }
-    const session = await this.findInfo(id);
+    const session = await this.findInfo(resolved);
     const items = await this.drivers[session.provider].history(session.nativeId, session.cwd);
     this.store.putSeen(session.id, { lastMessage: latestMessage(items), context: null });
     return { session, items, prompts: [], commands: [], models: [] };
@@ -571,7 +585,10 @@ export class Pan implements PanClient {
     if (provider === "agy") {
       return [await this.imgWithAgy(req)];
     }
-    return generateImages(this.config.img, req);
+    if (provider === "openrouter") {
+      return generateImages(this.config.img, req);
+    }
+    throw new Error(`unknown img provider "${String(provider)}" (openrouter, agy)`);
   }
 
   async usage(refresh = false) {
@@ -628,7 +645,7 @@ export class Pan implements PanClient {
 
   async dispose() {
     this.disposed = true;
-    await this.awake.disable();
+    await Promise.allSettled([this.awake.disable()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));
     await Promise.allSettled(Object.values(this.drivers).map(async (d) => d.dispose()));
     this.store.unclaimAll();

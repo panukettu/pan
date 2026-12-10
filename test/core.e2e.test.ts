@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { mkdirSync, utimesSync } from "node:fs";
 import path from "node:path";
 
 import { connect } from "../src/client/client.ts";
@@ -338,6 +339,7 @@ describe("pan core over the websocket API", () => {
       drivers: fakeDrivers().drivers,
       amphetamine: {
         platform: "darwin",
+        readLidClosed: async () => Promise.resolve(false),
         enableLidClosed: async () => {
           if (holdEnable) {
             await new Promise<void>((resolve) => {
@@ -348,7 +350,7 @@ describe("pan core over the websocket API", () => {
         },
         disableLidClosed: async () => {
           lidRestored += 1;
-          await Promise.resolve();
+          return Promise.resolve(true);
         },
         spawn: () => {
           if (failSpawn) {
@@ -419,13 +421,92 @@ describe("pan core over the websocket API", () => {
       drivers: fakeDrivers().drivers,
       amphetamine: {
         platform: "linux",
+        readLidClosed: async () => Promise.resolve(false),
         enableLidClosed: async () => Promise.resolve(false),
-        disableLidClosed: async () => Promise.resolve(),
+        disableLidClosed: async () => Promise.resolve(true),
         spawn: () => ({ kill: () => {}, exited: Promise.resolve(0) }),
       },
     });
     await expect(linuxPan.amphetamine(true)).rejects.toThrow("macOS");
     await linuxPan.dispose();
+  });
+
+  test("amphetamine reports failed pmset restore, preserves pre-existing disablesleep 1, and serializes unexpected exit with re-enable", async () => {
+    let restoreOk = false;
+    let enabled = 0;
+    let disabled = 0;
+    let priorLid = false;
+    let holdDisable = false;
+    let releaseDisable = () => {};
+    const spawnLidFlags: boolean[] = [];
+    const exits: ((code: number) => void)[] = [];
+    const awakePan = new Pan({
+      config: testConfig(tempHome()),
+      drivers: fakeDrivers().drivers,
+      amphetamine: {
+        platform: "darwin",
+        readLidClosed: async () => Promise.resolve(priorLid),
+        enableLidClosed: async () => {
+          enabled += 1;
+          return Promise.resolve(true);
+        },
+        disableLidClosed: async () => {
+          disabled += 1;
+          if (holdDisable) {
+            await new Promise<void>((resolve) => {
+              releaseDisable = resolve;
+            });
+          }
+          return Promise.resolve(restoreOk);
+        },
+        spawn: (lidClosed) => {
+          spawnLidFlags.push(lidClosed);
+          let done = (_code: number) => {};
+          const exited = new Promise<number>((resolve) => {
+            done = resolve;
+          });
+          exits.push(done);
+          return { kill: () => done(0), exited };
+        },
+      },
+    });
+    const seen: { active: boolean; lidClosed: boolean }[] = [];
+    awakePan.subscribe((event) => {
+      if (event.type === "amphetamine") {
+        seen.push(event.state);
+      }
+    });
+
+    // Failed pmset restore throws and leaves lidClosed true until a retry succeeds.
+    expect(await awakePan.amphetamine(true)).toEqual({ active: true, lidClosed: true });
+    await expect(awakePan.amphetamine(false)).rejects.toThrow("disablesleep");
+    expect(await awakePan.amphetamine()).toEqual({ active: false, lidClosed: true });
+    restoreOk = true;
+    expect(await awakePan.amphetamine(false)).toEqual({ active: false, lidClosed: false });
+    expect([enabled, disabled]).toEqual([1, 2]);
+
+    // Unexpected exit cleanup serializes with a concurrent re-enable so OFF never clobbers ON.
+    expect(await awakePan.amphetamine(true)).toEqual({ active: true, lidClosed: true });
+    holdDisable = true;
+    exits.at(-1)?.(1);
+    await Bun.sleep(10);
+    const reEnable = awakePan.amphetamine(true);
+    await Bun.sleep(10);
+    holdDisable = false;
+    releaseDisable();
+    expect(await reEnable).toEqual({ active: true, lidClosed: true });
+    expect(await awakePan.amphetamine()).toEqual({ active: true, lidClosed: true });
+    expect(seen.at(-1)).toEqual({ active: true, lidClosed: true });
+    expect(await awakePan.amphetamine(false)).toEqual({ active: false, lidClosed: false });
+
+    // Pre-existing disablesleep 1 is never overwritten on enable or disable.
+    priorLid = true;
+    const beforeCounts = [enabled, disabled];
+    expect(await awakePan.amphetamine(true)).toEqual({ active: true, lidClosed: true });
+    expect(spawnLidFlags.at(-1)).toBe(false);
+    expect(await awakePan.amphetamine(false)).toEqual({ active: false, lidClosed: false });
+    expect([enabled, disabled]).toEqual(beforeCounts);
+    await awakePan.dispose();
   });
 
   test("a resumed session keeps the permission mode it was started with", async () => {
@@ -672,6 +753,125 @@ describe("pan core over the websocket API", () => {
       const third = await core.img({ prompt: "missing" });
       expect(third[0]).toMatchObject({ model: "agy", path: null });
       expect(third[0]?.error).toContain("no image");
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("img rejects failed turns, ignores old/ls images, handles spaces and %20, avoids filename collisions, and rejects bad provider", async () => {
+    const home = tempHome();
+    const outDir = path.join(home, "out");
+    const spaceDir = path.join(home, "my images");
+    mkdirSync(spaceDir, { recursive: true });
+    const oldFile = path.join(home, "old.png");
+    await Bun.write(oldFile, "OLD");
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(oldFile, past, past);
+    const spaceFile = path.join(spaceDir, "new art.png");
+    const fakes = fakeDrivers();
+    let scenario: "fail" | "ls-old" | "space" | "encoded" | "target" = "fail";
+    const baseOpen = fakes.drivers.agy.open;
+    fakes.drivers.agy.open = async (opts, sink) => {
+      const handle = await baseOpen(opts, sink);
+      handle.send = async (input) => {
+        sink({ type: "turn", phase: "started", error: null });
+        if (scenario === "fail") {
+          const match = /to `([^`]+)`/u.exec(input.text)?.[1] ?? "";
+          await Bun.write(match, "IGNORED");
+          sink({
+            type: "item",
+            item: { id: crypto.randomUUID(), kind: "assistant", text: match, at: Date.now() },
+          });
+          sink({ type: "turn", phase: "ended", error: "tool crashed" });
+          return;
+        }
+        if (scenario === "ls-old") {
+          sink({
+            type: "item",
+            item: {
+              id: crypto.randomUUID(),
+              kind: "tool",
+              name: "bash",
+              action: "run",
+              targets: ["ls"],
+              summary: "ls",
+              status: "done",
+              output: oldFile,
+              at: Date.now(),
+            },
+          });
+          sink({
+            type: "item",
+            item: {
+              id: crypto.randomUUID(),
+              kind: "assistant",
+              text: `saw ${oldFile}`,
+              at: Date.now(),
+            },
+          });
+          sink({ type: "turn", phase: "ended", error: null });
+          return;
+        }
+        if (scenario === "space" || scenario === "encoded") {
+          await Bun.write(spaceFile, "SPACE-PNG");
+          const reply =
+            scenario === "encoded"
+              ? `saved to file://${spaceFile.replaceAll(" ", "%20")}`
+              : `saved to \`${spaceFile}\``;
+          sink({
+            type: "item",
+            item: { id: crypto.randomUUID(), kind: "assistant", text: reply, at: Date.now() },
+          });
+          sink({ type: "turn", phase: "ended", error: null });
+          return;
+        }
+        const match = /to `([^`]+)`/u.exec(input.text)?.[1] ?? "";
+        await Bun.write(match, "UNIQUE");
+        sink({
+          type: "item",
+          item: { id: crypto.randomUUID(), kind: "assistant", text: match, at: Date.now() },
+        });
+        sink({ type: "turn", phase: "ended", error: null });
+      };
+      return handle;
+    };
+    const core = new Pan({
+      config: {
+        ...testConfig(home),
+        img: { provider: "agy" as const, model: "x", dir: outDir },
+      },
+      drivers: fakes.drivers,
+    });
+    try {
+      scenario = "fail";
+      const failed = await core.img({ prompt: "boat" });
+      expect(failed[0]?.path).toBeNull();
+      expect(failed[0]?.error).toContain("tool crashed");
+
+      scenario = "ls-old";
+      const ignored = await core.img({ prompt: "boat" });
+      expect(ignored[0]?.path).toBeNull();
+
+      scenario = "space";
+      const spaced = await core.img({ prompt: "boat" });
+      expect(spaced[0]?.error).toBeNull();
+      expect(await Bun.file(spaced[0]?.path ?? "").text()).toBe("SPACE-PNG");
+
+      scenario = "encoded";
+      const encoded = await core.img({ prompt: "boat" });
+      expect(encoded[0]?.error).toBeNull();
+      expect(await Bun.file(encoded[0]?.path ?? "").text()).toBe("SPACE-PNG");
+
+      scenario = "target";
+      const [a, b] = await Promise.all([
+        core.img({ prompt: "same prompt" }),
+        core.img({ prompt: "same prompt" }),
+      ]);
+      expect(a[0]?.path).not.toBe(b[0]?.path);
+
+      await expect(core.img({ prompt: "x", provider: "agyy" as unknown as "agy" })).rejects.toThrow(
+        'unknown img provider "agyy"',
+      );
     } finally {
       await core.dispose();
     }

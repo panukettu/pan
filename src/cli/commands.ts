@@ -18,7 +18,7 @@ import type {
   StartRequest,
   StartResult,
 } from "../types.ts";
-import { ensureHost, healthy, killHost, SELF, wsUrl } from "./daemon.ts";
+import { type EnsureHostOptions, ensureHost, healthy, killHost, SELF, wsUrl } from "./daemon.ts";
 import type { Host } from "./host.ts";
 import {
   answerText,
@@ -94,8 +94,12 @@ function outLines(lines: string[]) {
 }
 
 /** Session commands go through the host so sessions outlive this process. */
-async function withHost(config: Config, fn: (client: PanClient) => Promise<void>) {
-  const client = await ensureHost(config);
+async function withHost(
+  config: Config,
+  fn: (client: PanClient) => Promise<void>,
+  options?: EnsureHostOptions,
+) {
+  const client = await ensureHost(config, options);
   try {
     await fn(client);
   } finally {
@@ -523,6 +527,7 @@ const serveCmd: Command = {
     };
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
+    process.on("SIGHUP", onSignal);
     await new Promise(() => undefined);
   },
 };
@@ -601,9 +606,13 @@ const version: Command = {
       out("host not running");
       return;
     }
-    await withHost(config, async (client) => {
-      out(`host ${await client.version()}`);
-    });
+    await withHost(
+      config,
+      async (client) => {
+        out(`host ${await client.version()}`);
+      },
+      { checkVersion: false },
+    );
   },
 };
 

@@ -451,7 +451,15 @@ export class TuiApp {
     this.state.profiles = profiles.map((p) => p.id);
     this.state.groups = await this.client.groups();
     this.state.prompts = await this.client.pending();
-    this.state.amphetamine = await this.client.amphetamine();
+    this.state.amphetamine = await this.readAmphetamine();
+  }
+
+  private async readAmphetamine() {
+    try {
+      return await this.client.amphetamine();
+    } catch {
+      return this.state.amphetamine;
+    }
   }
 
   private async refreshUsage(force: boolean) {

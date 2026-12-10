@@ -134,3 +134,96 @@ export function colorMode(stream: Tty, env: Env): ColorMode {
   }
   return TRUECOLOR.has(env["COLORTERM"] ?? "") ? "truecolor" : "256";
 }
+
+type EscapeState = "plain" | "esc" | "csi" | "str" | "strEsc";
+
+const C1_STRING = new Set([0x90, 0x98, 0x9d, 0x9e, 0x9f]);
+const ESC_STRING = new Set([0x50, 0x58, 0x5d, 0x5e, 0x5f]);
+
+function isCsiFinal(code: number) {
+  return code >= 0x40 && code <= 0x7e;
+}
+
+function isControl(code: number) {
+  return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
+}
+
+/** Stateful filter that strips ANSI CSI/OSC/DCS/ESC sequences and control chars across chunk boundaries. */
+export class EscapeFilter {
+  private state: EscapeState = "plain";
+
+  push(text: string) {
+    let out = "";
+    for (let i = 0; i < text.length; i += 1) {
+      if (this.step(text.charCodeAt(i))) {
+        out += text.charAt(i);
+      }
+    }
+    return out;
+  }
+
+  private step(code: number) {
+    if (this.state === "plain") {
+      return this.stepPlain(code);
+    }
+    if (this.state === "esc") {
+      return this.stepEsc(code);
+    }
+    if (this.state === "csi") {
+      if (isCsiFinal(code)) {
+        this.state = "plain";
+      }
+      return false;
+    }
+    return this.stepString(code);
+  }
+
+  private stepPlain(code: number) {
+    if (code === 0x1b) {
+      this.state = "esc";
+      return false;
+    }
+    if (code === 0x9b) {
+      this.state = "csi";
+      return false;
+    }
+    if (C1_STRING.has(code)) {
+      this.state = "str";
+      return false;
+    }
+    return code === 0x09 || code === 0x0a || !isControl(code);
+  }
+
+  private stepEsc(code: number) {
+    if (code === 0x5b) {
+      this.state = "csi";
+    } else if (ESC_STRING.has(code)) {
+      this.state = "str";
+    } else if (code < 0x20 || code > 0x2f) {
+      this.state = "plain";
+    }
+    return false;
+  }
+
+  private stepString(code: number) {
+    if (this.state === "strEsc") {
+      if (code === 0x5c) {
+        this.state = "plain";
+      } else if (code !== 0x1b) {
+        this.state = "str";
+      }
+      return false;
+    }
+    if (code === 0x07 || code === 0x9c) {
+      this.state = "plain";
+    } else if (code === 0x1b) {
+      this.state = "strEsc";
+    }
+    return false;
+  }
+}
+
+/** Strips ANSI CSI/OSC/DCS/ESC sequences and control characters (keeping tab and newline). */
+export function stripTerminalEscapes(text: string) {
+  return new EscapeFilter().push(text);
+}

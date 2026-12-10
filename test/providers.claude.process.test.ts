@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { Pan } from "../src/core/pan.ts";
@@ -58,6 +58,36 @@ test("claude read-only sessions get only the Read, Grep and Glob tools", async (
   await handle.send({ text: "ARGS" });
   expect(await rec.reply(1)).toContain("--permission-mode dontAsk --tools Read,Grep,Glob ");
   await handle.close();
+});
+
+test("claude passes MCP bridge config via a 0600 file instead of exposing the bearer token on argv", async () => {
+  const saved = process.env["PAN_HOME"];
+  process.env["PAN_HOME"] = path.join(cli.root, "mcp-home");
+  try {
+    const bridge = {
+      url: "http://127.0.0.1:7433/mcp",
+      headers: { authorization: "Bearer secret-daemon-token", "x-pan-session": "sess-1" },
+    };
+    const { handle, rec } = await open({ bridge });
+    await handle.send({ text: "ARGS" });
+    const argv = await rec.reply(1);
+    expect(argv).not.toContain("secret-daemon-token");
+    const match = /--mcp-config\s+(\S+)/u.exec(argv);
+    const configPath = match?.[1] ?? "";
+    expect(existsSync(configPath)).toBe(true);
+    expect(statSync(configPath).mode % 0o1000).toBe(0o600);
+    expect(await Bun.file(configPath).json()).toEqual({
+      mcpServers: { pan: { type: "http", url: bridge.url, headers: bridge.headers } },
+    });
+    await handle.close();
+    expect(existsSync(configPath)).toBe(false);
+  } finally {
+    if (saved === undefined) {
+      delete process.env["PAN_HOME"];
+    } else {
+      process.env["PAN_HOME"] = saved;
+    }
+  }
 });
 
 test("claude asks several questions one prompt at a time and replies with every answer", async () => {

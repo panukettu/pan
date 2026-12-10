@@ -78,12 +78,13 @@ refetch its state.
 
 - Daemon: `pan serve` writes `<home>/daemon.json` = `{port, pid, token, home}` (mode 0600, atomic rename) and
   removes it on shutdown. The token is random per start. `ensureHost` reads it, checks `/health` answers with the
-  same pid, and otherwise starts the daemon under a SQLite `BEGIN IMMEDIATE` lock on `<home>/launch.db`, so
-  concurrent launchers start one daemon; a daemon that exits while starting fails the launcher at once with the
-  tail of `<home>/daemon.log`. SIGINT/SIGTERM (`pan kill` sends one and waits for the exit) shut down once (a repeated signal changes nothing): under the same
-  lock the daemon stops serving, releases its sessions, then removes `daemon.json`, so a launcher arriving
-  meanwhile waits and starts a fresh daemon. Its client re-reads the token before every redial, so it reconnects to a
-  restarted daemon (with `resync: true`).
+  same pid, otherwise starts the daemon under a SQLite `BEGIN IMMEDIATE` lock on `<home>/launch.db`, and checks
+  `client.version()` against the CLI's version (failing on a mismatch so callers run `pan kill`; `pan version` skips
+  the check to print both). Concurrent launchers start one daemon; a daemon that exits while starting fails the
+  launcher at once with the tail of `<home>/daemon.log`. SIGINT/SIGTERM/SIGHUP (`pan kill` sends SIGTERM and waits for
+  the exit) shut down once (a repeated signal changes nothing): under the same lock the daemon stops serving, releases
+  its sessions, then removes `daemon.json`, so a launcher arriving meanwhile waits and starts a fresh daemon. Its
+  client re-reads the token before every redial, so it reconnects to a restarted daemon (with `resync: true`).
 - Auth: everything but `GET /health` (→ `{ok, pid}`) needs `Authorization: Bearer <token>`; a WebSocket may instead
   offer the subprotocols `["pan", "pan.bearer.<token>"]` (browsers can't set headers) and gets `pan` back.
   Missing or wrong token → 401. A `Host` other than `127.0.0.1`, `localhost` or `[::1]` (any port) → 403.

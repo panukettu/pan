@@ -35,6 +35,31 @@ const wide = {
 };
 world.saved.set(`claude:${wide.nativeId}`, { session: wide, items: [] });
 
+const OSC52 = "\u001B]52;c;YWJj\u0007";
+const CLEAR = "\u001B[2J";
+const ESC_ID = "claude:esc-session";
+world.saved.set(ESC_ID, {
+  session: {
+    nativeId: "esc-session",
+    title: `safe${OSC52}title${CLEAR}`,
+    lastMessage: "",
+    cwd: "/work/esc",
+    updatedAt: Date.now(),
+    model: null,
+    effort: null,
+    context: null,
+    busyElsewhere: false,
+  },
+  items: [
+    {
+      id: "a1",
+      kind: "assistant",
+      text: `hi ${OSC52}there ${CLEAR}[ok](https://example.com)`,
+      at: Date.now(),
+    },
+  ],
+});
+
 let group: StartResult;
 let asking: SessionInfo;
 
@@ -203,5 +228,22 @@ describe("pan show", () => {
     expect(colored.stdout).toContain(
       `claude heard: FAST ${ESC}1mbold${ESC}0m ${ESC}38;2;224;175;104mcode${ESC}0m ${osc}${ESC}38;2;122;162;247;4ma${ESC}0m${end}\n`,
     );
+  });
+
+  test("raw terminal escape sequences in session titles and replies are stripped from CLI output", async () => {
+    const listed = await cli(["ls"]);
+    expect(listed.stdout).toContain("safetitle");
+    expect(listed.stdout).not.toContain("\u001B]52;");
+    expect(listed.stdout).not.toContain("\u001B[2J");
+
+    const plain = await cli(["show", ESC_ID]);
+    expect(plain.stdout).toContain("hi there [ok](https://example.com)");
+    expect(plain.stdout).not.toContain("\u001B");
+
+    const colored = await cli(["show", ESC_ID], { FORCE_COLOR: "1", COLORTERM: "truecolor" });
+    expect(colored.stdout).toContain("hi there ");
+    expect(colored.stdout).toContain("\u001B]8;;https://example.com\u001B\\");
+    expect(colored.stdout).not.toContain("\u001B]52;");
+    expect(colored.stdout).not.toContain("\u001B[2J");
   });
 });

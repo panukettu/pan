@@ -30,6 +30,7 @@ interface StreamSpec {
 }
 
 const PROTOCOL_VERSION = "2025-06-18";
+const SUPPORTED_VERSIONS = new Set([PROTOCOL_VERSION]);
 const JSON_TYPE = "application/json";
 const SSE_TYPE = "text/event-stream";
 const KEEPALIVE_MS = 15_000;
@@ -47,8 +48,11 @@ function toolList() {
 }
 
 async function initialize(params: Params) {
+  const requested = params?.protocolVersion;
+  const protocolVersion =
+    requested && SUPPORTED_VERSIONS.has(requested) ? requested : PROTOCOL_VERSION;
   return Promise.resolve({
-    protocolVersion: params?.protocolVersion ?? PROTOCOL_VERSION,
+    protocolVersion,
     capabilities: { tools: {} },
     serverInfo: { name: "pan", version: VERSION },
   });
@@ -164,13 +168,14 @@ function sseResponse(spec: StreamSpec) {
     clearInterval(timer);
   };
   const stream = new ReadableStream<Uint8Array>({
-    start: async (controller) => {
+    start: (controller) => {
+      safeEnqueue(controller, KEEPALIVE);
       timer = setInterval(() => {
         if (!closed && !safeEnqueue(controller, KEEPALIVE)) {
           stop();
         }
       }, KEEPALIVE_MS);
-      await finishSse(controller, spec, () => closed, stop);
+      void finishSse(controller, spec, () => closed, stop);
     },
     cancel: stop,
   });

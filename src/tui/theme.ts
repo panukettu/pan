@@ -76,6 +76,18 @@ export function painted(text: string, ...styles: Style[]) {
   return out;
 }
 
+export function expandOversizeLinks(segments: Segment[]): Segment[] {
+  return segments.flatMap((segment) => {
+    if (!segment.url || Buffer.byteLength(segment.url) <= MAX_LINK_URL_BYTES) {
+      return [segment];
+    }
+    const label: Segment = { text: segment.text, styles: segment.styles };
+    return segment.url === segment.text
+      ? [label]
+      : [label, { text: ` (${segment.url})`, styles: [] }];
+  });
+}
+
 export function segmentChunk(segment: Segment) {
   const out = painted(segment.text, ...segment.styles);
   if (!segment.url || Buffer.byteLength(segment.url) > MAX_LINK_URL_BYTES) {

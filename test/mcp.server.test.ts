@@ -7,7 +7,7 @@ import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 interface McpReply {
   id: number | null;
-  result?: { tools?: { name: string }[]; content?: { text: string }[] };
+  result?: { protocolVersion?: string; tools?: { name: string }[]; content?: { text: string }[] };
   error?: { code: number };
 }
 
@@ -198,6 +198,61 @@ describe("MCP Streamable HTTP server", () => {
       expect(replies[0]?.result?.content?.[0]?.text).toContain(
         `## ${agent}\n\n${agent} heard: opinions?`,
       );
+    }
+  });
+
+  test("initialize negotiates to the supported protocol version instead of echoing unsupported ones", async () => {
+    const { token, handle } = await rig();
+    for (const asked of ["1999-01-01", "2025-03-26", "2025-06-18"]) {
+      const { replies } = await send(
+        handle,
+        token,
+        rpc(1, "initialize", { protocolVersion: asked }),
+        "application/json",
+      );
+      expect(replies[0]?.result?.protocolVersion).toBe("2025-06-18");
+    }
+  });
+
+  test("SSE responses flush headers immediately before a slow tool call completes", async () => {
+    const { pan, token, handle } = await rig();
+    let release = () => {};
+    spyOn(pan, "sessions").mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return [];
+    });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => handle(request, token),
+    });
+    try {
+      const timeout = async () => {
+        await Bun.sleep(300);
+        return null;
+      };
+      const response = await Promise.race([
+        fetch(server.url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: call(1, "list_sessions", {}),
+        }),
+        timeout(),
+      ]);
+      expect(response).not.toBeNull();
+      expect(response?.status).toBe(200);
+      expect(response?.headers.get("content-type")).toStartWith("text/event-stream");
+      release();
+      const replies = await parseSse(response!);
+      expect(replies[0]?.id).toBe(1);
+    } finally {
+      release();
+      await server.stop(true);
     }
   });
 });
