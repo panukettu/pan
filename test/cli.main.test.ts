@@ -138,5 +138,13 @@ describe("pan CLI", () => {
     expect(imgBad.code).toBe(1);
     expect(imgBad.stderr).toContain('unknown img provider "bogus"');
     expect(existsSync(path.join(imgBad.home, "daemon.json"))).toBe(false);
+    const amphStatus = await cli(["amphetamine", "status"]);
+    expect(amphStatus.code).toBe(0);
+    expect(amphStatus.stdout).toBe("amphetamine off\n");
+    expect(existsSync(path.join(amphStatus.home, "daemon.json"))).toBe(false);
+    const amphOff = await cli(["amphetamine", "off"]);
+    expect(amphOff.code).toBe(0);
+    expect(amphOff.stdout).toBe("amphetamine off\n");
+    expect(existsSync(path.join(amphOff.home, "daemon.json"))).toBe(false);
   });
 });

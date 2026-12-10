@@ -2,7 +2,7 @@
 
 ```
  TUI ─┐                                  ┌─ claude -p --input/output-format stream-json   (one process per session)
- CLI ─┼─ WS /ws · POST /rpc/<method> ─ host (Pan core) ─┼─ codex app-server  (JSON-RPC, one process, many threads)
+ CLI ─┼─ WS /ws · POST /rpc/<method> · POST /mcp ─ host (Pan core) ─┼─ codex app-server  (JSON-RPC, one process, many threads)
  MCP ─┘        127.0.0.1:7433            │               └─ agy acp           (Agent Client Protocol, one process)
  (agents)                                └─ ~/.pan/pan.db (profiles, groups, parent links, last seen)
 ```

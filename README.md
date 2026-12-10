@@ -127,6 +127,7 @@ plain `pan` opens host TUI (OpenTUI):
 - `/NAME ARGS`: one of the selected session's own commands or skills (claude slash commands, codex skills +
   `/compact`, agy commands), run as a turn; suggested after pan's own. `//NAME` sends it even when pan's own command
   has that name or the session doesn't list it.
+- `/amphetamine [on|off]`: toggles keeping macOS awake via `caffeinate -dimsu` (and blocks lid-closed sleep via `pmset -a disablesleep 1/0` when a passwordless sudoers rule is configured, automatically restoring sleep on toggle-off or daemon exit/crash; `⚡ awake` / `⚡ awake+lid` in the status line; CLI: `pan amphetamine [on|off|status]`).
 - `/version`: TUI + host version
 
 #### prompts

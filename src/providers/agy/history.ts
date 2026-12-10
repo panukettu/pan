@@ -19,6 +19,15 @@ export function collector() {
   return { collect, items: () => [...items.values()] };
 }
 
+function replayListener(timeline: AcpTimeline) {
+  return {
+    update: (n: Parameters<Parameters<AcpHost["listen"]>[1]["update"]>[0]) =>
+      timeline.apply(n.update),
+    permission: async () => Promise.resolve({ outcome: { outcome: "cancelled" as const } }),
+    exit: () => undefined,
+  };
+}
+
 /**
  * Replays saved conversations through `session/load` on the shared host, skipping any session
  * that already has a live listener so a history read never replaces or closes an active session.
@@ -41,29 +50,37 @@ export class AgyHistory {
     try {
       return await pending;
     } finally {
-      this.reads.delete(nativeId);
+      if (this.reads.get(nativeId) === pending) {
+        this.reads.delete(nativeId);
+      }
+    }
+  }
+
+  /** Wait for an in-flight history replay of `nativeId` so `open()` never overlaps its `session/load`+`session/close`. */
+  async awaitIdle(nativeId: string) {
+    const pending = this.reads.get(nativeId);
+    if (pending) {
+      await Promise.allSettled([pending]);
     }
   }
 
   private async load(nativeId: string, cwd: string) {
     const { collect, items } = collector();
-    const timeline = new AcpTimeline(collect, true);
     const agent = await this.host.agent();
     if (this.host.hasListener(nativeId)) {
       return [];
     }
-    const unlisten = this.host.listen(nativeId, {
-      update: (n) => timeline.apply(n.update),
-      permission: async () => Promise.resolve({ outcome: { outcome: "cancelled" } }),
-      exit: () => undefined,
-    });
+    const listener = replayListener(new AcpTimeline(collect, true));
+    const unlisten = this.host.listen(nativeId, listener);
     try {
       await agent.request("session/load", {
         sessionId: nativeId,
         cwd: cwd || homedir(),
         mcpServers: [],
       });
-      await agent.request("session/close", { sessionId: nativeId });
+      if (this.host.isListener(nativeId, listener)) {
+        await agent.request("session/close", { sessionId: nativeId });
+      }
     } finally {
       unlisten();
     }

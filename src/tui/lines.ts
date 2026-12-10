@@ -357,6 +357,13 @@ function permChunks(mode: PermissionMode): TextChunk[] {
   return [PERM_TONE[mode].fg(mode)];
 }
 
+function amphetamineChunk(state: TuiState) {
+  if (!state.amphetamine.active) {
+    return TONE.subtle.fg("");
+  }
+  return TONE.orange.fg(bold(state.amphetamine.lidClosed ? "⚡ awake+lid" : "⚡ awake"));
+}
+
 function statusSegments(state: TuiState, layout: Layout, now: number): Segment[] {
   const waiting = waitingIds(state).length;
   const mode = MODE[modeOf(state)];
@@ -364,6 +371,7 @@ function statusSegments(state: TuiState, layout: Layout, now: number): Segment[]
   return [
     { chunks: [mode.tone.bg(TONE.night.fg(bold(` ${mode.label} `)))], rank: 0 },
     { chunks: permChunks(shownPermissions(state)), rank: RANK.perm },
+    { chunks: [amphetamineChunk(state)], rank: 0 },
     { chunks: [connectionChunk(state)], rank: 0 },
     { chunks: [TONE.yellow.fg(bold(flag))], rank: 0 },
     { chunks: sessionChunks(state, now), rank: RANK.session },

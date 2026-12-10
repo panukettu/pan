@@ -775,3 +775,41 @@ describe("edge cases", () => {
     expect(bar(-20, 4)).toBe("░░░░");
   });
 });
+
+describe("/amphetamine", () => {
+  test("toggles on/off, supports explicit on/off, reports setup hint when idle-only, and renders status indicator", async () => {
+    let current = { active: false, lidClosed: false };
+    let lidClosed = false;
+    const amphetamine = mock(async (next?: boolean) => {
+      if (next !== undefined) {
+        current = next ? { active: true, lidClosed } : { active: false, lidClosed: false };
+      }
+      return current;
+    });
+    const client = { amphetamine } as unknown as PanClient;
+    const state = stateWith("a", []);
+
+    expect(plain(statusLine(state, layoutFor(100)))).not.toContain("awake");
+
+    const idleOn = await runComposer(client, state, "/amphetamine");
+    expect(state.amphetamine).toEqual({ active: true, lidClosed: false });
+    expect(idleOn.notice).toContain("idle only");
+    expect(idleOn.output?.text).toContain("pmset -a disablesleep");
+    expect(plain(statusLine(state, layoutFor(100)))).toContain("⚡ awake");
+
+    const off = await runComposer(client, state, "/amphetamine");
+    expect(state.amphetamine).toEqual({ active: false, lidClosed: false });
+    expect(off.notice).toBe("amphetamine off");
+    expect(plain(statusLine(state, layoutFor(100)))).not.toContain("awake");
+
+    lidClosed = true;
+    const lidOn = await runComposer(client, state, "/amphetamine on");
+    expect(state.amphetamine).toEqual({ active: true, lidClosed: true });
+    expect(lidOn.notice).toContain("lid-closed");
+    expect(plain(statusLine(state, layoutFor(100)))).toContain("⚡ awake+lid");
+
+    await runComposer(client, state, "/amphetamine off");
+    expect(state.amphetamine).toEqual({ active: false, lidClosed: false });
+    await expect(runComposer(client, state, "/amphetamine maybe")).rejects.toThrow("usage:");
+  });
+});

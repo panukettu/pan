@@ -87,8 +87,20 @@ async function metaMtime(path: string) {
   }
 }
 
-async function sessionFile(configDir: string, path: string): Promise<SessionFile> {
-  const info = await stat(path);
+function isEnoent(error: unknown) {
+  return Error.isError(error) && "code" in error && error.code === "ENOENT";
+}
+
+async function sessionFile(configDir: string, path: string): Promise<SessionFile | null> {
+  let info: Awaited<ReturnType<typeof stat>>;
+  try {
+    info = await stat(path);
+  } catch (error) {
+    if (isEnoent(error)) {
+      return null;
+    }
+    throw error;
+  }
   const nativeId = nodePath.basename(path, ".jsonl");
   const subAgent = isSubAgent(path);
   const file: SessionFile = {
@@ -119,7 +131,8 @@ async function sessionFiles(configDir: string, projectDir: string): Promise<Sess
   const jsonl = names.filter((n) => n.endsWith(".jsonl"));
   const agents = await Array.fromAsync(SUB_AGENTS.scan({ cwd: projectDir, onlyFiles: true }));
   const paths = [...jsonl, ...agents].map((n) => nodePath.join(projectDir, n));
-  return Promise.all(paths.map(async (p) => sessionFile(configDir, p)));
+  const files = await Promise.all(paths.map(async (p) => sessionFile(configDir, p)));
+  return files.filter((f): f is SessionFile => f !== null);
 }
 
 function isAlive(pid: number) {
@@ -251,9 +264,35 @@ async function describeCached(file: SessionFile) {
   if (hit) {
     return hit.session;
   }
-  const session = await describe(file);
-  cachePut(file, session);
-  return session;
+  try {
+    const session = await describe(file);
+    cachePut(file, session);
+    return session;
+  } catch (error) {
+    if (isEnoent(error)) {
+      catalogCache.delete(file.path);
+      return null;
+    }
+    throw error;
+  }
+}
+
+interface LimitQueue<T, R> {
+  items: T[];
+  results: R[];
+  next: number;
+  fn: (item: T) => Promise<R>;
+}
+
+async function drainLimit<T, R>(queue: LimitQueue<T, R>) {
+  while (queue.next < queue.items.length) {
+    const i = queue.next;
+    queue.next += 1;
+    const item = queue.items[i];
+    if (item !== undefined) {
+      queue.results[i] = await queue.fn(item);
+    }
+  }
 }
 
 async function mapLimit<T, R>(
@@ -261,20 +300,17 @@ async function mapLimit<T, R>(
   limit: number,
   fn: (item: T) => Promise<R>,
 ): Promise<R[]> {
-  const results = Array.from<R>({ length: items.length });
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next;
-      next += 1;
-      const item = items[i];
-      if (item !== undefined) {
-        results[i] = await fn(item);
-      }
-    }
+  const queue: LimitQueue<T, R> = {
+    items,
+    results: Array.from<R>({ length: items.length }),
+    next: 0,
+    fn,
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () =>
+    drainLimit(queue),
+  );
+  await Promise.all(workers);
+  return queue.results;
 }
 
 export async function listClaude(dirs: string[]): Promise<NativeSession[]> {

@@ -1,4 +1,5 @@
 import type {
+  AmphetamineState,
   AskResult,
   Config,
   ConnectionState,
@@ -112,6 +113,7 @@ export interface TuiState {
   git: GitInfo | null;
   /** output arrived for the transcript while it was scrolled up */
   unseen: boolean;
+  amphetamine: AmphetamineState;
 }
 
 type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter">;
@@ -154,6 +156,7 @@ export function initialState({ cwd, permissions, filter }: TuiStart): TuiState {
     spin: 0,
     git: null,
     unseen: false,
+    amphetamine: { active: false, lidClosed: false },
   };
 }
 
@@ -250,7 +253,7 @@ export function setTimeline(state: TuiState, id: string, timeline: Timeline, max
     if (state.timelines.size <= max) {
       break;
     }
-    if (key !== state.selected && !state.turns.has(key)) {
+    if (key !== id && key !== state.selected && !state.turns.has(key)) {
       state.timelines.delete(key);
     }
   }
@@ -326,6 +329,9 @@ function applyOffer(state: TuiState, event: PanEvent) {
   }
   if (event.type === "models") {
     state.models.set(event.sessionId, event.models);
+  }
+  if (event.type === "amphetamine") {
+    state.amphetamine = event.state;
   }
 }
 

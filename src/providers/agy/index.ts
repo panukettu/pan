@@ -115,6 +115,9 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
     // agy doesn't offer session/delete
     remove: null,
     open: async (opts, sink) => {
+      if (opts.resume) {
+        await history.awaitIdle(opts.resume);
+      }
       const session = new AgySession(hostFor(opts.profile), sink);
       await session.open(opts);
       return session;

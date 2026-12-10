@@ -31,7 +31,7 @@ const INITIALIZE: InitializeRequest = {
 };
 
 /** The part of a host sessions and history reads use; tests substitute a fake. */
-export type AcpHost = Pick<AgyHost, "agent" | "hasListener" | "listen" | "dispose">;
+export type AcpHost = Pick<AgyHost, "agent" | "hasListener" | "isListener" | "listen" | "dispose">;
 
 /** One `agy acp` process shared by every Antigravity session pan drives. */
 export class AgyHost {
@@ -57,6 +57,10 @@ export class AgyHost {
 
   hasListener(sessionId: string) {
     return this.listeners.has(sessionId);
+  }
+
+  isListener(sessionId: string, listener: AcpListener) {
+    return this.listeners.get(sessionId) === listener;
   }
 
   /** The returned unlisten only removes this listener, never one registered later for the id. */

@@ -1,9 +1,11 @@
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import path from "node:path";
 
+import { amphetamineSetup } from "../shared/format.ts";
 import { isPermissionMode } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
+  AmphetamineState,
   AskRequest,
   PanClient,
   PermissionMode,
@@ -331,6 +333,37 @@ function settingCmd(name: "model" | "effort"): Handler {
   };
 }
 
+function parseAmphetamineArg(arg: string, active: boolean) {
+  const value = arg.trim().toLowerCase();
+  if (!value) {
+    return !active;
+  }
+  if (value === "on" || value === "off") {
+    return value === "on";
+  }
+  throw new Error(usage("amphetamine"));
+}
+
+function amphetamineResult(next: AmphetamineState): CommandResult {
+  if (!next.active) {
+    return { notice: "amphetamine off" };
+  }
+  if (next.lidClosed) {
+    return { notice: "amphetamine on (lid-closed sleep blocked)" };
+  }
+  return {
+    notice: "amphetamine on (idle only · esc closes setup)",
+    output: { text: amphetamineSetup(userInfo().username) },
+  };
+}
+
+const amphetamineCmd: Handler = async (client, state, arg) => {
+  const target = parseAmphetamineArg(arg, state.amphetamine.active);
+  const next = await client.amphetamine(target);
+  state.amphetamine = next;
+  return amphetamineResult(next);
+};
+
 const HANDLERS: Record<CommandName, Handler> = {
   new: startCmd,
   handoff: handoffCmd,
@@ -341,6 +374,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   perm: permCmd,
   rename: renameCmd,
   filter: filterCmd,
+  amphetamine: amphetamineCmd,
   version: versionCmd,
   help: helpCmd,
   answer: answerCmd,

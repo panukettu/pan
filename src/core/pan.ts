@@ -40,6 +40,7 @@ import type {
   TerminalCommand,
   Worktree,
 } from "../types.ts";
+import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
 import { claudeDir, claudeDirs, profileEnv, scrubbedPrefixes } from "./config.ts";
 import {
   type AgyImageTarget,
@@ -87,6 +88,7 @@ export interface PanOptions {
   /** how a session reaches pan's MCP bridge; null disables it */
   bridge?: ((token: string) => McpBridge) | null;
   drivers?: Record<ProviderId, Driver>;
+  amphetamine?: AwakeOps;
 }
 
 interface OpenSpec {
@@ -343,6 +345,7 @@ export class Pan implements PanClient {
   private readonly turnConsults = new Map<string, Set<AbortController>>();
   private readonly listeners = new Set<Listener>();
   private readonly board: UsageBoard;
+  private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
   private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
   private disposed = false;
@@ -356,6 +359,10 @@ export class Pan implements PanClient {
       agy: agyDriver(),
     };
     this.board = new UsageBoard(options.config.profiles, this.drivers);
+    this.awake = new Amphetamine(
+      (state) => this.emit({ type: "amphetamine", state }),
+      options.amphetamine,
+    );
     this.bridge = options.config.bridge ? (options.bridge ?? null) : null;
   }
 
@@ -579,6 +586,17 @@ export class Pan implements PanClient {
     return Promise.resolve(this.store.groups());
   }
 
+  async amphetamine(active?: boolean) {
+    if (active === undefined) {
+      return this.awake.state();
+    }
+    const { state, changed } = await this.awake.set(active);
+    if (changed) {
+      this.emit({ type: "amphetamine", state });
+    }
+    return state;
+  }
+
   // oxlint-disable-next-line class-methods-use-this -- PanApi method; the version is this process's
   async version() {
     return Promise.resolve(VERSION);
@@ -610,6 +628,7 @@ export class Pan implements PanClient {
 
   async dispose() {
     this.disposed = true;
+    await this.awake.disable();
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));
     await Promise.allSettled(Object.values(this.drivers).map(async (d) => d.dispose()));
     this.store.unclaimAll();

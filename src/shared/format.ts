@@ -1,4 +1,5 @@
 import type {
+  AmphetamineState,
   ContextUse,
   Hex,
   NoticeItem,
@@ -150,4 +151,33 @@ export function shortId(session: SessionInfo, all: SessionInfo[]) {
     }
   }
   return session.id;
+}
+
+/** One-line sudoers rule that enables passwordless lid-closed sleep prevention via `pmset`. */
+export function amphetamineSudoersRule(username: string) {
+  return `${username} ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0`;
+}
+
+/** Multi-line setup hint for lid-closed mode when `sudo -n pmset` isn't configured yet. */
+export function amphetamineSetup(username: string) {
+  return [
+    "Amphetamine: on (idle sleep blocked via caffeinate)",
+    "",
+    "To also block sleep when the lid is closed, run:",
+    "sudo visudo -f /etc/sudoers.d/pan-amphetamine",
+    "",
+    "And add:",
+    amphetamineSudoersRule(username),
+  ].join("\n");
+}
+
+/** Concise one-line status for CLI output and TUI notices. */
+export function amphetamineLine(state: AmphetamineState, username: string) {
+  if (!state.active) {
+    return "amphetamine off";
+  }
+  if (state.lidClosed) {
+    return "amphetamine on (lid-closed sleep blocked)";
+  }
+  return `amphetamine on (idle only; for lid-closed: sudo visudo -f /etc/sudoers.d/pan-amphetamine -> ${amphetamineSudoersRule(username)})`;
 }

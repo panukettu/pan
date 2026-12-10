@@ -27,6 +27,10 @@ export const COMMANDS = {
     about:
       'filter by text, "phrase", profile, age (2d: under 3 days); --set-default …, --clear-default, --clear',
   },
+  amphetamine: {
+    usage: "[on|off]",
+    about: "keep Mac awake (toggle; lid-closed too with sudoers pmset rule)",
+  },
   version: { usage: "", about: "this TUI's version and the host's" },
   help: { usage: "", about: "all keys and commands" },
 } as const;

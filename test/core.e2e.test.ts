@@ -324,6 +324,110 @@ describe("pan core over the websocket API", () => {
     expect(error).toContain("no longer attached");
   });
 
+  test("amphetamine serializes concurrent toggles, restores pmset on failure/exit/dispose, and rejects non-macOS", async () => {
+    let lidAllowed = true;
+    let spawned = 0;
+    let killed = 0;
+    let lidRestored = 0;
+    let failSpawn = false;
+    let gateEnable = () => {};
+    let holdEnable = false;
+    const proc = { done: (_code: number) => {} };
+    const awakePan = new Pan({
+      config: testConfig(tempHome()),
+      drivers: fakeDrivers().drivers,
+      amphetamine: {
+        platform: "darwin",
+        enableLidClosed: async () => {
+          if (holdEnable) {
+            await new Promise<void>((resolve) => {
+              gateEnable = resolve;
+            });
+          }
+          return lidAllowed;
+        },
+        disableLidClosed: async () => {
+          lidRestored += 1;
+          await Promise.resolve();
+        },
+        spawn: () => {
+          if (failSpawn) {
+            throw new Error("spawn failed");
+          }
+          spawned += 1;
+          return {
+            kill: () => {
+              killed += 1;
+              proc.done(0);
+            },
+            exited: new Promise<number>((resolve) => {
+              proc.done = resolve;
+            }),
+          };
+        },
+      },
+    });
+    const seen: { active: boolean; lidClosed: boolean }[] = [];
+    awakePan.subscribe((event) => {
+      if (event.type === "amphetamine") {
+        seen.push(event.state);
+      }
+    });
+    expect(await awakePan.amphetamine()).toEqual({ active: false, lidClosed: false });
+
+    // Concurrent enable + disable serialize cleanly: only one spawn, ends disabled with pmset restored.
+    holdEnable = true;
+    const e1 = awakePan.amphetamine(true);
+    const e2 = awakePan.amphetamine(true);
+    const d1 = awakePan.amphetamine(false);
+    await Bun.sleep(5);
+    gateEnable();
+    holdEnable = false;
+    expect(await e1).toEqual({ active: true, lidClosed: true });
+    expect(await e2).toEqual({ active: true, lidClosed: true });
+    expect(await d1).toEqual({ active: false, lidClosed: false });
+    expect([spawned, killed, lidRestored]).toEqual([1, 1, 1]);
+
+    // Spawn failure after pmset succeeds still restores disablesleep 0.
+    failSpawn = true;
+    await expect(awakePan.amphetamine(true)).rejects.toThrow("spawn failed");
+    expect(lidRestored).toBe(2);
+    failSpawn = false;
+
+    // Unexpected exit when lidClosed restores disablesleep 0 and emits off.
+    expect(await awakePan.amphetamine(true)).toEqual({ active: true, lidClosed: true });
+    proc.done(1);
+    await Bun.sleep(10);
+    expect(await awakePan.amphetamine()).toEqual({ active: false, lidClosed: false });
+    expect(lidRestored).toBe(3);
+
+    // Idle-only fallback + cleanup on dispose.
+    lidAllowed = false;
+    expect(await awakePan.amphetamine(true)).toEqual({ active: true, lidClosed: false });
+    await awakePan.dispose();
+    expect(killed).toBe(2);
+    expect(seen).toEqual([
+      { active: true, lidClosed: true },
+      { active: false, lidClosed: false },
+      { active: true, lidClosed: true },
+      { active: false, lidClosed: false },
+      { active: true, lidClosed: false },
+    ]);
+
+    const linuxPan = new Pan({
+      config: testConfig(tempHome()),
+      drivers: fakeDrivers().drivers,
+      amphetamine: {
+        platform: "linux",
+        enableLidClosed: async () => Promise.resolve(false),
+        disableLidClosed: async () => Promise.resolve(),
+        spawn: () => ({ kill: () => {}, exited: Promise.resolve(0) }),
+      },
+    });
+    await expect(linuxPan.amphetamine(true)).rejects.toThrow("macOS");
+    await linuxPan.dispose();
+  });
+
   test("a resumed session keeps the permission mode it was started with", async () => {
     const result = await client.start({
       profiles: ["codex"],

@@ -32,6 +32,7 @@ function fakeHost(respond: Respond = () => ({})) {
   const host = {
     agent: async () => Promise.resolve(agent),
     hasListener: (id: string) => listeners.has(id),
+    isListener: (id: string, listener: AcpListener) => listeners.get(id) === listener,
     listen: (id: string, listener: AcpListener) => {
       listeners.set(id, listener);
       return () => {
@@ -117,6 +118,35 @@ test("agy shares one host across list, history, and live sessions while protecti
   expect(shared?.calls.slice(-2).map((c) => [c.method, c.params["sessionId"]])).toEqual([
     ["session/load", "closed-1"],
     ["session/close", "closed-1"],
+  ]);
+});
+
+test("agy open waits for an in-flight history read of the same session before resuming", async () => {
+  let releaseLoad = () => {};
+  const order: string[] = [];
+  const { host } = fakeHost(async (method, params) => {
+    order.push(`${method}:${String(params["sessionId"] ?? "")}`);
+    if (method === "session/load") {
+      await new Promise<void>((resolve) => {
+        releaseLoad = resolve;
+      });
+    }
+    return { sessionId: String(params["sessionId"] ?? "s1") };
+  });
+  const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
+  const profile: Profile = { id: "agy", provider: "agy", label: "Antigravity" };
+  const reading = driver.history("s1", "/w");
+  await Bun.sleep(10);
+  const opening = driver.open({ ...openOptions(profile), resume: "s1" }, () => undefined);
+  await Bun.sleep(10);
+  expect(order).toEqual(["session/load:s1"]);
+  releaseLoad();
+  await Promise.all([reading, opening]);
+  expect(order).toEqual([
+    "session/load:s1",
+    "session/close:s1",
+    "session/resume:s1",
+    "session/set_mode:s1",
   ]);
 });
 

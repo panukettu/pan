@@ -1,10 +1,11 @@
+import { userInfo } from "node:os";
 import nodePath from "node:path";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
 import { filledConfigFile, loadConfig, saveFilter } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
 import { terminalEnv } from "../shared/env.ts";
-import { matchesPrefix } from "../shared/format.ts";
+import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
 import { isImgProvider, isPermissionMode, isProvider } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
@@ -544,6 +545,42 @@ const tui: Command = {
   },
 };
 
+type AmphetamineAction = "" | "on" | "off" | "status";
+
+function amphetamineAction(positionals: string[]): AmphetamineAction {
+  const arg = (positionals[0] ?? "").toLowerCase();
+  if (
+    positionals.length <= 1 &&
+    (arg === "" || arg === "on" || arg === "off" || arg === "status")
+  ) {
+    return arg;
+  }
+  throw new UsageError("expected on, off, or status");
+}
+
+const amphetamineCmd: Command = {
+  group: "info",
+  args: "[on|off|status]",
+  about: "keep Mac awake while pan runs (toggle; lid-closed too with sudoers pmset rule)",
+  run: async (argv, config) => {
+    const action = amphetamineAction(parse(argv, {}).positionals);
+    const user = userInfo().username;
+    if ((action === "status" || action === "off") && !(await healthy(config))) {
+      out(amphetamineLine({ active: false, lidClosed: false }, user));
+      return;
+    }
+    await withHost(config, async (client) => {
+      const current = await client.amphetamine();
+      if (action === "status") {
+        out(amphetamineLine(current, user));
+        return;
+      }
+      const next = await client.amphetamine(action ? action === "on" : !current.active);
+      out(amphetamineLine(next, user));
+    });
+  },
+};
+
 const kill: Command = {
   group: "internal",
   args: "",
@@ -796,6 +833,7 @@ export const COMMANDS: Record<string, Command> = {
     lines: async (profiles) => Promise.resolve(profileTable(profiles, COLOR)),
   }),
   config: configCmd,
+  amphetamine: amphetamineCmd,
   version,
   help,
   serve: serveCmd,

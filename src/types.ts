@@ -205,6 +205,12 @@ export interface TerminalCommand {
   clearPrefixes: string[];
 }
 
+/** Whether pan is keeping the host awake: off, idle-only (caffeinate), or lid-closed too (pmset disablesleep). */
+export interface AmphetamineState {
+  active: boolean;
+  lidClosed: boolean;
+}
+
 export type PanEvent =
   | { type: "session"; session: SessionInfo }
   | { type: "item"; sessionId: string; item: Item }
@@ -214,6 +220,7 @@ export type PanEvent =
   | { type: "turn"; sessionId: string; phase: "started" | "ended"; error: string | null }
   | { type: "usage"; usage: UsageReport }
   | { type: "group"; group: Group }
+  | { type: "amphetamine"; state: AmphetamineState }
   /** the commands a running session offers now, replacing those it offered before */
   | { type: "commands"; sessionId: string; commands: SessionCommand[] }
   /** the models a running session can switch to now, replacing those it offered before */
@@ -380,6 +387,7 @@ export interface PanApi {
   groups: () => Promise<Group[]>;
   pending: () => Promise<PendingPrompt[]>;
   terminal: (id: string) => Promise<TerminalCommand>;
+  amphetamine: (active?: boolean) => Promise<AmphetamineState>;
   version: () => Promise<string>;
 }
 

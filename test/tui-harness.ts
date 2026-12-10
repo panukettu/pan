@@ -60,6 +60,21 @@ export function fakePan(home: string, seed: Seed[] = []) {
       items,
     });
   }
-  const pan = new Pan({ config: testConfig(home), drivers });
+  const pan = new Pan({
+    config: testConfig(home),
+    drivers,
+    amphetamine: {
+      platform: "darwin",
+      enableLidClosed: async () => Promise.resolve(true),
+      disableLidClosed: async () => Promise.resolve(),
+      spawn: () => {
+        let done = () => {};
+        const exited = new Promise<number>((resolve) => {
+          done = () => resolve(0);
+        });
+        return { kill: done, exited };
+      },
+    },
+  });
   return { pan, world };
 }

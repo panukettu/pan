@@ -113,41 +113,68 @@ function jsonRpc(id: Id | null, message: Reply, sessionToken: string, status = 2
   );
 }
 
-function sseResponse({ ctx, sessionToken, id, method, params }: StreamSpec) {
+function safeEnqueue(controller: ReadableStreamDefaultController<Uint8Array>, data: Uint8Array) {
+  try {
+    controller.enqueue(data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeClose(controller: ReadableStreamDefaultController<Uint8Array>) {
+  try {
+    controller.close();
+  } catch {
+    // stream already closed or cancelled
+  }
+}
+
+function sseHeaders(sessionToken: string) {
+  return {
+    "content-type": SSE_TYPE,
+    "cache-control": "no-cache",
+    "mcp-session-id": sessionToken,
+  };
+}
+
+async function finishSse(
+  controller: ReadableStreamDefaultController<Uint8Array>,
+  spec: StreamSpec,
+  isClosed: () => boolean,
+  stop: () => void,
+) {
+  try {
+    const result = await reply(spec.ctx, spec.method, spec.params);
+    if (!isClosed()) {
+      const payload = JSON.stringify({ jsonrpc: "2.0", id: spec.id, ...result });
+      safeEnqueue(controller, ENCODER.encode(`event: message\ndata: ${payload}\n\n`));
+    }
+  } finally {
+    stop();
+    safeClose(controller);
+  }
+}
+
+function sseResponse(spec: StreamSpec) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
+  const stop = () => {
+    closed = true;
+    clearInterval(timer);
+  };
   const stream = new ReadableStream<Uint8Array>({
     start: async (controller) => {
       timer = setInterval(() => {
-        if (!closed) {
-          controller.enqueue(KEEPALIVE);
+        if (!closed && !safeEnqueue(controller, KEEPALIVE)) {
+          stop();
         }
       }, KEEPALIVE_MS);
-      try {
-        const result = await reply(ctx, method, params);
-        if (!closed) {
-          const payload = JSON.stringify({ jsonrpc: "2.0", id, ...result });
-          controller.enqueue(ENCODER.encode(`event: message\ndata: ${payload}\n\n`));
-          closed = true;
-          controller.close();
-        }
-      } finally {
-        clearInterval(timer);
-      }
+      await finishSse(controller, spec, () => closed, stop);
     },
-    cancel: () => {
-      closed = true;
-      clearInterval(timer);
-    },
+    cancel: stop,
   });
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      "content-type": SSE_TYPE,
-      "cache-control": "no-cache",
-      "mcp-session-id": sessionToken,
-    },
-  });
+  return new Response(stream, { status: 200, headers: sseHeaders(spec.sessionToken) });
 }
 
 async function parseBody(request: Request) {

@@ -30,7 +30,13 @@ export function originAllowed(origin: string | null, allowed: string[]) {
 }
 
 function corsHeaders(origin: string | null): Record<string, string> {
-  return origin ? { "access-control-allow-origin": origin, vary: "Origin" } : {};
+  return origin
+    ? {
+        "access-control-allow-origin": origin,
+        "access-control-expose-headers": "mcp-session-id",
+        vary: "Origin",
+      }
+    : {};
 }
 
 export function withCors(response: Response, origin: string | null) {
@@ -46,7 +52,8 @@ export function preflight(origin: string | null) {
     headers: {
       ...corsHeaders(origin),
       "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
-      "access-control-allow-headers": "authorization, content-type, x-pan-session, mcp-session-id",
+      "access-control-allow-headers":
+        "authorization, content-type, x-pan-session, mcp-session-id, mcp-protocol-version",
       "access-control-max-age": "600",
     },
   });
