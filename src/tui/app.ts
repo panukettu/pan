@@ -75,6 +75,7 @@ import {
   totalSessions,
   type TuiInit,
   type Answer,
+  type Timeline,
   type TuiState,
   visibleGroups,
   visibleSessions,
@@ -92,7 +93,7 @@ import {
   sessionList,
   transcript,
   transcriptKey,
-  usageLine,
+  usageBorder,
   usagePanel,
   usageRows,
 } from "./view.ts";
@@ -115,6 +116,7 @@ interface Widgets {
   top: BoxRenderable;
   list: TextRenderable;
   listBox: BoxRenderable;
+  listFoot: TextRenderable;
   usageBox: BoxRenderable;
   usage: TextRenderable;
   scroll: ScrollBoxRenderable;
@@ -161,15 +163,32 @@ const FOCUS_TONE: Record<ListView | "composer" | "orchestrate", Tone> = {
   orchestrate: TONE.orange,
 };
 
-function topPane(ctx: RenderContext) {
-  const top = new BoxRenderable(ctx, { id: "top", flexDirection: "row", flexShrink: 0 });
+function listPane(ctx: RenderContext) {
+  const listCol = new BoxRenderable(ctx, { id: "list-col", flexGrow: 1, flexDirection: "column" });
   const listBox = new BoxRenderable(ctx, {
     ...PANEL,
     id: "list-box",
     title: " sessions ",
+    border: ["top", "left", "right"],
     flexGrow: 1,
   });
   const list = new TextRenderable(ctx, { id: "list", content: "", wrapMode: "none" });
+  const listFoot = new TextRenderable(ctx, {
+    id: "list-foot",
+    content: "",
+    height: 1,
+    flexShrink: 0,
+    wrapMode: "none",
+  });
+  listBox.add(list);
+  listCol.add(listBox);
+  listCol.add(listFoot);
+  return { listCol, list, listBox, listFoot };
+}
+
+function topPane(ctx: RenderContext) {
+  const top = new BoxRenderable(ctx, { id: "top", flexDirection: "row", flexShrink: 0 });
+  const { listCol, list, listBox, listFoot } = listPane(ctx);
   const usageBox = new BoxRenderable(ctx, {
     ...PANEL,
     id: "usage-box",
@@ -178,11 +197,10 @@ function topPane(ctx: RenderContext) {
     flexShrink: 0,
   });
   const usage = new TextRenderable(ctx, { id: "usage", content: "" });
-  listBox.add(list);
   usageBox.add(usage);
-  top.add(listBox);
+  top.add(listCol);
   top.add(usageBox);
-  return { top, list, listBox, usageBox, usage };
+  return { top, list, listBox, listFoot, usageBox, usage };
 }
 
 function transcriptPane(ctx: RenderContext) {
@@ -471,6 +489,7 @@ export class TuiApp {
   private async refreshMeta() {
     const profiles = await this.client.profiles();
     this.state.profiles = profiles.map((p) => p.id);
+    this.state.profileProviders = new Map(profiles.map((p) => [p.id, p.provider]));
     this.state.groups = await this.client.groups();
     this.state.prompts = await this.client.pending();
     this.state.amphetamine = await this.readAmphetamine();
@@ -535,28 +554,50 @@ export class TuiApp {
   private async loadTimeline(id: string) {
     const loading = loadingTimeline();
     setTimeline(this.state, id, loading);
-    const items = await this.fetchItems(id);
-    const current = this.state.timelines.get(id) === loading;
-    if (current && items) {
-      setTimeline(this.state, id, withSnapshot(loading, items));
-    } else if (current) {
-      this.state.timelines.delete(id);
+    const fetched = await this.fetchDetail(id);
+    if (this.state.timelines.get(id) !== loading) {
+      return;
     }
+    this.applyFetched(id, loading, fetched);
     this.scheduleRedraw();
   }
 
-  /** The items; also what the session offers when it is running (a stopped one's list is unknown). */
-  private async fetchItems(id: string) {
+  private async fetchDetail(id: string) {
     try {
-      const detail = await this.client.detail(id);
-      if (detail.session.attached) {
-        this.state.commands.set(id, detail.commands);
-        this.state.models.set(id, detail.models);
-      }
-      return detail.items;
+      return { detail: await this.client.detail(id), error: null };
     } catch (error) {
-      this.state.notice = error instanceof Error ? error.message : String(error);
-      return null;
+      return { detail: null, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private applyFetched(
+    id: string,
+    loading: Timeline,
+    fetched: Awaited<ReturnType<TuiApp["fetchDetail"]>>,
+  ) {
+    if (!fetched.detail) {
+      this.state.timelines.delete(id);
+      this.state.notice = fetched.error;
+      return;
+    }
+    this.storeOffer(id, fetched.detail);
+    const live =
+      fetched.detail.session.attached ||
+      this.state.turns.has(id) ||
+      this.state.sessions.some((s) => s.id === id && s.attached);
+    if (!live && id !== this.state.selected) {
+      this.state.timelines.delete(id);
+      return;
+    }
+    setTimeline(this.state, id, withSnapshot(loading, fetched.detail.items));
+  }
+
+  private storeOffer(id: string, detail: Awaited<ReturnType<PanClient["detail"]>>) {
+    if (detail.session.attached) {
+      this.state.commands.set(id, detail.commands);
+    }
+    if (detail.models.length > 0 || detail.session.attached) {
+      this.state.models.set(id, detail.models);
     }
   }
 
@@ -1246,12 +1287,23 @@ export class TuiApp {
     this.syncTick();
   }
 
+  private drawListChrome(layout: Layout, active: Tone | null) {
+    paintFrame(this.w.listBox, active);
+    const reports = layout.usage.place === "border" ? this.state.usage : [];
+    this.w.listFoot.content = usageBorder(
+      reports,
+      layout.list + BORDER,
+      active ?? TONE.faint,
+      this.state.profileProviders,
+    );
+  }
+
   /** Around the panes: the focus colors, the info line in the composer's top border, the status line, the terminal title. */
   private drawChrome(layout: Layout) {
     const { w, state } = this;
     const composing = state.focus === "composer" || state.focus === "orchestrate";
     const tone = FOCUS_TONE[state.focus === "list" ? state.view : state.focus];
-    paintFrame(w.listBox, composing ? null : tone);
+    this.drawListChrome(layout, composing ? null : tone);
     paintFrame(w.composerBox, composing ? tone : null);
     w.composerBox.titleColor = TONE.yellow.color;
     w.composerBox.bottomTitle = noticeTitle(state.notice, layout.width);
@@ -1270,7 +1322,9 @@ export class TuiApp {
     const { state } = this;
     const { place, width } = layout.usage;
     const usage =
-      place === "above" ? usageRows(state.usage, width) : usagePanel(state.usage, width);
+      place === "above"
+        ? usageRows(state.usage, width, state.profileProviders)
+        : usagePanel(state.usage, width, state.profileProviders);
     this.w.usage.content = usage;
     const list = state.view === "groups" ? visibleGroups(state) : visibleSessions(state);
     const rows = rowsOf(usage);
@@ -1341,8 +1395,6 @@ export class TuiApp {
     w.list.content =
       state.view === "groups" ? groupList(state, layout, rows) : sessionList(state, layout, rows);
     w.listBox.title = listTitle(state, layout.list);
-    w.listBox.bottomTitle =
-      layout.usage.place === "border" ? usageLine(state.usage, layout.list) : undefined;
   }
 
   /** Frames tick while a turn runs: the spinners turn and the info line's elapsed time counts. */

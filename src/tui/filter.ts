@@ -91,7 +91,7 @@ export function sessionMatches(filter: ListFilter, session: SessionInfo, now: nu
   return (
     recent(filter, session.updatedAt, now) &&
     fromSource(filter, session) &&
-    containsAll(sessionText(session), filter.terms)
+    (filter.terms.length === 0 || containsAll(sessionText(session), filter.terms))
   );
 }
 

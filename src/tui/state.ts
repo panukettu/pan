@@ -9,6 +9,7 @@ import type {
   PanEvent,
   PendingPrompt,
   PermissionMode,
+  ProviderId,
   SessionCommand,
   SessionModel,
   SessionInfo,
@@ -88,6 +89,8 @@ export interface TuiState {
   usage: UsageReport[];
   /** configured profile ids reported by the host */
   profiles: string[];
+  /** configured profile id → provider, for coloring usage sources like sessions */
+  profileProviders: Map<string, ProviderId>;
   groups: Group[];
   cwd: string;
   /** the mode new sessions start in */
@@ -147,6 +150,7 @@ function initialCollections() {
   return {
     marked: new Set<string>(),
     timelines: new Map<string, Timeline>(),
+    profileProviders: new Map<string, ProviderId>(),
     commands: new Map<string, SessionCommand[]>(),
     models: new Map<string, SessionModel[]>(),
     expanded: new Set<string>(),
@@ -352,6 +356,12 @@ function upsertSession(state: TuiState, session: SessionInfo) {
   }
   const rest = state.sessions.filter((s) => s.id !== session.id);
   state.sessions = [session, ...rest].toSorted((a, b) => b.updatedAt - a.updatedAt);
+  if (!session.attached) {
+    state.commands.delete(session.id);
+    if (session.id !== state.selected && !state.turns.has(session.id)) {
+      state.timelines.delete(session.id);
+    }
+  }
 }
 
 function upsertItem(state: TuiState, sessionId: string, item: Item) {
@@ -386,15 +396,28 @@ export function loadingTimeline(): Timeline {
   return { items: [], loaded: false };
 }
 
-/** Store a timeline as most recent and evict oldest idle timelines past `max`. */
+function isDetached(state: TuiState, id: string) {
+  return state.sessions.some((s) => s.id === id && !s.attached);
+}
+
+function pinnedTimeline(state: TuiState, id: string, keepId: string) {
+  return id === keepId || id === state.selected || state.turns.has(id);
+}
+
+/** Store a timeline as most recent, drop unpinned detached ones, and evict oldest idle timelines past `max`. */
 export function setTimeline(state: TuiState, id: string, timeline: Timeline, max = MAX_TIMELINES) {
   state.timelines.delete(id);
   state.timelines.set(id, timeline);
   for (const key of state.timelines.keys()) {
+    if (!pinnedTimeline(state, key, id) && isDetached(state, key)) {
+      state.timelines.delete(key);
+    }
+  }
+  for (const key of state.timelines.keys()) {
     if (state.timelines.size <= max) {
       break;
     }
-    if (key !== id && key !== state.selected && !state.turns.has(key)) {
+    if (!pinnedTimeline(state, key, id)) {
       state.timelines.delete(key);
     }
   }
@@ -487,6 +510,34 @@ export function samePrompt(prompt: PendingPrompt, sessionId: string, promptId: s
   return prompt.sessionId === sessionId && prompt.id === promptId;
 }
 
+function pruneTimelines(state: TuiState, attached: Set<string>) {
+  for (const id of state.timelines.keys()) {
+    if (!attached.has(id) && !pinnedTimeline(state, id, "")) {
+      state.timelines.delete(id);
+    }
+  }
+}
+
+function pruneOffers(state: TuiState, known: Set<string>, attached: Set<string>) {
+  for (const id of state.commands.keys()) {
+    if (!attached.has(id)) {
+      state.commands.delete(id);
+    }
+  }
+  for (const id of state.models.keys()) {
+    if (!known.has(id)) {
+      state.models.delete(id);
+    }
+  }
+}
+
+function pruneSessions(state: TuiState, sessions: SessionInfo[]) {
+  const known = new Set(sessions.map((s) => s.id));
+  const attached = new Set(sessions.filter((s) => s.attached).map((s) => s.id));
+  pruneTimelines(state, attached);
+  pruneOffers(state, known, attached);
+}
+
 /** Take a sessions snapshot; turns of sessions that no longer run lost their `ended` event. */
 export function setSessions(state: TuiState, sessions: SessionInfo[]) {
   state.sessions = sessions;
@@ -498,6 +549,7 @@ export function setSessions(state: TuiState, sessions: SessionInfo[]) {
       state.turns.delete(id);
     }
   }
+  pruneSessions(state, sessions);
 }
 
 /** Sessions a plain message goes to: the marked ones, else the selected one. */

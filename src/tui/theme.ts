@@ -65,8 +65,19 @@ const NAMED: Record<NamedStyle, Paint> = {
   cyan: TONE.cyan.fg,
 };
 
+const HEX_PAINT = new Map<Hex, Paint>();
+
+function hexPaint(hex: Hex): Paint {
+  let paint = HEX_PAINT.get(hex);
+  if (!paint) {
+    paint = fg(RGBA.fromHex(hex));
+    HEX_PAINT.set(hex, paint);
+  }
+  return paint;
+}
+
 function styled(input: TextChunk, style: Style) {
-  return isHex(style) ? fg(style)(input) : NAMED[style](input);
+  return isHex(style) ? hexPaint(style)(input) : NAMED[style](input);
 }
 
 /** Shared styles on a chunk; later colors win, as in ANSI. */

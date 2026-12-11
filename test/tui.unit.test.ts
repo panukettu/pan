@@ -1,10 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
 
-import type { StyledText } from "@opentui/core";
+import { RGBA, type StyledText } from "@opentui/core";
 
-import { bar } from "../src/shared/format.ts";
+import { eachLine } from "../src/core/proc.ts";
+import { PROVIDER_COLOR, bar } from "../src/shared/format.ts";
 import { promptBar } from "../src/tui/bars.ts";
-import { cells, clipCells, fit } from "../src/tui/cells.ts";
+import { cells, clipCells, clipStart, fit, wrapCells } from "../src/tui/cells.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
 import { parseStatus } from "../src/tui/git.ts";
 import { keyName, optionLetter } from "../src/tui/keys.ts";
@@ -16,6 +17,7 @@ import {
   initialState,
   nextWaiting,
   selectedPrompt,
+  setSessions,
   setTimeline,
   toggleGroupMarks,
   type TuiState,
@@ -29,7 +31,7 @@ import {
   sessionList,
   transcript,
   transcriptKey,
-  usageLine,
+  usageBorder,
   usagePanel,
   usageRows,
 } from "../src/tui/view.ts";
@@ -422,7 +424,35 @@ describe("layout", () => {
     const rows = plain(usageRows([stale], 50));
     expect(rows).toContain("42%");
     expect(rows).toContain("stale");
-    expect(usageLine([stale], 40)).toContain("Codex 42%");
+    expect(plain(usageBorder([stale], 40, TONE.faint))).toContain("Codex 42%");
+  });
+
+  test("usage labels in panel, rows, and bottom border use each provider's color (codex is teal)", () => {
+    expect(PROVIDER_COLOR.codex).toBe("#1abc9c");
+    const providers = new Map([
+      ["zai", "claude" as const],
+      ["codex", "codex" as const],
+      ["agy", "agy" as const],
+    ]);
+    const reports: UsageReport[] = [
+      { ...usage, source: "zai", label: "zai" },
+      { ...usage, source: "codex", label: "Codex" },
+      { ...usage, source: "agy", label: "Antigravity" },
+    ];
+    for (const styled of [
+      usagePanel(reports, 40, providers),
+      usageRows(reports, 60, providers),
+      usageBorder(reports, 60, TONE.accent, providers),
+    ]) {
+      const fgOf = (text: string) => styled.chunks.find((c) => c.text.includes(text))?.fg;
+      expect(fgOf("zai")).toEqual(RGBA.fromHex(PROVIDER_COLOR.claude));
+      expect(fgOf("Codex")).toEqual(RGBA.fromHex(PROVIDER_COLOR.codex));
+      expect(fgOf("Antigravity")).toEqual(RGBA.fromHex(PROVIDER_COLOR.agy));
+    }
+    const border = plain(usageBorder(reports, 60, TONE.accent, providers));
+    expect(border).toStartWith("╰─ ");
+    expect(border).toEndWith("─╯");
+    expect(cells(border)).toBe(60);
   });
 
   test("without rows for the usage panel its summary goes to the list's border, never the status line", () => {
@@ -431,8 +461,11 @@ describe("layout", () => {
     state.usage = [{ ...usage, source: "codex", label: "Codex" }];
     const narrow = plain(statusLine(state, fitUsage(layoutFor(80), 3, 1)));
     expect(narrow).not.toContain("42%");
-    expect(usageLine(state.usage, 30)).toBe(" Codex 42% ");
-    expect(cells(usageLine(state.usage, 6))).toBeLessThanOrEqual(6);
+    const line = plain(usageBorder(state.usage, 30, TONE.faint));
+    expect(line).toStartWith("╰─ Codex 42% ");
+    expect(line).toEndWith("─╯");
+    expect(cells(line)).toBe(30);
+    expect(cells(plain(usageBorder(state.usage, 6, TONE.faint)))).toBe(6);
   });
 
   test("status line: the selection's model@effort in a bracket, no usage limits", () => {
@@ -536,6 +569,31 @@ describe("display width", () => {
     expect(fit("ab", 4)).toBe("ab  ");
     expect(clipCells("👩‍👩‍👧‍👦 family", 3)).toBe("👩‍👩‍👧‍👦…");
     expect(clipCells("anything", 0)).toBe("");
+  });
+
+  test("wrapCells and clipStart keep wide graphemes intact across boundary widths", () => {
+    expect(wrapCells("abc", 5)).toEqual(["abc"]);
+    expect(wrapCells("a日本b", 4)).toEqual(["a日", "本b"]);
+    expect(wrapCells("🎉🎉a", 4)).toEqual(["🎉🎉", "a"]);
+    expect(clipStart("/a/b", 10)).toBe("/a/b");
+    expect(clipStart("/work/日本語", 7)).toBe("…日本語");
+    expect(clipStart("ab🎉cd", 5)).toBe("…🎉cd");
+  });
+
+  test("eachLine decodes multi-chunk lines, split UTF-8 bytes, and CRLF", async () => {
+    const raw = new TextEncoder().encode("first\r\n日本語-long-line\nlast");
+    const chunks = [raw.slice(0, 6), raw.slice(6, 9), raw.slice(9, 15), raw.slice(15)];
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) {
+          controller.enqueue(chunk);
+        }
+        controller.close();
+      },
+    });
+    const lines: string[] = [];
+    await eachLine(stream, (line) => lines.push(line));
+    expect(lines).toEqual(["first", "日本語-long-line", "last"]);
   });
 });
 
@@ -705,6 +763,27 @@ describe("transcript", () => {
     expect([...state.timelines.keys()]).toEqual(["s1", "s2", "s4"]);
     setTimeline(state, "s5", { items: [], loaded: true }, 3);
     expect([...state.timelines.keys()]).toEqual(["s1", "s2", "s5"]);
+  });
+
+  test("setTimeline and setSessions evict unpinned detached timelines and stale commands", () => {
+    const state = stateWith("s1", []);
+    state.sessions = [
+      { ...session("s1", "One", 1), attached: false },
+      { ...session("s2", "Two", 2), attached: false },
+      { ...session("s3", "Three", 3), attached: true },
+    ];
+    state.commands.set("s2", [{ name: "foo", description: "", hint: "" }]);
+    state.commands.set("s3", [{ name: "bar", description: "", hint: "" }]);
+    setTimeline(state, "s2", { items: [], loaded: true });
+    setTimeline(state, "s3", { items: [], loaded: true });
+    setTimeline(state, "s1", { items: [], loaded: true });
+    expect([...state.timelines.keys()].toSorted()).toEqual(["s1", "s3"]);
+    setSessions(state, [
+      { ...session("s1", "One", 1), attached: false },
+      { ...session("s3", "Three", 3), attached: false },
+    ]);
+    expect([...state.timelines.keys()]).toEqual(["s1"]);
+    expect([...state.commands.keys()]).toEqual([]);
   });
 });
 

@@ -35,14 +35,19 @@ export function clipCells(text: string, width: number) {
 
 /** `line` cut into rows of at most `width` cells; never splits a grapheme. */
 export function wrapCells(line: string, width: number) {
+  if (cells(line) <= width) {
+    return [line];
+  }
   const rows: string[] = [];
-  let row = "";
+  let [row, used] = ["", 0];
   for (const { segment } of graphemes.segment(line)) {
-    if (row && cells(row + segment) > width) {
+    const step = cells(segment);
+    if (row && used + step > width) {
       rows.push(row);
-      row = "";
+      [row, used] = ["", 0];
     }
     row += segment;
+    used += step;
   }
   return [...rows, row];
 }
@@ -59,20 +64,30 @@ export function splitCells(line: string, width: number): [string, string] {
   return [head, line.slice(head.length)];
 }
 
+function tailSlice(parts: string[], limit: number) {
+  let [used, from] = [0, parts.length];
+  while (from > 0) {
+    const step = cells(parts[from - 1] ?? "");
+    if (used + step > limit) {
+      break;
+    }
+    used += step;
+    from -= 1;
+  }
+  return parts.slice(from).join("");
+}
+
 /** At most `width` cells, starting with … when cut: a path keeps its end. */
 export function clipStart(text: string, width: number) {
   const line = flat(text);
   if (width <= 0) {
     return "";
   }
-  const kept = [...graphemes.segment(line)].map((g) => g.segment);
   if (cells(line) <= width) {
     return line;
   }
-  while (cells(kept.join("")) > width - 1) {
-    kept.shift();
-  }
-  return `…${kept.join("")}`;
+  const parts = [...graphemes.segment(line)].map((g) => g.segment);
+  return `…${tailSlice(parts, width - 1)}`;
 }
 
 /** The spaces `line` starts with, when the first row has room for them and more. */

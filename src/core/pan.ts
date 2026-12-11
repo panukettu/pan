@@ -59,6 +59,7 @@ import {
 } from "./img.ts";
 import { lastReply, latestMessage } from "./items.ts";
 import { LiveSession } from "./live.ts";
+import { ModelCatalog } from "./model-catalog.ts";
 import { WorkerNotifier } from "./notify.ts";
 import {
   type WaitHost,
@@ -442,6 +443,7 @@ export class Pan implements PanClient {
   private readonly notifier: WorkerNotifier;
   private readonly listeners = new Set<Listener>();
   private readonly board: UsageBoard;
+  private readonly modelCatalog: ModelCatalog;
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
   private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
@@ -459,6 +461,7 @@ export class Pan implements PanClient {
       agy: agyDriver(defaultAgy ? { profile: defaultAgy } : {}),
     };
     this.board = new UsageBoard(options.config.profiles, this.drivers);
+    this.modelCatalog = new ModelCatalog(options.config.home);
     this.awake = new Amphetamine(
       (state) => this.emit({ type: "amphetamine", state }),
       options.amphetamine,
@@ -478,7 +481,7 @@ export class Pan implements PanClient {
   }
 
   async sessions(query: SessionQuery = {}) {
-    const native = await this.nativeSessions();
+    const native = await this.nativeSessions(query.provider);
     const merged = new Map(native.map((s) => [s.id, s]));
     for (const live of this.live.values()) {
       const title = live.info.title || (merged.get(live.info.id)?.title ?? "");
@@ -498,13 +501,25 @@ export class Pan implements PanClient {
     }
     const live = this.live.get(resolved);
     if (live) {
-      const offers = { commands: live.commands(), models: live.offeredModels() };
-      return { session: live.info, items: live.timeline(), prompts: live.pending(), ...offers };
+      return this.liveDetail(live);
     }
     const session = await this.findInfo(resolved);
     const items = await this.drivers[session.provider].history(session.nativeId, session.cwd);
     this.store.putSeen(session.id, { lastMessage: latestMessage(items), context: null });
-    return { session, items, prompts: [], commands: [], models: [] };
+    const models = this.modelCatalog.get(session.profile);
+    return { session, items, prompts: [], commands: [], models };
+  }
+
+  private liveDetail(live: LiveSession): SessionDetail {
+    const offered = live.offeredModels();
+    const models = offered.length > 0 ? offered : this.modelCatalog.get(live.info.profile);
+    return {
+      session: live.info,
+      items: live.timeline(),
+      prompts: live.pending(),
+      commands: live.commands(),
+      models,
+    };
   }
 
   async start(request: StartRequest): Promise<StartResult> {
@@ -901,24 +916,31 @@ export class Pan implements PanClient {
     this.emit({ type: "group", group });
   }
 
-  private async nativeSessions() {
-    if (!this.listCache || Date.now() - this.listCache.at > LIST_TTL_MS) {
-      this.listCache = { at: Date.now(), list: this.loadNative() };
+  private async nativeSessions(provider?: ProviderId) {
+    const fresh = this.listCache && Date.now() - this.listCache.at <= LIST_TTL_MS;
+    if (fresh && this.listCache) {
+      return this.listCache.list;
     }
+    if (provider) {
+      return this.loadProvider(this.drivers[provider], this.store.allMeta(), this.memory());
+    }
+    this.listCache = { at: Date.now(), list: this.loadNative() };
     return this.listCache.list;
+  }
+
+  private async loadProvider(driver: Driver, meta: Map<string, MetaFields>, memory: Memory) {
+    const sessions = await orEmpty(async () => driver.list());
+    return sessions.map((s) => {
+      const found = meta.get(`${driver.provider}:${s.nativeId}`) ?? this.ownerMeta(s);
+      return nativeInfo(driver.provider, s, found, memory);
+    });
   }
 
   private async loadNative() {
     const meta = this.store.allMeta();
     const memory = this.memory();
     const lists = await Promise.all(
-      Object.values(this.drivers).map(async (driver) => {
-        const sessions = await orEmpty(async () => driver.list());
-        return sessions.map((s) => {
-          const found = meta.get(`${driver.provider}:${s.nativeId}`) ?? this.ownerMeta(s);
-          return nativeInfo(driver.provider, s, found, memory);
-        });
-      }),
+      Object.values(this.drivers).map(async (driver) => this.loadProvider(driver, meta, memory)),
     );
     return lists.flat();
   }
@@ -976,12 +998,12 @@ export class Pan implements PanClient {
     if (live) {
       return live.info;
     }
-    const native = await this.nativeSessions();
+    const { provider, nativeId } = splitId(resolved);
+    const native = await this.nativeSessions(provider);
     const found = native.find((s) => s.id === resolved);
     if (found) {
       return found;
     }
-    const { provider, nativeId } = splitId(resolved);
     const meta = this.store.allMeta().get(resolved);
     return nativeInfo(
       provider,
@@ -1222,7 +1244,12 @@ export class Pan implements PanClient {
     const { resume } = spec;
     const seed = resume ? await orEmpty(async () => driver.history(resume, spec.cwd)) : [];
     const ephemeral = spec.ephemeral && !spec.kept;
-    const handle = await driver.open({ ...spec, ephemeral, bridge }, (event) => live.apply(event));
+    const handle = await driver.open({ ...spec, ephemeral, bridge }, (event) => {
+      if (event.type === "models") {
+        this.modelCatalog.update(spec.profile.id, event.models);
+      }
+      live.apply(event);
+    });
     live.activate(handle, seed);
   }
 

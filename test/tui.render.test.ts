@@ -1170,6 +1170,28 @@ describe("composer and list pane", () => {
     await r.until((f) => composerRow(f).includes("/effort max "), "the effort completed");
   });
 
+  test("/model and /effort autocomplete on a detached session from the saved model catalog", async () => {
+    const r = await rig(100);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/new codex hello");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("codex heard: hello"), "the new codex session");
+    // move back to the seeded detached codex session (not attached)
+    r.t.mockInput.pressTab();
+    r.t.mockInput.pressArrow("down");
+    await r.until((f) => f.includes("saved ─╮"), "detached session selected");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/model ");
+    const models = await r.until((f) => f.includes("fake-haiku"), "detached models from catalog");
+    expect(models).toContain("fake-opus Fake Opus");
+    await r.t.mockInput.typeText("fake-o");
+    r.t.mockInput.pressTab();
+    await r.until(
+      (f) => composerRow(f).includes("/model fake-opus "),
+      "detached model tab completion",
+    );
+  });
+
   test("tab with a message typed keeps the composer focused", async () => {
     const r = await rig(100);
     r.t.mockInput.pressTab();

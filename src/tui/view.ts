@@ -14,11 +14,13 @@ import {
   until,
 } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
+import { isProvider } from "../shared/modes.ts";
 import type {
   Group,
   Item,
   MdBlock,
   NoticeItem,
+  ProviderId,
   SessionInfo,
   TextItem,
   UsageReport,
@@ -42,6 +44,7 @@ import {
 } from "./state.ts";
 import {
   TONE,
+  type Tone,
   chunk,
   clipRow,
   levelTone,
@@ -423,8 +426,20 @@ function usageNote(report: UsageReport) {
   return report.note ? `${report.note} · stale` : "stale";
 }
 
+type ProviderMap = Map<string, ProviderId>;
+
+function sourceColor(source: string, providers?: ProviderMap) {
+  const provider = providers?.get(source) ?? (isProvider(source) ? source : undefined);
+  return provider ? PROVIDER_COLOR[provider] : null;
+}
+
+function usageLabel(report: UsageReport, text: string, providers?: ProviderMap) {
+  const color = sourceColor(report.source, providers);
+  return bold(color ? painted(text, color) : TONE.cream.fg(text));
+}
+
 /** The usage panel, `width` cells including its border. */
-export function usagePanel(reports: UsageReport[], width: number) {
+export function usagePanel(reports: UsageReport[], width: number, providers?: ProviderMap) {
   if (reports.length === 0) {
     return new StyledText([TONE.subtle.fg("usage: loading…")]);
   }
@@ -436,7 +451,7 @@ export function usagePanel(reports: UsageReport[], width: number) {
         ? [TONE.red.fg(indented(r.error, inner))]
         : usageWindow(r, inner);
     return [
-      bold(TONE.cream.fg(clipCells(r.label, inner))),
+      usageLabel(r, clipCells(r.label, inner), providers),
       TONE.subtle.fg(note ? clipCells(` ${note}`, Math.max(0, inner - cells(r.label))) : ""),
       chunk(NL),
       ...body,
@@ -457,7 +472,12 @@ function windowChunks(w: UsageWindow): TextChunk[] {
 }
 
 /** A source's rows: its label, then its windows (or error) side by side, wrapping under the label. */
-function sourceRows(report: UsageReport, label: number, inner: number): Row[] {
+function sourceRows(
+  report: UsageReport,
+  label: number,
+  inner: number,
+  providers?: ProviderMap,
+): Row[] {
   const entries =
     report.error && report.windows.length === 0
       ? wrapWords(report.error, inner - label - 2).map((line) => [TONE.red.fg(`  ${line}`)])
@@ -466,7 +486,7 @@ function sourceRows(report: UsageReport, label: number, inner: number): Row[] {
           ...(report.error ? [[TONE.subtle.fg("  stale")]] : []),
         ];
   const rows: Row[] = [];
-  let row: Row = [bold(TONE.cream.fg(fit(report.label, label)))];
+  let row: Row = [usageLabel(report, fit(report.label, label), providers)];
   for (const entry of entries) {
     if (row.length > 1 && widthOf(row) + widthOf(entry) > inner) {
       rows.push(row);
@@ -478,12 +498,12 @@ function sourceRows(report: UsageReport, label: number, inner: number): Row[] {
 }
 
 /** The usage panel above the list, `width` cells incl. its border: rows per source, its windows side by side. */
-export function usageRows(reports: UsageReport[], width: number) {
+export function usageRows(reports: UsageReport[], width: number, providers?: ProviderMap) {
   if (reports.length === 0) {
-    return usagePanel(reports, width);
+    return usagePanel(reports, width, providers);
   }
   const label = Math.min(ROW_LABEL, Math.max(...reports.map((r) => cells(r.label))));
-  const rows = reports.flatMap((r) => sourceRows(r, label, width - 2));
+  const rows = reports.flatMap((r) => sourceRows(r, label, width - 2, providers));
   return new StyledText(rows.flatMap((row, i) => (i === 0 ? row : [chunk(NL), ...row])));
 }
 
@@ -492,25 +512,35 @@ function peak(report: UsageReport) {
 }
 
 /** A source's fullest window in a few cells, for narrow terminals. */
-export function usageSummary(report: UsageReport): TextChunk[] {
+export function usageSummary(report: UsageReport, providers?: ProviderMap): TextChunk[] {
+  const color = sourceColor(report.source, providers);
+  const name = `${clipCells(report.label, 12)} `;
+  const label = color ? painted(name, color) : TONE.subtle.fg(name);
   const level = levelTone(peak(report));
   const value =
     report.error && report.windows.length === 0
       ? TONE.red.fg("!")
       : level.fg(`${Math.round(peak(report))}%`);
-  return [TONE.subtle.fg(`${clipCells(report.label, 12)} `), value];
+  return [label, value];
 }
 
-/** Every source's summary in one line `width` cells wide at most, for the list's bottom border; "" without sources. */
-export function usageLine(reports: UsageReport[], width: number) {
-  const text = reports
-    .map((r) =>
-      usageSummary(r)
-        .map((c) => c.text)
-        .join(""),
-    )
-    .join(" · ");
-  return text ? clipCells(` ${text} `, width) : "";
+/** The list box's bottom border in `frame`, with colored usage summaries when present. */
+export function usageBorder(
+  reports: UsageReport[],
+  width: number,
+  frame: Tone,
+  providers?: ProviderMap,
+) {
+  const inner = Math.max(0, width - 2);
+  if (reports.length === 0 || inner < 2) {
+    return new StyledText([frame.fg(`╰${"─".repeat(inner)}╯`)]);
+  }
+  const items = reports.flatMap((r, i) =>
+    i === 0 ? usageSummary(r, providers) : [TONE.subtle.fg(" · "), ...usageSummary(r, providers)],
+  );
+  const body = clipRow([chunk(" "), ...items, chunk(" ")], inner - 2);
+  const fill = Math.max(0, inner - 2 - widthOf(body));
+  return new StyledText([frame.fg("╰─"), ...body, frame.fg(`${"─".repeat(fill)}─╯`)]);
 }
 
 type Entry = Item | Work;

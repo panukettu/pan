@@ -966,4 +966,89 @@ describe("pan core over the websocket API", () => {
       await core.dispose();
     }
   });
+
+  test("model catalog saves per profile to model-catalog.json, updates only on change, and feeds detached detail()", async () => {
+    const home = tempHome();
+    const catalogPath = path.join(home, "model-catalog.json");
+    const fakes = fakeDrivers();
+    let offered = [
+      { name: "m1", label: "Model One", id: "m1", efforts: ["low", "high"] },
+      { name: "m2", label: "Model Two", id: "m2", efforts: [] },
+    ];
+    const origOpen = fakes.drivers.claude.open;
+    fakes.drivers.claude.open = async (opts, sink) => {
+      const handle = await origOpen(opts, (e) => {
+        if (e.type !== "models") {
+          sink(e);
+        }
+      });
+      sink({ type: "models", models: offered });
+      return handle;
+    };
+
+    const core1 = new Pan({ config: testConfig(home), drivers: fakes.drivers });
+    let id = "";
+    try {
+      const started = await core1.start({
+        agents: [{ profile: "claude" }],
+        cwd: "/repo",
+        text: "FAST hello",
+      });
+      id = started.sessions[0]!.id;
+      expect(await Bun.file(catalogPath).json()).toEqual({ claude: offered });
+
+      // unchanged open does not rewrite the file
+      const oldTime = new Date(Date.now() - 60_000);
+      utimesSync(catalogPath, oldTime, oldTime);
+      const beforeMtime = (await Bun.file(catalogPath).stat()).mtimeMs;
+      await core1.start({ agents: [{ profile: "claude" }], cwd: "/repo", text: "FAST second" });
+      expect((await Bun.file(catalogPath).stat()).mtimeMs).toBe(beforeMtime);
+
+      // empty models event does not wipe the saved catalog
+      offered = [];
+      await core1.start({ agents: [{ profile: "claude" }], cwd: "/repo", text: "FAST empty" });
+      expect(await Bun.file(catalogPath).json()).toHaveProperty("claude.0.name", "m1");
+    } finally {
+      await core1.dispose();
+    }
+
+    // fresh Pan reads model-catalog.json and returns it for detached sessions
+    const core2 = new Pan({ config: testConfig(home), drivers: fakes.drivers });
+    try {
+      const detached = await core2.detail(id);
+      expect(detached.session.attached).toBe(false);
+      expect(detached.models.map((m) => m.name)).toEqual(["m1", "m2"]);
+
+      // updated models on a newly opened session overwrite the file
+      offered = [{ name: "m3", label: "Model Three", id: "m3", efforts: ["max"] }];
+      await core2.start({ agents: [{ profile: "claude" }], cwd: "/repo", text: "FAST update" });
+      expect(await Bun.file(catalogPath).json()).toEqual({ claude: offered });
+      expect((await core2.detail(id)).models).toEqual(offered);
+    } finally {
+      await core2.dispose();
+    }
+  });
+
+  test("provider-scoped sessions() and detail() only list the requested provider", async () => {
+    const home = tempHome();
+    const fakes = fakeDrivers();
+    const listed: string[] = [];
+    for (const provider of ["claude", "codex", "agy"] as const) {
+      const orig = fakes.drivers[provider].list;
+      fakes.drivers[provider].list = async () => {
+        listed.push(provider);
+        return orig();
+      };
+    }
+    const core = new Pan({ config: testConfig(home), drivers: fakes.drivers });
+    try {
+      await core.sessions({ provider: "claude" });
+      expect(listed).toEqual(["claude"]);
+      listed.length = 0;
+      await core.detail("claude:missing-id");
+      expect(listed).toEqual(["claude"]);
+    } finally {
+      await core.dispose();
+    }
+  });
 });
