@@ -88,8 +88,17 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `?`: shows keys (`?` / `esc` to close).
 - `/new claude,codex,agy TEXT`: starts a group with `permissions` from `/perm`.
 - `opt+p` (`π`) / `/chestrator PROMPT`: launches a panchestrator session in the cwd. `opt+p` switches the composer to panchestrator mode with its own draft (`shift+tab` cycles launch permissions, `opt+↑` / `opt+↓` or `hyper+↑` / `hyper+↓` sets max agents, `enter` launches and auto-expands workers, `esc` cancels).
+- `/handoff PROFILE [TEXT]`: continues the selected session's task in a new session on `PROFILE`, in the same folder
+  (its worktree, if it has one). The first message carries the transcript (up to `handoffChars`), `git status`, and
+  `TEXT` as the task (default: continue where the previous agent left off). The new session starts in the `/perm` mode,
+  lists under its source (`↳`), and gets selected.
+- `/consult P1,P2 [QUESTION]`: asks the named profiles read-only, with the selected session's transcript, then sends
+  their answers back to that session as a message (`N/M peers answered`). Without `QUESTION` they review the approach
+  so far. CLI: `pan consult ID P1,P2 "QUESTION"`.
 - `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else `askProfile`, rendered as markdown above the composer while the transcript stays visible. `ctrl+y` dismisses it and deletes its session (also when `pan` quits); `opt+o` (`œ`) continues (lists its session); `opt+shift+o` (`Œ`) opens (lists and selects it). `opt+shift+o` sent as meta is `ESC O`, which terminals use as a key prefix, so type `Œ` or use the kitty protocol.
 - `/img PROMPT`: generates an image into `img.dir` via `img.provider` (`openrouter` or `agy`'s `image-generator` subagent).
+- `/cd [DIR]`: sets the folder new sessions start in (`/new`, `/ask`, `/chestrator`), relative to the current one; `~`
+  works, and no `DIR` means home. The info line's `folder@branch` follows it.
 - `/rename [NAME]`: sets the selected session's name (shown in the list instead of its latest message); omit `NAME` to clear it.
 - `/filter` (`ctrl+f`): combines terms (`/filter` alone clears the list's filter):
   - Profile or provider (`codex`, `work,agy`): keeps matching sessions.
