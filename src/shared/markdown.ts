@@ -24,18 +24,25 @@ const FENCE_CLOSE = /^\s*(?<marker>`{3,}|~{3,})\s*$/u;
 const BULLETS = new Set(["-", "*", "+"]);
 const SPACE: MdSpan = { text: " ", style: "plain" };
 
+const CODE_PART = String.raw`\x60(?<code>[^\x60]+)\x60`;
+const LINK_PART = String.raw`\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)\)`;
+const AUTO_PART = String.raw`<(?<auto>[a-z][a-z0-9+.-]*:\/\/[^>\s]+)>`;
+const BARE_PART = String.raw`(?<bare>(?:https?|vscode|file):\/\/[^\s<>()]*[^\s<>().,;:!?'"])`;
+
 const INLINE = new RegExp(
   [
-    String.raw`\x60(?<code>[^\x60]+)\x60`,
+    CODE_PART,
     String.raw`\*\*(?<bold>[^*]+)\*\*`,
-    String.raw`\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)\)`,
+    LINK_PART,
     String.raw`(?<![\w*])\*(?<star>[^*\s](?:[^*]*[^*\s])?)\*(?![\w*])`,
     String.raw`(?<!\w)_(?<under>[^_\s](?:[^_]*[^_\s])?)_(?!\w)`,
-    String.raw`<(?<auto>[a-z][a-z0-9+.-]*:\/\/[^>\s]+)>`,
-    String.raw`(?<bare>(?:https?|vscode|file):\/\/[^\s<>()]*[^\s<>().,;:!?'"])`,
+    AUTO_PART,
+    BARE_PART,
   ].join("|"),
   "gu",
 );
+
+const NESTED = new RegExp([CODE_PART, LINK_PART, AUTO_PART, BARE_PART].join("|"), "gu");
 
 const INLINE_STYLES: [string, MdStyle][] = [
   ["code", "code"],
@@ -56,7 +63,7 @@ function hasControl(text: string) {
   return false;
 }
 
-function linkSpans(text: string, rawUrl: string): MdSpan[] {
+function linkSpans(text: string, rawUrl: string, base: MdStyle): MdSpan[] {
   if (!rawUrl || hasControl(rawUrl)) {
     return [{ text, style: "link" }];
   }
@@ -68,44 +75,48 @@ function linkSpans(text: string, rawUrl: string): MdSpan[] {
   }
   return [
     { text, style: "link" },
-    { text: ` (${rawUrl})`, style: "plain" },
+    { text: ` (${rawUrl})`, style: base },
   ];
 }
 
-function plain(spans: MdSpan[], text: string) {
+function pushSpan(spans: MdSpan[], text: string, style: MdStyle) {
   if (text) {
-    spans.push({ text, style: "plain" });
+    spans.push({ text, style });
   }
 }
 
-function matchSpans(groups: Groups): MdSpan[] {
+function matchSpans(groups: Groups, base: MdStyle): MdSpan[] {
   if (groups["label"] !== undefined && groups["url"] !== undefined) {
-    return linkSpans(groups["label"], groups["url"]);
+    return linkSpans(groups["label"], groups["url"], base);
   }
   const url = groups["auto"] ?? groups["bare"];
   if (url !== undefined) {
-    return linkSpans(url, url);
+    return linkSpans(url, url, base);
   }
   for (const [name, style] of INLINE_STYLES) {
     const text = groups[name];
     if (text !== undefined) {
-      return [{ text, style }];
+      return style === "code" ? [{ text, style }] : inlineSpans(text, NESTED, style);
     }
   }
   return [];
 }
 
-/** Inline styles of one line: `code`, **bold**, *italic*, _italic_, links. No nesting. */
-function inline(text: string): MdSpan[] {
+function inlineSpans(text: string, pattern: RegExp, base: MdStyle): MdSpan[] {
   const spans: MdSpan[] = [];
   let at = 0;
-  for (const match of text.matchAll(INLINE)) {
-    plain(spans, text.slice(at, match.index));
-    spans.push(...matchSpans(match.groups ?? {}));
+  for (const match of text.matchAll(pattern)) {
+    pushSpan(spans, text.slice(at, match.index), base);
+    spans.push(...matchSpans(match.groups ?? {}, base));
     at = match.index + match[0].length;
   }
-  plain(spans, text.slice(at));
+  pushSpan(spans, text.slice(at), base);
   return spans;
+}
+
+/** Inline styles of one line: `code`, **bold**, *italic*, _italic_, and links (including inside bold/italic). */
+function inline(text: string): MdSpan[] {
+  return inlineSpans(text, INLINE, "plain");
 }
 
 const LINE_RULES: LineRule[] = [

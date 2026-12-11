@@ -115,6 +115,25 @@ describe("parseMarkdown", () => {
       ],
     });
   });
+
+  test("links and inline code inside bold or italic stay parsed as links and code", () => {
+    const [block] = parseMarkdown(
+      "**[store.ts](file:///a/store.ts)**: *see [docs](https://d.io)* and **run `pan` now**",
+    );
+    expect(block).toEqual({
+      kind: "paragraph",
+      spans: [
+        { text: "store.ts", style: "link", url: "file:///a/store.ts" },
+        { text: ": ", style: "plain" },
+        { text: "see ", style: "italic" },
+        { text: "docs", style: "link", url: "https://d.io" },
+        { text: " and ", style: "plain" },
+        { text: "run ", style: "bold" },
+        { text: "pan", style: "code" },
+        { text: " now", style: "bold" },
+      ],
+    });
+  });
 });
 
 describe("markdownLines", () => {
