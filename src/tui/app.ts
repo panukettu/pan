@@ -825,6 +825,7 @@ export class TuiApp {
     l: () => this.retrace(1),
     p: () => this.toggleOrchestrate(),
     "-": async () => this.toggleChildren(),
+    space: () => this.toggleMark(),
     u: () => {
       this.state.usageView = NEXT_USAGE_VIEW[this.state.usageView];
     },

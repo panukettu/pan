@@ -507,6 +507,33 @@ describe("keys", () => {
     await r.until((f) => f.includes("claude ·"), "opt+h as meta");
   });
 
+  test("from the composer opt+space marks / unmarks sessions without typing (meta or macOS NBSP)", async () => {
+    const r = await rig(100);
+    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
+    await r.until((f) => f.includes("sessions (2)") && f.includes("codex ·"), "two sessions");
+    r.t.mockInput.pressTab();
+    r.t.mockInput.pressKey("k", { meta: true });
+    await r.until((f) => f.includes("claude ·"), "top session selected");
+    await r.t.mockInput.typeText("hello");
+    await r.until((f) => composerRow(f).includes("› hello "), "draft typed");
+
+    r.t.mockInput.pressKey(" ", { meta: true });
+    const one = await r.until((f) => f.includes("1 marked"), "opt+space marks first session");
+    expect(composerRow(one)).toContain("› hello ");
+    expect(statusRow(one)).toContain(" write ");
+
+    r.t.mockInput.pressKey("\u00a0");
+    const two = await r.until((f) => f.includes("2 marked"), "opt+space (NBSP) marks second");
+    expect(composerRow(two)).toContain("› hello ");
+    expect(composerRow(two)).not.toContain("\u00a0");
+
+    r.t.mockInput.pressKey(" ", { meta: true });
+    await r.until((f) => f.includes("1 marked"), "opt+space unmarks second");
+    await r.t.mockInput.typeText("!");
+    const typed = await r.until((f) => composerRow(f).includes("› hello! "), "no space inserted");
+    expect(statusRow(typed)).toContain(" write ");
+  });
+
   test("a draft isn't swapped while recalling sent lines' unsent text, reselecting its session, nor while sessions are marked", async () => {
     const r = await rig(100);
     await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });

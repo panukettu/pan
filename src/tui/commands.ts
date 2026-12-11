@@ -45,7 +45,7 @@ type HelpRow = [keys: string, about: string];
 const LIST_HELP: HelpRow[] = [
   ["↑ ↓  j k", "move"],
   ["→  enter  l", "write to the selection (or the marked sessions)"],
-  ["space", "mark / unmark for a shared message"],
+  ["space  opt+space", "mark / unmark for a shared message (opt+space: composer too)"],
   ["g  u", "mark the selected session's group; clear marks"],
   ["G", "groups view: space marks a group, → writes to it"],
   ["w  ctrl+g", "jump to the next session waiting for an answer (? in the list)"],

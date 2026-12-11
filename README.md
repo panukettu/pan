@@ -139,11 +139,12 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - Each session keeps its own unsent draft when switching sessions.
 - `opt+j` / `opt+k` select the session below / above; `opt+h` / `opt+l` go back / forward through the sessions selected this run (also works in the list).
 - `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
+- `opt+space` marks / unmarks the selected session for a shared message (`space` in the list).
 
 #### Copy
 
 - Dragging over text (e.g. the transcript) selects it and copies on release via OSC 52 (some terminals require enabling clipboard writes). `opt+c` copies a selection again.
-- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+-` `–`).
+- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+-` `–`, `opt+space` NBSP).
 
 #### Output / thinking
 

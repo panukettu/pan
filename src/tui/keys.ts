@@ -13,7 +13,7 @@ export function keyName(key: Pick<KeyEvent, "name" | "sequence" | "shift" | "ctr
   return key.shift && key.name.length === 1 ? key.name.toUpperCase() : key.name;
 }
 
-/** What option+letter types on a Finnish Mac layout when the terminal doesn't send option as meta. */
+/** What option+key types on a Finnish Mac layout when the terminal doesn't send option as meta. */
 const OPTION_TYPED: Record<string, string> = {
   "": "a",
   ç: "c",
@@ -26,12 +26,18 @@ const OPTION_TYPED: Record<string, string> = {
   Œ: "O",
   π: "p",
   "–": "-",
+  "\u00a0": "space",
 };
 
-/** The letter of an option+letter key, upper-cased with shift: sent as meta (ESC letter), or as the layout types it. */
+/** The key of an option+key chord, upper-cased with shift: sent as meta (ESC key), or as the layout types it. */
 export function optionLetter(key: Pick<KeyEvent, "name" | "sequence" | "ctrl" | "meta" | "shift">) {
-  if (key.meta && !key.ctrl && key.name.length === 1) {
-    return key.shift ? key.name.toUpperCase() : key.name;
+  if (key.meta && !key.ctrl) {
+    if (key.name === "space") {
+      return "space";
+    }
+    if (key.name.length === 1) {
+      return key.shift ? key.name.toUpperCase() : key.name;
+    }
   }
   return OPTION_TYPED[key.sequence] ?? null;
 }
