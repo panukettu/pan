@@ -823,7 +823,7 @@ export const COMMANDS: Record<string, Command> = {
   open,
   stop: {
     group: "sessions",
-    args: "[--cascade] ID",
+    args: "ID [--cascade]",
     about: "interrupt the current turn (--cascade also stops an orchestrator's workers)",
     run: async (argv, config) => {
       const { values, positionals } = parse(argv, { cascade: { type: "boolean" } });

@@ -174,7 +174,7 @@ describe("pan CLI", () => {
     expect(bad.stderr).toContain("Unknown option '-x'");
     expect(bad.stderr).toEndWith("\nusage: pan ls [-n N] [-p provider] [-s search] [--json]\n");
     const stop = await cli(["stop"]);
-    expect(stop.stderr).toBe("pan: missing session ID\nusage: pan stop [--cascade] ID\n");
+    expect(stop.stderr).toBe("pan: missing session ID\nusage: pan stop ID [--cascade]\n");
     expect(existsSync(path.join(stop.home, "daemon.json"))).toBe(false);
     const effort = await cli(["effort", "abc123"]);
     expect(effort.stderr).toBe("pan: missing LEVEL\nusage: pan effort ID LEVEL\n");
