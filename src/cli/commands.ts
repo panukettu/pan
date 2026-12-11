@@ -2,7 +2,7 @@ import { userInfo } from "node:os";
 import nodePath from "node:path";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
-import { filledConfigFile, loadConfig, saveFilter } from "../core/config.ts";
+import { configPath, filledConfigFile, loadConfig, saveFilter } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
 import { maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
@@ -45,9 +45,17 @@ interface CommandInfo {
   about: string;
 }
 
-export interface Command extends CommandInfo {
+interface ConfigCommand extends CommandInfo {
+  noConfig?: false;
   run: (argv: string[], config: Config) => Promise<void>;
 }
+
+interface RawCommand extends CommandInfo {
+  noConfig: true;
+  run: (argv: string[]) => Promise<void>;
+}
+
+export type Command = ConfigCommand | RawCommand;
 
 /** Bad arguments: reported with the command's usage line. */
 class UsageError extends Error {
@@ -348,7 +356,7 @@ const OPTION = /^--?[a-z]/iu;
 function simple(
   info: CommandInfo,
   fn: (client: PanClient, args: string[]) => Promise<unknown>,
-): Command {
+): ConfigCommand {
   return {
     ...info,
     run: async (argv, config) => {
@@ -686,18 +694,49 @@ const version: Command = {
   },
 };
 
+async function writeFilledConfig() {
+  const { path, content } = await filledConfigFile();
+  await Bun.write(path, `${JSON.stringify(content, null, 2)}\n`);
+  return path;
+}
+
+async function openInEditor(path: string) {
+  const editor = process.env["VISUAL"]?.trim() || process.env["EDITOR"]?.trim() || "vi";
+  const proc = Bun.spawn(["/bin/sh", "-c", `${editor} "$1"`, "sh", path], {
+    stdio: ["inherit", "inherit", "inherit"],
+  });
+  return proc.exited;
+}
+
+async function editConfig(write: boolean) {
+  const path = configPath();
+  if (write || !(await Bun.file(path).exists())) {
+    await writeFilledConfig();
+  }
+  const code = await openInEditor(path);
+  if (code !== 0) {
+    process.exitCode = code;
+    return;
+  }
+  await loadConfig();
+}
+
 const configCmd: Command = {
   group: "info",
-  args: "[--write]",
-  about: "the config file with every default filled in; --write saves that to it",
+  args: "[--write] [--edit]",
+  about: "show config with defaults; --write saves it, --edit opens it in $VISUAL/$EDITOR",
+  noConfig: true,
   run: async (argv) => {
-    const { values } = parse(argv, { write: { type: "boolean" } });
-    const { path, exists, content } = await filledConfigFile();
-    if (values.write) {
-      await Bun.write(path, `${JSON.stringify(content, null, 2)}\n`);
-      out(`wrote ${path}`);
+    const { values } = parse(argv, { write: { type: "boolean" }, edit: { type: "boolean" } });
+    if (values.edit) {
+      await editConfig(Boolean(values.write));
       return;
     }
+    if (values.write) {
+      out(`wrote ${await writeFilledConfig()}`);
+      return;
+    }
+    const { path, exists, content } = await filledConfigFile();
     const shown = { ...content, profiles: content.profiles.map(maskedProfile) };
     process.stderr.write(exists ? `${path}\n` : `${path} (missing)\n`);
     process.stdout.write(`${JSON.stringify(shown, null, 2)}\n`);
@@ -741,6 +780,7 @@ const help: Command = {
   group: "info",
   args: "[COMMAND]",
   about: "this list, or one command's usage",
+  noConfig: true,
   run: async (argv) => {
     out(argv[0] ? commandHelp(argv[0]) : helpText());
     return Promise.resolve();
@@ -749,7 +789,7 @@ const help: Command = {
 
 /** `pan model ID NAME`, `pan effort ID LEVEL`: one setting of one session, from its next turn. */
 /** The command, refusing an ID without its second argument (named `value`) before a host starts. */
-function withSecond(command: Command, value: string): Command {
+function withSecond(command: ConfigCommand, value: string): ConfigCommand {
   return {
     ...command,
     run: async (argv, config) => {
@@ -963,7 +1003,7 @@ export async function main(argv: string[]) {
     return;
   }
   try {
-    await command.run(rest, await loadConfig());
+    await (command.noConfig ? command.run(rest) : command.run(rest, await loadConfig()));
   } catch (error) {
     throw withUsage(error, name, command);
   }

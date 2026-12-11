@@ -154,7 +154,7 @@ function imgConfig(home: string, raw: Partial<ImgConfig> | undefined): ImgConfig
   return { ...img, dir: expandHome(img.dir) };
 }
 
-function configPath(home: string) {
+export function configPath(home = panHome()) {
   return nodePath.join(home, "config.json");
 }
 

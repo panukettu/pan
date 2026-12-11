@@ -70,7 +70,7 @@ const client = await connect("ws://127.0.0.1:7433/ws", { token, events: [session
 
 ## Config (`~/.pan/config.json`, `PAN_HOME` to move it)
 
-- `pan config` prints the file with every default filled in (path on stderr); `pan config --write` saves it while keeping existing values. The printed profile `env` is masked (see below); the written file keeps the real values.
+- `pan config` prints the file with every default filled in (path on stderr); `pan config --write` saves it while keeping existing values; `pan config --edit` opens it in `$VISUAL` / `$EDITOR` (fallback `vi`, seeding defaults when missing or with `--write`, validating on exit 0). The printed profile `env` is masked (see below); the written file keeps the real values.
 - `$schema` points to [`schemas/config.schema.json`](../schemas/config.schema.json), published at `https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json` for editors.
 - Built-in profiles stay out of `config.json` (`pan profiles` lists them). pan records its defaults in `~/.pan/defaults.json`; when defaults change, `config.json` gets every changed default (overwriting its value) and any missing keys, keeping the rest.
 - `worktree`: `"none"` runs new sessions (`start`: `/new`, `pan new`, groups, `start_sessions`) in the starting folder. `"worktree"` creates a branch `pan/<base>/<profile>/<dd-mm>/<hh-mm>` (`-2`… on a clash) off the current commit, checks it out under `~/.pan/worktrees/<repo>/`, and runs in the same subfolder there. Outside a git repo (or in one without commits), the session runs in place. Uncommitted changes aren't carried over. The worktree, branch, and base (branch and commit) are recorded in `pan.db`; a handoff works in its source's worktree.

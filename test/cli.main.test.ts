@@ -16,12 +16,12 @@ function freePort() {
 }
 
 /** Run the CLI against a scratch home and a port no host listens on. */
-async function cli(args: string[], home = tempHome()) {
+async function cli(args: string[], home = tempHome(), env: Record<string, string> = {}) {
   const proc = Bun.spawn([process.execPath, CLI, ...args], {
     stdout: "pipe",
     stderr: "pipe",
     timeout: 10_000,
-    env: { ...process.env, PAN_HOME: home, PAN_PORT: String(freePort()) },
+    env: { ...process.env, PAN_HOME: home, PAN_PORT: String(freePort()), ...env },
   });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -124,6 +124,77 @@ describe("pan CLI", () => {
     }
     await cli(["config", "--write"], home);
     expect((await Bun.file(file).json()).profiles[0].env).toEqual(env);
+  });
+
+  test("`config --edit` seeds defaults when missing, preserves existing files, composes with `--write`, and uses VISUAL then EDITOR", async () => {
+    const dir = tempHome();
+    const home = path.join(dir, "pan home");
+    const file = path.join(home, "config.json");
+    const log = path.join(dir, "seen.json");
+    const editor = path.join(dir, "editor.ts");
+    await Bun.write(
+      editor,
+      [
+        "const [flag, target] = Bun.argv.slice(2);",
+        "const before = await Bun.file(target).json();",
+        `await Bun.write(${JSON.stringify(log)}, JSON.stringify({ flag, keys: Object.keys(before) }));`,
+        'await Bun.write(target, JSON.stringify({ ...before, askProfile: flag }, null, 2) + "\\n");',
+      ].join("\n"),
+    );
+
+    const created = await cli(["config", "--edit"], home, {
+      VISUAL: `${process.execPath} ${editor} agy`,
+      EDITOR: "false",
+    });
+    expect(created.code).toBe(0);
+    expect(await Bun.file(log).json()).toEqual({
+      flag: "agy",
+      keys: expect.arrayContaining(["$schema", "askProfile", "listRefreshMs"]),
+    });
+    expect(await Bun.file(file).json()).toMatchObject({ askProfile: "agy", listRefreshMs: 10000 });
+
+    await Bun.write(file, JSON.stringify({ askProfile: "claude" }));
+    const kept = await cli(["config", "--edit"], home, {
+      VISUAL: "",
+      EDITOR: `${process.execPath} ${editor} codex`,
+    });
+    expect(kept.code).toBe(0);
+    expect(await Bun.file(log).json()).toEqual({ flag: "codex", keys: ["askProfile"] });
+    expect(await Bun.file(file).json()).toEqual({ askProfile: "codex" });
+
+    const written = await cli(["config", "--write", "--edit"], home, {
+      VISUAL: `${process.execPath} ${editor} claude`,
+    });
+    expect(written.code).toBe(0);
+    expect((await Bun.file(log).json()).keys).toContain("listRefreshMs");
+    expect(await Bun.file(file).json()).toMatchObject({
+      askProfile: "claude",
+      listRefreshMs: 10000,
+    });
+  });
+
+  test("`config --edit` opens broken config files, validates on save, and forwards non-zero editor exit codes", async () => {
+    const dir = tempHome();
+    const home = tempHome();
+    const file = path.join(home, "config.json");
+    const fixer = path.join(dir, "fix.ts");
+    await Bun.write(fixer, 'await Bun.write(Bun.argv[2], \'{"askProfile":"agy"}\\n\');');
+    await Bun.write(file, "{not json");
+
+    const aborted = await cli(["config", "--edit"], home, {
+      VISUAL: "sh -c 'exit 7'",
+    });
+    expect(aborted.code).toBe(7);
+
+    const stillBroken = await cli(["config", "--edit"], home, { VISUAL: "true" });
+    expect(stillBroken.code).toBe(1);
+    expect(stillBroken.stderr).toContain("pan:");
+
+    const repaired = await cli(["config", "--edit"], home, {
+      VISUAL: `${process.execPath} ${fixer}`,
+    });
+    expect(repaired.code).toBe(0);
+    expect(await Bun.file(file).json()).toEqual({ askProfile: "agy" });
   });
 
   test("an unknown command points to `pan help` on stderr and exits 1", async () => {

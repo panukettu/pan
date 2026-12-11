@@ -50,7 +50,7 @@ pan usage                             # check usages
 pan ask -p codex,claude "why is the sky blue"             # 1shots
 pan img a red paper boat on a pond    # 1shot gfx -> ~/.pan/img (-p agy|openrouter)
 pan open 019a2b3c                     # native cli
-pan config                            # config with defaults filled in; --write saves it to ~/.pan/config.json
+pan config                            # config with defaults; --write saves, --edit opens in $VISUAL/$EDITOR
 pan help                              # duping: `pan ls --help`
 pan version                           # pan + running host version (also -v, --version)
 pan kill                              # stop the host and its sessions
