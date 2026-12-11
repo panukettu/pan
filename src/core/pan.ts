@@ -4,7 +4,7 @@ import nodePath from "node:path";
 import { agyDriver } from "../providers/agy/index.ts";
 import { claudeDriver } from "../providers/claude/index.ts";
 import { codexDriver } from "../providers/codex/index.ts";
-import { expandAll, isProvider } from "../shared/modes.ts";
+import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
 import { clip } from "../shared/text.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
@@ -386,6 +386,15 @@ function placeholder(spec: OpenSpec): SessionInfo {
   };
 }
 
+/** The agent's model and effort apply first: one its profile doesn't offer fails before the message is sent. */
+async function firstTurn(live: LiveSession, req: StartRequest) {
+  const { model, effort } = req.agents.find((a) => a.profile === live.info.profile) ?? {};
+  if (model || effort) {
+    await live.handle?.configure({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+  }
+  await live.send(req);
+}
+
 /** The core service. Every UI talks to this, in-process or through the server. */
 export class Pan implements PanClient {
   readonly config: Config;
@@ -466,8 +475,9 @@ export class Pan implements PanClient {
     return { session, items, prompts: [], commands: [], models: [] };
   }
 
-  async start(req: StartRequest): Promise<StartResult> {
-    const profiles = expandAll(req.profiles).map((p) => this.profile(p));
+  async start(request: StartRequest): Promise<StartResult> {
+    const req = { ...request, agents: expandAgents(request.agents) };
+    const profiles = req.agents.map((a) => this.profile(a.profile));
     const { parentId } = this.lineage(req);
     const rootId = orchestratorRoot(parentId, this.live, this.store);
     const worktreeMode = rootId ? this.reserveSlots(rootId, profiles) : this.config.worktree;
@@ -1011,7 +1021,7 @@ export class Pan implements PanClient {
     worktreeMode: WorktreeMode,
     rootId: string | null,
   ) {
-    const spec = { cwd: req.cwd, resume: null, model: req.model ?? null, ...this.lineage(req) };
+    const spec = { cwd: req.cwd, resume: null, model: null, ...this.lineage(req) };
     const trees = await this.openWorktrees(req.cwd, profiles, worktreeMode, rootId);
     const opened = await Promise.allSettled(
       profiles.map(async (profile, i) =>
@@ -1237,9 +1247,9 @@ export class Pan implements PanClient {
     await closing;
   }
 
-  /** Start = open + first message: a session whose first message failed is released and reported as an error. */
-  private async sendFirst(lives: LiveSession[], input: Input) {
-    const sent = await Promise.allSettled(lives.map(async (l) => l.send(input)));
+  /** Start = open + first turn: a session whose first turn failed is released and reported as an error. */
+  private async sendFirst(lives: LiveSession[], req: StartRequest) {
+    const sent = await Promise.allSettled(lives.map(async (l) => firstTurn(l, req)));
     const failed = lives.filter((_, i) => sent[i]?.status === "rejected");
     await Promise.allSettled(failed.map(async (l) => this.releaseLive(l)));
     const errors = sent.flatMap((r, i) =>

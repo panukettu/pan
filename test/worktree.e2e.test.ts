@@ -59,7 +59,7 @@ describe("worktree mode", () => {
   test("each new session runs in its own worktree; release removes the clean ones and keeps branches with work", async () => {
     makeRepo();
     const result = await pan.start({
-      profiles: ["claude", "codex", "agy"],
+      agents: [{ profile: "claude" }, { profile: "codex" }, { profile: "agy" }],
       cwd: path.join(repo, "sub"),
       text: "hi",
     });
@@ -98,7 +98,7 @@ describe("worktree mode", () => {
   });
 
   test("a handoff works in its source's worktree, which stays until neither session uses it", async () => {
-    const result = await pan.start({ profiles: ["codex"], cwd: repo, text: "plan" });
+    const result = await pan.start({ agents: [{ profile: "codex" }], cwd: repo, text: "plan" });
     const source = result.sessions[0]!;
     const target = await pan.handoff({ from: source.id, to: "claude", instruction: "do it" });
     expect(target.cwd).toBe(source.cwd);

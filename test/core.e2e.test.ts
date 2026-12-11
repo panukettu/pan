@@ -55,7 +55,7 @@ async function lastAssistant(id: string) {
 }
 
 async function startOne(text: string, profile = "claude") {
-  const result = await client.start({ profiles: [profile], cwd: "/work", text });
+  const result = await client.start({ agents: [{ profile: profile }], cwd: "/work", text });
   const id = result.sessions[0]?.id ?? "";
   await turnsEnded([id]);
   events.length = 0;
@@ -65,7 +65,7 @@ async function startOne(text: string, profile = "claude") {
 describe("pan core over the websocket API", () => {
   test("launches all three agents as a group, streams their replies and lists them", async () => {
     const result = await client.start({
-      profiles: ["all"],
+      agents: [{ profile: "all" }],
       cwd: "/work",
       text: "hello all",
     });
@@ -90,7 +90,7 @@ describe("pan core over the websocket API", () => {
 
   test("a permission request waits for an answer from the client", async () => {
     const result = await client.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "PERMIT delete build",
     });
@@ -111,7 +111,11 @@ describe("pan core over the websocket API", () => {
   });
 
   test("releasing a session that waits on a prompt resolves the prompt", async () => {
-    const result = await client.start({ profiles: ["agy"], cwd: "/work", text: "PERMIT x" });
+    const result = await client.start({
+      agents: [{ profile: "agy" }],
+      cwd: "/work",
+      text: "PERMIT x",
+    });
     const id = result.sessions[0]?.id ?? "";
     const deadline = Date.now() + 2000;
     while (!events.some((e) => e.type === "prompt" && e.prompt.sessionId === id)) {
@@ -240,10 +244,9 @@ describe("pan core over the websocket API", () => {
     // starting a session drops the cached listing; its reply reports the model's window
     const text = "learn the window";
     const started = await client.start({
-      profiles: ["claude"],
+      agents: [{ profile: "claude", model: "fake-model" }],
       cwd: "/work",
       text,
-      model: "fake-model",
     });
     await turnsEnded([started.sessions[0]?.id ?? ""]);
     const found = (await client.sessions()).find((s) => s.id === "claude:never-ran");
@@ -251,7 +254,11 @@ describe("pan core over the websocket API", () => {
   });
 
   test("a session process dying mid-turn ends the turn and detaches it", async () => {
-    const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "CRASH now" });
+    const result = await client.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "CRASH now",
+    });
     const id = result.sessions[0]?.id ?? "";
     await turnsEnded([id]);
     expect(events).toContainEqual({
@@ -265,7 +272,11 @@ describe("pan core over the websocket API", () => {
 
   test("a session whose first message failed is released and listed only in start errors", async () => {
     events.length = 0;
-    const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "BADSEND" });
+    const result = await client.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "BADSEND",
+    });
     expect(result.sessions).toEqual([]);
     expect(result.errors).toEqual(["claude: send failed"]);
     const last = events.findLast((e) => e.type === "session");
@@ -297,7 +308,11 @@ describe("pan core over the websocket API", () => {
   test("a message waiting on a release fails once dispose started instead of resuming", async () => {
     const fakes = fakeDrivers();
     const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
-    const started = await core.start({ profiles: ["claude"], cwd: "/work", text: "FAST" });
+    const started = await core.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "FAST",
+    });
     const id = started.sessions[0]?.id ?? "";
     const released = core.release(id);
     const sending = core.send({ ids: [id], text: "FAST late" });
@@ -317,7 +332,11 @@ describe("pan core over the websocket API", () => {
   });
 
   test("a crashed session's bridge token stops resolving", async () => {
-    const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "CRASH bridge" });
+    const result = await client.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "CRASH bridge",
+    });
     const id = result.sessions[0]?.id ?? "";
     await turnsEnded([id]);
     const token = world.opened.at(-1)?.bridge?.headers["x-pan-session"] ?? "";
@@ -511,7 +530,7 @@ describe("pan core over the websocket API", () => {
 
   test("a resumed session keeps the permission mode it was started with", async () => {
     const result = await client.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "keep mode",
       permissions: "full",
@@ -524,7 +543,11 @@ describe("pan core over the websocket API", () => {
   });
 
   test("a session switched to another permission mode is listed in it and resumes in it", async () => {
-    const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "stuck in ask" });
+    const result = await client.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "stuck in ask",
+    });
     const id = result.sessions[0]?.id ?? "";
     await turnsEnded([id]);
     await client.configure({ id, permissions: "auto" });
@@ -628,7 +651,7 @@ describe("pan core over the websocket API", () => {
 
   test("a session started from another records it as parent and inherits its permission mode", async () => {
     const started = await client.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "parent",
       permissions: "auto",
@@ -636,7 +659,7 @@ describe("pan core over the websocket API", () => {
     const parent = started.sessions[0]?.id ?? "";
     const bridgeToken = world.opened.at(-1)?.bridge?.headers["x-pan-session"] ?? "";
     const child = await client.start({
-      profiles: ["agy"],
+      agents: [{ profile: "agy" }],
       cwd: "/work",
       text: "child",
       parentId: `bridge:${bridgeToken}`,
@@ -709,7 +732,11 @@ describe("pan core over the websocket API", () => {
     };
     const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
     try {
-      const started = await core.start({ profiles: ["codex"], cwd: "/work", text: "hang" });
+      const started = await core.start({
+        agents: [{ profile: "codex" }],
+        cwd: "/work",
+        text: "hang",
+      });
       const id = started.sessions[0]?.id ?? "";
       jest.useFakeTimers();
       const interrupting = core.interrupt(id);
@@ -724,7 +751,11 @@ describe("pan core over the websocket API", () => {
   test("an interrupted turn cancels the consult it started; other consults keep running", async () => {
     const fakes = fakeDrivers();
     const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
-    const started = await core.start({ profiles: ["claude"], cwd: "/work", text: "SLOW parent" });
+    const started = await core.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "SLOW parent",
+    });
     const parent = started.sessions[0]?.id ?? "";
     const consult = { id: parent, question: "which?", deliver: false };
     const withTurn = core.consult({ ...consult, profiles: ["codex"], withTurn: true });

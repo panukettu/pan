@@ -22,9 +22,10 @@ import type {
   PromptOption,
   SessionSettings,
 } from "../../types.ts";
+import { type Unoffered, unoffered } from "../offer.ts";
 import { requireOption } from "../questions.ts";
 import type { AcpHost } from "./host.ts";
-import { AcpTimeline, configEvents } from "./timeline.ts";
+import { AcpTimeline, choices, configEvents } from "./timeline.ts";
 
 const MODES: Record<OpenOptions["permissions"], string> = {
   ask: "default",
@@ -97,6 +98,9 @@ async function initialConfig(agent: Agent, sessionId: string, opts: OpenOptions)
   return response.configOptions;
 }
 
+/** The ACP config category behind a session's model and effort. */
+const CATEGORIES: Record<Unoffered["kind"], string> = { model: "model", effort: "thought_level" };
+
 export class AgySession implements Handle {
   nativeId = "";
   private readonly host: AcpHost;
@@ -160,7 +164,7 @@ export class AgySession implements Handle {
       await this.setOption("model", model);
     }
     if (effort) {
-      await this.setOption("thought_level", effort);
+      await this.setOption("effort", effort);
     }
     if (permissions && this.opts) {
       await this.agent().request("session/set_mode", {
@@ -206,11 +210,16 @@ export class AgySession implements Handle {
     this.onConfig(await initialConfig(agent, this.nativeId, opts));
   }
 
-  /** Sets the config option of the ACP category (`model`, `thought_level`) to the value. */
-  private async setOption(category: string, value: string) {
+  /** Sets the config option behind the model or effort to the value, refusing one it doesn't offer. */
+  private async setOption(kind: Unoffered["kind"], value: string) {
+    const category = CATEGORIES[kind];
     const option = this.options.find((o) => o.category === category);
     if (!option) {
       throw new Error(`agy offers no ${category} option`);
+    }
+    const offered = choices(this.options, category).map((c) => c.value);
+    if (!offered.includes(value)) {
+      throw unoffered({ owner: "agy", kind, value, offered });
     }
     const response = await this.agent().request("session/set_config_option", {
       sessionId: this.nativeId,

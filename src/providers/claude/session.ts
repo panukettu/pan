@@ -33,6 +33,7 @@ import type {
   ToolItem,
   ToolStatus,
 } from "../../types.ts";
+import { unoffered } from "../offer.ts";
 import { answerText, dropRequest, questionPrompt, requireOption } from "../questions.ts";
 import {
   claudeTool,
@@ -191,6 +192,8 @@ export class ClaudeSession implements Handle {
   private context: ContextUse | null = null;
   private blockIds = new Map<number, string>();
   private requestSeq = 0;
+  /** what the CLI's `initialize` reply offers; none when it never replied */
+  private readonly models: Promise<SessionModel[]>;
 
   constructor(opts: OpenOptions, sink: DriverSink) {
     this.nativeId = opts.resume ?? crypto.randomUUID();
@@ -209,7 +212,7 @@ export class ClaudeSession implements Handle {
       this.removeMcpConfig();
       throw error;
     }
-    void this.initialize();
+    this.models = this.initialize();
   }
 
   async send(input: Input) {
@@ -227,11 +230,9 @@ export class ClaudeSession implements Handle {
     await Promise.resolve();
   }
 
-  /** `apply_flag_settings` takes any effort, so pan checks it; the CLI checks the model. */
-  async configure({ model, effort, permissions }: SessionSettings) {
-    if (effort && !isEffort(effort)) {
-      throw new Error(`claude has no effort ${effort} (has: ${EFFORTS.join(", ")})`);
-    }
+  async configure(settings: SessionSettings) {
+    await this.refuseUnoffered(settings);
+    const { model, effort, permissions } = settings;
     if (permissions) {
       await this.request({ subtype: "set_permission_mode", mode: RUNTIME_MODES[permissions] });
       this.sink({ type: "meta", permissions });
@@ -319,10 +320,27 @@ export class ClaudeSession implements Handle {
     try {
       const response = await this.request({ subtype: "initialize" });
       this.offer(wire<SlashCommand[]>(response["commands"] ?? []));
-      const models = wire<ModelInfo[]>(response["models"] ?? []);
-      this.sink({ type: "models", models: models.map((m) => sessionModel(m)) });
+      const models = wire<ModelInfo[]>(response["models"] ?? []).map((m) => sessionModel(m));
+      this.sink({ type: "models", models });
+      return models;
     } catch {
       // the exit event carries the failure
+      return [];
+    }
+  }
+
+  /** The CLI takes models and efforts it doesn't offer, so pan refuses those before asking it. */
+  private async refuseUnoffered({ model, effort }: SessionSettings) {
+    if (effort && !isEffort(effort)) {
+      throw unoffered({ owner: "claude", kind: "effort", value: effort, offered: EFFORTS });
+    }
+    if (!model) {
+      return;
+    }
+    const models = await this.models;
+    if (!models.some((m) => m.name === model || m.id === model)) {
+      const offered = models.map((m) => m.name);
+      throw unoffered({ owner: "claude", kind: "model", value: model, offered });
     }
   }
 

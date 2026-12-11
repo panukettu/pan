@@ -6,7 +6,7 @@ import { filledConfigFile, loadConfig, saveFilter } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
 import { terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
-import { isImgProvider, isPermissionMode, isProvider } from "../shared/modes.ts";
+import { isImgProvider, isPermissionMode, isProvider, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   Group,
@@ -226,7 +226,6 @@ interface StartFlags {
   p?: string[] | undefined;
   C?: string | undefined;
   perm?: string | undefined;
-  m?: string | undefined;
   i?: string[] | undefined;
 }
 
@@ -245,14 +244,13 @@ function permissionOf(value: string): PermissionMode {
 }
 
 function startRequest(values: StartFlags, positionals: string[]): StartRequest {
-  const profiles = list(values.p);
+  const agents = list(values.p).map(parseAgent);
   return {
-    profiles: profiles.length > 0 ? profiles : ["claude"],
+    agents: agents.length > 0 ? agents : [{ profile: "claude" }],
     cwd: nodePath.resolve(values.C ?? process.cwd()),
     text: text(positionals),
     images: list(values.i).map((p) => nodePath.resolve(p)),
     ...(values.perm ? { permissions: permissionOf(values.perm) } : {}),
-    ...(values.m ? { model: values.m } : {}),
   };
 }
 
@@ -273,14 +271,13 @@ function printStart(result: StartResult) {
 
 const start: Command = {
   group: "sessions",
-  args: "[-p claude,codex,agy|all] [-C dir] [--perm ask|auto|full] [-m model] [-i image] [-w] PROMPT",
+  args: "[-p claude,codex/MODEL@EFFORT,agy|all] [-C dir] [--perm ask|auto|full] [-i image] [-w] PROMPT",
   about: "start sessions; several profiles make a group",
   run: async (argv, config) => {
     const { values, positionals } = parse(argv, {
       p: { type: "string", multiple: true },
       C: { type: "string" },
       perm: { type: "string" },
-      m: { type: "string" },
       i: { type: "string", multiple: true },
       w: { type: "boolean" },
     });

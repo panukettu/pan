@@ -163,23 +163,32 @@ describe("panchestrator core and MCP", () => {
 
     // Disallowed profile rejected (including via "all")
     const bad = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["claude"],
+      agents: [{ profile: "claude" }],
       prompt: "FAST nope",
     });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain("allowedProfiles");
 
     const badAll = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["all"],
+      agents: [{ profile: "all" }],
       prompt: "FAST nope",
     });
     expect(badAll.isError).toBe(true);
 
     // Parallel start_sessions calls cannot race past maxAgents: 2
     const [r1, r2, r3] = await Promise.all([
-      callTool(handle, orchToken, "start_sessions", { agents: ["codex"], prompt: "FAST w1" }),
-      callTool(handle, orchToken, "start_sessions", { agents: ["agy"], prompt: "FAST w2" }),
-      callTool(handle, orchToken, "start_sessions", { agents: ["codex"], prompt: "FAST w3" }),
+      callTool(handle, orchToken, "start_sessions", {
+        agents: [{ profile: "codex" }],
+        prompt: "FAST w1",
+      }),
+      callTool(handle, orchToken, "start_sessions", {
+        agents: [{ profile: "agy" }],
+        prompt: "FAST w2",
+      }),
+      callTool(handle, orchToken, "start_sessions", {
+        agents: [{ profile: "codex" }],
+        prompt: "FAST w3",
+      }),
     ]);
     const okCount = [r1, r2, r3].filter((r) => !r.isError).length;
     const errCount = [r1, r2, r3].filter((r) => r.isError).length;
@@ -195,7 +204,7 @@ describe("panchestrator core and MCP", () => {
     // Grandchild cannot bypass maxAgents or allowedProfiles
     const workerToken = tokenOf(world);
     const grand = await callTool(handle, workerToken, "start_sessions", {
-      agents: ["codex"],
+      agents: [{ profile: "codex" }],
       prompt: "FAST grandchild",
     });
     expect(grand.isError).toBe(true);
@@ -208,7 +217,7 @@ describe("panchestrator core and MCP", () => {
     expect(rel.isError).toBe(false);
 
     const w4 = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["codex"],
+      agents: [{ profile: "codex" }],
       prompt: "FAST w4",
     });
     expect(w4.isError).toBe(false);
@@ -223,13 +232,13 @@ describe("panchestrator core and MCP", () => {
     const orchToken = tokenOf(world);
 
     const fast = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "FAST quick",
       parentId: orch.id,
     });
     const slow = await pan.start({
-      profiles: ["agy"],
+      agents: [{ profile: "agy" }],
       cwd: "/work",
       text: "SLOW later",
       parentId: orch.id,
@@ -244,7 +253,7 @@ describe("panchestrator core and MCP", () => {
 
     // Worker hitting permission prompt settles wait with prompt summary
     const perm = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "PERMIT_SLOW dangerous",
       parentId: orch.id,
@@ -285,7 +294,7 @@ describe("panchestrator core and MCP", () => {
     expect(serialized.timedOut).toBe(false);
     const ac = new AbortController();
     const slow2 = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "SLOW abort me",
       parentId: orch.id,
@@ -300,7 +309,7 @@ describe("panchestrator core and MCP", () => {
 
     // Worker crash preserves error
     const crash = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "CRASH boom",
       parentId: orch.id,
@@ -311,7 +320,7 @@ describe("panchestrator core and MCP", () => {
 
     // Interrupting orchestrator immediately cancels its in-flight wait_sessions (no deadlock)
     const stuck = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "SLOW still working",
       parentId: orch.id,
@@ -336,7 +345,7 @@ describe("panchestrator core and MCP", () => {
     const orch = await pan.orchestrate({ cwd: "/work", text: "SLOW orch" });
     const orchToken = tokenOf(world);
     const w1 = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "PERMIT hold",
       parentId: orch.id,
@@ -401,7 +410,7 @@ describe("panchestrator core and MCP", () => {
     });
     await pan2.send({ ids: [orch.id], text: "FAST resumed" });
     const w1 = await pan2.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "FAST w1",
       parentId: orch.id,
@@ -418,7 +427,12 @@ describe("panchestrator core and MCP", () => {
 
     // Releasing w1 and starting w2 then resuming w1 cannot bypass maxAgents: 1
     await pan2.release(w1Id);
-    await pan2.start({ profiles: ["codex"], cwd: "/work", text: "FAST w2", parentId: orch.id });
+    await pan2.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST w2",
+      parentId: orch.id,
+    });
     await expect(pan2.send({ ids: [w1Id], text: "FAST resume bypass" })).rejects.toThrow(
       "maxAgents",
     );
@@ -434,7 +448,11 @@ describe("panchestrator core and MCP", () => {
         statuses.push(`${event.session.state}:${event.session.status}`);
       }
     });
-    const started = await pan.start({ profiles: ["codex"], cwd: "/work", text: "PERMIT work" });
+    const started = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "PERMIT work",
+    });
     const id = started.sessions[0]?.id ?? "";
     await Bun.sleep(25);
     const waiting = await pan.detail(id);

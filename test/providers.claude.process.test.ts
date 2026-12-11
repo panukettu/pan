@@ -123,7 +123,7 @@ test("claude sessions show their model, effort and the main thread's context use
   await pan.dispose();
 });
 
-test("claude offers its CLI's models, then switches a session's model and effort for its next turns, refusing what the CLI refuses", async () => {
+test("claude offers its CLI's models, then switches a session's model and effort for its next turns, refusing models it doesn't offer", async () => {
   const pan = panOn(driver);
   const { id } = await afterFirstTurn(pan, "claude", "hello");
   expect((await pan.detail(id)).models).toEqual([
@@ -139,8 +139,12 @@ test("claude offers its CLI's models, then switches a session's model and effort
   await pan.configure({ id, effort: "low" });
   expect((await pan.detail(id)).session).toMatchObject({ model: "fake-opus", effort: "low" });
   expect(await replyTo(pan, id, "SETTINGS")).toBe("fake-opus low default");
-  await expect(pan.configure({ id, model: "unknown" })).rejects.toThrow("unknown model");
+  await expect(pan.configure({ id, model: "unknown" })).rejects.toThrow(
+    "claude has no model unknown (has: fake-opus, fake-haiku)",
+  );
   expect((await pan.detail(id)).session.model).toBe("fake-opus");
+  await pan.configure({ id, model: "claude-fake-opus-1" });
+  expect((await pan.detail(id)).session.model).toBe("claude-fake-opus-1");
   await pan.dispose();
 });
 
@@ -212,7 +216,11 @@ test("rate limits from another account's session update its own report, not the 
     until(() => events.filter((e) => e.type === "turn" && e.phase === "ended").length >= n);
   const usageEvents = () => events.flatMap((e) => (e.type === "usage" ? [e.usage] : []));
   try {
-    await pan.start({ profiles: ["keyed", "other"], cwd: home, text: "hello" });
+    await pan.start({
+      agents: [{ profile: "keyed" }, { profile: "other" }],
+      cwd: home,
+      text: "hello",
+    });
     await turnsEnded(2);
     const window = { label: "5h", usedPercent: 90, resetsAt: 1_900_000_000_000 };
     expect(usageEvents().map((u) => [u.source, u.label, u.windows])).toEqual([
@@ -220,7 +228,7 @@ test("rate limits from another account's session update its own report, not the 
     ]);
     const report = (await pan.usage()).find((u) => u.source === "claude");
     expect(report?.windows.map((w) => [w.label, w.usedPercent])).toEqual([["5h", 24]]);
-    await pan.start({ profiles: ["claude"], cwd: home, text: "hello" });
+    await pan.start({ agents: [{ profile: "claude" }], cwd: home, text: "hello" });
     await turnsEnded(3);
     expect(usageEvents().map((u) => u.source)).toEqual(["other", "claude"]);
   } finally {

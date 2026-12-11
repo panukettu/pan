@@ -69,11 +69,15 @@ let asking: SessionInfo;
 
 beforeAll(async () => {
   group = await pan.start({
-    profiles: ["claude", "codex"],
+    agents: [{ profile: "claude" }, { profile: "codex" }],
     cwd: "/work/pan",
     text: "FAST **bold** `code` [a](vscode://x)",
   });
-  const permit = await pan.start({ profiles: ["claude"], cwd: "/work/other", text: "PERMIT x" });
+  const permit = await pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: "/work/other",
+    text: "PERMIT x",
+  });
   asking = permit.sessions[0]!;
   const deadline = Date.now() + 3000;
   while ((await pan.pending()).length === 0 && Date.now() < deadline) await Bun.sleep(10);

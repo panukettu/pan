@@ -92,7 +92,7 @@ export function orchestratePrompt(spec: OrchestratePromptSpec) {
   return [
     "<orchestrator>",
     "You are running in panchestrator mode: plan the task, delegate independent work to worker sessions over pan's MCP tools, verify results, and synthesize the final answer.",
-    "Tools: start_sessions (spawn workers), wait_sessions (block until any/all settle — do not poll), read_session (inspect transcript), send_to_sessions (follow up/steer), interrupt_session (stop a stuck worker), release_session (close finished workers to free slots).",
+    "Tools: start_sessions (spawn workers, each on a model and effort of its own when given), wait_sessions (block until any/all settle — do not poll), read_session (inspect transcript), send_to_sessions (follow up/steer), interrupt_session (stop a stuck worker), release_session (close finished workers to free slots).",
     `Limits: at most ${spec.maxAgents} live worker(s) at once; allowed profiles: ${spec.profiles.join(", ")}.`,
     worktreeLine,
     "If wait_sessions reports a worker in waiting state (pending user permission or question), inform the user what it is waiting on instead of looping.",

@@ -2,7 +2,7 @@ import { homedir, userInfo } from "node:os";
 import path from "node:path";
 
 import { amphetamineSetup } from "../shared/format.ts";
-import { isPermissionMode } from "../shared/modes.ts";
+import { isPermissionMode, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   AmphetamineState,
@@ -133,7 +133,7 @@ const startCmd: Handler = async (client, state, arg) => {
     throw new Error(usage("new"));
   }
   const result = await client.start({
-    profiles: head.split(","),
+    agents: head.split(",").map(parseAgent),
     cwd: state.cwd,
     text: rest,
     permissions: state.permissions,

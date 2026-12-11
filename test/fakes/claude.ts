@@ -2,7 +2,7 @@
  * Just enough of `claude -p --input-format stream-json --output-format stream-json` for the driver tests.
  * User texts: PERMIT asks to run Bash, ASK asks three questions, ARGS replies with argv, COMPACT reports a
  * compaction first, SUBAGENT has a sub-agent reply and a synthetic one after the main one, SETTINGS replies with the model,
- * effort and permission mode the control requests left (model "unknown" is refused, and bypassPermissions without
+ * effort and permission mode the control requests left (bypassPermissions without
  * --allow-dangerously-skip-permissions, as the real CLI does), SKILLS reports one more command; anything else is echoed. Every turn reports
  * a rate limit, and every reply its usage.
  */
@@ -189,9 +189,6 @@ function onControl(requestId: string, request: Json) {
     return setMode(requestId, request["mode"]);
   }
   if (request["subtype"] === "set_model") {
-    if (request["model"] === "unknown") {
-      return settle(requestId, "unknown model");
-    }
     model = request["model"];
     return settle(requestId, null, { model });
   }

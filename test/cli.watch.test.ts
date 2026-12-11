@@ -216,7 +216,11 @@ describe("show -f", () => {
 describe("new -w", () => {
   test("a turn that ends before start() returns is still seen", async () => {
     const watcher = startWatch(pan, false);
-    const result = await pan.start({ profiles: ["claude", "codex"], cwd: "/work", text: "FAST" });
+    const result = await pan.start({
+      agents: [{ profile: "claude" }, { profile: "codex" }],
+      cwd: "/work",
+      text: "FAST",
+    });
     watcher.track(result.sessions.map((s) => s.id));
     expect(await outcome(watcher.done, 1000)).toBe("done");
   });
@@ -239,7 +243,11 @@ describe("watch across reconnects", () => {
     const events: PanEvent[] = [];
     client.subscribe((e) => events.push(e));
     const watcher = startWatch(client, false);
-    const result = await client.start({ profiles: ["claude"], cwd: "/work", text: "PERMIT x" });
+    const result = await client.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "PERMIT x",
+    });
     const id = result.sessions[0]?.id ?? "";
     watcher.track([id]);
     await until(() => events.some((e) => e.type === "prompt"), "the permission prompt");

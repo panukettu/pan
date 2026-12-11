@@ -2,7 +2,15 @@ import path from "node:path";
 
 import { expandAll } from "../shared/modes.ts";
 import { renderTranscript } from "../shared/text.ts";
-import type { AskResult, PanApi, SessionSettings, WaitEntry, WaitMode } from "../types.ts";
+import { wire } from "../shared/wire.ts";
+import type {
+  AskResult,
+  PanApi,
+  SessionSettings,
+  StartAgent,
+  WaitEntry,
+  WaitMode,
+} from "../types.ts";
 
 export interface ToolContext {
   api: PanApi;
@@ -23,6 +31,21 @@ const AGENTS_PROP = {
   type: "array",
   items: { type: "string" },
   description: "Agent profiles, e.g. claude, codex, agy (zai, openrouter when configured).",
+};
+
+const START_AGENTS_PROP = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      profile: { type: "string", description: AGENTS_PROP.description },
+      model: { type: "string", description: "Its first prompt runs on this model." },
+      effort: { type: "string", description: "e.g. low, medium, high, xhigh, max" },
+    },
+    required: ["profile"],
+  },
+  description:
+    "The agents to start, each on its profile's default model and effort unless given. An agent asked for a model or effort its profile doesn't offer fails, naming the ones it offers.",
 };
 
 function str(value: unknown) {
@@ -107,12 +130,20 @@ async function imagesOf(ctx: ToolContext, args: Record<string, unknown>) {
   return strings(args["images"]).map((p) => path.resolve(session.cwd, p));
 }
 
+function agentsOf(args: Record<string, unknown>): StartAgent[] {
+  const agents = Array.isArray(args["agents"]) ? args["agents"] : [];
+  return agents.map((a) => {
+    const entry = wire<Record<string, unknown>>(a);
+    return { profile: str(entry["profile"]), ...settingsOf(entry) };
+  });
+}
+
 async function start(ctx: ToolContext, args: Record<string, unknown>) {
   const { session } = await ctx.api.detail(ctx.self);
   const cwd =
     typeof args["cwd"] === "string" ? path.resolve(session.cwd, args["cwd"]) : session.cwd;
   const result = await ctx.api.start({
-    profiles: strings(args["agents"]),
+    agents: agentsOf(args),
     cwd,
     text: str(args["prompt"]),
     images: await imagesOf(ctx, args),
@@ -224,7 +255,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        agents: AGENTS_PROP,
+        agents: START_AGENTS_PROP,
         prompt: { type: "string" },
         cwd: { type: "string" },
         images: IMAGES_PROP,

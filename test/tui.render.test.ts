@@ -129,7 +129,7 @@ function recordingOrchestrate(calls: unknown[]) {
         return async (req: { cwd: string; text: string }) => {
           calls.push(req);
           const started = await target.start({
-            profiles: ["claude"],
+            agents: [{ profile: "claude" }],
             cwd: req.cwd,
             text: `FAST ${req.text}`,
           });
@@ -269,7 +269,11 @@ function statusRow(frame: string) {
 }
 
 async function startPermit(r: Rig) {
-  const result = await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "PERMIT rm" });
+  const result = await r.pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: "/work",
+    text: "PERMIT rm",
+  });
   await r.until((f) => f.includes("waiting elsewhere") || f.includes("⚠ run Bash"), "the prompt");
   return result.sessions[0]!.id;
 }
@@ -363,7 +367,11 @@ describe("prompts", () => {
 
   test("prompts with the same id in two sessions each ring and resolve apart", async () => {
     const r = await rig(100);
-    await r.pan.start({ profiles: ["claude", "agy"], cwd: "/work", text: "PERMIT rm" });
+    await r.pan.start({
+      agents: [{ profile: "claude" }, { profile: "agy" }],
+      cwd: "/work",
+      text: "PERMIT rm",
+    });
     await r.until((f) => f.includes("⚑ 2 waiting"), "both prompts");
     expect(r.bells()).toBe(2);
     r.t.mockInput.pressKey("g", { ctrl: true });
@@ -399,7 +407,7 @@ describe("model and context", () => {
 describe("mouse", () => {
   test("a click on a list row selects it; a click on the composer writes there", async () => {
     const r = await rig(100);
-    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "hello" });
+    await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "hello" });
     await r.until((f) => f.includes("sessions (2)"), "two sessions");
     const row = (f: string, text: string) => linesOf(f).findIndex((l) => l.includes(text));
     const frame = await r.frame();
@@ -417,7 +425,7 @@ describe("keys", () => {
     const r = await rig(80);
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("PERMIT half typed");
-    void r.pan.start({ profiles: ["claude"], cwd: "/work", text: "PERMIT x" });
+    void r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "PERMIT x" });
     r.t.mockInput.pressCtrlC();
     await r.done;
     expect(r.t.renderer.isDestroyed).toBe(true);
@@ -485,8 +493,8 @@ describe("keys", () => {
 
   test("from the composer opt+j/k step down / up the list, opt+h/l go back / forward (Finnish layout: √ ª ˛ ﬁ)", async () => {
     const r = await rig(100);
-    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
-    await r.pan.start({ profiles: ["agy"], cwd: "/work", text: "beta" });
+    await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "alpha" });
+    await r.pan.start({ agents: [{ profile: "agy" }], cwd: "/work", text: "beta" });
     await r.until((f) => f.includes("sessions (3)") && f.includes("codex ·"), "three sessions");
     r.t.mockInput.pressTab();
     const steps: [string, string][] = [
@@ -509,7 +517,7 @@ describe("keys", () => {
 
   test("from the composer opt+space marks / unmarks sessions without typing (meta or macOS NBSP)", async () => {
     const r = await rig(100);
-    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
+    await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "alpha" });
     await r.until((f) => f.includes("sessions (2)") && f.includes("codex ·"), "two sessions");
     r.t.mockInput.pressTab();
     r.t.mockInput.pressKey("k", { meta: true });
@@ -536,7 +544,7 @@ describe("keys", () => {
 
   test("a draft isn't swapped while recalling sent lines' unsent text, reselecting its session, nor while sessions are marked", async () => {
     const r = await rig(100);
-    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
+    await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "alpha" });
     await r.until((f) => f.includes("sessions (2)") && f.includes("codex ·"), "two sessions");
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("sent line");
@@ -752,7 +760,7 @@ describe("keys", () => {
 
   test("each session keeps its own draft: switching away and back brings it back, sending elsewhere leaves it", async () => {
     const r = await rig(100);
-    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "alpha" });
+    await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "alpha" });
     await r.until((f) => f.includes("sessions (2)") && f.includes("codex ·"), "two sessions");
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("for codex");
@@ -834,7 +842,11 @@ describe("keys", () => {
 
   test("shift+G opens the groups view; space marks a group as send targets", async () => {
     const r = await rig(120);
-    await r.pan.start({ profiles: ["claude", "agy"], cwd: "/work", text: "hello both" });
+    await r.pan.start({
+      agents: [{ profile: "claude" }, { profile: "agy" }],
+      cwd: "/work",
+      text: "hello both",
+    });
     await r.until((f) => f.includes("sessions (3)"), "group sessions");
     r.t.mockInput.pressKey("G");
     await r.until((f) => f.includes("groups (1)"), "groups view");
@@ -891,7 +903,7 @@ describe("keys", () => {
   test("a transcript that failed to load while the host was lost loads on reconnect", async () => {
     const spy = new Spy();
     const r = await rig(100, { wrap: spy.wrap });
-    await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "before the drop" });
+    await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "before the drop" });
     await r.until((f) => f.includes("sessions (2)"), "the attached session");
     spy.down = true;
     spy.emit({ type: "connection", state: "reconnecting" });
@@ -981,7 +993,7 @@ describe("composer and list pane", () => {
     expect(lines[border - 1]?.trim()).toBe("");
     expect(lines[border + 1]).toMatch(/^│ +│$/u);
     for (const text of ["one", "two", "three", "four", "five"]) {
-      await r.pan.start({ profiles: ["claude"], cwd: "/work", text });
+      await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text });
     }
     const grown = await r.until((f) => f.includes("sessions (6)"), "six sessions");
     expect(listBoxRows(grown)).toBe(8);
@@ -1010,7 +1022,7 @@ describe("composer and list pane", () => {
     "%i rows: the selected prompt keeps its header and options",
     async (height) => {
       const r = await rig(80, { height });
-      await r.pan.start({ profiles: ["claude"], cwd: "/work", text: "PERMIT rm" });
+      await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "PERMIT rm" });
       await r.until((f) => f.includes("⚑ 1 waiting"), "the prompt");
       r.t.mockInput.pressKey("g", { ctrl: true });
       const frame = await r.until(
@@ -1103,12 +1115,12 @@ describe("composer and list pane", () => {
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("/");
     const all = await r.until((f) => f.includes("/handoff PROFILE TEXT"), "the command list");
-    expect(all).toContain("/new P1,P2 TEXT");
+    expect(all).toContain("/new P1,P2/MODEL@EFFORT TEXT");
     await r.t.mockInput.typeText("ha");
     r.t.mockInput.pressTab();
     const done = await r.until((f) => composerRow(f).includes("/handoff "), "the completion");
     expect(done).toContain("continue the selected session's task in another agent");
-    expect(done).not.toContain("/new P1,P2 TEXT");
+    expect(done).not.toContain("/new P1,P2/MODEL@EFFORT TEXT");
     r.t.mockInput.pressEscape();
     await r.until((f) => !f.includes("continue the selected session's task"), "hints gone");
   });

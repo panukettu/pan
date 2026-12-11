@@ -47,7 +47,7 @@ test("agy sessions show their model, thought level and context use", async () =>
   await pan.dispose();
 });
 
-test("agy offers its model options with its thought levels, then switches a session's model and thought level", async () => {
+test("agy offers its model options with its thought levels, then switches a session's model and thought level, refusing ones it doesn't offer", async () => {
   const pan = panOn(agyDriver());
   const { id } = await afterFirstTurn(pan, "agy", "hello");
   expect((await pan.detail(id)).models).toEqual([
@@ -58,6 +58,12 @@ test("agy offers its model options with its thought levels, then switches a sess
   await pan.configure({ id, effort: "low" });
   expect((await pan.detail(id)).session).toMatchObject({ model: "gemini-other", effort: "low" });
   expect(await replyTo(pan, id, "SETTINGS")).toBe("gemini-other low default");
+  await expect(pan.configure({ id, model: "gemini-astra" })).rejects.toThrow(
+    "agy has no model gemini-astra (has: gemini-fake, gemini-other)",
+  );
+  await expect(pan.configure({ id, effort: "max" })).rejects.toThrow(
+    "agy has no effort max (has: low, high)",
+  );
   await pan.dispose();
 });
 

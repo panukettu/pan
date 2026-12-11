@@ -1,9 +1,16 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 
 import { Pan } from "../src/core/pan.ts";
 import { mcpHttpHandler } from "../src/mcp/server.ts";
+import { codexDriver } from "../src/providers/codex/index.ts";
 import { wire } from "../src/shared/wire.ts";
+import type { Driver, ProviderId } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { fakeCli } from "./fakes/harness.ts";
+
+const codexCli = fakeCli("codex");
+
+afterAll(codexCli.remove);
 
 interface McpReply {
   id: number | null;
@@ -11,12 +18,12 @@ interface McpReply {
   error?: { code: number };
 }
 
-/** An in-process core with one running session, and that session's bridge token. */
-async function rig() {
+/** An in-process core with one running session, and that session's bridge token; `real` drivers replace fakes. */
+async function rig(real: Partial<Record<ProviderId, Driver>> = {}) {
   const { world, drivers } = fakeDrivers();
   const pan = new Pan({
     config: testConfig(tempHome()),
-    drivers,
+    drivers: { ...drivers, ...real },
     bridge: (token) => ({
       url: "http://127.0.0.1:7433/mcp",
       headers: { "x-pan-session": token },
@@ -24,7 +31,7 @@ async function rig() {
   });
   // FAST: the source's own turn is over before a tool call starts, so it can't cancel an ask_agents consult.
   const started = await pan.start({
-    profiles: ["claude"],
+    agents: [{ profile: "claude" }],
     cwd: "/work",
     text: "FAST source task",
   });
@@ -144,7 +151,7 @@ describe("MCP Streamable HTTP server", () => {
         images: ["shots/a.png", "/abs/b.png"],
       }),
       call(5, "start_sessions", {
-        agents: ["codex"],
+        agents: [{ profile: "codex" }],
         prompt: "side task",
         cwd: "sub",
         images: ["c.png"],
@@ -188,6 +195,40 @@ describe("MCP Streamable HTTP server", () => {
       "Set effort low from the next turn.",
     ]);
     expect((await pan.detail(source)).session).toMatchObject({ model: "opus", effort: "low" });
+  });
+
+  test("start_sessions runs each agent's first prompt on its own model and effort, and refuses ones its profile doesn't offer", async () => {
+    const { pan, token, handle } = await rig({ codex: codexDriver() });
+    const start = async (agents: object[]) => {
+      const { replies } = await send(
+        handle,
+        token,
+        call(1, "start_sessions", { agents, prompt: "SETTINGS" }),
+      );
+      return replies[0]?.result?.content?.[0]?.text ?? "";
+    };
+    const started = await start([
+      { profile: "codex", model: "gpt-other", effort: "low" },
+      { profile: "claude" },
+    ]);
+    const codex = /^codex: (\S+)/mu.exec(started)?.[1] ?? "";
+    const { replies } = await send(
+      handle,
+      token,
+      call(2, "wait_sessions", { session_ids: [codex] }),
+    );
+    expect(replies[0]?.result?.content?.[0]?.text).toContain("\ngpt-other low ");
+    const sent = (await pan.detail(codex)).items.filter((i) => i.kind === "user");
+    expect(sent.map((i) => i.kind === "user" && i.text)).toEqual(["SETTINGS"]);
+    expect(started).toMatch(/^claude: claude:/mu);
+
+    expect(await start([{ profile: "codex", model: "astra-6.2" }])).toBe(
+      "failed codex: codex has no model astra-6.2 (has: gpt-fake, gpt-other)",
+    );
+    expect(await start([{ profile: "codex", model: "gpt-other", effort: "turbo" }])).toBe(
+      "failed codex: gpt-other has no effort turbo (has: low, high)",
+    );
+    await pan.dispose();
   });
 
   // its own core: the peer message above starts a turn on the source whose end would cancel the consult
