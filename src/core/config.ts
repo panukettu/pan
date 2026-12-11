@@ -206,7 +206,7 @@ async function readConfigFile(home: string): Promise<ConfigFile> {
 export const SCHEMA_URL =
   "https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json";
 
-function withSchema(config: Json) {
+function withSchema<T extends Json>(config: T) {
   return { $schema: SCHEMA_URL, ...config };
 }
 

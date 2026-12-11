@@ -94,6 +94,39 @@ describe("pan CLI", () => {
     });
   });
 
+  test("`profiles` and `config` mask literal env values but show `$NAME` references and empty strings; `config --write` keeps them", async () => {
+    const home = tempHome();
+    const file = path.join(home, "config.json");
+    const env = {
+      ANTHROPIC_AUTH_TOKEN: "made-up-secret",
+      OTHER_KEY: "$MADE_UP_REF",
+      ANTHROPIC_API_KEY: "",
+    };
+    const masked = {
+      ANTHROPIC_AUTH_TOKEN: "***",
+      OTHER_KEY: "$MADE_UP_REF",
+      ANTHROPIC_API_KEY: "",
+    };
+    await Bun.write(
+      file,
+      JSON.stringify({ profiles: [{ id: "keyed", provider: "claude", env }] }),
+    );
+    const json = await cli(["profiles", "--json"], home);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.stdout)).toContainEqual(
+      expect.objectContaining({ id: "keyed", env: masked }),
+    );
+    const plain = await cli(["profiles"], home);
+    expect(plain.stdout).toContain("keyed");
+    const shown = await cli(["config"], home);
+    expect(JSON.parse(shown.stdout).profiles).toEqual([expect.objectContaining({ env: masked })]);
+    for (const out of [json.stdout, plain.stdout, shown.stdout]) {
+      expect(out).not.toContain("made-up-secret");
+    }
+    await cli(["config", "--write"], home);
+    expect((await Bun.file(file).json()).profiles[0].env).toEqual(env);
+  });
+
   test("an unknown command points to `pan help` on stderr and exits 1", async () => {
     const run = await cli(["bogus"]);
     expect(run.code).toBe(1);

@@ -4,7 +4,7 @@ import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
 import { filledConfigFile, loadConfig, saveFilter } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
-import { terminalEnv } from "../shared/env.ts";
+import { maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
 import { isImgProvider, isPermissionMode, isProvider } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
@@ -696,14 +696,14 @@ const configCmd: Command = {
   run: async (argv) => {
     const { values } = parse(argv, { write: { type: "boolean" } });
     const { path, exists, content } = await filledConfigFile();
-    const json = `${JSON.stringify(content, null, 2)}\n`;
     if (values.write) {
-      await Bun.write(path, json);
+      await Bun.write(path, `${JSON.stringify(content, null, 2)}\n`);
       out(`wrote ${path}`);
       return;
     }
+    const shown = { ...content, profiles: content.profiles.map(maskedProfile) };
     process.stderr.write(exists ? `${path}\n` : `${path} (missing)\n`);
-    process.stdout.write(json);
+    process.stdout.write(`${JSON.stringify(shown, null, 2)}\n`);
   },
 };
 
