@@ -312,6 +312,13 @@ function knownWindow(session: NativeSession, seen: Seen | undefined, memory: Mem
   return modelWindow ?? seen?.context?.windowTokens ?? null;
 }
 
+function knownModel(session: NativeSession, seen: Seen | undefined) {
+  return {
+    model: session.model ?? seen?.model ?? null,
+    effort: session.effort ?? seen?.effort ?? null,
+  };
+}
+
 function nativeInfo(
   provider: ProviderId,
   session: NativeSession,
@@ -336,8 +343,7 @@ function nativeInfo(
     busyElsewhere: session.busyElsewhere,
     groupId: meta.groupId,
     parentId: meta.parentId ?? (session.parent ? `${provider}:${session.parent}` : null),
-    model: session.model,
-    effort: session.effort,
+    ...knownModel(session, seen),
     context: knownContext(session, seen, memory),
     permissions: meta.permissions,
     ephemeral: meta.ephemeral,

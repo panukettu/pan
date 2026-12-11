@@ -184,6 +184,21 @@ describe("pan core over the websocket API", () => {
     expect(texts).toContain("claude heard: what did I say?");
   });
 
+  test("a released session whose listing omits model and effort keeps the last seen ones", async () => {
+    const id = await startOne("hello agy", "agy");
+    await client.configure({ id, model: "gemini-pro", effort: "high" });
+    Object.assign(world.saved.get(id)?.session ?? {}, { model: null, effort: null });
+    await client.release(id);
+    const released = (await client.sessions()).find((s) => s.id === id);
+    expect(released).toMatchObject({ attached: false, model: "gemini-pro", effort: "high" });
+    // reading detail() must not wipe seen model/effort
+    await client.detail(id);
+    expect((await client.sessions()).find((s) => s.id === id)).toMatchObject({
+      model: "gemini-pro",
+      effort: "high",
+    });
+  });
+
   test("a switched model's window stays unknown until reported, so no listing takes the old one", async () => {
     const id = await startOne("before the switch");
     await client.configure({ id, model: "switched-model" });

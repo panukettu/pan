@@ -36,6 +36,8 @@ interface MetaRow {
 export interface Seen {
   lastMessage: string;
   context: ContextUse | null;
+  model?: string | null;
+  effort?: string | null;
 }
 
 interface SeenRow {
@@ -43,6 +45,8 @@ interface SeenRow {
   last_message: string;
   used_tokens: number | null;
   window_tokens: number | null;
+  model: string | null;
+  effort: string | null;
 }
 
 interface WorktreeRow {
@@ -86,7 +90,9 @@ create table if not exists seen (
   id text primary key,
   last_message text not null default '',
   used_tokens integer,
-  window_tokens integer
+  window_tokens integer,
+  model text,
+  effort text
 );
 create table if not exists names (
   id text primary key,
@@ -133,7 +139,7 @@ function held(lease: LeaseRow) {
 function toSeen(r: SeenRow): Seen {
   const context =
     r.used_tokens === null ? null : { usedTokens: r.used_tokens, windowTokens: r.window_tokens };
-  return { lastMessage: r.last_message, context };
+  return { lastMessage: r.last_message, context, model: r.model, effort: r.effort };
 }
 
 function parsePolicy(raw: string | null): OrchestratorPolicy | null {
@@ -179,18 +185,24 @@ export class Store {
   }
 
   private migrate() {
-    const columns = this.db.query<{ name: string }, []>("pragma table_info(sessions)").all();
-    if (!columns.some((c) => c.name === "permissions")) {
-      this.db.exec("alter table sessions add column permissions text");
-    }
-    if (!columns.some((c) => c.name === "orchestrator")) {
-      this.db.exec("alter table sessions add column orchestrator integer not null default 0");
-    }
-    if (!columns.some((c) => c.name === "policy")) {
-      this.db.exec("alter table sessions add column policy text");
-    }
-    if (!columns.some((c) => c.name === "read_only")) {
-      this.db.exec("alter table sessions add column read_only integer not null default 0");
+    this.addColumns("sessions", [
+      ["permissions", "text"],
+      ["orchestrator", "integer not null default 0"],
+      ["policy", "text"],
+      ["read_only", "integer not null default 0"],
+    ]);
+    this.addColumns("seen", [
+      ["model", "text"],
+      ["effort", "text"],
+    ]);
+  }
+
+  private addColumns(table: "sessions" | "seen", specs: [string, string][]) {
+    const columns = this.db.query<{ name: string }, []>(`pragma table_info(${table})`).all();
+    for (const [name, type] of specs) {
+      if (!columns.some((c) => c.name === name)) {
+        this.db.exec(`alter table ${table} add column ${name} ${type}`);
+      }
     }
   }
 
@@ -272,19 +284,26 @@ export class Store {
     this.db.query("delete from leases where pid = ?1").run(pid);
   }
 
-  /** An empty message or unknown context keeps what was seen before. */
+  /** An empty message or unknown context/model keeps what was seen before. */
   putSeen(id: string, seen: Seen) {
     this.db
       .query(
-        `insert into seen (id, last_message, used_tokens, window_tokens) values (?1, ?2, ?3, ?4)
-         on conflict(id) do update set last_message = coalesce(nullif(?2, ''), last_message),
-           used_tokens = coalesce(?3, used_tokens), window_tokens = coalesce(?4, window_tokens)`,
+        `insert into seen (id, last_message, used_tokens, window_tokens, model, effort)
+         values (?1, ?2, ?3, ?4, ?5, ?6)
+         on conflict(id) do update set
+           last_message = coalesce(nullif(?2, ''), last_message),
+           used_tokens = coalesce(?3, used_tokens),
+           window_tokens = coalesce(?4, window_tokens),
+           model = coalesce(?5, model),
+           effort = case when ?5 is not null and ?5 != coalesce(model, '') then ?6 else coalesce(?6, effort) end`,
       )
       .run(
         id,
         seen.lastMessage,
         seen.context?.usedTokens ?? null,
         seen.context?.windowTokens ?? null,
+        seen.model ?? null,
+        seen.effort ?? null,
       );
   }
 
