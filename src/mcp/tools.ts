@@ -328,7 +328,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "send_to_sessions",
     description:
-      "Send a message to other sessions by id; they continue with it as a new user turn.",
+      "Send a message to other sessions by id; they continue with it as a new user turn. Automatically resumes detached or released sessions (restoring removed worktrees on their original branch).",
     inputSchema: {
       type: "object",
       properties: {
@@ -397,7 +397,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "release_session",
     description:
-      "Stop pan's process for a session (frees an orchestrator maxAgents slot and removes a clean worktree for orchestrator workers or when worktreeCleanup is delete).",
+      "Stop pan's process for a session to free memory and an orchestrator maxAgents slot (removes a clean worktree for orchestrator workers or when worktreeCleanup is delete). The session remains resumable via send_to_sessions.",
     inputSchema: {
       type: "object",
       properties: { session_id: { type: "string" } },

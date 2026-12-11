@@ -79,6 +79,7 @@ import {
   gitSnapshot,
   handoffPrompt,
   orchestratePrompt,
+  stripOrchestratorItem,
   withFiles,
 } from "./prompts.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
@@ -319,6 +320,14 @@ function knownModel(session: NativeSession, seen: Seen | undefined) {
   };
 }
 
+function nativeLastMessage(session: NativeSession, meta: MetaFields, seen: Seen | undefined) {
+  const native =
+    meta.orchestrator && session.lastMessage.startsWith("<orchestrator>")
+      ? ""
+      : session.lastMessage;
+  return native || (seen?.lastMessage ?? "");
+}
+
 function nativeInfo(
   provider: ProviderId,
   session: NativeSession,
@@ -335,7 +344,7 @@ function nativeInfo(
     nativeId: session.nativeId,
     title: session.title,
     name: memory.names.get(id) ?? null,
-    lastMessage: session.lastMessage || (seen?.lastMessage ?? ""),
+    lastMessage: nativeLastMessage(session, meta, seen),
     cwd: session.cwd,
     updatedAt: session.updatedAt,
     state: "idle",
@@ -510,10 +519,15 @@ export class Pan implements PanClient {
       return this.liveDetail(live);
     }
     const session = await this.findInfo(resolved);
-    const items = await this.drivers[session.provider].history(session.nativeId, session.cwd);
+    const items = await this.historyOf(session);
     this.store.putSeen(session.id, { lastMessage: latestMessage(items), context: null });
     const models = this.modelCatalog.get(session.profile);
     return { session, items, prompts: [], commands: [], models };
+  }
+
+  private async historyOf(session: SessionInfo) {
+    const raw = await this.drivers[session.provider].history(session.nativeId, session.cwd);
+    return session.orchestrator ? raw.map(stripOrchestratorItem) : raw;
   }
 
   private liveDetail(live: LiveSession): SessionDetail {

@@ -12,6 +12,7 @@ import type {
   SessionState,
 } from "../types.ts";
 import { lastReply as replyFromItems, latestMessage, liveStatus } from "./items.ts";
+import { stripOrchestratorItem } from "./prompts.ts";
 
 const TITLE_CHARS = 80;
 
@@ -67,7 +68,7 @@ export class LiveSession {
       id: `${this.info.provider}:${handle.nativeId}`,
     };
     for (const item of seed) {
-      this.upsert(item);
+      this.upsert(this.normalizeItem(item));
     }
     this.ready = true;
     this.setState("idle");
@@ -158,7 +159,12 @@ export class LiveSession {
     }
   }
 
-  private onItem(item: Item) {
+  private normalizeItem(item: Item) {
+    return this.info.orchestrator ? stripOrchestratorItem(item) : item;
+  }
+
+  private onItem(raw: Item) {
+    const item = this.normalizeItem(raw);
     this.upsert(item);
     this.publish({ type: "item", sessionId: this.info.id, item });
     this.syncStatus();

@@ -113,12 +113,22 @@ describe("panchestrator core and MCP", () => {
     expect(world.sent[0]?.text).toContain("allowed profiles: codex, agy.");
     expect(world.sent[0]?.text).toContain("end your turn");
 
+    const liveDetail = await pan.detail(session.id);
+    const liveUser = liveDetail.items.find((i) => i.kind === "user");
+    expect(liveUser?.kind === "user" ? liveUser.text : "").toBe("FAST ship panchestrator");
+
     await pan.release(session.id);
+    const detachedDetail = await pan.detail(session.id);
+    const detachedUser = detachedDetail.items.find((i) => i.kind === "user");
+    expect(detachedUser?.kind === "user" ? detachedUser.text : "").toBe("FAST ship panchestrator");
+
     const pan2 = new Pan({ config, drivers });
     await pan2.send({ ids: [session.id], text: "FAST continue" });
     const resumed = await pan2.detail(session.id);
     expect(resumed.session.orchestrator).toBe(true);
     expect(resumed.session.name).toBe("FAST ship panchestrator");
+    const resumedUser = resumed.items.find((i) => i.kind === "user");
+    expect(resumedUser?.kind === "user" ? resumedUser.text : "").toBe("FAST ship panchestrator");
     await pan2.dispose();
     await pan.dispose();
   });
