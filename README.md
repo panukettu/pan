@@ -1,32 +1,31 @@
 # pan
 
-my **claude** / **codex** / **antigravity** entrypoint.  
-view/group/steer sessions, cross-agent handoffs, usage etc.
+**claude** / **codex** / **antigravity** entrypoint: view, group, and steer sessions, cross-agent handoffs, and usage.
 
-## install
+## Install
 
 ```sh
 curl -fsSL https://2p.gs/pan.sh | bash
 ```
 
-### requirements
+### Requirements
 
 - [Bun](https://bun.sh)
-- `claude`, `codex`, `agy` (signed-in)
+- `claude`, `codex`, `agy` (signed in)
 
-pan drives ToS-compliant vendor interfaces:
+`pan` drives ToS-compliant vendor interfaces:
 
 - claude-code: stream-json
 - openai-codex: app-server
 - antigravity: acp
 
-the MCP server `pan` provides:
+The MCP server `pan` provides:
 
 `ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`, `configure_session`, `wait_sessions`, `interrupt_session`, `release_session`.
 
-**no credentials or agent loops** BUT **use at your own risk**, read: [docs/architecture](docs/architecture.md)
+**No credentials or agent loops**, but **use at your own risk**; see [docs/architecture.md](docs/architecture.md).
 
-### examples
+### Examples
 
 ```sh
 pan                                   # TUI
@@ -56,151 +55,101 @@ pan version                           # pan + running host version (also -v, --v
 pan kill                              # stop the host and its sessions
 ```
 
-### info
+### Info
 
-`ls`: ● live | ▶ running | ? waiting for you | ◆ open in its CLI (in the foreground or the background) | · not attached
-
-`ID`: a short unique native-id, interchangeable with `provider:id`
-
-text for humans with colors (24-bit when `COLORTERM` is `truecolor` or `24bit`, fallback 256 colors). pipes are plaintext.
-
-`NO_COLOR` turns color off
-
-`FORCE_COLOR` forces it (`FORCE_COLOR=0` off)
-
-scripts use `--json` (`ls`, `pending`, `profiles`, `groups`, `usage`)
-
-session commands start a daemon (port 7433, logs `~/.pan/daemon.log`). also started by `pan serve`.
-
-it keeps sessions alive when TUI/CLI is quit. only one daemon is needed. client authentication uses a per-start bearer token (`~/.pan/daemon.json`, mode 0600).
-
-- read: [docs/api.md](docs/api.md), config: [docs/api.md#config](docs/api.md#config-panconfigjson-pan_home-to-move-it)
-
-plain `pan` opens host TUI (OpenTUI):
+- `ls` states: ● live | ▶ running | ? waiting for you | ◆ open in its CLI (foreground or background) | · not attached.
+- `ID`: short unique native ID, interchangeable with `provider:id`.
+- Output: colored text for humans (24-bit when `COLORTERM` is `truecolor` or `24bit`, fallback 256 colors); pipes are plaintext. `NO_COLOR` turns color off; `FORCE_COLOR` forces it (`FORCE_COLOR=0` off). Scripts use `--json` (`ls`, `pending`, `profiles`, `groups`, `usage`).
+- Daemon: session commands and `pan serve` start a single daemon (port 7433, logs `~/.pan/daemon.log`). It keeps sessions alive after the TUI or CLI exits, and authenticates clients with a per-start bearer token (`~/.pan/daemon.json`, mode 0600).
+- Docs: [docs/api.md](docs/api.md), config: [docs/api.md#config](docs/api.md#config-panconfigjson-pan_home-to-move-it).
 
 ### TUI
 
-- list:
-  - ● live | ⠹ running | ◆ open elsewhere | ? waiting for you | ✓ marked.
-  - a row: age, profile, short id (as `pan` commands take it), the name or latest message (32 cells), folder (24 cells) flush right against the model at the row's end (against the end itself with no model); short of room the model goes first, then the id, then the folder; the name's background
-    fills with the context use (purple, yellow from 50%, red from 80%). a claude transcript has no window size: pan
-    uses the one it last saw for the session or its model. narrow lists drop the model first, then the folder, then
-    the age.
-  - a session started from another (a handoff, a claude sub-agent, a panchestrator worker) lists right under it, its message marked `↳`. orchestrator sessions carry `◈`. while a session is working (`running` / `waiting`), its title column shows live activity (e.g. `Editing app.ts`, `waiting: Bash`) and unselected working rows get a subtle tint; when idle it reverts to its name or latest message. a claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
-- usage panel
-- live transcript (no border)
-- info line in the composer's top border (like the `sessions (N)` title, which also shows `shown/total · filter "…"` when filtered): `folder@branch` (`repo/worktree` in a worktree) `●` dirty `↑`ahead `↓`behind, the target (`→ claude · <title>`, `→ 3 marked`), last notice; at the right end `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
-- composer
-- status line: what has the keys (`list` / `groups` / `write` / `panchestrator`), `⚑ N waiting`, the selection as `[model@effort]` (filled with the context use), key hints. the permission mode sits right after the mode chip (`[ write ] auto [opus 5.5 …]`): the selected session's, else the one new sessions start in (or launch permissions while in `opt+p` panchestrator mode).
-- typing sends to the marked / selected sessions.
-- `→` / `enter` on a row writes to it, `←` in an empty composer (or `esc`) goes back to the list; a click selects a row or the composer.
-- the box that has the keys takes the color of the status line's mode chip.
-- `/` on the list starts a command, `ctrl+f` the filter, `shift+tab` steps `/perm` (ask → auto → full) for the selected session and new sessions; the last two also work in the composer.
+Plain `pan` opens the host TUI (OpenTUI).
 
-#### commands
+- List:
+  - States: ● live | ⠹ running | ◆ open elsewhere | ? waiting for you | ✓ marked.
+  - Row columns: age, profile, short ID (as `pan` commands take it), name or latest message (32 cells), and folder (24 cells) flush right against the model at the row's end (or the row's end with no model). When short of room, columns drop in order: model, ID, folder, then age.
+  - Context use: the model's background fills with context usage (purple, yellow from 50%, red from 80%). A Claude transcript has no window size, so `pan` uses the last seen window for the session or its model.
+  - Hierarchy and live activity: a session started from another (handoff, Claude sub-agent, panchestrator worker) lists right under it with `↳`; orchestrator sessions carry `◈`. While working (`running` / `waiting`), the title column shows live activity (e.g. `Editing app.ts`, `waiting: Bash`) and unselected working rows get a subtle tint; when idle, it reverts to the name or latest message. A Claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
+- Usage panel.
+- Live transcript (no border).
+- Info line in the composer's top border (like the `sessions (N)` title, which also shows `shown/total · filter "…"` when filtered): `folder@branch` (`repo/worktree` in a worktree), `●` dirty, `↑`ahead, `↓`behind, the target (`→ claude · <title>`, `→ 3 marked`), and the last notice; at the right end, `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
+- Composer.
+- Status line: focused mode chip (`list` / `groups` / `write` / `panchestrator`), permission mode right after it (`[ write ] auto [opus 5.5 …]` — the selected session's mode, else new sessions' mode, or launch permissions while in `opt+p` panchestrator mode), `⚑ N waiting`, the selection as `[model@effort]` (filled with context use), and key hints.
+- Focus and navigation:
+  - Typing sends to the marked or selected sessions.
+  - `→` / `enter` on a row writes to it; `←` in an empty composer (or `esc`) returns to the list; clicking selects a row or the composer.
+  - The focused box takes the color of the status line's mode chip.
+  - `/` on the list starts a command; `ctrl+f` opens the filter; `shift+tab` steps `/perm` (`ask` → `auto` → `full`) for the selected session and new sessions. `ctrl+f` and `shift+tab` also work in the composer.
 
-- `?`: shows keys (`?`/`esc` to close)  
-  `/new claude,codex,agy TEXT`: group with `permissions` from `/perm`
-- `opt+p` (`π`) / `/chestrator PROMPT`: launch a panchestrator session in the cwd (`opt+p` switches the composer to panchestrator mode with its own draft, `shift+tab` launch permissions, `opt+↑` / `opt+↓` (or `hyper+↑` / `hyper+↓`) the launch's max agents, `enter` launches & auto-expands workers, `esc` cancels)
-- `/handoff`: tbd
-- `/consult`: tbd
-- `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else from `askProfile`, shown above the composer
-  (the transcript stays), its markdown rendered: `ctrl+y` ok (dismisses it, deletes its session; also when pan
-  quits), `opt+o` (`œ`) continue (lists its session), `opt+shift+o` (`Œ`) open (lists and selects it). opt+shift+o
-  sent as meta is `ESC O`, which terminals use as a key prefix: it works typed as `Œ` or with the kitty protocol
-- `/img PROMPT`: generates an image into `img.dir` via `img.provider` (`openrouter` or `agy`'s `image-generator` subagent)
-- `/cd`: tbd
-- `/rename [NAME]`: the selected session's name, shown in the list instead of its latest message; alone clears it
-- `/filter` (`ctrl+f`): words combine. A profile or provider (`codex`, `work,agy`) keeps its sessions; an age keeps
-  sessions active within it, its last unit included (`12h`: under 13 hours, `2d`: under 3 days; `m` `h` `d` `w`); quoted
-  text (`"my phrase"`, `"--json"`) matches literally; a bare number keeps that many most recent sessions (their
-  sub-sessions included; groups in the groups view), after the other words (`/filter codex 10`); the rest are words the name, title, latest message, folder or
-  profile must all contain. `/filter codex 2d`. `--set-default agy 12h` applies a filter and saves it as `filter` in the
-  config, so the list starts with it; `--clear-default` drops the saved one, `--clear` both. `/filter` alone clears the
-  list's filter.
-- `o`: opens the session in its own
-  CLI.
-- `O`: in Rex, opens it in its own CLI in a pane beside pan's (`pan open ID`), pan keeps running.
-- `/model NAME`, `/effort LEVEL`: the selected session's model / reasoning effort from its next turn (one session per
-  call; a group needs one per session). checked by the provider: claude `set_model` (effort: low…max), codex
-  `model/list`, agy the session's config options.
-- `/perm ask|auto|full`: the selected session's permission mode (running or not; kept when it resumes) and the
-  mode new sessions start in.
-- `/NAME ARGS`: one of the selected session's own commands or skills (claude slash commands, codex skills +
-  `/compact`, agy commands), run as a turn; suggested after pan's own. `//NAME` sends it even when pan's own command
-  has that name or the session doesn't list it.
-- `/amphetamine [on|off]`: toggles keeping macOS awake via `caffeinate -dimsu` (and blocks lid-closed sleep via `pmset -a disablesleep 1/0` when a passwordless sudoers rule is configured, automatically restoring sleep on toggle-off or daemon exit/crash; `⚡ awake` / `⚡ awake+lid` in the status line; CLI: `pan amphetamine [on|off|status]`).
-- `/version`: TUI + host version
+#### Commands
 
-#### prompts
+- `?`: shows keys (`?` / `esc` to close).
+- `/new claude,codex,agy TEXT`: starts a group with `permissions` from `/perm`.
+- `opt+p` (`π`) / `/chestrator PROMPT`: launches a panchestrator session in the cwd. `opt+p` switches the composer to panchestrator mode with its own draft (`shift+tab` cycles launch permissions, `opt+↑` / `opt+↓` or `hyper+↑` / `hyper+↓` sets max agents, `enter` launches and auto-expands workers, `esc` cancels).
+- `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else `askProfile`, rendered as markdown above the composer while the transcript stays visible. `ctrl+y` dismisses it and deletes its session (also when `pan` quits); `opt+o` (`œ`) continues (lists its session); `opt+shift+o` (`Œ`) opens (lists and selects it). `opt+shift+o` sent as meta is `ESC O`, which terminals use as a key prefix, so type `Œ` or use the kitty protocol.
+- `/img PROMPT`: generates an image into `img.dir` via `img.provider` (`openrouter` or `agy`'s `image-generator` subagent).
+- `/rename [NAME]`: sets the selected session's name (shown in the list instead of its latest message); omit `NAME` to clear it.
+- `/filter` (`ctrl+f`): combines terms (`/filter` alone clears the list's filter):
+  - Profile or provider (`codex`, `work,agy`): keeps matching sessions.
+  - Age (`m`, `h`, `d`, `w`): keeps sessions active within it, including its last unit (`12h`: under 13 hours; `2d`: under 3 days).
+  - Quoted text (`"my phrase"`, `"--json"`): matches literally.
+  - Bare number: keeps that many most recent sessions (including sub-sessions; groups in the groups view), applied after other terms (`/filter codex 10`).
+  - Remaining words: name, title, latest message, folder, or profile must contain all of them (e.g. `/filter codex 2d`).
+  - Defaults: `--set-default agy 12h` applies a filter and saves it as `filter` in config so the list starts with it; `--clear-default` drops the saved default; `--clear` clears both.
+- `o`: opens the session in its own CLI.
+- `O`: in Rex, opens it in its own CLI in a pane beside `pan` (`pan open ID`) while `pan` keeps running.
+- `/model NAME`, `/effort LEVEL`: sets the selected session's model or reasoning effort from its next turn (one session per call; a group needs one per session). Checked by the provider: claude `set_model` (effort: low…max), codex `model/list`, agy the session's config options.
+- `/perm ask|auto|full`: sets the selected session's permission mode (running or not; kept on resume) and the mode new sessions start in.
+- `/NAME ARGS`: runs one of the selected session's own commands or skills (claude slash commands, codex skills + `/compact`, agy commands) as a turn; suggested after `pan`'s own. `//NAME` sends it even when `pan` has a command of that name or the session doesn't list it.
+- `/amphetamine [on|off]`: toggles keeping macOS awake via `caffeinate -dimsu`, and blocks lid-closed sleep via `pmset -a disablesleep 1/0` when a passwordless sudoers rule is configured. Sleep restores automatically on toggle-off or daemon exit/crash. Shows `⚡ awake` / `⚡ awake+lid` in the status line (CLI: `pan amphetamine [on|off|status]`).
+- `/version`: shows TUI and host version.
 
-selected session has prompt shown above input (max. 3-lines of detail; the info line under it names the session):  
-(`⚠ run Bash`, `? Which database?`)
+#### Prompts
 
-- opts work: (`/1 Allow ctrl+y /2 Deny ctrl+n`). `/1 /2 … /10 …`, the ctrl key next to an option, and
-  `/answer TEXT` provides a free text answer.
+- Prompts for the selected session appear above the composer (max 3 lines of detail; the info line under it names the session), e.g. `⚠ run Bash`, `? Which database?`.
+- Pick options with `/1`, `/2`, …, `/10`, … or the ctrl shortcut beside an option (`/1 Allow ctrl+y /2 Deny ctrl+n`), or reply free-text with `/answer TEXT`.
+- Other sessions awaiting input list below (`profile · title, count`).
+- `w` (or `ctrl+g`, also in the composer) jumps to the next prompt.
+- Waiting prompts also show as `⚑ N waiting` and in the terminal title as `pan · N waiting`.
+- New prompts ring the bell unless focused.
+- Terminals answering the OSC 7501 query (Rex) receive `pan`'s status: `blocked` (permission or question, naming the sessions), `working`, `error` (failed turn), and `done` once everything is quiet again.
 
-sessions awaiting input shown below:  
-(`profile · title, count`)
+#### Composer
 
-- `w` (or ctrl+g, also in the composer) jumps to the next prompt.
-- also displayed with `⚑ N waiting`, and in terminals: `pan · N waiting`
+The info line above names the target; the composer stays empty (suggesting `/new` when there is no session). Sending to several sessions notes `sent to N sessions`.
 
-`new prompt`: does the bell (unless focused)
+- Pasted text keeps its lines, `alt+enter` adds a line, and the composer supports at most 4 rows.
+- Images: `ctrl+v` attaches the clipboard's image (a screenshot on macOS); image files dropped on the terminal (or their absolute paths pasted) attach instead of inserting text. They show as `▣ name.png` above the composer and send with the next message, `/new`, or `/ask`; `⌫` in an empty composer drops the last attachment. Other dropped files stay as paths in the text for the agent to read.
+- `↑` on the first line / `↓` on the last line recall sent lines.
+- Typing `/` suggests commands with descriptions (`pan`'s own first, then the selected session's).
+- `tab` completes commands, and after `/model ` or `/effort ` completes the selected session's models or its model's efforts (listed as you type).
+- `opt+a` selects the whole draft (`opt+c` copies it, backspace clears it).
+- Each session keeps its own unsent draft when switching sessions.
+- `opt+j` / `opt+k` select the session below / above; `opt+h` / `opt+l` go back / forward through the sessions selected this run (also works in the list).
+- `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
 
-terminals that answer the OSC 7501 query (Rex) get pan's status: `blocked` (permission or question, naming the
-sessions), `working`, `error` (a failed turn), `done` once everything is quiet again.
+#### Copy
 
-#### composer
+- Dragging over text (e.g. the transcript) selects it and copies on release via OSC 52 (some terminals require enabling clipboard writes). `opt+c` copies a selection again.
+- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+-` `–`).
 
-the info line above it names where a message is sent (`→ claude · <title>`, its state at the right end; `→ 3 marked`); the
-composer itself stays empty (with no session, it suggests `/new`). a message to several sessions notes
-`sent to N sessions`.
+#### Output / thinking
 
-- pasted text keeps its lines, alt+enter adds a line, the composer supports max 4 rows.
-- images: `ctrl+v` attaches the clipboard's image (a screenshot taken to the clipboard; macOS), and image files
-  dropped on the terminal (or their absolute paths pasted) attach instead of going into the text. they show as
-  `▣ name.png` above the composer and go with the next message, `/new` or `/ask`; `⌫` in an empty composer drops the
-  last. other files dropped stay paths in the text, for the agent to read.
-- ↑ on the first line / ↓ on the last recall lines sent
-- typing `/` suggests commands with descriptions, the selected session's own after pan's
-- tab completes commands, and after `/model ` / `/effort ` the selected session's models / its model's efforts
-  (listed as you type)
-- `opt+a` selects the whole draft: `opt+c` copies it, backspace clears it
-- each session keeps its own unsent draft: selecting another session shows its draft, coming back restores yours
-- `opt+j` / `opt+k` select the session below / above, `opt+h` / `opt+l` go back / forward through the sessions
-  selected this run (the list too)
-- `opt+-` expands / collapses the selected session's sub-agents (`-` in the list)
+- Work between messages collapses to the latest thought and one row per run of similar calls (`✓ Explored 3 files, 1 search  a.ts · b.ts · TODO`, `✓ Ran 2 commands  make · ls`, `✓ Edited 1 file  plan.md`). A failed call shows its input and first + last lines. `e` expands / collapses every call and thought for the selected session.
+- Groups: `G` toggles group view (`space` marks a group for input; `enter` marks and opens the composer). In the sessions view, `g` marks the selected session's group.
 
-#### copy
+#### Layout / misc
 
-- dragging over text (the transcript, say) selects it and copies it when you let go (OSC 52 clipboard write;
-  some terminals need it allowed). `opt+c` copies a selection again.
-- option keys work whether the terminal sends option as meta or types the Finnish Mac layout's character
-  (opt+a ``, opt+c `ç`, opt+u `ü`, opt+j `√`, opt+k `ª`, opt+h `˛`, opt+l `ﬁ`, opt+o `œ`, opt+shift+o `Œ`, opt+p `π`, opt+- `–`).
+- Layout follows terminal size.
+- List pane height equals its rows (max 42% of the screen).
+- The usage panel shrinks below 130 columns; below 100 columns it moves above the sessions with a source's windows side by side, wrapping under its label. Window labels too long for the side panel get their own row.
+- `opt+u` steps through usage views: panel → one-line summary in the sessions box's bottom border → no usage → panel. Without enough rows for the panel, the summary moves to the border automatically.
+- Narrow lines drop parts by priority: the status line keeps the mode chip + bracket; the info line keeps target + notice.
+- `q` or `ctrl+c` quits.
 
-#### output/thinking
-
-- the work between messages collapses to its latest thought and a row per run of similar calls (`✓ Explored 3 files,
-  1 search  a.ts · b.ts · TODO`, `✓ Ran 2 commands  make · ls`, `✓ Edited 1 file  plan.md`); a failed call shows its
-  input and first+last lines. `e` expands / collapses every call and thought for the selected session.
-- groups: `G` toggles group view
-  - `space` marks a group session for input
-  - `enter` marks + opens composer
-  - in the sessions view: `g` marks the selected session's group
-
-#### layout/misc
-
-- layout follows terminal size
-- listing pane size equals it's rows (max. 42% of the screen)
-- usage panel shrinks <130 columns; below 100 it moves above the sessions, a source's windows side by side,
-  wrapping under its label; window labels too long for the panel beside the list get their own row
-  - `opt+u` steps: panel → a one-line summary in the sessions box's bottom border → no usage → panel. without rows
-    for the panel, the summary goes to the border too
-- narrow lines drop parts by priority: status line keeps the mode chip + bracket, info line keeps target + notice
-- `q` or `ctrl+c` quits
-
-### dev
+### Dev
 
 ```sh
 bun run lint && bun run fmt

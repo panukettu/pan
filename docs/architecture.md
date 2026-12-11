@@ -1,48 +1,42 @@
 # Architecture
 
 ```
- TUI ─┐                                  ┌─ claude -p --input/output-format stream-json   (one process per session)
+ TUI ─┐                                                             ┌─ claude -p --input/output-format stream-json  (one process per session)
  CLI ─┼─ WS /ws · POST /rpc/<method> · POST /mcp ─ host (Pan core) ─┼─ codex app-server  (JSON-RPC, one process, many threads)
- MCP ─┘        127.0.0.1:7433            │               └─ agy acp           (Agent Client Protocol, one process)
- (agents)                                └─ ~/.pan/pan.db (profiles, groups, parent links, last seen)
+ MCP ─┘               127.0.0.1:7433                      │         └─ agy acp           (Agent Client Protocol, one process)
+ (agents)                                                 └─ ~/.pan/pan.db (profiles, groups, parent links, last seen)
 ```
 
-- `src/types.ts`: every shared type. `PanApi` is the whole UI surface; `PanClient` adds `subscribe`/`close`.
-- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), orchestrator policy and wait (`orchestrate.ts`), usage board, prompts for handoff/consult/orchestrate,
-  image generation, store. Imports nothing from `server/`, `mcp/`, `cli/`, `tui/` (lint-enforced).
-- `src/providers/<name>/`: one `Driver` per provider: list native sessions, read native history, open/resume a live
-  session (`Handle`: send, interrupt, answer, close), usage, native resume command, delete a saved session (null for
-  agy, which can't).
-- `src/shared/`: pure helpers every layer may use: formatting plus the glyph, color and usage-level tables both
-  terminal UIs share (`format.ts`), markdown parsing and its layout into styled segments (`markdown.ts`), segments
-  as ANSI with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), the image types providers take (`images.ts`), transcript text,
-  RPC method list, `wire`.
-- `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a
-  numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, heartbeats.
+- `src/types.ts`: every shared type. `PanApi` is the full UI surface; `PanClient` adds `subscribe` and `close`.
+- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), orchestrator policy and wait (`orchestrate.ts`), usage board, prompts for handoff/consult/orchestrate, image generation, and store. Imports nothing from `server/`, `mcp/`, `cli/`, or `tui/` (lint-enforced).
+- `src/providers/<name>/`: one `Driver` per provider: list native sessions, read native history, open/resume a live session (`Handle`: send, interrupt, answer, close), read usage, build native resume command, and delete a saved session (`null` for agy, which can't).
+- `src/shared/`: pure helpers shared across layers: formatting plus the glyph, color, and usage-level tables used by both terminal UIs (`format.ts`), markdown parsing and layout into styled segments (`markdown.ts`), ANSI rendering with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), provider image types (`images.ts`), transcript text, RPC method list, and `wire`.
+- `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, and heartbeats.
 - `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core.
-- `src/mcp/`: Streamable HTTP MCP handler mounted at `/mcp` on `pan serve`, so agents can ask/hand off to each other without per-session subprocesses.
-- `src/cli/`: the composition root: `pan` commands and daemon start-up (`ensureHost`: `<home>/daemon.json` with
-  port + token, re-read before every redial, verified against `client.version()` on connect; one launcher at a time via a SQLite lock, which shutdown also holds
-  until the sessions are released; a daemon that dies while booting fails the launcher at once); one-shot commands run the
-  core in-process when no host is running. `new` exits 1 when a profile failed; a bounded `-w` watch exits 1 when a
-  reconnect lost events or the host stays unreachable for 30 s. Watches (`-w`, `show -f`) stream reply text, not
-  reasoning; watching several sessions prints whole lines, each prefixed `profile · <id prefix> │`. `show -f`
-  subscribes before fetching the transcript. Output is text for people (`output.ts`: tables sized
-  in terminal cells, transcripts), stripped of raw terminal escapes and ANSI-styled (`src/shared/ansi.ts`) on a terminal; `--json` prints the API's data
-  for scripts. Unknown options and a missing ID or prompt exit 1 with the command's usage line before any host
-  starts.
-- `src/tui/`: OpenTUI terminal UI over a `PanClient` (`state.ts` pure state + event reducer, `theme.ts` the
-  palette every TUI color comes from plus the model pill and meters, `view.ts` styled list, transcript and usage
-  text, `bars.ts` prompt bar and terminal title, `lines.ts` info line (the composer's top border) and status line, `git.ts` the cwd's branch
-  state from `git status`, `slash.ts` slash command table and completion, `filter.ts` what a `/filter` text keeps, `attach.ts` images from the clipboard
-  (`osascript`) and from dropped paths, `md.ts` markdown as rows,
-  `commands.ts` composer commands and help, `layout.ts` widths and pane heights, `rex.ts` the program status
-  (OSC 7501) and Rex panes, `app.ts` widgets, keys and mouse).
+- `src/mcp/`: Streamable HTTP MCP handler mounted at `/mcp` on `pan serve`, allowing agents to ask or hand off to each other without per-session subprocesses.
+- `src/cli/`: composition root and `pan` commands:
+  - Daemon startup (`ensureHost`): reads `<home>/daemon.json` (port + token, re-read before every redial) and checks `client.version()` on connect; serializes launchers with a SQLite lock also held by shutdown until sessions release; fails immediately if the daemon dies while booting. One-shot commands run the core in-process when no host is running.
+  - Watches and exit codes: `new` exits 1 if any profile failed; a bounded `-w` watch exits 1 if a reconnect lost events or the host stays unreachable for 30 s. Watches (`-w`, `show -f`) stream reply text (not reasoning); multi-session watches print whole lines prefixed `profile · <id prefix> │`. `show -f` subscribes before fetching the transcript.
+  - Output and validation: human-readable output (`output.ts`: tables sized in terminal cells, transcripts) is stripped of raw terminal escapes and ANSI-styled (`src/shared/ansi.ts`) on a terminal; `--json` prints API data for scripts. Unknown options and missing IDs or prompts exit 1 with the command's usage line before any host starts.
+- `src/tui/`: OpenTUI terminal UI over a `PanClient`:
+  - `state.ts`: pure state and event reducer.
+  - `theme.ts`: color palette, model pill, and meters.
+  - `view.ts`: styled list, transcript, and usage text.
+  - `bars.ts`: prompt bar and terminal title.
+  - `lines.ts`: info line (composer's top border) and status line.
+  - `git.ts`: cwd branch state from `git status`.
+  - `slash.ts`: slash command table and completion.
+  - `filter.ts`: `/filter` matching logic.
+  - `attach.ts`: clipboard images (`osascript`) and dropped paths.
+  - `md.ts`: markdown layout as rows.
+  - `commands.ts`: composer commands and help.
+  - `layout.ts`: column widths and pane heights.
+  - `rex.ts`: program status (OSC 7501) and Rex panes.
+  - `app.ts`: widgets, keys, and mouse.
 
 ## ToS boundary
 
-pan never handles credentials and never runs its own agent loop. Each provider runs as its own unmodified, signed-in
-CLI, driven through the interface that vendor ships for programmatic use:
+pan never handles credentials and never runs its own agent loop. Each provider runs as its own unmodified, signed-in CLI, driven through the programmatic interface the vendor ships:
 
 | provider         | interface                                                                                     | notes                                                           |
 | ---------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
@@ -51,50 +45,24 @@ CLI, driven through the interface that vendor ships for programmatic use:
 | Antigravity      | `agy acp` (Agent Client Protocol, official `@agentclientprotocol/sdk`)                        | documented headless/ACP use                                     |
 | Z.ai, OpenRouter | the `claude` binary with `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` as each vendor documents | API-key billing, not a subscription                             |
 
-Usage comes from the vendors' own commands/endpoints: `claude -p /usage` (plus live `rate_limit_event`s, counted per
-claude config dir, i.e. account; not from profiles with `ANTHROPIC_BASE_URL`), codex `account/rateLimits/read`, `agy usage`, Z.ai quota API, OpenRouter `/api/v1/key`. Neither spends model tokens. Reports are cached 60 s per source (failed refreshes preserve previous windows with `error` and retry on the next read);
-concurrent reads, refreshes included, join the fetch already running.
+Usage comes from the vendors' own commands and endpoints: `claude -p /usage` (plus live `rate_limit_event`s, counted per Claude config dir / account; skipped for profiles with `ANTHROPIC_BASE_URL`), codex `account/rateLimits/read`, `agy usage`, Z.ai quota API, and OpenRouter `/api/v1/key`. None spend model tokens. Reports are cached 60 s per source (failed refreshes preserve previous windows with `error` and retry on the next read), and concurrent reads (refreshes included) share the in-flight fetch.
 
 ## Sessions
 
-- Id: `<provider>:<nativeId>`. Transcripts stay in each CLI's own store; pan reads them (claude JSONL, codex
-  `thread/read`, agy `session/load` replay) and stores only profile, group and parent links, plus what it last saw
-  of a session (latest message, context use) and each model's context window, for listings that don't tell:
-  codex and agy list no messages, a claude transcript records no context window.
-- Claude sub-agents (`<session>/subagents/agent-<id>.jsonl`, described in `agent-<id>.meta.json`) list as
-  `claude:agent-<id>` with the session they ran in as parent and `transcriptOnly`: their history reads, a send or
-  `terminal` to them fails.
-- Listing merges every provider's native list with live state, newest activity first. Sessions a `claude` someone
-  drives (in a terminal or in the background) has open elsewhere are flagged `busyElsewhere`.
-- Model, effort and context use (`SessionInfo.model`, `effort`, `context`) come from driver `meta` events: claude
-  `system/init` (`model`, `effort` when the CLI sends it), main-thread replies' prompt tokens (input + cache writes +
-  cache reads) and the window from `result.modelUsage[model].contextWindow`; codex the thread start/resume response
-  and `thread/tokenUsage/updated` (`last.inputTokens`, `modelContextWindow`); agy the config options of category
-  `model` and `thought_level` and `usage_update`. Listings: claude reads model, effort and context use (no window)
-  from the transcript's last main-thread reply, codex model and effort from `thread/list`, agy none. A resumed
-  session starts with what its listing showed.
-- `configure` switches a session's model, effort and permission mode for its next turns, resuming it when pan isn't
-  running it; a new mode is stored, so later resumes keep it. claude: control requests `set_model`,
-  `apply_flag_settings {effortLevel}` (the CLI accepts any effort, so pan checks it) and `set_permission_mode`
-  (`default`/`auto`/`bypassPermissions`; every claude session pan runs is launched with
-  `--allow-dangerously-skip-permissions`, which the CLI requires to switch to bypassPermissions later). codex: model
-  and effort checked against `model/list`; they and the mode's `approvalPolicy` + `sandboxPolicy` go on every
-  `turn/start`; a turn running keeps the policy it started with, so in full mode pan grants its approval requests,
-  those already waiting included. agy: `session/set_config_option` on the options of category `model` and `thought_level`;
-  `session/set_mode` (full: pan approves what agy still asks).
-- Commands (`SessionCommand`: name, description, hint) come from the running session and replace the last list
-  (`commands` event, `detail().commands`): claude the `initialize` reply's `commands` and `system/commands_changed`;
-  codex `/compact` plus enabled skills from `skills/list` (again on `skills/changed`); agy
-  `available_commands_update`. `runCommand` runs one as a turn: claude and agy as the text `/name args` (their CLIs
-  expand it), codex a skill as a turn with `$name args` plus a `skill` input item, `compact` as
-  `thread/compact/start`.
-- Models (`SessionModel`: `name` for `configure`, label, the `id` the session then reports, its efforts) replace the
-  last list the same way (`models` event, `detail().models`): claude the `initialize` reply's `models`; codex
-  `model/list` without hidden models; agy the `model` option's values, each with every `thought_level` value.
+- ID: `<provider>:<nativeId>`. Transcripts stay in each CLI's own store; pan reads them (claude JSONL, codex `thread/read`, agy `session/load` replay) and stores only profile, group, and parent links, plus last-seen metadata (latest message, context use) and each model's context window for listings that omit them (codex and agy list no messages; Claude transcripts record no context window).
+- Claude sub-agents (`<session>/subagents/agent-<id>.jsonl`, described in `agent-<id>.meta.json`) list as `claude:agent-<id>` with their host session as parent and `transcriptOnly`; history reads succeed, while `send` and `terminal` fail.
+- Listing merges every provider's native list with live state, newest activity first. Sessions open in another interactive or background `claude` CLI process are flagged `busyElsewhere`.
+- Model, effort, and context use (`SessionInfo.model`, `effort`, `context`):
+  - Live `meta` events: claude uses `system/init` (`model`, `effort` when sent), main-thread reply prompt tokens (input + cache writes + cache reads), and `result.modelUsage[model].contextWindow`; codex uses the thread start/resume response and `thread/tokenUsage/updated` (`last.inputTokens`, `modelContextWindow`); agy uses config options of category `model` and `thought_level`, plus `usage_update`.
+  - Listings: claude reads model, effort, and context use (no window) from the transcript's last main-thread reply; codex reads model and effort from `thread/list`; agy provides none. A resumed session starts with what its listing showed.
+- `configure`: switches a session's model, effort, and permission mode for upcoming turns (resuming the session if pan isn't running it); permission mode changes are stored so later resumes keep them.
+  - claude: sends control requests `set_model`, `apply_flag_settings {effortLevel}` (validated by pan since the CLI accepts any effort), and `set_permission_mode` (`default`/`auto`/`bypassPermissions`; every claude session pan launches includes `--allow-dangerously-skip-permissions`, which the CLI requires to switch to `bypassPermissions` later).
+  - codex: checks model and effort against `model/list`; passes them along with `approvalPolicy` + `sandboxPolicy` on every `turn/start`. A running turn keeps the policy it started with, so in `full` mode pan approves its requests, including ones already waiting.
+  - agy: calls `session/set_config_option` for categories `model` and `thought_level`, and `session/set_mode` (in `full` mode, pan approves anything agy still asks).
+- Commands (`SessionCommand`: `name`, `description`, `hint`) come from the running session and replace the last list (`commands` event, `detail().commands`): claude uses the `initialize` reply's `commands` and `system/commands_changed`; codex uses `/compact` plus enabled skills from `skills/list` (refreshed on `skills/changed`); agy uses `available_commands_update`. `runCommand` runs one as a turn: claude and agy send `/name args` as text (expanded by their CLIs); codex sends a skill as `$name args` plus a `skill` input item, and runs `compact` via `thread/compact/start`.
+- Models (`SessionModel`: `name` for `configure`, `label`, the `id` the session reports, and `efforts`) replace the last list the same way (`models` event, `detail().models`): claude uses the `initialize` reply's `models`; codex uses `model/list` excluding hidden models; agy uses the `model` option's values, each paired with every `thought_level` value.
 - Messaging a session pan isn't running resumes it (`--resume`, `thread/resume`, `session/resume`) with its history.
-- Streaming: `item` (upsert by id) + `delta` (append text) events; `prompt`/`prompt_resolved` for permission requests
-  and questions (a request with several questions is one prompt per question, `<requestId>#<i>`, asked in turn and
-  replied to at once after the last); `turn` started/ended; `session` on any state change; `usage` on live rate-limit updates.
+- Streaming: `item` (upsert by ID) + `delta` (append text); `prompt` / `prompt_resolved` for permission requests and questions (multi-question requests split into one prompt per question, `<requestId>#<i>`, asked sequentially and replied to together after the last); `turn` started/ended; `session` on any state change; `usage` on live rate-limit updates.
 
 ## Permission modes
 
@@ -104,33 +72,24 @@ concurrent reads, refreshes included, join the fetch already running.
 | auto | `--permission-mode auto`                   | `on-request` + workspace-write        | `auto` mode                             |
 | full | `--dangerously-skip-permissions`           | `never` + danger-full-access          | `auto` + pan approves every request     |
 
-Asks/consults run read-only: claude `dontAsk` with only `--tools Read,Grep,Glob`, codex `read-only` sandbox, agy
-`plan` mode with requests rejected (cancelled when no reject option is offered). They are ephemeral: hidden from listings, and only their prompts and usage reach the event stream. Consults and CLI
-asks aren't saved by the provider (claude `--no-session-persistence`, codex ephemeral threads; agy saves every
-conversation). The TUI's `/ask` passes `keep`: the provider saves the session, still unlisted, until `keep(id)` lists
-it or `discard(id)` deletes it; a session open in its CLI isn't deleted.
+Asks and consults run read-only: claude `dontAsk` with only `--tools Read,Grep,Glob`, codex `read-only` sandbox, and agy `plan` mode with requests rejected (cancelled when no reject option is offered). They are ephemeral: hidden from listings, and only their prompts and usage reach the event stream.
+
+Consults and CLI asks aren't saved by the provider (claude `--no-session-persistence`, codex ephemeral threads; agy saves every conversation). The TUI's `/ask` passes `keep`, so the provider saves the session (still unlisted) until `keep(id)` lists it or `discard(id)` deletes it; a session open in its CLI isn't deleted.
 
 ## Multi-agent
 
-- `start` with several profiles creates a group; `send` takes any set of ids (CLI: `g:<group>` expands). With
-  `worktree: "worktree"` each started session gets its own git worktree (see [api.md](api.md#config-panconfigjson-pan_home-to-move-it)).
-- `handoff(from, to, instruction)`: new session on `to`, same folder, first message = transcript (budget
-  `handoffChars`) + the folder's `git status --short --branch` (bounded) + instruction; `parentId` links them.
-- `consult(id, profiles, question, deliver)`: read-only asks with the source transcript; `deliver` posts the answers
-  back into the source session. An agent's `ask_agents` runs `withTurn`: when the calling session's turn ends (e.g.
-  interrupted) or its process exits, the asks are released and answer "cancelled with the asking turn". CLI and TUI
-  consults run to completion.
-- MCP bridge (Streamable HTTP at `/mcp` on `pan serve`, injected when `bridge: true`; Claude receives its `--mcp-config`
-  as a `0600` file under `<home>/mcp/` removed on exit, plus a default `MCP_TOOL_TIMEOUT=3600000` so long waits don't time out): tools `ask_agents`, `handoff`, `start_sessions`,
-  `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (model and effort only, so an agent can't change a permission mode; the caller's own session when no id is given), `wait_sessions`, `interrupt_session`, `release_session` (the last two forbid self-targeting). The calling session is identified by `x-pan-session` alongside the daemon's bearer token.
-  `start_sessions` and `send_to_sessions` take `images` (paths from the caller's folder); `start_sessions` returns each worker's id and `cwd`.
-  `start_sessions` records the caller as `parentId` and starts the children in its permission mode; for ordinary sessions that is lineage only (cancelling or releasing the parent leaves them running).
+- `start` with several profiles creates a group; `send` takes any set of IDs (CLI: `g:<group>` expands). With `worktree: "worktree"`, each started session gets its own git worktree (see [api.md](api.md#config-panconfigjson-pan_home-to-move-it)).
+- `handoff(from, to, instruction)`: starts a new session on `to` in the same folder, with first message = transcript (budget `handoffChars`) + bounded `git status --short --branch` + instruction; `parentId` links them.
+- `consult(id, profiles, question, deliver)`: read-only asks with the source transcript; `deliver` posts the answers back into the source session. An agent's `ask_agents` runs `withTurn`: when the calling session's turn ends (e.g. interrupted) or its process exits, the asks are released and return `"cancelled with the asking turn"`. CLI and TUI consults run to completion.
+- MCP bridge (Streamable HTTP at `/mcp` on `pan serve`, injected when `bridge: true`):
+  - Transport and auth: `POST /mcp` negotiates protocol `2025-06-18` and streams SSE replies (flushing headers immediately with a keepalive comment) when `Accept` includes `text/event-stream`, returning JSON otherwise; notifications return 202, `DELETE` returns 204, and `GET` returns 405. The calling session is identified by `x-pan-session` alongside the daemon's bearer token. Claude receives its `--mcp-config` as a `0600` file under `<home>/mcp/` (removed on exit) plus a default `MCP_TOOL_TIMEOUT=3600000` so long waits don't time out.
+  - Tools: `ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (model and effort only, preventing agents from changing permission mode; defaults to the caller's session when no ID is given), `wait_sessions`, `interrupt_session`, and `release_session` (the last two forbid self-targeting).
+  - Spawning and images: `start_sessions` and `send_to_sessions` accept `images` (paths relative to the caller's folder). `start_sessions` returns each worker's ID and `cwd`, records the caller as `parentId`, and inherits its permission mode; for ordinary sessions this is lineage only (cancelling or releasing the parent leaves children running).
 - Panchestrator (`orchestrate`): runs as a normal provider session with `orchestrator: true`, named from the user's task, and governed by `config.panchestrator` (`profile`, `model`, `effort`, `permissions`, `maxAgents`, `allowedProfiles`, `worktree`). Spawns under an orchestrator ancestor enforce `allowedProfiles` and `maxAgents` (with synchronous slot reservation across concurrent `start_sessions` calls) and isolate workers per `panchestrator.worktree` (default `"worktree"`). `interrupt` cascades to running/waiting descendants (cancelling in-flight `wait_sessions` first to avoid deadlocks); `release` closes the orchestrator first, then releases attached descendants (`terminal` releases only the orchestrator without killing workers).
-  `POST /mcp` negotiates protocol `2025-06-18` and streams SSE replies (flushing headers immediately with a keepalive comment) when `Accept` includes `text/event-stream`, returning JSON otherwise; notifications return 202, `DELETE` returns 204, `GET` returns 405.
 
 ## Layer boundaries (lint-enforced)
 
-`oxlint.config.mts` forbids, per folder, imports from sibling layers:
+`oxlint.config.mts` forbids imports from sibling layers per folder:
 
 | layer                         | may not import                        |
 | ----------------------------- | ------------------------------------- |
@@ -139,7 +98,4 @@ it or `discard(id)` deletes it; a session open in its CLI isn't deleted.
 | `server`                      | `client`, `mcp`, `cli`, UIs           |
 | `client`, `mcp`, `tui`, `web` | `core`, `providers`, `server`, `cli`  |
 
-`cli` (and `src/index.ts`) are the only places that wire the core, server and UIs together. Layers may not import
-`src/index.ts` or the package's own name (`pan`, `pan/…`), which re-export every layer. `shared`, `types.ts`
-and `client` also run in browsers: no `node:*` or `bun:*` imports. `test/isolation.test.ts` lints a probe import per
-rule and bundles `src/client` for the browser.
+`cli` and `src/index.ts` are the only places that wire the core, server, and UIs together. Layers may not import `src/index.ts` or the package's own name (`pan`, `pan/…`), which re-export every layer. `shared`, `types.ts`, and `client` also run in browsers (no `node:*` or `bun:*` imports). `test/isolation.test.ts` lints a probe import per rule and bundles `src/client` for the browser.
