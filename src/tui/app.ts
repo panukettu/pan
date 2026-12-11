@@ -64,7 +64,9 @@ import {
   sessionOffer,
   setSessions,
   setTimeline,
+  launchMaxAgents,
   shownPermissions,
+  stepMaxAgents,
   swapOrchestrateDraft,
   expandAncestors,
   toggleChildren,
@@ -735,6 +737,10 @@ export class TuiApp {
   }
 
   private globalAction(key: KeyEvent) {
+    const step = this.maxAgentStep(key);
+    if (step) {
+      return step;
+    }
     if (key.ctrl) {
       return this.ctrlActions[key.name];
     }
@@ -742,6 +748,14 @@ export class TuiApp {
       return async () => this.cyclePermissions();
     }
     return this.optionActions[optionLetter(key) ?? ""];
+  }
+
+  /** In orchestrate mode only; a ctrl+opt+shift+cmd hyper key carries meta. */
+  private maxAgentStep(key: KeyEvent) {
+    if (this.state.focus !== "orchestrate" || !(key.meta || key.hyper)) {
+      return undefined;
+    }
+    return this.maxAgentActions[key.name];
   }
 
   private readonly ctrlActions: Actions = {
@@ -789,6 +803,12 @@ export class TuiApp {
     }
     await this.apply(setPermissions(this.client, this.state, mode));
   }
+
+  /** opt+↑↓ (hyper+↑↓ where opt+arrows are taken) step the launch's maxAgents. */
+  private readonly maxAgentActions: Actions = {
+    up: () => stepMaxAgents(this.state, 1),
+    down: () => stepMaxAgents(this.state, -1),
+  };
 
   /** In the list and the composer alike. */
   private readonly optionActions: Actions = {
@@ -1107,6 +1127,7 @@ export class TuiApp {
       cwd: this.state.cwd,
       text,
       permissions: shownPermissions(this.state),
+      maxAgents: launchMaxAgents(this.state),
       ...images,
     });
   }

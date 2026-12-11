@@ -101,7 +101,7 @@ plain `pan` opens host TUI (OpenTUI):
 
 - `?`: shows keys (`?`/`esc` to close)  
   `/new claude,codex,agy TEXT`: group with `permissions` from `/perm`
-- `opt+p` (`π`) / `/chestrator PROMPT`: launch a panchestrator session in the cwd (`opt+p` switches the composer to panchestrator mode with its own draft, `shift+tab` launch permissions, `enter` launches & auto-expands workers, `esc` cancels)
+- `opt+p` (`π`) / `/chestrator PROMPT`: launch a panchestrator session in the cwd (`opt+p` switches the composer to panchestrator mode with its own draft, `shift+tab` launch permissions, `opt+↑` / `opt+↓` (or `hyper+↑` / `hyper+↓`) the launch's max agents, `enter` launches & auto-expands workers, `esc` cancels)
 - `/handoff`: tbd
 - `/consult`: tbd
 - `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else from `askProfile`, shown above the composer

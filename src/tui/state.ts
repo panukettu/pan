@@ -124,6 +124,8 @@ export interface TuiState {
   unownedDraft: string;
   /** per-run permission override in opt+p mode; null inherits panchestrator.permissions / permissions */
   orchestratePermissions: PermissionMode | null;
+  /** per-run maxAgents override in opt+p mode; null inherits panchestrator.maxAgents */
+  orchestrateMaxAgents: number | null;
 }
 
 type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator">;
@@ -146,6 +148,7 @@ function initialCollections() {
     orchestrateDraft: "",
     unownedDraft: "",
     orchestratePermissions: null,
+    orchestrateMaxAgents: null,
   };
 }
 
@@ -678,6 +681,16 @@ export function shownPermissions(state: TuiState) {
   }
   const session = state.sessions.find((s) => s.id === state.selected);
   return session?.permissions ?? state.permissions;
+}
+
+/** The maxAgents the next opt+p launch takes. */
+export function launchMaxAgents(state: TuiState) {
+  return state.orchestrateMaxAgents ?? state.panchestrator.maxAgents;
+}
+
+/** Steps the next launch's maxAgents by `delta`, never below 1. */
+export function stepMaxAgents(state: TuiState, delta: number) {
+  state.orchestrateMaxAgents = Math.max(1, launchMaxAgents(state) + delta);
 }
 
 /** ctrl+y and ctrl+n answer the selected prompt with its first option of these kinds. */

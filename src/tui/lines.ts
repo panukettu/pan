@@ -8,19 +8,14 @@ import {
   tildify,
   twoDigits,
 } from "../shared/format.ts";
-import type {
-  PanchestratorConfig,
-  PermissionMode,
-  SessionInfo,
-  UsageReport,
-  UsageWindow,
-} from "../types.ts";
+import type { PermissionMode, SessionInfo, UsageReport, UsageWindow } from "../types.ts";
 import { type Row, labelChunk, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart } from "./cells.ts";
 import type { Layout } from "./layout.ts";
 import {
   type GitInfo,
   type ListView,
+  launchMaxAgents,
   shownPermissions,
   type TuiState,
   waitingIds,
@@ -152,15 +147,16 @@ function targetSession(state: TuiState) {
   return state.marked.size > 0 ? undefined : state.sessions.find((s) => s.id === state.selected);
 }
 
-function orchestrateSummary(config: PanchestratorConfig) {
+function orchestrateSummary(state: TuiState) {
+  const config = state.panchestrator;
   const who = config.model ? `${config.profile}/${modelName(config.model)}` : config.profile;
-  return `panchestrator · ${who} · max ${config.maxAgents}`;
+  return `panchestrator · ${who} · max ${launchMaxAgents(state)}`;
 }
 
 /** `→ profile · title` of the selected session, or the marked count; never the full id. */
 function targetChunks(state: TuiState, width: number): TextChunk[] {
   if (state.focus === "orchestrate") {
-    const label = clipCells(orchestrateSummary(state.panchestrator), Math.max(TARGET_MIN, width));
+    const label = clipCells(orchestrateSummary(state), Math.max(TARGET_MIN, width));
     return [TONE.orange.fg(bold("◈ ")), TONE.orange.fg(label)];
   }
   if (state.marked.size > 0) {
@@ -265,7 +261,7 @@ const KEYS: Record<Mode, string[]> = {
   ],
   groups: ["enter write to group", "? help", "space mark group", "G sessions"],
   composer: ["enter send", "esc list", "/ commands", "↑↓ history"],
-  orchestrate: ["enter launch", "shift+tab perm", "opt+p / esc cancel"],
+  orchestrate: ["enter launch", "shift+tab perm", "opt+↑↓ max", "opt+p / esc cancel"],
 };
 
 /** What has the keys, as the chip that opens the status line. */

@@ -86,7 +86,10 @@ const COMPOSER_HELP: HelpRow[] = [
   ["esc  ←  tab", "back to the list (← and tab in an empty composer)"],
   ["↑ ↓", "recall lines sent this run (on the first / last line)"],
   ["opt+a", "select the whole draft: opt+c copies it, backspace clears it"],
-  ["opt+p", "toggle panchestrator launch mode (enter launches, shift+tab perm, esc cancels)"],
+  [
+    "opt+p",
+    "toggle panchestrator launch mode (enter launches, shift+tab perm, opt+↑↓ / hyper+↑↓ max agents, esc cancels)",
+  ],
   ["/", "pan's commands, then the session's own (//name: only its own); tab completes"],
 ];
 

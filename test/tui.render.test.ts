@@ -118,6 +118,27 @@ afterEach(async () => {
   }
 });
 
+/** `orchestrate` records its request and starts a plain claude session marked as an orchestrator. */
+function recordingOrchestrate(calls: unknown[]) {
+  return (client: PanClient): PanClient =>
+    new Proxy(client, {
+      get: (target, key, receiver) => {
+        if (key !== "orchestrate") {
+          return Reflect.get(target, key, receiver);
+        }
+        return async (req: { cwd: string; text: string }) => {
+          calls.push(req);
+          const started = await target.start({
+            profiles: ["claude"],
+            cwd: req.cwd,
+            text: `FAST ${req.text}`,
+          });
+          return { ...started.sessions[0]!, orchestrator: true, name: req.text };
+        };
+      },
+    });
+}
+
 async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const { height = 30, wrap = (c: PanClient) => c, permissions = "ask", items = [] } = options;
   const { ready = (f: string) => f.includes("sessions (1)"), listRefreshMs = 60_000 } = options;
@@ -1289,25 +1310,7 @@ describe("transcript", () => {
 
   test("opt+p toggles panchestrator mode, isolates drafts and shift+tab permissions, and launches on enter", async () => {
     const calls: unknown[] = [];
-    const wrap = (client: PanClient): PanClient =>
-      new Proxy(client, {
-        get: (target, key, receiver) => {
-          if (key === "orchestrate") {
-            return async (req: unknown) => {
-              calls.push(req);
-              const started = await target.start({
-                profiles: ["claude"],
-                cwd: (req as { cwd: string }).cwd,
-                text: `FAST ${(req as { text: string }).text}`,
-              });
-              const created = started.sessions[0]!;
-              return { ...created, orchestrator: true, name: (req as { text: string }).text };
-            };
-          }
-          return Reflect.get(target, key, receiver);
-        },
-      });
-    const r = await rig(120, { wrap });
+    const r = await rig(120, { wrap: recordingOrchestrate(calls) });
     // Draft something in normal composer first
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes(" write "), "composer focused");
@@ -1344,6 +1347,37 @@ describe("transcript", () => {
     await r.until((f) => f.includes(" list "), "back to list");
     r.t.mockInput.pressKey("j");
     await r.until((f) => f.includes("session draft"), "original session draft preserved");
+  });
+
+  test("in panchestrator mode opt+↑↓ and hyper+↑↓ step the launch's max agents down to 1; opt+p still leaves", async () => {
+    const calls: unknown[] = [];
+    const r = await rig(120, { wrap: recordingOrchestrate(calls) });
+    r.t.mockInput.pressKey("p", { meta: true });
+    await r.until(
+      (f) => f.includes(" panchestrator ") && f.includes("max 4"),
+      "panchestrator mode",
+    );
+    r.t.mockInput.pressArrow("up", { meta: true });
+    await r.until((f) => f.includes("max 5"), "opt+↑");
+    r.t.mockInput.pressArrow("down", { meta: true });
+    await r.until((f) => f.includes("max 4"), "opt+↓");
+    for (let i = 0; i < 4; i++) {
+      r.t.mockInput.pressArrow("down", { meta: true });
+    }
+    await r.until((f) => f.includes("max 1"), "floor");
+    r.t.mockInput.pressArrow("up", { hyper: true });
+    await r.until((f) => f.includes("max 2"), "hyper+↑ (kitty)");
+    r.t.mockInput.pressArrow("up", { ctrl: true, meta: true, shift: true, super: true });
+    await r.until((f) => f.includes("max 3"), "hyper+↑ (ctrl+opt+shift+cmd)");
+
+    r.t.mockInput.pressKey("p", { meta: true });
+    await r.until((f) => f.includes(" list "), "opt+p leaves");
+    r.t.mockInput.pressKey("p", { meta: true });
+    await r.until((f) => f.includes(" panchestrator ") && f.includes("max 3"), "max kept");
+    await r.t.mockInput.typeText("task");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("panchestrator started"), "launched");
+    expect(calls[0]).toMatchObject({ text: "task", maxAgents: 3 });
   });
 
   test("orchestrate mode keeps draft on error and ignores selection changes while empty", async () => {
