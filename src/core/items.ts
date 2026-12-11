@@ -1,4 +1,4 @@
-import { clip } from "../shared/text.ts";
+import { clip, sliceDetached } from "../shared/text.ts";
 import type {
   Item,
   NoticeItem,
@@ -30,7 +30,7 @@ const SUMMARY_KEYS = [
 ];
 
 export function clipOutput(text: string) {
-  return text.length > OUTPUT_MAX ? `${text.slice(0, OUTPUT_MAX)}\n…` : text;
+  return text.length > OUTPUT_MAX ? `${sliceDetached(text, OUTPUT_MAX)}\n…` : text;
 }
 
 function pickValue(input: Record<string, unknown>) {

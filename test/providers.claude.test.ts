@@ -144,3 +144,33 @@ test("claude usage reset times in a zone Intl rejects are read in the machine's 
   expect(parseReset("3pm (PST)", now)).toBe(parseReset("3pm", now));
   expect(parseReset("Jul 1 at 9am (GMT+2)", now)).toBe(parseReset("Jul 1 at 9am", now));
 });
+
+test("readClaudeHistory streams past progress lines and clips tool outputs cleanly", async () => {
+  const dir = tempHome();
+  const project = path.join(dir, "projects", "app");
+  mkdirSync(project, { recursive: true });
+  const big = "x".repeat(12_000);
+  const rows = [
+    JSON.stringify({ type: "progress", data: big }),
+    JSON.stringify({ type: "user", cwd: "/work", message: { role: "user", content: "hi" } }),
+    JSON.stringify({
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "a.ts" } }],
+      },
+    }),
+    JSON.stringify({
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "t1", content: big }],
+      },
+    }),
+  ];
+  await Bun.write(path.join(project, "s-big.jsonl"), rows.join("\n"));
+  const items = await readClaudeHistory([dir], "s-big");
+  expect(items.map((i) => i.kind)).toEqual(["user", "tool"]);
+  const tool = items[1];
+  expect(tool?.kind === "tool" && tool.output.length).toBe(4000);
+});

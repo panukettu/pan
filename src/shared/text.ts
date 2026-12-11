@@ -1,8 +1,15 @@
 import type { Item } from "../types.ts";
 
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+
+export function sliceDetached(text: string, max: number) {
+  return text.length > max ? DECODER.decode(ENCODER.encode(text.slice(0, max))) : text;
+}
+
 export function clip(text: string, max: number) {
   const flat = text.replaceAll(/\s+/gu, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return flat.length > max ? `${sliceDetached(flat, max - 1)}…` : flat;
 }
 
 /** Render items as a compact markdown transcript, newest last, within a character budget. */

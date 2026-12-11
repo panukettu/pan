@@ -71,8 +71,12 @@ function publish(stream: Stream, event: PanEvent) {
   if (stream.buffer.length > BUFFER_SIZE) {
     stream.buffer.shift();
   }
+  let encoded: string | null = null;
   for (const ws of stream.sockets) {
-    deliver(ws, entry);
+    if (passes(ws.data.filter, event)) {
+      encoded ??= JSON.stringify({ event, seq: entry.seq });
+      ws.send(encoded);
+    }
   }
 }
 

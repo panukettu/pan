@@ -44,6 +44,10 @@ export class CodexHost {
     this.env = env;
   }
 
+  isRunning() {
+    return this.proc !== null;
+  }
+
   async request<T, M extends Method = Method>(method: M, params: ParamsOf<M>): Promise<T> {
     await this.start();
     return this.send<T>(method, params);

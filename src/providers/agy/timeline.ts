@@ -107,7 +107,7 @@ export function configEvents(options: SessionConfigOption[]): DriverEvent[] {
 
 /** Folds ACP session updates into timeline items; text chunks coalesce until something else happens. */
 export class AcpTimeline {
-  private current: { kind: TextKind; id: string; text: string } | null = null;
+  private current: { kind: TextKind; id: string } | null = null;
   private readonly tools = new Map<string, ToolItem>();
   private readonly sink: DriverSink;
   private readonly includeUser: boolean;
@@ -181,10 +181,9 @@ export class AcpTimeline {
       return;
     }
     if (this.current?.kind !== kind) {
-      this.current = { kind, id: crypto.randomUUID(), text: "" };
+      this.current = { kind, id: crypto.randomUUID() };
       this.sink({ type: "item", item: textItem(kind, "", this.current.id) });
     }
-    this.current.text += text;
     this.sink({ type: "delta", itemId: this.current.id, text });
   }
 

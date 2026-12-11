@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { AgyHost } from "../src/providers/agy/host.ts";
 import { agyDriver } from "../src/providers/agy/index.ts";
 import type { OpenOptions, Profile, SessionCommand } from "../src/types.ts";
 import {
@@ -126,4 +127,22 @@ test("agy acp that fails initialize is not left running", async () => {
   const failing = { FAKE_INIT: "fail", FAKE_PID_FILE: pidFile };
   await expect(open({}, failing)).rejects.toThrow();
   expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+});
+
+test("AgyHost holds idle shutdown while held and reaps agy acp once idle", async () => {
+  const pidFile = path.join(cli.root, "idle.pid");
+  const host = new AgyHost({ FAKE_PID_FILE: pidFile }, 80);
+  const release = host.hold();
+  await host.agent();
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  expect(isAlive(pid)).toBe(true);
+  await Bun.sleep(140);
+  expect(isAlive(pid)).toBe(true);
+  release();
+  const deadline = Date.now() + 2000;
+  while (isAlive(pid) && Date.now() < deadline) {
+    await Bun.sleep(20);
+  }
+  expect(isAlive(pid)).toBe(false);
+  await host.dispose();
 });

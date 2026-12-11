@@ -1,13 +1,12 @@
 import { homedir } from "node:os";
 
-import {
-  type ClientConnection,
-  client,
-  type InitializeRequest,
-  ndJsonStream,
-  type RequestPermissionRequest,
-  type RequestPermissionResponse,
-  type SessionNotification,
+import type {
+  client as AcpClientFactory,
+  ClientConnection,
+  InitializeRequest,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
+  SessionNotification,
 } from "@agentclientprotocol/sdk";
 
 import { VERSION } from "../../shared/version.ts";
@@ -23,6 +22,7 @@ export interface AcpListener {
 }
 
 const CANCELLED: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
+const IDLE_MS = 60_000;
 
 const INITIALIZE: InitializeRequest = {
   protocolVersion: 1,
@@ -31,26 +31,54 @@ const INITIALIZE: InitializeRequest = {
 };
 
 /** The part of a host sessions and history reads use; tests substitute a fake. */
-export type AcpHost = Pick<AgyHost, "agent" | "hasListener" | "isListener" | "listen" | "dispose">;
+export type AcpHost = Pick<
+  AgyHost,
+  "agent" | "hold" | "hasListener" | "isListener" | "listen" | "dispose"
+>;
 
-/** One `agy acp` process shared by every Antigravity session pan drives. */
+/** One `agy acp` process shared by every Antigravity session pan drives; idles out when unused. */
 export class AgyHost {
   private connection: Promise<ClientConnection> | null = null;
   private proc: Bun.Subprocess<"pipe", "pipe", "ignore"> | null = null;
   private readonly listeners = new Map<string, AcpListener>();
   private readonly env: Record<string, string>;
+  private readonly idleMs: number;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private generation = 0;
+  private busy = 0;
 
-  constructor(env: Record<string, string>) {
+  constructor(env: Record<string, string>, idleMs = IDLE_MS) {
     this.env = env;
+    this.idleMs = idleMs;
+  }
+
+  /** Hold the idle timer off while an RPC sequence runs without a registered listener. */
+  hold() {
+    this.busy += 1;
+    this.clearIdle();
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      this.busy = Math.max(0, this.busy - 1);
+      this.touchIdle();
+    };
   }
 
   async agent() {
-    this.connection ??= this.boot();
+    this.clearIdle();
+    this.connection ??= this.boot(this.generation);
+    const pending = this.connection;
     try {
-      const connection = await this.connection;
+      const connection = await pending;
+      this.touchIdle();
       return connection.agent;
     } catch (error) {
-      this.connection = null;
+      if (this.connection === pending) {
+        this.connection = null;
+      }
       throw error;
     }
   }
@@ -65,15 +93,19 @@ export class AgyHost {
 
   /** The returned unlisten only removes this listener, never one registered later for the id. */
   listen(sessionId: string, listener: AcpListener) {
+    this.clearIdle();
     this.listeners.set(sessionId, listener);
     return () => {
       if (this.listeners.get(sessionId) === listener) {
         this.listeners.delete(sessionId);
+        this.touchIdle();
       }
     };
   }
 
   async dispose() {
+    this.generation += 1;
+    this.clearIdle();
     const { proc } = this;
     this.connection = null;
     this.proc = null;
@@ -81,29 +113,63 @@ export class AgyHost {
     await proc?.exited;
   }
 
-  private async boot() {
-    const proc = Bun.spawn(["agy", "acp"], {
+  private clearIdle() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private touchIdle() {
+    this.clearIdle();
+    if (this.idleMs <= 0 || this.listeners.size > 0 || this.busy > 0 || !this.proc) {
+      return;
+    }
+    this.idleTimer = setTimeout(() => {
+      if (this.listeners.size === 0 && this.busy === 0) {
+        void this.dispose();
+      }
+    }, this.idleMs);
+    this.idleTimer.unref();
+  }
+
+  private spawnAcp() {
+    return Bun.spawn(["agy", "acp"], {
       cwd: homedir(),
       env: { ...process.env, ...this.env },
       stdin: "pipe",
       stdout: "pipe",
       stderr: "ignore",
     });
+  }
+
+  private async boot(gen: number) {
+    const { client, ndJsonStream } = await import("@agentclientprotocol/sdk");
+    if (gen !== this.generation) {
+      throw new Error("agy host disposed");
+    }
+    const proc = this.spawnAcp();
     this.proc = proc;
     void this.watchExit(proc);
-    const connection = this.app().connect(ndJsonStream(writableOf(proc.stdin), proc.stdout));
-    try {
-      await connection.agent.request("initialize", INITIALIZE);
-    } catch (error) {
-      proc.kill();
-      await proc.exited;
-      throw error;
-    }
+    const connection = this.app(client).connect(ndJsonStream(writableOf(proc.stdin), proc.stdout));
+    await this.initialize(connection, proc, gen);
     return connection;
   }
 
-  private app() {
-    return client({ name: "pan" })
+  private async initialize(connection: ClientConnection, proc: Bun.Subprocess, gen: number) {
+    try {
+      await connection.agent.request("initialize", INITIALIZE);
+      if (gen !== this.generation) {
+        throw new Error("agy host disposed");
+      }
+    } catch (error) {
+      await killProc(proc);
+      throw error;
+    }
+  }
+
+  private app(createClient: typeof AcpClientFactory) {
+    return createClient({ name: "pan" })
       .onNotification("session/update", (ctx) => {
         this.listeners.get(ctx.params.sessionId)?.update(ctx.params);
       })
@@ -118,6 +184,7 @@ export class AgyHost {
     if (this.proc !== proc) {
       return;
     }
+    this.clearIdle();
     this.connection = null;
     this.proc = null;
     for (const listener of this.listeners.values()) {
@@ -125,6 +192,11 @@ export class AgyHost {
     }
     this.listeners.clear();
   }
+}
+
+async function killProc(proc: Bun.Subprocess) {
+  proc.kill();
+  await proc.exited;
 }
 
 function writableOf(sink: Bun.FileSink) {

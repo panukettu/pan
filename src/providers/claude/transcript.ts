@@ -1,5 +1,5 @@
 import { notice, textItem, toolItem, withTime } from "../../core/items.ts";
-import { clip } from "../../shared/text.ts";
+import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson } from "../../shared/wire.ts";
 import type { Item, ToolAction, ToolItem } from "../../types.ts";
 
@@ -173,7 +173,8 @@ function applyResult(block: Block, tools: Map<string, ToolItem>) {
     return;
   }
   tool.status = block.is_error ? "failed" : "done";
-  tool.output = resultText(block.content).slice(0, 4000);
+  tool.output = sliceDetached(resultText(block.content), 4000);
+  tools.delete(tool.id);
 }
 
 function applyResults(line: Line, tools: Map<string, ToolItem>) {
@@ -225,4 +226,28 @@ function lineItems(line: Line, tools: Map<string, ToolItem>): Item[] {
 export function linesToItems(lines: Line[]): Item[] {
   const tools = new Map<string, ToolItem>();
   return lines.flatMap((line) => lineItems(line, tools));
+}
+
+function isHistoryLine(raw: string) {
+  return (
+    raw.includes('"assistant"') || raw.includes('"user"') || raw.includes('"compact_boundary"')
+  );
+}
+
+/** Parse and fold one raw JSONL line into `items` without materializing the full transcript. */
+export function foldHistoryLine(
+  raw: string,
+  subAgent: boolean,
+  tools: Map<string, ToolItem>,
+  items: Item[],
+) {
+  if (!isHistoryLine(raw)) {
+    return;
+  }
+  const parsed = parseJson(raw);
+  if (!parsed || typeof parsed !== "object") {
+    return;
+  }
+  const line: Line = subAgent ? { ...parsed, isSidechain: false } : parsed;
+  items.push(...lineItems(line, tools));
 }

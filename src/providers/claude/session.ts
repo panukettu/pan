@@ -16,7 +16,7 @@ import { isIsolated, panHome, profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, spawnLines } from "../../core/proc.ts";
-import { clip } from "../../shared/text.ts";
+import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
 import type {
   ContextUse,
@@ -206,7 +206,6 @@ export class ClaudeSession implements Handle {
   private readonly tools = new Map<string, ToolItem>();
   private readonly streamed = new Map<string, string[]>();
   private readonly waiting = new Map<string, Waiting>();
-  private readonly texts = new Map<string, string>();
   private readonly controls = new Map<string, ControlWait>();
   private messageId = "";
   /** the model of the main thread's last reply, which keys its window in a result's `modelUsage` */
@@ -509,7 +508,6 @@ export class ClaudeSession implements Handle {
     this.blockIds.set(index, id);
     const queue = this.streamed.get(`${this.messageId}:${type}`) ?? [];
     this.streamed.set(`${this.messageId}:${type}`, [...queue, id]);
-    this.texts.set(id, "");
     this.sink({
       type: "item",
       item: textItem(type === "text" ? "assistant" : "reasoning", "", id),
@@ -522,13 +520,16 @@ export class ClaudeSession implements Handle {
     if (!id || !text) {
       return;
     }
-    this.texts.set(id, (this.texts.get(id) ?? "") + text);
     this.sink({ type: "delta", itemId: id, text });
   }
 
   private takeStreamed(messageId: string, type: string) {
-    const queue = this.streamed.get(`${messageId}:${type}`) ?? [];
-    const id = queue.shift();
+    const key = `${messageId}:${type}`;
+    const queue = this.streamed.get(key);
+    const id = queue?.shift();
+    if (queue && queue.length === 0) {
+      this.streamed.delete(key);
+    }
     return id ?? crypto.randomUUID();
   }
 
@@ -599,13 +600,15 @@ export class ClaudeSession implements Handle {
     if (!tool) {
       return;
     }
+    this.tools.delete(tool.id);
     const status: ToolStatus = block.is_error ? "failed" : "done";
-    const done: ToolItem = { ...tool, status, output: resultText(block.content) };
-    this.tools.set(tool.id, done);
-    this.sink({ type: "item", item: { ...done, output: done.output.slice(0, 4000) } });
+    const output = sliceDetached(resultText(block.content), 4000);
+    this.sink({ type: "item", item: { ...tool, status, output } });
   }
 
   private onResult(message: Extract<SDKMessage, { type: "result" }>) {
+    this.streamed.clear();
+    this.blockIds.clear();
     const error = message.subtype === "success" && !message.is_error ? null : resultError(message);
     if (error) {
       this.sink({ type: "item", item: notice(error, "error") });

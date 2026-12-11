@@ -32,6 +32,7 @@ function fakeHost(respond: Respond = () => ({})) {
   };
   const host = {
     agent: async () => Promise.resolve(agent),
+    hold: () => () => undefined,
     hasListener: (id: string) => listeners.has(id),
     isListener: (id: string, listener: AcpListener) => listeners.get(id) === listener,
     listen: (id: string, listener: AcpListener) => {
@@ -274,4 +275,122 @@ test("agy default host inherits env from a custom agy profile", async () => {
   await driver.list();
   await driver.open(openOptions(profile), () => undefined);
   expect(seenEnvs).toEqual([{ AGY_CUSTOM_FLAG: "enabled" }]);
+});
+
+test("agy listing reads conversation_summaries.db (including sub-agents and NULLs) without booting agy acp", async () => {
+  const file = path.join(tempHome(), "conversation_summaries.db");
+  const db = new Database(file);
+  db.run(`CREATE TABLE conversation_summaries (
+    conversation_id text PRIMARY KEY,
+    title text,
+    preview text,
+    agent_name text,
+    step_count integer NOT NULL DEFAULT 0,
+    workspace_uris text,
+    last_modified_time text,
+    status text,
+    not_fully_idle numeric,
+    parent_conversation_id text
+  )`);
+  const insert = db.prepare(
+    "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  );
+  insert.run(
+    "main-1",
+    "Main",
+    "first",
+    "",
+    10,
+    '["file:///work/app"]',
+    "2026-12-11 10:00:00+00:00",
+    "CASCADE_RUN_STATUS_RUNNING",
+    0,
+    null,
+  );
+  insert.run(
+    "preview-only",
+    null,
+    "Fallback title",
+    null,
+    2,
+    '["file:///tmp/x"]',
+    null,
+    null,
+    1,
+    "",
+  );
+  insert.run(
+    "sub-1",
+    "",
+    "",
+    "research",
+    42,
+    '["file:///work/app"]',
+    "2026-12-11 10:01:00+00:00",
+    "CASCADE_RUN_STATUS_IDLE",
+    0,
+    "main-1",
+  );
+  insert.run(
+    "empty-1",
+    "",
+    "",
+    "",
+    0,
+    '["file:///work/app"]',
+    "2026-12-11 10:00:00+00:00",
+    "",
+    0,
+    "",
+  );
+  db.close();
+
+  const made = fakeHost();
+  let agentCalls = 0;
+  const host = {
+    ...made.host,
+    agent: async () => {
+      agentCalls += 1;
+      return made.host.agent();
+    },
+  } as unknown as AcpHost;
+  const driver = agyDriver({ summaries: file, host: () => host });
+  const listed = await driver.list();
+  expect(agentCalls).toBe(0);
+  expect(listed).toEqual([
+    {
+      nativeId: "main-1",
+      title: "Main",
+      lastMessage: "",
+      cwd: "/work/app",
+      updatedAt: Date.parse("2026-12-11T10:00:00+00:00"),
+      model: null,
+      effort: null,
+      context: null,
+      busyElsewhere: true,
+    },
+    {
+      nativeId: "preview-only",
+      title: "Fallback title",
+      lastMessage: "",
+      cwd: "/tmp/x",
+      updatedAt: 0,
+      model: null,
+      effort: null,
+      context: null,
+      busyElsewhere: true,
+    },
+    {
+      parent: "main-1",
+      nativeId: "sub-1",
+      title: "research",
+      lastMessage: "",
+      cwd: "/work/app",
+      updatedAt: Date.parse("2026-12-11T10:01:00+00:00"),
+      model: null,
+      effort: null,
+      context: null,
+      busyElsewhere: false,
+    },
+  ]);
 });

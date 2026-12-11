@@ -122,19 +122,28 @@ export class AgySession implements Handle {
 
   async open(opts: OpenOptions) {
     this.opts = opts;
-    const agent = await this.host.agent();
-    this.agentRef = agent;
-    const base: NewSessionRequest = { cwd: opts.cwd, mcpServers: mcpServers(opts) };
-    const opened = await newOrResumed(agent, base, opts.resume);
-    this.nativeId = opened.sessionId;
-    this.onConfig(opened.configOptions);
-    this.unlisten = this.host.listen(this.nativeId, {
-      update: (n) => this.onUpdate(n),
-      permission: async (request, signal) => this.onPermission(request, signal),
-      exit: (error) => this.sink({ type: "exit", error }),
-    });
+    const release = this.host.hold();
     try {
-      await this.resumeAndConfigure(agent, base, opts);
+      const agent = await this.host.agent();
+      this.agentRef = agent;
+      const base: NewSessionRequest = { cwd: opts.cwd, mcpServers: mcpServers(opts) };
+      const opened = await newOrResumed(agent, base, opts.resume);
+      this.nativeId = opened.sessionId;
+      this.onConfig(opened.configOptions);
+      this.unlisten = this.host.listen(this.nativeId, {
+        update: (n) => this.onUpdate(n),
+        permission: async (request, signal) => this.onPermission(request, signal),
+        exit: (error) => this.sink({ type: "exit", error }),
+      });
+      await this.setupOpened(base, opts);
+    } finally {
+      release();
+    }
+  }
+
+  private async setupOpened(base: NewSessionRequest, opts: OpenOptions) {
+    try {
+      await this.resumeAndConfigure(this.agent(), base, opts);
     } catch (error) {
       await this.close();
       throw error;

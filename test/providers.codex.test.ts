@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
 
+import type { CodexHost } from "../src/providers/codex/host.ts";
 import { listThreads, type ListHost } from "../src/providers/codex/index.ts";
 import { threadItems, threadTitle } from "../src/providers/codex/items.ts";
 import type { ServerNotification } from "../src/providers/codex/protocol/ServerNotification.ts";
 import type { ServerRequest } from "../src/providers/codex/protocol/ServerRequest.ts";
 import type { Thread } from "../src/providers/codex/protocol/v2/Thread.ts";
 import { type ThreadListener, ThreadRouter } from "../src/providers/codex/router.ts";
-import { labelled } from "../src/providers/codex/session.ts";
+import { CodexSession, labelled } from "../src/providers/codex/session.ts";
+import { openOptions } from "./fakes/harness.ts";
 
 const fixture = path.join(import.meta.dir, "fixtures", "codex-thread.json");
 const thread = (await Bun.file(fixture).json()) as Thread;
@@ -98,9 +100,43 @@ test("codex sub-agent approvals route to the parent thread's listener", async ()
   expect(router.owner("stranger")).toBeUndefined();
   const stale = router.listen("parent", parent.listener);
   const fresh = recorder();
-  router.listen("parent", fresh.listener);
+  const unlistenFresh = router.listen("parent", fresh.listener);
   stale();
   expect(router.owner("child")).toBe(fresh.listener);
+  unlistenFresh();
+  expect(router.owner("child")).toBeUndefined();
+  expect(router.owner("grandchild")).toBeUndefined();
+});
+
+test("CodexSession.close sends thread/unsubscribe only while the host is running", async () => {
+  const methods: [string, unknown][] = [];
+  let running = true;
+  const host = {
+    isRunning: () => running,
+    request: async (method: string, params: unknown) => {
+      methods.push([method, params]);
+      if (method === "thread/start") {
+        return { thread: { id: "t-1" }, model: "gpt-5" };
+      }
+      if (method === "skills/list" || method === "model/list") {
+        return { data: [], nextCursor: null };
+      }
+      return {};
+    },
+    listen: () => () => undefined,
+  } as unknown as CodexHost;
+  const live = new CodexSession(host, () => undefined);
+  await live.open(openOptions({ id: "codex", provider: "codex" }));
+  await live.close();
+  expect(methods).toContainEqual(["thread/unsubscribe", { threadId: "t-1" }]);
+
+  methods.length = 0;
+  const exited = new CodexSession(host, () => undefined);
+  await exited.open(openOptions({ id: "codex", provider: "codex" }));
+  methods.length = 0;
+  running = false;
+  await exited.close();
+  expect(methods).toEqual([]);
 });
 
 test("codex prompts from a sub-agent thread are labelled", () => {

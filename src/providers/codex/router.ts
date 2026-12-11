@@ -36,6 +36,7 @@ export class ThreadRouter {
     return () => {
       if (this.threads.get(threadId) === listener) {
         this.threads.delete(threadId);
+        this.pruneParents();
       }
     };
   }
@@ -73,6 +74,14 @@ export class ThreadRouter {
   clear() {
     this.threads.clear();
     this.parents.clear();
+  }
+
+  private pruneParents() {
+    for (const child of this.parents.keys()) {
+      if (!this.owner(child)) {
+        this.parents.delete(child);
+      }
+    }
   }
 
   private learnThread(thread: RoutedParams["thread"]) {

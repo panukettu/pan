@@ -294,8 +294,16 @@ export class CodexSession implements Handle {
       waiting.respond(reply(waiting.request, "decline"));
     }
     this.waiting.clear();
+    if (!this.host.isRunning()) {
+      return;
+    }
     if (this.turnId) {
       await Promise.allSettled([this.interrupt()]);
+    }
+    if (this.nativeId) {
+      await Promise.allSettled([
+        this.host.request("thread/unsubscribe", { threadId: this.nativeId }),
+      ]);
     }
   }
 

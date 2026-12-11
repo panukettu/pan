@@ -3,7 +3,7 @@ import type { ListSessionsResponse } from "@agentclientprotocol/sdk";
 import { profileEnv } from "../../core/config.ts";
 import { run } from "../../core/proc.ts";
 import type { Driver, NativeSession, Profile, UsageReport, UsageWindow } from "../../types.ts";
-import { runningConversations } from "./busy.ts";
+import { listSummaries, runningConversations } from "./busy.ts";
 import { AgyHistory } from "./history.ts";
 import { type AcpHost, AgyHost } from "./host.ts";
 import { AgySession } from "./session.ts";
@@ -70,9 +70,10 @@ function nativeOf(s: Listed, busy: Set<string>): NativeSession {
   };
 }
 
-/** Every saved conversation (following `nextCursor`), flagged busy when agy reports it running. */
-export async function listSessions(host: AcpHost, busy: Set<string>): Promise<NativeSession[]> {
-  const agent = await host.agent();
+async function listPages(
+  agent: Awaited<ReturnType<AcpHost["agent"]>>,
+  busy: Set<string>,
+): Promise<NativeSession[]> {
   const sessions: NativeSession[] = [];
   const seen = new Set<string>();
   let cursor: string | null | undefined = null;
@@ -89,6 +90,16 @@ export async function listSessions(host: AcpHost, busy: Set<string>): Promise<Na
     seen.add(cursor);
   }
   return sessions;
+}
+
+/** Every saved conversation (following `nextCursor`), flagged busy when agy reports it running. */
+export async function listSessions(host: AcpHost, busy: Set<string>): Promise<NativeSession[]> {
+  const release = host.hold();
+  try {
+    return await listPages(await host.agent(), busy);
+  } finally {
+    release();
+  }
 }
 
 export interface AgyDriverOptions {
@@ -113,7 +124,9 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
   const history = new AgyHistory(defaultHost);
   return {
     provider: "agy",
-    list: async () => listSessions(defaultHost, runningConversations(options.summaries)),
+    list: async () =>
+      listSummaries(options.summaries) ??
+      listSessions(defaultHost, runningConversations(options.summaries)),
     history: async (nativeId, cwd) => history.read(nativeId, cwd),
     // agy doesn't offer session/delete
     remove: null,

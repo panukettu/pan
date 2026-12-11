@@ -65,12 +65,26 @@ export class AgyHistory {
   }
 
   private async load(nativeId: string, cwd: string) {
-    const { collect, items } = collector();
-    const agent = await this.host.agent();
-    if (this.host.hasListener(nativeId)) {
-      return [];
+    const release = this.host.hold();
+    try {
+      const { collect, items } = collector();
+      const agent = await this.host.agent();
+      if (this.host.hasListener(nativeId)) {
+        return [];
+      }
+      await this.replay(agent, nativeId, cwd, replayListener(new AcpTimeline(collect, true)));
+      return items();
+    } finally {
+      release();
     }
-    const listener = replayListener(new AcpTimeline(collect, true));
+  }
+
+  private async replay(
+    agent: Awaited<ReturnType<AcpHost["agent"]>>,
+    nativeId: string,
+    cwd: string,
+    listener: ReturnType<typeof replayListener>,
+  ) {
     const unlisten = this.host.listen(nativeId, listener);
     try {
       await agent.request("session/load", {
@@ -84,6 +98,5 @@ export class AgyHistory {
     } finally {
       unlisten();
     }
-    return items();
   }
 }

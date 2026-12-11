@@ -16,23 +16,40 @@ export interface LineProc {
 
 const STDERR_TAIL = 4000;
 
-/** Emit every complete line in the buffer and return what is left after the last newline. */
-function drainLines(buffer: string, onLine: (line: string) => void) {
-  const parts = buffer.split("\n");
-  const rest = parts.pop() ?? "";
-  for (const line of parts.map((p) => p.trim()).filter(Boolean)) {
-    onLine(line);
+/** Emit every complete non-empty trimmed line in `text` and return the trailing partial line. */
+function emitLines(text: string, onLine: (line: string) => void) {
+  let start = 0;
+  for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+    const line = text.slice(start, end).trim();
+    if (line) {
+      onLine(line);
+    }
+    start = end + 1;
   }
-  return rest;
+  return start === 0 ? text : text.slice(start);
 }
 
-async function pumpLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void) {
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for await (const chunk of stream) {
-    buffer = drainLines(buffer + decoder.decode(chunk, { stream: true }), onLine);
+function stepChunk(pending: string[], decoded: string, onLine: (line: string) => void) {
+  if (!decoded.includes("\n")) {
+    pending.push(decoded);
+    return pending;
   }
-  drainLines(`${buffer}\n`, onLine);
+  const merged = pending.length > 0 ? `${pending.join("")}${decoded}` : decoded;
+  const rest = emitLines(merged, onLine);
+  return rest ? [rest] : [];
+}
+
+/** Stream UTF-8 text chunks as trimmed non-empty lines without O(N²) concat on multi-chunk lines. */
+export async function eachLine(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void) {
+  const decoder = new TextDecoder();
+  let pending: string[] = [];
+  for await (const chunk of stream) {
+    pending = stepChunk(pending, decoder.decode(chunk, { stream: true }), onLine);
+  }
+  const tail = `${pending.join("")}${decoder.decode()}`.trim();
+  if (tail) {
+    onLine(tail);
+  }
 }
 
 async function collectTail(stream: ReadableStream<Uint8Array>) {
@@ -54,7 +71,7 @@ export function spawnLines(opts: LineProcOptions): LineProc {
     stderr: "pipe",
   });
   const stderr = collectTail(proc.stderr);
-  const done = pumpLines(proc.stdout, opts.onLine);
+  const done = eachLine(proc.stdout, opts.onLine);
   void finish(proc, done, stderr, opts.onExit);
   return {
     proc,

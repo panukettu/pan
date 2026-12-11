@@ -2,9 +2,11 @@ import { readdir, rm, stat } from "node:fs/promises";
 import nodePath from "node:path";
 
 import { latestMessage } from "../../core/items.ts";
-import type { NativeSession } from "../../types.ts";
+import { eachLine } from "../../core/proc.ts";
+import type { Item, NativeSession, ToolItem } from "../../types.ts";
 import {
   firstPrompt,
+  foldHistoryLine,
   type Line,
   linesToItems,
   parseLines,
@@ -366,5 +368,9 @@ export async function readClaudeHistory(dirs: string[], nativeId: string) {
   if (!path) {
     return [];
   }
-  return linesToItems(threadLines(path, parseLines(await Bun.file(path).text())));
+  const subAgent = isSubAgent(path);
+  const tools = new Map<string, ToolItem>();
+  const items: Item[] = [];
+  await eachLine(Bun.file(path).stream(), (raw) => foldHistoryLine(raw, subAgent, tools, items));
+  return items;
 }
