@@ -318,7 +318,7 @@ async function awaitCondition(
   signals: WaitSignals,
 ): Promise<WaitOutcome> {
   if (isDone(spec.ids, spec.mode, host, spec.initiallyWaiting)) {
-    return { timedOut: false, interrupted: false, aborted: null };
+    return DONE_OUTCOME;
   }
   return new Promise<WaitOutcome>((resolve) => {
     bindWait(spec, host, signals, resolve);

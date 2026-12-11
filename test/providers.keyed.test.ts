@@ -57,6 +57,12 @@ test("a claude profile on the default config dir inherits the user's env untouch
   expect(profileEnv(claude, inherited)).toEqual({});
   const named = { ...claude, config: process.env["CLAUDE_CONFIG_DIR"] ?? "~/.claude" };
   expect(profileEnv(named, inherited)).toEqual({});
+  const dollarLiteral: Profile = {
+    id: "lit",
+    provider: "claude",
+    env: { HASH: "$2b$10$secret", REF: "$UNSET_TEST_VAR" },
+  };
+  expect(profileEnv(dollarLiteral, inherited)).toEqual({ HASH: "$2b$10$secret", REF: "" });
 });
 
 test("a claude profile's config dir: its agents run there, its sessions, transcripts and usage are its own", async () => {

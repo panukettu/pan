@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
+import { isEnvRef } from "../shared/env.ts";
 import type { Config, ImgConfig, ImgProvider, PanchestratorConfig, Profile } from "../types.ts";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
@@ -55,7 +56,7 @@ function expandHome(path: string) {
 }
 
 export function expandEnv(value: string) {
-  if (!value.startsWith("$")) {
+  if (!isEnvRef(value)) {
     return value;
   }
   return process.env[value.slice(1)] ?? "";

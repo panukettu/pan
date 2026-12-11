@@ -285,7 +285,8 @@ test("isolated claude profiles accept proxy models outside the CLI's built-in li
     () => {},
   );
   try {
-    await handle.configure({ model: "glm-5.4" });
+    await handle.configure({ model: "fake-opus" });
+    await handle.configure({ model: "glm-5.4", effort: "xhigh" });
   } finally {
     await handle.close();
   }

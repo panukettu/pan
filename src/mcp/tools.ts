@@ -142,14 +142,16 @@ function worktreeModeOf(value: unknown): WorktreeMode | undefined {
   throw new Error(`unknown worktree mode "${shown}" (none, worktree)`);
 }
 
+const BAD_AGENT = "each agent must be an object {profile, model?, effort?}";
+
 function parseStartAgent(value: unknown): StartAgent {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("each agent must be an object {profile, model?, effort?}");
+    throw new Error(BAD_AGENT);
   }
   const entry = wire<Record<string, unknown>>(value);
   const profile = str(entry["profile"]);
   if (!profile) {
-    throw new Error("each agent must be an object {profile, model?, effort?}");
+    throw new Error(BAD_AGENT);
   }
   return { profile, ...settingsOf(entry) };
 }

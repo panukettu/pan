@@ -202,7 +202,7 @@ export class Store {
          on conflict(id) do update set profile = ?2, group_id = coalesce(?3, group_id),
            parent_id = coalesce(?4, parent_id), ephemeral = ?5, permissions = coalesce(?7, permissions),
            orchestrator = max(orchestrator, ?8), policy = coalesce(?9, policy),
-           read_only = max(read_only, ?10)`,
+           read_only = ?10`,
       )
       .run(
         meta.id,

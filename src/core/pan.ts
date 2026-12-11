@@ -609,7 +609,11 @@ export class Pan implements PanClient {
 
   /** A changed permission mode is stored too, so a later resume keeps it. */
   async configure({ id, ...settings }: ConfigureRequest) {
-    const live = await this.ensureLive(id);
+    const resolved = this.resolveId(id);
+    if (settings.permissions && this.store.meta(resolved)?.readOnly) {
+      throw new Error(`cannot change permissions of read-only session ${resolved}`);
+    }
+    const live = await this.ensureLive(resolved);
     await live.handle?.configure(settings);
     if (settings.permissions) {
       this.store.setPermissions(live.info.id, settings.permissions);
@@ -758,7 +762,7 @@ export class Pan implements PanClient {
   }
 
   async keep(id: string) {
-    this.store.putMeta({ ...this.keptAsk(id), ephemeral: false });
+    this.store.putMeta({ ...this.keptAsk(id), ephemeral: false, readOnly: false });
     this.listCache = null;
     return Promise.resolve();
   }
@@ -837,6 +841,10 @@ export class Pan implements PanClient {
     const info = writable(await this.findInfo(id));
     const live = this.live.get(info.id);
     if (live) {
+      const rootId = orchestratorRoot(live.info.parentId, this.live, this.store);
+      if (rootId) {
+        this.notifier.clearFor(rootId, [live.info.id]);
+      }
       await this.releaseLive(live);
     }
     const profile = this.profile(info.profile);

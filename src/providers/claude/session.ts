@@ -369,7 +369,7 @@ export class ClaudeSession implements Handle {
     const models = await this.models;
     const matched = this.checkModel(model, models);
     if (effort) {
-      checkEffort(effort, matched ?? findModel(this.currentModel, models));
+      checkEffort(effort, model ? matched : findModel(this.currentModel, models));
     }
   }
 
@@ -470,6 +470,7 @@ export class ClaudeSession implements Handle {
 
   private onSystem(message: SystemMessage) {
     if (message.subtype === "init") {
+      this.currentModel = message.model;
       const effort = message.effort ? { effort: message.effort } : {};
       return this.sink({ type: "meta", model: message.model, ...effort });
     }

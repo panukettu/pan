@@ -681,10 +681,19 @@ describe("panchestrator core and MCP", () => {
     expect(world.opened.at(-1)?.readOnly).toBe(true);
     expect(world.opened.at(-1)?.bridge).toBeNull();
     await pan.release(roId);
+    await expect(pan.configure({ id: roId, permissions: "full" })).rejects.toThrow(/read-only/iu);
     await pan.send({ ids: [roId], text: "FAST followup" });
     expect(world.opened.at(-1)?.readOnly).toBe(true);
     expect(world.opened.at(-1)?.bridge).toBeNull();
     await pan.release(roId);
+
+    // Kept /ask resumes writable (keep() clears readOnly)
+    const asked = await pan.ask({ cwd: repo, text: "FAST quick answer", keep: true });
+    expect(asked.id).toBeTruthy();
+    await pan.keep(asked.id!);
+    await pan.send({ ids: [asked.id!], text: "FAST continue kept ask" });
+    expect(world.opened.at(-1)?.readOnly).toBe(false);
+    await pan.release(asked.id!);
 
     // terminal() on a clean orchestrator worker keeps its worktree for the native CLI
     const wt = await pan.start({
@@ -765,7 +774,7 @@ describe("panchestrator core and MCP", () => {
     expect(orchNotices()).toHaveLength(1);
     expect(orchNotices()[0]?.text).toContain(w1.sessions[0]?.id ?? "");
 
-    // Releasing a worker within the batch window drops its queued update
+    // Releasing a worker within the batch window drops its queued update; terminal() does too
     const w2 = await pan.start({
       agents: [{ profile: "codex" }],
       cwd: "/work",
@@ -773,6 +782,13 @@ describe("panchestrator core and MCP", () => {
       parentId: orch.id,
     });
     await pan.release(w2.sessions[0]?.id ?? "");
+    const w2b = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST takeover drop",
+      parentId: orch.id,
+    });
+    await pan.terminal(w2b.sessions[0]?.id ?? "");
     await Bun.sleep(100);
     expect(orchNotices()).toHaveLength(1);
 
