@@ -46,6 +46,15 @@ test("keyed profile env scrubs inherited Anthropic vars and isolates its config 
     ANTHROPIC_API_KEY: "",
     ANTHROPIC_AUTH_TOKEN: "zai-key",
     ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic",
+    ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5.4[1m]",
+    ANTHROPIC_DEFAULT_SONNET_MODEL: "glm-5.4[1m]",
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm-5.3-flash[1m]",
+    CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1000000",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    DISABLE_TELEMETRY: "1",
+    CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT: "0",
+    API_TIMEOUT_MS: "3000000",
     CLAUDE_CONFIG_DIR: path.join(home, "profiles", "zai"),
   });
   expect(env["PATH"]).toBeUndefined();
