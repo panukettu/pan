@@ -435,7 +435,7 @@ describe("layout", () => {
     expect(cells(usageLine(state.usage, 6))).toBeLessThanOrEqual(6);
   });
 
-  test("status line: the selection's model@effort and its account's limits in one bracket", () => {
+  test("status line: the selection's model@effort in a bracket, no usage limits", () => {
     const at = new Date(2026, 0, 5, 12, 0).getTime();
     const state = stateWith("a", [prompt("b"), prompt("c"), prompt("c", "p2")]);
     state.sessions[0] = {
@@ -454,13 +454,14 @@ describe("layout", () => {
         ],
       },
     ];
-    const line = plain(statusLine(state, layoutFor(140), at));
-    expect(line).toContain("[ opus 5.5@high  · 31%:15:20 · 4%]");
+    const line = plain(statusLine(state, layoutFor(140)));
+    expect(line).toContain("[ opus 5.5@high ]");
+    expect(line).not.toContain("31%");
     expect(line).toContain("⚑ 2 waiting");
     expect(line).toMatch(/^ list +ask +⚑ 2 waiting +\[ opus/u);
     expect(line).not.toContain("/work");
     state.marked = new Set(["a", "b"]);
-    expect(plain(statusLine(state, layoutFor(140), at))).not.toContain("opus");
+    expect(plain(statusLine(state, layoutFor(140)))).not.toContain("opus");
   });
 
   function info(state: TuiState, layout: Layout) {

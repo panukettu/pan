@@ -8,7 +8,7 @@ import {
   tildify,
   twoDigits,
 } from "../shared/format.ts";
-import type { PermissionMode, SessionInfo, UsageReport, UsageWindow } from "../types.ts";
+import type { PermissionMode, SessionInfo } from "../types.ts";
 import { type Row, labelChunk, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart } from "./cells.ts";
 import type { Layout } from "./layout.ts";
@@ -20,7 +20,7 @@ import {
   type TuiState,
   waitingIds,
 } from "./state.ts";
-import { TONE, type Tone, chunk, clipRow, levelTone, pill } from "./theme.ts";
+import { TONE, type Tone, chunk, clipRow, pill } from "./theme.ts";
 import { spinner } from "./view.ts";
 
 /** Key hints are joined with " · "; the branch and what is said about it go together. */
@@ -298,7 +298,6 @@ function connectionChunk(state: TuiState) {
   );
 }
 
-/** The model on a pill filled by the context use; the name alone while that is unknown. */
 /** `model@effort`, filled with the context use when it is known. */
 function modelChunks(session: SessionInfo): TextChunk[] {
   const name = session.model ? modelName(session.model) : "";
@@ -310,49 +309,14 @@ function modelChunks(session: SessionInfo): TextChunk[] {
   return pill(` ${label || "context"} `, percent);
 }
 
-const DAY = 86_400_000;
-/** a provider's windows shown: the short one and the long one */
-const LIMITS = 2;
-
-function clockTime(at: number) {
-  const date = new Date(at);
-  return `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
-}
-
-/** A usage window as `31%`, with `:HH:MM` when it resets within a day. */
-function limitChunks(window: UsageWindow, now: number): TextChunk[] {
-  const { resetsAt, usedPercent } = window;
-  const soon = resetsAt !== null && resetsAt > now && resetsAt - now < DAY;
-  return [
-    levelTone(usedPercent).fg(`${Math.round(usedPercent)}%`),
-    TONE.subtle.fg(soon ? `:${clockTime(resetsAt)}` : ""),
-  ];
-}
-
-/** The usage of the account a session runs on: its profile's own source, else its provider's. */
-function usageOf(state: TuiState, session: SessionInfo): UsageReport | undefined {
-  const own = state.usage.find((r) => r.source === session.profile);
-  return own ?? state.usage.find((r) => r.source === session.provider);
-}
-
-/** `[a · b · c]` of the parts that have text. */
-function bracketed(parts: TextChunk[][]): TextChunk[] {
-  const shown = parts.filter((part) => widthOf(part) > 0);
-  if (shown.length === 0) {
-    return [];
-  }
-  const body = shown.flatMap((part, i) => (i > 0 ? [TONE.green.fg(" · "), ...part] : part));
-  return [TONE.subtle.fg("["), ...body, TONE.subtle.fg("]")];
-}
-
-/** `[model@effort · 5h%:reset · 7d%]` of the selected session; nothing while marks or orchestrate mode active. */
-function sessionChunks(state: TuiState, now: number): TextChunk[] {
+/** `[model@effort]` of the selected session; nothing while marks or orchestrate mode active. */
+function sessionChunks(state: TuiState): TextChunk[] {
   const session = state.sessions.find((s) => s.id === state.selected);
   if (!session || state.marked.size > 0 || state.focus === "orchestrate") {
     return [];
   }
-  const windows = usageOf(state, session)?.windows.slice(0, LIMITS) ?? [];
-  return bracketed([modelChunks(session), ...windows.map((w) => limitChunks(w, now))]);
+  const model = modelChunks(session);
+  return widthOf(model) > 0 ? [TONE.subtle.fg("["), ...model, TONE.subtle.fg("]")] : [];
 }
 
 function modeOf(state: TuiState): Mode {
@@ -380,7 +344,7 @@ function amphetamineChunk(state: TuiState) {
   return TONE.orange.fg(bold(state.amphetamine.lidClosed ? "⚡ awake+lid" : "⚡ awake"));
 }
 
-function statusSegments(state: TuiState, now: number): Segment[] {
+function statusSegments(state: TuiState): Segment[] {
   const waiting = waitingIds(state).length;
   const mode = MODE[modeOf(state)];
   const flag = waiting > 0 ? `⚑ ${waiting} waiting` : "";
@@ -390,18 +354,18 @@ function statusSegments(state: TuiState, now: number): Segment[] {
     { chunks: [amphetamineChunk(state)], rank: 0 },
     { chunks: [connectionChunk(state)], rank: 0 },
     { chunks: [TONE.yellow.fg(bold(flag))], rank: 0 },
-    { chunks: sessionChunks(state, now), rank: RANK.session },
+    { chunks: sessionChunks(state), rank: RANK.session },
   ];
 }
 
-/** What has the keys, who waits, the selected session's model and limits; the key hints at the right end. */
-export function statusLine(state: TuiState, layout: Layout, now = Date.now()) {
+/** What has the keys, who waits, the selected session's model; the key hints at the right end. */
+export function statusLine(state: TuiState, layout: Layout) {
   const hints = KEYS[modeOf(state)].map((h, i): Segment => ({
     chunks: hintChunks(h),
     rank: hintRank(i),
     right: true,
     chain: HINTS,
   }));
-  const kept = fitted([...statusSegments(state, now), ...hints], layout.width);
+  const kept = fitted([...statusSegments(state), ...hints], layout.width);
   return new StyledText(clipRow(spread(kept, layout.width), layout.width));
 }

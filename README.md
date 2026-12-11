@@ -91,7 +91,7 @@ plain `pan` opens host TUI (OpenTUI):
 - live transcript (no border)
 - info line in the composer's top border (like the `sessions (N)` title, which also shows `shown/total · filter "…"` when filtered): `folder@branch` (`repo/worktree` in a worktree) `●` dirty `↑`ahead `↓`behind, the target (`→ claude · <title>`, `→ 3 marked`), last notice; at the right end `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
 - composer
-- status line: what has the keys (`list` / `groups` / `write` / `panchestrator`), `⚑ N waiting`, the selection as `[model@effort · 5h%:reset · 7d%]` (model fills with the context use; limits are its account's first two usage windows), key hints. the permission mode sits right after the mode chip (`[ write ] auto [opus 5.5 …]`): the selected session's, else the one new sessions start in (or launch permissions while in `opt+p` panchestrator mode).
+- status line: what has the keys (`list` / `groups` / `write` / `panchestrator`), `⚑ N waiting`, the selection as `[model@effort]` (filled with the context use), key hints. the permission mode sits right after the mode chip (`[ write ] auto [opus 5.5 …]`): the selected session's, else the one new sessions start in (or launch permissions while in `opt+p` panchestrator mode).
 - typing sends to the marked / selected sessions.
 - `→` / `enter` on a row writes to it, `←` in an empty composer (or `esc`) goes back to the list; a click selects a row or the composer.
 - the box that has the keys takes the color of the status line's mode chip.

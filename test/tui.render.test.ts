@@ -376,7 +376,7 @@ describe("prompts", () => {
 });
 
 describe("model and context", () => {
-  test("a row's model fills with its context use; the status line brackets it as model@effort with the account's limits", async () => {
+  test("a row's model fills with its context use; the status line brackets it as model@effort", async () => {
     const spy = new Spy();
     const r = await rig(160, { wrap: spy.wrap });
     const [codex] = await r.pan.sessions();
@@ -384,7 +384,8 @@ describe("model and context", () => {
     const session = { ...codex!, model: "claude-opus-5-5", effort: "high", context };
     spy.emit({ type: "session", session });
     const frame = await r.until((f) => f.includes("opus 5.5"), "the model");
-    expect(linesOf(frame).at(-1)).toContain("[ opus 5.5@high  · 42%]");
+    expect(linesOf(frame).at(-1)).toContain("[ opus 5.5@high ]");
+    expect(linesOf(frame).at(-1)).not.toContain("42%");
     const row = r.t.captureSpans().lines.find((l) => l.spans.some((s) => s.text.includes("日本")))!;
     const filled = row.spans.filter((s) => s.bg.equals(TONE.yellow.color));
     const track = row.spans.filter((s) => s.bg.equals(TONE.faint.color));
