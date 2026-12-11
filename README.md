@@ -59,7 +59,7 @@ pan kill                              # stop the host and its sessions
 
 - `ls` states: ● live | ▶ running | ? waiting for you | ◆ open in its CLI (foreground or background) | · not attached.
 - `ID`: short unique native ID, interchangeable with `provider:id`.
-- Output: colored text for humans (24-bit when `COLORTERM` is `truecolor` or `24bit`, fallback 256 colors); pipes are plaintext. `NO_COLOR` turns color off; `FORCE_COLOR` forces it (`FORCE_COLOR=0` off). Scripts use `--json` (`ls`, `pending`, `profiles`, `groups`, `usage`).
+- Output: colored text for humans (24-bit when `COLORTERM` is `truecolor` or `24bit`, fallback 256 colors); pipes are plaintext. `NO_COLOR` turns color off; `FORCE_COLOR` forces it (`FORCE_COLOR=0` off). Scripts use `--json` (`ls`, `pending`, `profiles`, `groups`, `usage`); profile `env` literals print as `"***"` (`"$NAME"` and `""` as written).
 - Daemon: session commands and `pan serve` start a single daemon (port 7433, logs `~/.pan/daemon.log`). It keeps sessions alive after the TUI or CLI exits, and authenticates clients with a per-start bearer token (`~/.pan/daemon.json`, mode 0600).
 - Docs: [docs/api.md](docs/api.md), config: [docs/api.md#config](docs/api.md#config-panconfigjson-pan_home-to-move-it).
 

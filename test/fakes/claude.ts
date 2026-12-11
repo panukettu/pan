@@ -1,12 +1,12 @@
 /**
  * Just enough of `claude -p --input-format stream-json --output-format stream-json` for the driver tests.
- * User texts: PERMIT asks to run Bash, ASK asks three questions, ARGS replies with argv, COMPACT reports a
+ * User texts: PERMIT asks to run Bash, ASK asks three questions, ARGS replies with argv, ENV NAME with that env var, COMPACT reports a
  * compaction first, SUBAGENT has a sub-agent reply and a synthetic one after the main one, SETTINGS replies with the model,
  * effort and permission mode the control requests left (model "unknown" is refused, and bypassPermissions without
  * --allow-dangerously-skip-permissions, as the real CLI does), SKILLS reports one more command; anything else is echoed. Every turn reports
  * a rate limit, and every reply its usage.
  */
-import { argv as processArgv, stdout } from "node:process";
+import { argv as processArgv, env, stdout } from "node:process";
 
 type Json = Record<string, any>;
 
@@ -147,6 +147,9 @@ function onUser(text: string) {
   }
   if (text === "ARGS") {
     return say(argv.join(" "));
+  }
+  if (text.startsWith("ENV ")) {
+    return say(env[text.slice(4)] ?? "");
   }
   if (text === "SETTINGS") {
     return say(`${model} ${effort} ${mode}`);

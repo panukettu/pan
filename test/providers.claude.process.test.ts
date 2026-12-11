@@ -232,3 +232,26 @@ test("rate limits from another account's session update its own report, not the 
     }
   }
 });
+
+test("pan lists a profile's literal env values masked, and its sessions still get the real ones", async () => {
+  const home = path.join(cli.root, "masked-home");
+  mkdirSync(home);
+  const secret: Profile = {
+    ...profile,
+    id: "secret",
+    env: { MADE_UP_TOKEN: "made-up-secret", MADE_UP_REF: "$PATH" },
+  };
+  const config = testConfig(home, { profiles: [secret] });
+  const pan = new Pan({ config, drivers: { ...fakeDrivers().drivers, claude: driver } });
+  const events: PanEvent[] = [];
+  pan.subscribe((e) => events.push(e));
+  try {
+    const listed = (await pan.profiles()).find((p) => p.id === "secret");
+    expect(listed?.env).toEqual({ MADE_UP_TOKEN: "***", MADE_UP_REF: "$PATH" });
+    await pan.start({ profiles: ["secret"], cwd: home, text: "ENV MADE_UP_TOKEN" });
+    await until(() => events.some((e) => e.type === "turn" && e.phase === "ended"));
+    expect(JSON.stringify(events)).toContain("made-up-secret");
+  } finally {
+    await pan.dispose();
+  }
+});

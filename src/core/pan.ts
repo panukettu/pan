@@ -4,6 +4,7 @@ import nodePath from "node:path";
 import { agyDriver } from "../providers/agy/index.ts";
 import { claudeDriver } from "../providers/claude/index.ts";
 import { codexDriver } from "../providers/codex/index.ts";
+import { maskedProfile } from "../shared/env.ts";
 import { expandAll, isProvider } from "../shared/modes.ts";
 import { clip } from "../shared/text.ts";
 import { VERSION } from "../shared/version.ts";
@@ -755,7 +756,7 @@ export class Pan implements PanClient {
   }
 
   async profiles() {
-    return Promise.resolve(this.config.profiles);
+    return Promise.resolve(this.config.profiles.map(maskedProfile));
   }
 
   async groups() {
