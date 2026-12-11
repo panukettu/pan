@@ -19,6 +19,7 @@ import {
 
 import { terminalEnv } from "../shared/env.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
+import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type { PanClient, PanEvent, PendingPrompt, SessionInfo, TerminalCommand } from "../types.ts";
 import { clipboardImage, pastedImages } from "./attach.ts";
@@ -67,6 +68,7 @@ import {
   expandAncestors,
   toggleChildren,
   toggleGroupMarks,
+  totalSessions,
   type TuiInit,
   type Answer,
   type TuiState,
@@ -298,6 +300,7 @@ export class TuiApp {
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
   private title = "";
+  private hostVersion: string | null = null;
   /** a native CLI has the terminal */
   private suspended = false;
   /** the program status last reported */
@@ -421,12 +424,15 @@ export class TuiApp {
 
   /** Calls made while the host was lost failed: reload the snapshots and the open transcript unless it is loaded. */
   private async reload() {
+    this.hostVersion = null;
     await this.refresh();
     const id = this.state.selected;
     if (id && !this.state.timelines.has(id)) {
       await this.loadTimeline(id);
     }
-    this.state.notice = "reconnected";
+    if (!this.hostVersion || this.hostVersion === VERSION) {
+      this.state.notice = "reconnected";
+    }
   }
 
   /**
@@ -454,6 +460,22 @@ export class TuiApp {
     this.state.groups = await this.client.groups();
     this.state.prompts = await this.client.pending();
     this.state.amphetamine = await this.readAmphetamine();
+    await this.checkHostVersion();
+  }
+
+  private async checkHostVersion() {
+    if (this.hostVersion !== null) {
+      return;
+    }
+    try {
+      const version = await this.client.version();
+      this.hostVersion = version;
+      if (version && version !== VERSION && !this.state.notice) {
+        this.state.notice = `host ${version} ≠ tui ${VERSION} — pan kill to restart`;
+      }
+    } catch {
+      // older or unreachable host; ignore version check
+    }
   }
 
   private async readAmphetamine() {
@@ -957,7 +979,7 @@ export class TuiApp {
   }
 
   private startFilter() {
-    this.setDraft("/filter ");
+    this.setDraft(this.state.filter ? `/filter ${this.state.filter} ` : "/filter ");
     this.setFocus("composer");
   }
 
@@ -1190,16 +1212,9 @@ export class TuiApp {
     const { w, state } = this;
     const rows = height - BORDER;
     this.listRows = rows;
-    if (state.view === "groups") {
-      w.list.content = groupList(state, layout, rows);
-      w.listBox.title = clipCells(
-        ` groups (${visibleGroups(state).length}) · G sessions `,
-        layout.list,
-      );
-      return;
-    }
-    w.list.content = sessionList(state, layout, rows);
-    w.listBox.title = clipCells(` sessions (${visibleSessions(state).length}) `, layout.list);
+    w.list.content =
+      state.view === "groups" ? groupList(state, layout, rows) : sessionList(state, layout, rows);
+    w.listBox.title = listTitle(state, layout.list);
   }
 
   /** Frames tick while a turn runs: the spinners turn and the info line's elapsed time counts. */
@@ -1292,6 +1307,22 @@ export class TuiApp {
 
 function isRunning(session: SessionInfo) {
   return session.attached && session.state === "running";
+}
+
+const FILTER_TITLE_CELLS = 16;
+
+function listCount(shown: number, total: number, filtered: boolean) {
+  return filtered ? `${shown}/${total}` : String(shown);
+}
+
+function listTitle(state: TuiState, width: number) {
+  const filtered = Boolean(state.filter);
+  const filter = filtered ? ` · filter "${clipCells(state.filter, FILTER_TITLE_CELLS)}"` : "";
+  const title =
+    state.view === "groups"
+      ? ` groups (${listCount(visibleGroups(state).length, state.groups.length, filtered)})${filter} · G sessions `
+      : ` sessions (${listCount(visibleSessions(state).length, totalSessions(state), filtered)})${filter} `;
+  return clipCells(title, width);
 }
 
 function paintFrame(box: BoxRenderable, tone: Tone | null) {

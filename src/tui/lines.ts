@@ -171,11 +171,10 @@ function noticeSegment(state: TuiState, others: Segment[], width: number): Segme
 }
 
 const NEW_OUTPUT = "↓ new output · end";
-const INFO_RANK = { folder: 1, git: 2, filter: 3, upstream: 6 } as const;
+const INFO_RANK = { folder: 1, git: 2, upstream: 6 } as const;
 
 function infoSegments(state: TuiState, width: number, now: number): Segment[] {
   const { git } = state;
-  const filter = state.filter ? `filter "${clipCells(state.filter, 16)}"` : "";
   const target = { chunks: targetChunks(state, width), rank: 0 };
   const session = targetSession(state);
   const status = session ? stateText(state, session, now) : "";
@@ -190,7 +189,6 @@ function infoSegments(state: TuiState, width: number, now: number): Segment[] {
       chain: GIT,
     },
     target,
-    { chunks: [TONE.subtle.fg(filter)], rank: INFO_RANK.filter },
     noticeSegment(state, [target, ...right], width),
     ...right,
   ];
@@ -209,8 +207,8 @@ function titled(row: Row): Row {
 
 /**
  * The composer's top border in `frame`, the info in it: at the left, where new sessions start and its branch, what a
- * message goes to, the filter, the last notice; at the right, a hint while the transcript is scrolled up past new
- * output, then the target's state.
+ * message goes to, the last notice; at the right, a hint while the transcript is scrolled up past new output, then the
+ * target's state.
  */
 export function infoBorder(state: TuiState, layout: Layout, frame: Tone, now = Date.now()) {
   const inner = Math.max(0, layout.width - cells(CORNERS.left + CORNERS.right));

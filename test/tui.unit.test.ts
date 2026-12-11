@@ -10,6 +10,7 @@ import { parseStatus } from "../src/tui/git.ts";
 import { keyName } from "../src/tui/keys.ts";
 import { fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
 import { infoBorder, statusLine } from "../src/tui/lines.ts";
+import { choiceMatches, completeSlash } from "../src/tui/slash.ts";
 import {
   applyEvent,
   initialState,
@@ -832,5 +833,14 @@ describe("/amphetamine", () => {
     await runComposer(client, state, "/amphetamine off");
     expect(state.amphetamine).toEqual({ active: false, lidClosed: false });
     await expect(runComposer(client, state, "/amphetamine maybe")).rejects.toThrow("usage:");
+  });
+
+  test("slash completion offers choices for /perm and /amphetamine arguments", () => {
+    const empty = { commands: [], models: [], model: null };
+    expect(choiceMatches("/perm ", empty).map((c) => c.value)).toEqual(["ask", "auto", "full"]);
+    expect(completeSlash("/perm f", empty)).toBe("/perm full ");
+    expect(choiceMatches("/amphetamine ", empty).map((c) => c.value)).toEqual(["on", "off"]);
+    expect(completeSlash("/amphetamine o", empty)).toBe("/amphetamine o");
+    expect(completeSlash("/amphetamine of", empty)).toBe("/amphetamine off ");
   });
 });

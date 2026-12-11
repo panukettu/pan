@@ -736,15 +736,25 @@ describe("keys", () => {
     await r.until((f) => f.includes('no sessions match "zzz"'), "the filtered list");
   });
 
-  test("the list starts with the default filter; /filter --set-default saves a new one and applies it", async () => {
+  test("the list starts with the default filter; ctrl+f prefills it; /filter --set-default saves a new one and applies it", async () => {
     const r = await rig(120, {
       filter: "agy",
       ready: (f) => f.includes('no sessions match "agy"'),
     });
+    const initial = await r.frame();
+    expect(initial).toContain('sessions (0/1) · filter "agy"');
+    const initialComposerTop = initial
+      .split("\n")
+      .find((l) => l.startsWith("╭─ ") && l.includes("→ "))!;
+    expect(initialComposerTop).not.toContain('filter "agy"');
     r.t.mockInput.pressKey("f", { ctrl: true });
-    await r.t.mockInput.typeText("--set-default codex 2d");
+    await r.until((f) => composerRow(f).includes("│› /filter agy "), "prefilled filter");
+    r.t.mockInput.pressKey("a", { meta: true });
+    r.t.mockInput.pressBackspace();
+    await r.t.mockInput.typeText("/filter --set-default codex 2d");
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes("sessions (1)"), "the codex session listed");
+    const updated = await r.until((f) => f.includes("sessions (1/1)"), "the codex session listed");
+    expect(updated).toContain('sessions (1/1) · filter "codex 2d"');
     expect(r.saved).toEqual(["codex 2d"]);
   });
 
@@ -756,11 +766,11 @@ describe("keys", () => {
         throw new Error("disk full");
       },
     });
-    r.t.mockInput.pressKey("f", { ctrl: true });
-    await r.t.mockInput.typeText("--set-default codex");
+    r.t.mockInput.pressKey("/");
+    await r.t.mockInput.typeText("filter --set-default codex");
     r.t.mockInput.pressEnter();
     await r.until(
-      (f) => f.includes("sessions (1)") && f.includes("disk full") && !f.includes("→ none"),
+      (f) => f.includes("sessions (1/1)") && f.includes("disk full") && !f.includes("→ none"),
       "visible session selected and save error shown",
     );
   });
@@ -1262,5 +1272,17 @@ describe("transcript", () => {
       "refolded onto root",
     );
     expect(refolded).toContain("sessions (1)");
+  });
+
+  test("a host with a different version shows a mismatch notice on connect", async () => {
+    const wrap = (client: PanClient): PanClient =>
+      new Proxy(client, {
+        get: (target, key, receiver) =>
+          key === "version"
+            ? async () => Promise.resolve("0.5.0")
+            : Reflect.get(target, key, receiver),
+      });
+    const r = await rig(120, { wrap });
+    await r.until((f) => f.includes("host 0.5.0 ≠ tui"), "version mismatch notice");
   });
 });

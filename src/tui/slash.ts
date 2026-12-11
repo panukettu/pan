@@ -66,8 +66,20 @@ const NAMES = Object.keys(COMMANDS).filter(isCommand);
 /** `/name` (`//name`: the session's own only) while it is typed, before any argument */
 const TYPING = /^\/(?<own>\/?)(?<head>[\w:.-]*)$/u;
 const TYPED = /^\/(?<own>\/?)(?<head>[\w:.-]+)\s/u;
-/** `/model NAME` or `/effort LEVEL` while the argument is typed */
-const ARGUMENT = /^\/(?<name>model|effort) +(?<arg>\S*)$/u;
+/** `/model`, `/effort`, `/perm`, or `/amphetamine` while the argument is typed */
+const ARGUMENT = /^\/(?<name>model|effort|perm|amphetamine) +(?<arg>\S*)$/u;
+
+const STATIC_CHOICES: Partial<Record<string, Choice[]>> = {
+  perm: [
+    { value: "ask", about: "ask before edits and commands" },
+    { value: "auto", about: "allow edits, ask on commands" },
+    { value: "full", about: "allow everything without asking" },
+  ],
+  amphetamine: [
+    { value: "on", about: "keep Mac awake" },
+    { value: "off", about: "allow normal sleep" },
+  ],
+};
 
 /** cells of a help row's keys, indent included: the help view colors a row up to here as keys */
 export const HELP_KEYS = 29;
@@ -131,6 +143,10 @@ function efforts({ models, model }: Offer) {
 }
 
 function choicesFor(name: string, offer: Offer): Choice[] {
+  const fixed = STATIC_CHOICES[name];
+  if (fixed) {
+    return fixed;
+  }
   if (name === "model") {
     return offer.models.map((m) => ({ value: m.name, about: m.label === m.name ? "" : m.label }));
   }

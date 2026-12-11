@@ -224,13 +224,24 @@ function withChildren(
   return [session, ...under.flatMap((c) => withChildren(c, children, expanded, seen))];
 }
 
+function treeSessions(sessions: SessionInfo[], expanded: Set<string>) {
+  const ids = new Set(sessions.map((s) => s.id));
+  const children = Map.groupBy(sessions, (s) => s.parentId ?? "");
+  const roots = sessions.filter((s) => !s.parentId || !ids.has(s.parentId));
+  return roots.flatMap((s) => withChildren(s, children, expanded));
+}
+
 /** Shown sessions newest first, each followed by its expanded child / sub-agent sessions. */
 export function visibleSessions(state: TuiState) {
-  const shown = filteredSessions(state);
-  const ids = new Set(shown.map((s) => s.id));
-  const children = Map.groupBy(shown, (s) => s.parentId ?? "");
-  const roots = shown.filter((s) => !s.parentId || !ids.has(s.parentId));
-  return roots.flatMap((s) => withChildren(s, children, state.expandedParents));
+  return treeSessions(filteredSessions(state), state.expandedParents);
+}
+
+/** Total non-ephemeral sessions visible without the active filter (respecting collapsed sub-agents). */
+export function totalSessions(state: TuiState) {
+  return treeSessions(
+    state.sessions.filter((s) => !s.ephemeral),
+    state.expandedParents,
+  ).length;
 }
 
 function descendantsOf(
