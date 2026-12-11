@@ -92,7 +92,7 @@ Plain `pan` opens the host TUI (OpenTUI).
   (its worktree, if it has one). The first message carries the transcript (up to `handoffChars`), `git status`, and
   `TEXT` as the task (default: continue where the previous agent left off). The new session starts in the `/perm` mode,
   lists under its source (`↳`), and gets selected.
-- `/consult P1,P2 [QUESTION]`: asks the named profiles read-only, with the selected session's transcript, then sends
+- `/consult P1,P2 [QUESTION]`: asks the named profiles read-only, with the selected session's transcript (up to `handoffChars`), then sends
   their answers back to that session as a message (`N/M peers answered`). Without `QUESTION` they review the approach
   so far. CLI: `pan consult ID P1,P2 "QUESTION"`.
 - `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else `askProfile`, rendered as markdown above the composer while the transcript stays visible. `ctrl+y` dismisses it and deletes its session (also when `pan` quits); `opt+o` (`œ`) continues (lists its session); `opt+shift+o` (`Œ`) opens (lists and selects it). `opt+shift+o` sent as meta is `ESC O`, which terminals use as a key prefix, so type `Œ` or use the kitty protocol.
