@@ -572,8 +572,8 @@ export class Pan implements PanClient {
     const results = await Promise.allSettled(
       req.ids.map(async (id) => {
         const live = await this.ensureLive(id);
-        this.wakeWaits(live.info.id);
         await live.send(input);
+        this.wakeWaits(live.info.id);
       }),
     );
     const failed = results.flatMap((r, i) =>
@@ -655,13 +655,16 @@ export class Pan implements PanClient {
     await Promise.allSettled(descendants.map(async (child) => this.releaseOne(child)));
   }
 
-  private async releaseOne(live: LiveSession) {
-    const isOrchWorker = orchestratorRoot(live.info.parentId, this.live, this.store) !== null;
+  private async releaseOne(live: LiveSession, forceClean = false) {
+    const rootId = orchestratorRoot(live.info.parentId, this.live, this.store);
+    if (rootId) {
+      this.notifier.clearFor(rootId, [live.info.id]);
+    }
     await this.releaseLive(live);
     const tree = this.store.worktree(live.info.id);
-    const clean = this.config.worktreeCleanup === "delete" || isOrchWorker;
+    const clean = forceClean || this.config.worktreeCleanup === "delete" || rootId !== null;
     if (tree && clean && !this.inUse(tree)) {
-      await removeCleanWorktree(tree);
+      await this.withWorktreeLock(async () => removeCleanWorktree(tree));
     }
   }
 
@@ -834,7 +837,7 @@ export class Pan implements PanClient {
     const info = writable(await this.findInfo(id));
     const live = this.live.get(info.id);
     if (live) {
-      await this.releaseOne(live);
+      await this.releaseLive(live);
     }
     const profile = this.profile(info.profile);
     const argv = this.drivers[info.provider].terminal(info.nativeId, profile);
@@ -1043,7 +1046,7 @@ export class Pan implements PanClient {
       permissions: this.store.meta(info.id)?.permissions ?? this.config.permissions,
       model: null,
       ephemeral: false,
-      readOnly: false,
+      readOnly: Boolean(this.store.meta(info.id)?.readOnly),
       groupId: info.groupId,
       parentId: info.parentId,
       orchestrator: info.orchestrator,
@@ -1108,7 +1111,7 @@ export class Pan implements PanClient {
   private async restoredWorktree(id: string) {
     const tree = this.store.worktree(id);
     if (tree) {
-      await restoreWorktree(tree);
+      await this.withWorktreeLock(async () => restoreWorktree(tree));
     }
     return tree;
   }
@@ -1120,9 +1123,20 @@ export class Pan implements PanClient {
     }
     return this.withWorktreeLock(async () => {
       const trees: (Worktree | null)[] = [];
+      const reserved = this.store.worktreeBranches();
       const at = new Date();
       for (const profile of profiles) {
-        trees.push(await createWorktree({ cwd, home: this.config.home, label: profile.id, at }));
+        const tree = await createWorktree({
+          cwd,
+          home: this.config.home,
+          label: profile.id,
+          at,
+          reserved,
+        });
+        if (tree) {
+          reserved.add(tree.branch);
+        }
+        trees.push(tree);
       }
       return trees;
     });
@@ -1152,7 +1166,7 @@ export class Pan implements PanClient {
       this.store.putWorktree(live.info.id, tree);
       return live;
     } catch (error) {
-      await removeWorktree(tree);
+      await this.withWorktreeLock(async () => removeWorktree(tree));
       throw error;
     }
   }
@@ -1195,7 +1209,8 @@ export class Pan implements PanClient {
 
   private async attach(live: LiveSession, spec: OpenSpec) {
     const driver = this.drivers[spec.profile.provider];
-    const bridge = this.bridge && !spec.ephemeral ? this.bridge(live.token) : null;
+    const bridge =
+      this.bridge && !spec.ephemeral && !spec.readOnly ? this.bridge(live.token) : null;
     const { resume } = spec;
     const seed = resume ? await orEmpty(async () => driver.history(resume, spec.cwd)) : [];
     const ephemeral = spec.ephemeral && !spec.kept;
@@ -1228,6 +1243,7 @@ export class Pan implements PanClient {
       createdAt: Date.now(),
       permissions: spec.readOnly ? null : spec.permissions,
       orchestrator: Boolean(spec.orchestrator),
+      readOnly: spec.readOnly,
     });
   }
 
@@ -1248,8 +1264,12 @@ export class Pan implements PanClient {
     if (this.disposed || live.info.ephemeral) {
       return;
     }
-    if (live.info.orchestrator && event.type === "session" && event.session.state === "idle") {
-      this.notifier.onOrchestratorIdle(live.info.id);
+    if (
+      live.info.orchestrator &&
+      event.type === "session" &&
+      (event.session.state === "idle" || event.session.state === "error")
+    ) {
+      this.notifier.onOrchestratorSettled(live.info.id);
     }
     this.enqueueWorkerUpdate(live, event);
   }
@@ -1303,7 +1323,6 @@ export class Pan implements PanClient {
     this.live.delete(id);
     this.policies.delete(id);
     this.notifier.drop(id);
-    this.wakeWaits(id);
     this.cancelTurn(id);
   }
 
@@ -1319,7 +1338,7 @@ export class Pan implements PanClient {
   private async sendFirst(lives: LiveSession[], req: StartRequest) {
     const sent = await Promise.allSettled(lives.map(async (l) => firstTurn(l, req)));
     const failed = lives.filter((_, i) => sent[i]?.status === "rejected");
-    await Promise.allSettled(failed.map(async (l) => this.releaseLive(l)));
+    await Promise.allSettled(failed.map(async (l) => this.releaseOne(l, true)));
     const errors = sent.flatMap((r, i) =>
       r.status === "rejected" ? [`${lives[i]?.info.profile}: ${errorText(r.reason)}`] : [],
     );
@@ -1529,19 +1548,20 @@ export class Pan implements PanClient {
   }
 
   private registerWait(callerId: string, ids: string[]): WaitRegistration {
-    this.notifier.clearFor(callerId, ids);
     const entry: ActiveWait = { ids: new Set(ids), controller: new AbortController() };
     const waits = this.activeWaits.get(callerId) ?? new Set();
     waits.add(entry);
     this.activeWaits.set(callerId, waits);
     return {
       wake: entry.controller.signal,
-      leave: () => {
+      leave: (deliveredIds?: string[]) => {
         waits.delete(entry);
         if (waits.size === 0) {
           this.activeWaits.delete(callerId);
         }
-        this.notifier.clearFor(callerId, ids);
+        if (deliveredIds && deliveredIds.length > 0) {
+          this.notifier.clearFor(callerId, deliveredIds);
+        }
       },
     };
   }

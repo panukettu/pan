@@ -12,7 +12,7 @@ import type {
   SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { panHome, profileEnv } from "../../core/config.ts";
+import { isIsolated, panHome, profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, spawnLines } from "../../core/proc.ts";
@@ -114,6 +114,27 @@ function sessionModel(model: ModelInfo): SessionModel {
 const READ_ONLY_FLAGS = ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"];
 const DEFAULT_MCP_TOOL_TIMEOUT = "3600000";
 
+function findModel(name: string | null, models: SessionModel[]) {
+  return name ? models.find((m) => m.name === name || m.id === name) : undefined;
+}
+
+function checkEffort(effort: string, model: SessionModel | undefined) {
+  if (model && model.efforts.length > 0) {
+    if (!model.efforts.includes(effort)) {
+      throw unoffered({
+        owner: model.name,
+        kind: "effort",
+        value: effort,
+        offered: model.efforts,
+      });
+    }
+    return;
+  }
+  if (!isEffort(effort)) {
+    throw unoffered({ owner: "claude", kind: "effort", value: effort, offered: EFFORTS });
+  }
+}
+
 function claudeEnv(opts: OpenOptions) {
   const env = profileEnv(opts.profile);
   if (opts.bridge && !env["MCP_TOOL_TIMEOUT"] && !process.env["MCP_TOOL_TIMEOUT"]) {
@@ -178,6 +199,7 @@ export async function userContent(input: Input) {
 export class ClaudeSession implements Handle {
   readonly nativeId: string;
   private readonly profileId: string;
+  private readonly isolated: boolean;
   private readonly sink: DriverSink;
   private readonly proc: LineProc;
   private mcpConfigPath: string | null;
@@ -189,6 +211,7 @@ export class ClaudeSession implements Handle {
   private messageId = "";
   /** the model of the main thread's last reply, which keys its window in a result's `modelUsage` */
   private replyModel = "";
+  private currentModel: string | null = null;
   private context: ContextUse | null = null;
   private blockIds = new Map<number, string>();
   private requestSeq = 0;
@@ -198,6 +221,8 @@ export class ClaudeSession implements Handle {
   constructor(opts: OpenOptions, sink: DriverSink) {
     this.nativeId = opts.resume ?? crypto.randomUUID();
     this.profileId = opts.profile.id;
+    this.isolated = isIsolated(opts.profile);
+    this.currentModel = opts.model ?? opts.profile.model ?? null;
     this.sink = sink;
     this.mcpConfigPath = opts.bridge ? writeBridgeConfig(opts.bridge, this.nativeId) : null;
     try {
@@ -232,14 +257,21 @@ export class ClaudeSession implements Handle {
 
   async configure(settings: SessionSettings) {
     await this.refuseUnoffered(settings);
-    const { model, effort, permissions } = settings;
-    if (permissions) {
-      await this.request({ subtype: "set_permission_mode", mode: RUNTIME_MODES[permissions] });
-      this.sink({ type: "meta", permissions });
+    if (settings.permissions) {
+      await this.request({
+        subtype: "set_permission_mode",
+        mode: RUNTIME_MODES[settings.permissions],
+      });
+      this.sink({ type: "meta", permissions: settings.permissions });
     }
+    await this.applyModelAndEffort(settings);
+  }
+
+  private async applyModelAndEffort({ model, effort }: SessionSettings) {
     if (model) {
       const response = await this.request({ subtype: "set_model", model });
       const resolved = typeof response["model"] === "string" ? response["model"] : model;
+      this.currentModel = resolved;
       this.sink({ type: "meta", model: resolved });
     }
     if (effort) {
@@ -331,17 +363,26 @@ export class ClaudeSession implements Handle {
 
   /** The CLI takes models and efforts it doesn't offer, so pan refuses those before asking it. */
   private async refuseUnoffered({ model, effort }: SessionSettings) {
-    if (effort && !isEffort(effort)) {
-      throw unoffered({ owner: "claude", kind: "effort", value: effort, offered: EFFORTS });
-    }
-    if (!model) {
+    if (!model && !effort) {
       return;
     }
     const models = await this.models;
-    if (!models.some((m) => m.name === model || m.id === model)) {
+    const matched = this.checkModel(model, models);
+    if (effort) {
+      checkEffort(effort, matched ?? findModel(this.currentModel, models));
+    }
+  }
+
+  private checkModel(model: string | undefined, models: SessionModel[]) {
+    if (!model || this.isolated || models.length === 0) {
+      return undefined;
+    }
+    const matched = findModel(model, models);
+    if (!matched) {
       const offered = models.map((m) => m.name);
       throw unoffered({ owner: "claude", kind: "model", value: model, offered });
     }
+    return matched;
   }
 
   private offer(commands: SlashCommand[]) {

@@ -821,10 +821,24 @@ export const COMMANDS: Record<string, Command> = {
   send,
   show,
   open,
-  stop: simple(
-    { group: "sessions", args: "ID", about: "interrupt the current turn" },
-    async (c, a) => c.interrupt(a[0] ?? ""),
-  ),
+  stop: {
+    group: "sessions",
+    args: "[--cascade] ID",
+    about: "interrupt the current turn (--cascade also stops an orchestrator's workers)",
+    run: async (argv, config) => {
+      const { values, positionals } = parse(argv, { cascade: { type: "boolean" } });
+      const [id] = positionals;
+      if (!id) {
+        throw new UsageError("missing session ID");
+      }
+      await withHost(config, async (client) => {
+        await client.interrupt(
+          await resolveId(client, id),
+          values.cascade ? { cascade: true } : undefined,
+        );
+      });
+    },
+  },
   model: settingCommand("model", "NAME"),
   effort: settingCommand("effort", "LEVEL"),
   perm,

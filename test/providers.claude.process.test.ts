@@ -142,6 +142,9 @@ test("claude offers its CLI's models, then switches a session's model and effort
   await expect(pan.configure({ id, model: "unknown" })).rejects.toThrow(
     "claude has no model unknown (has: fake-opus, fake-haiku)",
   );
+  await expect(pan.configure({ id, model: "fake-opus", effort: "xhigh" })).rejects.toThrow(
+    "fake-opus has no effort xhigh (has: low, high, max)",
+  );
   expect((await pan.detail(id)).session.model).toBe("fake-opus");
   await pan.configure({ id, model: "claude-fake-opus-1" });
   expect((await pan.detail(id)).session.model).toBe("claude-fake-opus-1");
@@ -259,5 +262,31 @@ test("pan lists a profile's literal env values masked, and its sessions still ge
     expect(JSON.stringify(events)).toContain("made-up-secret");
   } finally {
     await pan.dispose();
+  }
+});
+
+test("isolated claude profiles accept proxy models outside the CLI's built-in list", async () => {
+  const keyed: Profile = {
+    id: "zai",
+    provider: "claude",
+    env: { ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic" },
+  };
+  const handle = await driver.open(
+    {
+      cwd: cli.root,
+      profile: keyed,
+      resume: null,
+      permissions: "ask",
+      bridge: null,
+      ephemeral: true,
+      readOnly: false,
+      model: null,
+    },
+    () => {},
+  );
+  try {
+    await handle.configure({ model: "glm-5.4" });
+  } finally {
+    await handle.close();
   }
 });

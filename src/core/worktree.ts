@@ -12,6 +12,8 @@ export interface WorktreeSpec {
   /** names the branch, e.g. the profile id */
   label: string;
   at: Date;
+  /** branches still referenced by existing sessions (e.g. after clean release) */
+  reserved?: ReadonlySet<string>;
 }
 
 interface GitRun {
@@ -53,10 +55,10 @@ async function branchExists(repo: string, branch: string) {
   return run.ok;
 }
 
-/** `name`, else `name-2`, `name-3`… whichever no branch has yet. */
-async function freeBranch(repo: string, name: string) {
+/** `name`, else `name-2`, `name-3`… whichever no branch or recorded session uses yet. */
+async function freeBranch(repo: string, name: string, reserved?: ReadonlySet<string>) {
   let branch = name;
-  for (let n = 2; await branchExists(repo, branch); n += 1) {
+  for (let n = 2; reserved?.has(branch) || (await branchExists(repo, branch)); n += 1) {
     branch = `${name}-${n}`;
   }
   return branch;
@@ -79,7 +81,11 @@ export async function createWorktree(spec: WorktreeSpec): Promise<Worktree | nul
     return null;
   }
   const base = await baseName(repo.out);
-  const branch = await freeBranch(repo.out, `pan/${base}/${spec.label}/${stamp(spec.at)}`);
+  const branch = await freeBranch(
+    repo.out,
+    `pan/${base}/${spec.label}/${stamp(spec.at)}`,
+    spec.reserved,
+  );
   const path = worktreePath(spec.home, repo.out, branch);
   await gitOrThrow(repo.out, ["worktree", "add", "-q", "-b", branch, path, head.out]);
   const prefix = await gitOrThrow(spec.cwd, ["rev-parse", "--show-prefix"]);

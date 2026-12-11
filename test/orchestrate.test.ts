@@ -658,4 +658,155 @@ describe("panchestrator core and MCP", () => {
     expect(existsSync(wtPath)).toBe(false);
     await pan.dispose();
   });
+
+  test("read_only persists across resume and omits MCP bridge; terminal keeps worktree; failed start cleans worktree", async () => {
+    const repo = await gitRepo();
+    const { pan, world, handle } = rig({
+      worktree: "none",
+      worktreeCleanup: "keep",
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
+    });
+    const orch = await pan.orchestrate({ cwd: repo, text: "FAST boss" });
+    const orchToken = tokenOf(world);
+
+    // read_only worker gets no MCP bridge and stays readOnly across release + resume
+    const ro = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: repo,
+      text: "FAST audit",
+      parentId: orch.id,
+      readOnly: true,
+    });
+    const roId = ro.sessions[0]?.id ?? "";
+    expect(world.opened.at(-1)?.readOnly).toBe(true);
+    expect(world.opened.at(-1)?.bridge).toBeNull();
+    await pan.release(roId);
+    await pan.send({ ids: [roId], text: "FAST followup" });
+    expect(world.opened.at(-1)?.readOnly).toBe(true);
+    expect(world.opened.at(-1)?.bridge).toBeNull();
+    await pan.release(roId);
+
+    // terminal() on a clean orchestrator worker keeps its worktree for the native CLI
+    const wt = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: repo,
+      text: "FAST takeover",
+      parentId: orch.id,
+    });
+    const wtSession = wt.sessions[0]!;
+    const cmd = await pan.terminal(wtSession.id);
+    expect(cmd.cwd).toBe(wtSession.cwd);
+    expect(existsSync(wtSession.cwd)).toBe(true);
+
+    // Same-minute worker after clean release gets a distinct branch/path (no collision on resume)
+    await pan.send({ ids: [wtSession.id], text: "FAST back" });
+    await pan.release(wtSession.id);
+    expect(existsSync(wtSession.cwd)).toBe(false);
+    const second = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: repo,
+      text: "FAST second",
+      parentId: orch.id,
+    });
+    expect(second.sessions[0]?.cwd).not.toBe(wtSession.cwd);
+    await pan.release(second.sessions[0]?.id ?? "");
+
+    // Failed firstTurn (BADSEND) cleans up its worktree instead of leaking it
+    const bad = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: repo,
+      text: "BADSEND fail start",
+      parentId: orch.id,
+    });
+    expect(bad.errors).toHaveLength(1);
+    const leaked = world.opened.at(-1)?.cwd ?? "";
+    expect(leaked).toContain("worktrees");
+    expect(existsSync(leaked)).toBe(false);
+
+    // interrupt_session supports cascade: true
+    const w = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: repo,
+      text: "PERMIT hold",
+      parentId: orch.id,
+    });
+    const wId = w.sessions[0]?.id ?? "";
+    await Bun.sleep(20);
+    const res = await callTool(handle, orchToken, "interrupt_session", {
+      session_id: wId,
+      cascade: true,
+    });
+    expect(res.isError).toBe(false);
+    await pan.dispose();
+  });
+
+  test("notifier delivers after orchestrator interrupt/steer, clears on worker release, and failed send does not wake wait", async () => {
+    const { pan, world, handle } = rig({
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "none" },
+    });
+    const orch = await pan.orchestrate({ cwd: "/work", text: "SLOW initial" });
+    const orchToken = tokenOf(world);
+    const orchNotices = () =>
+      world.sent.filter(
+        (m) => `${m.provider}:${m.nativeId}` === orch.id && m.text.startsWith("[pan]"),
+      );
+
+    // Mid-turn steer + non-cascading interrupt leaves orchestrator in error state; worker update still delivers
+    await pan.send({ ids: [orch.id], text: "SLOW mid-turn steer" });
+    await pan.interrupt(orch.id);
+    expect((await pan.detail(orch.id)).session.state).toBe("error");
+    const w1 = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST after interrupt",
+      parentId: orch.id,
+    });
+    await Bun.sleep(100);
+    expect(orchNotices()).toHaveLength(1);
+    expect(orchNotices()[0]?.text).toContain(w1.sessions[0]?.id ?? "");
+
+    // Releasing a worker within the batch window drops its queued update
+    const w2 = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST drop me",
+      parentId: orch.id,
+    });
+    await pan.release(w2.sessions[0]?.id ?? "");
+    await Bun.sleep(100);
+    expect(orchNotices()).toHaveLength(1);
+
+    // Invalid wait timeout does not discard queued updates; failed send does not wake active wait
+    await pan.send({ ids: [orch.id], text: "SLOW busy" });
+    const w3 = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST keep queued",
+      parentId: orch.id,
+    });
+    const badWait = await callTool(handle, orchToken, "wait_sessions", {
+      session_ids: [w3.sessions[0]?.id ?? ""],
+      timeout_sec: -1,
+    });
+    expect(badWait.isError).toBe(true);
+    await Bun.sleep(360);
+    expect(orchNotices()).toHaveLength(2);
+
+    const w4 = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "SLOW waiting target",
+      parentId: orch.id,
+    });
+    const waiting = callTool(handle, orchToken, "wait_sessions", {
+      session_ids: [w4.sessions[0]?.id ?? ""],
+      timeout_sec: 5,
+    });
+    await Bun.sleep(20);
+    await expect(pan.send({ ids: [orch.id], text: "BADSEND nope" })).rejects.toThrow("send failed");
+    const res = await waiting;
+    expect(res.text).not.toContain("interrupted by incoming message");
+    expect(res.text).toContain("codex heard: SLOW waiting target");
+    await pan.dispose();
+  });
 });

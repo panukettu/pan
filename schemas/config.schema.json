@@ -53,7 +53,7 @@
     "worktreeCleanup": {
       "enum": ["keep", "delete"],
       "default": "keep",
-      "description": "On release, \"delete\" removes a clean worktree (and its branch when it has no commits beyond the base); \"keep\" leaves both."
+      "description": "On release, \"delete\" removes a clean worktree (and its branch when it has no commits beyond the base); \"keep\" leaves both (clean worktrees of released panchestrator workers are still removed)."
     },
     "allowedOrigins": {
       "type": "array",

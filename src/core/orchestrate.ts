@@ -26,7 +26,7 @@ export interface ResolvedOrchestrate {
 
 export interface WaitRegistration {
   wake: AbortSignal;
-  leave: () => void;
+  leave: (deliveredIds?: string[]) => void;
 }
 
 export interface WaitHost {
@@ -263,15 +263,20 @@ function bindSignal(signal: AbortSignal | undefined, onFire: () => void) {
   if (!signal) {
     return null;
   }
-  signal.addEventListener("abort", onFire, { once: true });
   if (signal.aborted) {
     onFire();
+    return null;
   }
+  signal.addEventListener("abort", onFire, { once: true });
   return () => signal.removeEventListener("abort", onFire);
 }
 
-function settledOutcome(timedOut = false, interrupted = false, aborted: Error | null = null) {
-  return { timedOut, interrupted, aborted };
+const DONE_OUTCOME: WaitOutcome = { timedOut: false, interrupted: false, aborted: null };
+const TIMEOUT_OUTCOME: WaitOutcome = { timedOut: true, interrupted: false, aborted: null };
+const WAKE_OUTCOME: WaitOutcome = { timedOut: false, interrupted: true, aborted: null };
+
+function abortedOutcome(reason: unknown): WaitOutcome {
+  return { timedOut: false, interrupted: false, aborted: abortError(reason) };
 }
 
 function bindWait(
@@ -297,14 +302,14 @@ function bindWait(
   const off = host.subscribe((event) => {
     clearWaitingIfChanged(event, spec.initiallyWaiting);
     if (isDone(spec.ids, spec.mode, host, spec.initiallyWaiting)) {
-      finish(settledOutcome());
+      finish(DONE_OUTCOME);
     }
   });
-  const timer = setTimeout(() => finish(settledOutcome(true)), spec.timeoutMs);
-  unbindAbort = bindSignal(signals.abort, () =>
-    finish(settledOutcome(false, false, abortError(signals.abort?.reason))),
-  );
-  unbindWake = bindSignal(signals.wake, () => finish(settledOutcome(false, true)));
+  const timer = setTimeout(() => finish(TIMEOUT_OUTCOME), spec.timeoutMs);
+  unbindAbort = bindSignal(signals.abort, () => finish(abortedOutcome(signals.abort?.reason)));
+  if (!finished) {
+    unbindWake = bindSignal(signals.wake, () => finish(WAKE_OUTCOME));
+  }
 }
 
 async function awaitCondition(
@@ -356,23 +361,19 @@ function buildWaitSpec(req: WaitRequest, ids: string[], host: WaitHost): WaitSpe
   };
 }
 
-async function resolveWait(spec: WaitSpec, host: WaitHost, signals: WaitSignals) {
-  const outcome = await awaitCondition(spec, host, signals);
-  if (outcome.aborted) {
-    throw outcome.aborted;
-  }
-  const entries = await Promise.all(spec.ids.map(async (id) => entryFor(id, host)));
-  return makeWaitResult(entries, outcome);
-}
-
 function attachCaller(caller: string | null, ids: string[], host: WaitHost) {
   const turn = caller ? host.joinTurn?.(caller) : undefined;
   const reg = caller ? host.registerWait?.(caller, ids) : undefined;
+  let left = false;
   return {
     turnSignal: turn?.signal,
     wakeSignal: reg?.wake,
-    leave: () => {
-      reg?.leave();
+    leave: (deliveredIds?: string[]) => {
+      if (left) {
+        return;
+      }
+      left = true;
+      reg?.leave(deliveredIds);
       turn?.leave();
     },
   };
@@ -385,12 +386,19 @@ export async function waitForSessions(
 ): Promise<WaitResult> {
   const caller = req.callerId ? host.resolveId(req.callerId) : null;
   const ids = resolvedIds(req.ids, caller, host);
+  const spec = buildWaitSpec(req, ids, host);
   const handle = attachCaller(caller, ids, host);
   try {
-    return await resolveWait(buildWaitSpec(req, ids, host), host, {
+    const signals: WaitSignals = {
       abort: combineSignals(handle.turnSignal, signal),
       wake: handle.wakeSignal,
-    });
+    };
+    const outcome = await awaitCondition(spec, host, signals);
+    if (outcome.aborted) {
+      throw outcome.aborted;
+    }
+    handle.leave(ids.filter((id) => isSettled(id, host, spec.initiallyWaiting)));
+    return makeWaitResult(await Promise.all(ids.map(async (id) => entryFor(id, host))), outcome);
   } finally {
     handle.leave();
   }

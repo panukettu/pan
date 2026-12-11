@@ -26,6 +26,7 @@ function git(cwd: string, ...args: string[]) {
 function makeRepo() {
   mkdirSync(path.join(repo, "sub"), { recursive: true });
   git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "commit.gpgsign", "false");
   git(
     repo,
     "-c",

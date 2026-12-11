@@ -45,7 +45,7 @@ export class LiveSession {
   private readonly emit: Emit;
   private ready = false;
   private running = false;
-  private pendingSends = 0;
+  private startingTurn = false;
   private turnError: string | null = null;
   private onUsage: ((event: Extract<DriverEvent, { type: "usage" }>) => void) | null = null;
 
@@ -94,22 +94,27 @@ export class LiveSession {
     return replyFromItems(this.items);
   }
 
-  /** Send `input` and track pending sends until the turn starts/ends or the send fails. */
+  /** Send `input` and track an idle send until the turn starts/ends or the send fails. */
   async send(input: Input) {
     if (!this.handle) {
       throw new Error("session is not attached");
     }
-    this.pendingSends += 1;
+    const starting = !this.running;
+    if (starting) {
+      this.startingTurn = true;
+    }
     try {
       await this.handle.send(input);
     } catch (error) {
-      this.pendingSends = Math.max(0, this.pendingSends - 1);
+      if (starting) {
+        this.startingTurn = false;
+      }
       throw error;
     }
   }
 
   isInFlight() {
-    return this.pendingSends > 0 || this.running;
+    return this.startingTurn || this.running;
   }
 
   lastError() {
@@ -208,9 +213,7 @@ export class LiveSession {
 
   private onTurn(phase: "started" | "ended", error: string | null) {
     this.running = phase === "started";
-    if (phase === "started") {
-      this.pendingSends = Math.max(0, this.pendingSends - 1);
-    }
+    this.startingTurn = false;
     this.turnError = phase === "started" ? null : error;
     this.publish({ type: "turn", sessionId: this.info.id, phase, error });
     if (phase === "started") {
@@ -246,7 +249,7 @@ export class LiveSession {
       return;
     }
     this.handle = null;
-    this.pendingSends = 0;
+    this.startingTurn = false;
     const reason = error ?? "session process exited";
     this.turnError = error ?? this.turnError;
     if (this.running) {

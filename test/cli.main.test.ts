@@ -99,11 +99,13 @@ describe("pan CLI", () => {
     const file = path.join(home, "config.json");
     const env = {
       ANTHROPIC_AUTH_TOKEN: "made-up-secret",
+      HASH_TOKEN: "$2b$10$made-up-secret",
       OTHER_KEY: "$MADE_UP_REF",
       ANTHROPIC_API_KEY: "",
     };
     const masked = {
       ANTHROPIC_AUTH_TOKEN: "***",
+      HASH_TOKEN: "***",
       OTHER_KEY: "$MADE_UP_REF",
       ANTHROPIC_API_KEY: "",
     };
@@ -172,7 +174,7 @@ describe("pan CLI", () => {
     expect(bad.stderr).toContain("Unknown option '-x'");
     expect(bad.stderr).toEndWith("\nusage: pan ls [-n N] [-p provider] [-s search] [--json]\n");
     const stop = await cli(["stop"]);
-    expect(stop.stderr).toBe("pan: missing session ID\nusage: pan stop ID\n");
+    expect(stop.stderr).toBe("pan: missing session ID\nusage: pan stop [--cascade] ID\n");
     expect(existsSync(path.join(stop.home, "daemon.json"))).toBe(false);
     const effort = await cli(["effort", "abc123"]);
     expect(effort.stderr).toBe("pan: missing LEVEL\nusage: pan effort ID LEVEL\n");

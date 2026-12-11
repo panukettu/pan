@@ -37,11 +37,15 @@ export function formatWorkerUpdates(entries: WaitEntry[]) {
   return `[pan] worker update:\n\n${entries.map(formatEntry).join("\n\n")}`;
 }
 
-function isReadyToNotify(orch: LiveSession | undefined, host: NotifyHost) {
-  if (!orch || host.disposed() || host.isClosing(orch.info.id)) {
-    return false;
+function readyOrchestrator(rootId: string, host: NotifyHost): LiveSession | null {
+  if (host.disposed() || host.isClosing(rootId)) {
+    return null;
   }
-  return !orch.isInFlight() && orch.info.state === "idle";
+  const orch = host.liveOf(rootId);
+  if (!orch || orch.isInFlight()) {
+    return null;
+  }
+  return orch.info.state === "idle" || orch.info.state === "error" ? orch : null;
 }
 
 /** Queues settled worker updates per orchestrator, batching bursts and flushing when the orchestrator is idle. */
@@ -67,7 +71,7 @@ export class WorkerNotifier {
     this.schedule(rootId);
   }
 
-  onOrchestratorIdle(rootId: string) {
+  onOrchestratorSettled(rootId: string) {
     if (this.pending.has(rootId)) {
       this.schedule(rootId);
     }
@@ -104,10 +108,7 @@ export class WorkerNotifier {
   }
 
   private schedule(rootId: string) {
-    if (this.timers.has(rootId)) {
-      return;
-    }
-    if (!isReadyToNotify(this.host.liveOf(rootId), this.host)) {
+    if (this.timers.has(rootId) || !readyOrchestrator(rootId, this.host)) {
       return;
     }
     const timer = setTimeout(() => {
@@ -118,8 +119,8 @@ export class WorkerNotifier {
 
   private async flush(rootId: string) {
     this.timers.delete(rootId);
-    const orch = this.host.liveOf(rootId);
-    if (!isReadyToNotify(orch, this.host) || !orch) {
+    const orch = readyOrchestrator(rootId, this.host);
+    if (!orch) {
       return;
     }
     const batch = this.pending.get(rootId);

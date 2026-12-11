@@ -15,6 +15,7 @@ export interface SessionMeta {
   /** the mode pan last ran the session with; null for sessions it never ran */
   permissions: PermissionMode | null;
   orchestrator: boolean;
+  readOnly?: boolean;
   policy?: OrchestratorPolicy | null;
 }
 
@@ -27,6 +28,7 @@ interface MetaRow {
   created_at: number;
   permissions: PermissionMode | null;
   orchestrator: number;
+  read_only: number;
   policy: string | null;
 }
 
@@ -152,6 +154,7 @@ function toMeta(r: MetaRow): SessionMeta {
     createdAt: r.created_at,
     permissions: r.permissions,
     orchestrator: r.orchestrator === 1,
+    readOnly: r.read_only === 1,
     policy: parsePolicy(r.policy),
   };
 }
@@ -186,16 +189,20 @@ export class Store {
     if (!columns.some((c) => c.name === "policy")) {
       this.db.exec("alter table sessions add column policy text");
     }
+    if (!columns.some((c) => c.name === "read_only")) {
+      this.db.exec("alter table sessions add column read_only integer not null default 0");
+    }
   }
 
   putMeta(meta: SessionMeta) {
     this.db
       .query(
-        `insert into sessions (id, profile, group_id, parent_id, ephemeral, created_at, permissions, orchestrator, policy)
-         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        `insert into sessions (id, profile, group_id, parent_id, ephemeral, created_at, permissions, orchestrator, policy, read_only)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          on conflict(id) do update set profile = ?2, group_id = coalesce(?3, group_id),
            parent_id = coalesce(?4, parent_id), ephemeral = ?5, permissions = coalesce(?7, permissions),
-           orchestrator = max(orchestrator, ?8), policy = coalesce(?9, policy)`,
+           orchestrator = max(orchestrator, ?8), policy = coalesce(?9, policy),
+           read_only = max(read_only, ?10)`,
       )
       .run(
         meta.id,
@@ -207,6 +214,7 @@ export class Store {
         meta.permissions,
         meta.orchestrator ? 1 : 0,
         meta.policy ? JSON.stringify(meta.policy) : null,
+        meta.readOnly ? 1 : 0,
       );
   }
 
@@ -317,6 +325,11 @@ export class Store {
     }
     const { repo, path, cwd, branch, base } = row;
     return { repo, path, cwd, branch, base, baseCommit: row.base_commit };
+  }
+
+  worktreeBranches() {
+    const rows = this.db.query<{ branch: string }, []>("select branch from worktrees").all();
+    return new Set(rows.map((r) => r.branch));
   }
 
   /** The context window a model reported, for sessions of it whose listing doesn't tell. */

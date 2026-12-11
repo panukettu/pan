@@ -337,5 +337,15 @@ describe("MCP Streamable HTTP server", () => {
     expect(plain.replies.filter((r) => r.method === "notifications/progress")).toHaveLength(0);
     expect(plain.replies).toHaveLength(1);
     expect(plain.replies[0]?.id).toBe(8);
+
+    // Non-object agents entries fail with a clear validation error
+    const badAgents = await send(
+      handle,
+      token,
+      call(9, "start_sessions", { agents: [null], prompt: "hi" }),
+      "application/json",
+    );
+    expect(badAgents.replies[0]?.result?.content?.[0]?.text).toContain("{profile");
+    await pan.dispose();
   });
 });

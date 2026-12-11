@@ -12,6 +12,7 @@ export function terminalEnv(
 }
 
 const MASK = "***";
+const ENV_REF = /^\$[A-Za-z_]\w*$/u;
 
 /** A profile as shown to users and agents: literal env values masked, `$NAME` references and empty strings kept. */
 export function maskedProfile(profile: Profile): Profile {
@@ -23,5 +24,5 @@ export function maskedProfile(profile: Profile): Profile {
 }
 
 function maskedValue(value: string) {
-  return value === "" || value.startsWith("$") ? value : MASK;
+  return value === "" || ENV_REF.test(value) ? value : MASK;
 }

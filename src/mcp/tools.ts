@@ -142,12 +142,21 @@ function worktreeModeOf(value: unknown): WorktreeMode | undefined {
   throw new Error(`unknown worktree mode "${shown}" (none, worktree)`);
 }
 
+function parseStartAgent(value: unknown): StartAgent {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("each agent must be an object {profile, model?, effort?}");
+  }
+  const entry = wire<Record<string, unknown>>(value);
+  const profile = str(entry["profile"]);
+  if (!profile) {
+    throw new Error("each agent must be an object {profile, model?, effort?}");
+  }
+  return { profile, ...settingsOf(entry) };
+}
+
 function agentsOf(args: Record<string, unknown>): StartAgent[] {
   const agents = Array.isArray(args["agents"]) ? args["agents"] : [];
-  return agents.map((a) => {
-    const entry = wire<Record<string, unknown>>(a);
-    return { profile: str(entry["profile"]), ...settingsOf(entry) };
-  });
+  return agents.map(parseStartAgent);
 }
 
 async function start(ctx: ToolContext, args: Record<string, unknown>) {
@@ -226,7 +235,7 @@ async function forbidSelf(ctx: ToolContext, target: string, action: string) {
 async function interruptSession(ctx: ToolContext, args: Record<string, unknown>) {
   const id = str(args["session_id"]);
   await forbidSelf(ctx, id, "interrupt");
-  await ctx.api.interrupt(id);
+  await ctx.api.interrupt(id, args["cascade"] === true ? { cascade: true } : undefined);
   return `Interrupted ${id}.`;
 }
 
@@ -367,10 +376,18 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "interrupt_session",
-    description: "Interrupt a running session's current turn without closing its process.",
+    description:
+      "Interrupt a running session's current turn without closing its process. Pass cascade: true on an orchestrator to also interrupt its running/waiting descendants.",
     inputSchema: {
       type: "object",
-      properties: { session_id: { type: "string" } },
+      properties: {
+        session_id: { type: "string" },
+        cascade: {
+          type: "boolean",
+          description:
+            "Also interrupt running/waiting descendants (orchestrators only; default false).",
+        },
+      },
       required: ["session_id"],
     },
     run: interruptSession,
@@ -378,7 +395,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "release_session",
     description:
-      "Stop pan's process for a session (frees an orchestrator maxAgents slot and removes a clean worktree when configured).",
+      "Stop pan's process for a session (frees an orchestrator maxAgents slot and removes a clean worktree for orchestrator workers or when worktreeCleanup is delete).",
     inputSchema: {
       type: "object",
       properties: { session_id: { type: "string" } },

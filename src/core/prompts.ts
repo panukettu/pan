@@ -87,7 +87,7 @@ export interface OrchestratePromptSpec {
 export function orchestratePrompt(spec: OrchestratePromptSpec) {
   const worktreeLine =
     spec.worktree === "worktree"
-      ? 'Workers run in isolated git worktrees by default (paths returned by start_sessions). Instruct editing workers to commit on their branch so you can diff or merge from the main repo. Pass read_only: true or worktree: "none" on start_sessions for read-only/review tasks so they run in cwd directly without creating unused branches.'
+      ? 'Workers run in isolated git worktrees by default (paths returned by start_sessions). Instruct editing workers to commit on their branch so you can diff or merge from the main repo. Pass worktree: "none" for reviews/checks that need shell commands (e.g. git diff/tests) in cwd without a branch, or read_only: true for file-reading research with no edits or shell.'
       : "Workers share this working folder; partition file ownership so parallel workers do not clobber each other.";
   return [
     "<orchestrator>",
