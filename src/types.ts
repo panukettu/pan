@@ -250,12 +250,18 @@ export interface SessionQuery {
   search?: string;
 }
 
+/** A profile to start; `all` stands for the three agents. Its first turn runs on the model and effort given. */
+export interface StartAgent {
+  profile: string;
+  model?: string;
+  effort?: string;
+}
+
 export interface StartRequest extends Input {
-  profiles: string[];
+  agents: StartAgent[];
   cwd: string;
   /** default: the parent's mode when `parentId` is set, else the config's */
   permissions?: PermissionMode;
-  model?: string;
   title?: string;
   /** the session starting these; a `bridge:<token>` id resolves to it */
   parentId?: string;

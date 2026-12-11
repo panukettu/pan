@@ -87,7 +87,7 @@ async function afterTurn(pan: Pan, act: () => Promise<string>) {
 /** Starts a session on the profile and returns what pan shows of it once its first turn ended. */
 export async function afterFirstTurn(pan: Pan, profile: string, text: string) {
   const { session } = await afterTurn(pan, async () => {
-    const { sessions } = await pan.start({ profiles: [profile], cwd: tmpdir(), text });
+    const { sessions } = await pan.start({ agents: [{ profile: profile }], cwd: tmpdir(), text });
     return sessions[0]?.id ?? "";
   });
   return session;

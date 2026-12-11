@@ -55,7 +55,11 @@ async function sseReply(response: Response): Promise<McpReply> {
 
 describe("MCP Streamable HTTP bridge", () => {
   test("authenticates, requires x-pan-session, and streams tool replies as the calling session", async () => {
-    const started = await pan.start({ profiles: ["claude"], cwd: "/work", text: "mcp source" });
+    const started = await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "mcp source",
+    });
     const id = started.sessions[0]?.id ?? "";
     const bridge = world.opened.at(-1)?.bridge;
     expect(bridge?.url).toBe(`http://127.0.0.1:${port}/mcp`);

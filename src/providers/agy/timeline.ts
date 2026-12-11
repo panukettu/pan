@@ -82,7 +82,10 @@ function configMeta(options: SessionConfigOption[]): DriverEvent {
 }
 
 /** The values a select option offers, out of their groups. */
-function choices(options: SessionConfigOption[], category: string): SessionConfigSelectOption[] {
+export function choices(
+  options: SessionConfigOption[],
+  category: string,
+): SessionConfigSelectOption[] {
   const option = options.find((o) => o.category === category);
   if (option?.type !== "select") {
     return [];

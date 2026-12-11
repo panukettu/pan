@@ -43,7 +43,11 @@ const turnEnded = (list: PanEvent[], id: string) =>
 const lastConnection = () => events.findLast((e) => e.type === "connection");
 
 async function startFast(text: string) {
-  const result = await pan.start({ profiles: ["claude"], cwd: "/work", text: `FAST ${text}` });
+  const result = await pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: "/work",
+    text: `FAST ${text}`,
+  });
   return result.sessions[0]?.id ?? "";
 }
 
@@ -56,7 +60,11 @@ describe("event subscription", () => {
     only.subscribe((e) => seen.only.push(e));
     none.subscribe((e) => seen.none.push(e));
 
-    const group = await pan.start({ profiles: ["claude", "codex"], cwd: "/work", text: "FAST" });
+    const group = await pan.start({
+      agents: [{ profile: "claude" }, { profile: "codex" }],
+      cwd: "/work",
+      text: "FAST",
+    });
     await pan.send({ ids: [mine], text: "FAST again" });
     await until(() => turnEnded(seen.only, mine), "the subscribed session's turn end");
     await none.profiles();

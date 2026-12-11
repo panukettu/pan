@@ -1,4 +1,4 @@
-import type { ImgProvider, PermissionMode, ProviderId } from "../types.ts";
+import type { ImgProvider, PermissionMode, ProviderId, StartAgent } from "../types.ts";
 
 const PROVIDERS: readonly ProviderId[] = ["claude", "codex", "agy"];
 const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
@@ -25,4 +25,24 @@ export function nextPermissionMode(mode: PermissionMode): PermissionMode {
 /** `all` in a profile list stands for the three agents. */
 export function expandAll(profiles: string[]) {
   return [...new Set(profiles.flatMap((p): string[] => (p === "all" ? [...PROVIDERS] : [p])))];
+}
+
+/** Each agent once, `all` expanded to the three agents, each taking the model and effort it was given with. */
+export function expandAgents(agents: StartAgent[]) {
+  const expanded = agents.flatMap((a) =>
+    expandAll([a.profile]).map((profile) => ({ ...a, profile })),
+  );
+  return expanded.filter((a, i) => expanded.findIndex((b) => b.profile === a.profile) === i);
+}
+
+/** An agent written `profile[/model][@effort]`, e.g. `codex/gpt-6.2-astra@high`. */
+export function parseAgent(text: string): StartAgent {
+  const at = text.lastIndexOf("@");
+  const head = at === -1 ? text : text.slice(0, at);
+  const slash = head.indexOf("/");
+  return {
+    profile: slash === -1 ? head : head.slice(0, slash),
+    ...(slash === -1 ? {} : { model: head.slice(slash + 1) }),
+    ...(at === -1 ? {} : { effort: text.slice(at + 1) }),
+  };
 }

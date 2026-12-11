@@ -13,6 +13,7 @@ import type {
   SessionModel,
   SessionSettings,
 } from "../../types.ts";
+import { unoffered } from "../offer.ts";
 import { answerText, dropRequest, questionPrompt, requireOption } from "../questions.ts";
 import type { CodexHost } from "./host.ts";
 import { mapItem } from "./items.ts";
@@ -132,15 +133,16 @@ function sessionModel(model: Model): SessionModel {
   return { name: model.model, label: model.displayName, id: model.model, efforts };
 }
 
-/** The catalog entry for the model, refusing a model or an effort it doesn't list. */
+/** The catalog entry for the model, refusing a model or an effort it doesn't list; a refusal names the shown ones. */
 function checkedModel(models: Model[], model: string, effort: string | undefined) {
   const found = models.find((m) => m.model === model || m.id === model);
   if (!found) {
-    throw new Error(`codex has no model ${model}`);
+    const offered = models.filter((m) => !m.hidden).map((m) => m.model);
+    throw unoffered({ owner: "codex", kind: "model", value: model, offered });
   }
   const efforts = found.supportedReasoningEfforts.map((e) => e.reasoningEffort);
   if (effort && !efforts.includes(effort)) {
-    throw new Error(`${found.model} has no effort ${effort} (has: ${efforts.join(", ")})`);
+    throw unoffered({ owner: found.model, kind: "effort", value: effort, offered: efforts });
   }
   return found;
 }

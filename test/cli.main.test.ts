@@ -107,10 +107,7 @@ describe("pan CLI", () => {
       OTHER_KEY: "$MADE_UP_REF",
       ANTHROPIC_API_KEY: "",
     };
-    await Bun.write(
-      file,
-      JSON.stringify({ profiles: [{ id: "keyed", provider: "claude", env }] }),
-    );
+    await Bun.write(file, JSON.stringify({ profiles: [{ id: "keyed", provider: "claude", env }] }));
     const json = await cli(["profiles", "--json"], home);
     expect(json.code).toBe(0);
     expect(JSON.parse(json.stdout)).toContainEqual(

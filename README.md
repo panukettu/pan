@@ -21,7 +21,7 @@ curl -fsSL https://2p.gs/pan.sh | bash
 
 The MCP server `pan` provides:
 
-`ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`, `configure_session`, `wait_sessions`, `interrupt_session`, `release_session`.
+`ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`, `configure_session`, `wait_sessions`, `interrupt_session`, `release_session`. `start_sessions` takes `agents: [{profile, model?, effort?}]`, so a worker's first prompt runs on its own model and effort.
 
 **No credentials or agent loops**, but **use at your own risk**; see [docs/architecture.md](docs/architecture.md).
 
@@ -31,6 +31,7 @@ The MCP server `pan` provides:
 pan                                   # TUI
 pan ls                                # list, latest first, short id
 pan new -p claude,codex,agy -w "review src/parser.ts"     # group + watch (1-line/agent)
+pan new -p claude@max,codex/gpt-6.2-astra@high "plan it"  # profile[/model][@effort] per agent
 pan send g:1a2b3c4d "now write the tests"                 # follow-up to the whole group
 pan send 019a2b3c "only you: fix the lint"                # or to one (any unique id prefix)
 pan show 6fac96 -f                    # output + live follow (needs host)
@@ -87,7 +88,7 @@ Plain `pan` opens the host TUI (OpenTUI).
 #### Commands
 
 - `?`: shows keys (`?` / `esc` to close).
-- `/new claude,codex,agy TEXT`: starts a group with `permissions` from `/perm`.
+- `/new claude,codex,agy TEXT`: starts a group with `permissions` from `/perm`. An agent written `profile/model@effort` (either part optional, e.g. `codex/gpt-6.2-astra@high`) runs its first prompt on that model and effort; one its profile doesn't offer fails, naming the ones it offers.
 - `opt+p` (`π`) / `/chestrator PROMPT`: launches a panchestrator session in the cwd. `opt+p` switches the composer to panchestrator mode with its own draft (`shift+tab` cycles launch permissions, `opt+↑` / `opt+↓` or `hyper+↑` / `hyper+↓` sets max agents, `enter` launches and auto-expands workers, `esc` cancels).
 - `/handoff PROFILE [TEXT]`: continues the selected session's task in a new session on `PROFILE`, in the same folder
   (its worktree, if it has one). The first message carries the transcript (up to `handoffChars`), `git status`, and
@@ -110,7 +111,7 @@ Plain `pan` opens the host TUI (OpenTUI).
   - Defaults: `--set-default agy 12h` applies a filter and saves it as `filter` in config so the list starts with it; `--clear-default` drops the saved default; `--clear` clears both.
 - `o`: opens the session in its own CLI.
 - `O`: in Rex, opens it in its own CLI in a pane beside `pan` (`pan open ID`) while `pan` keeps running.
-- `/model NAME`, `/effort LEVEL`: sets the selected session's model or reasoning effort from its next turn (one session per call; a group needs one per session). Checked by the provider: claude `set_model` (effort: low…max), codex `model/list`, agy the session's config options.
+- `/model NAME`, `/effort LEVEL`: sets the selected session's model or reasoning effort from its next turn (one session per call; a group needs one per session). Checked against what the session offers (claude: its `initialize` models, effort low…max; codex: `model/list`; agy: its config options); a refusal names the ones offered.
 - `/perm ask|auto|full`: sets the selected session's permission mode (running or not; kept on resume) and the mode new sessions start in.
 - `/NAME ARGS`: runs one of the selected session's own commands or skills (claude slash commands, codex skills + `/compact`, agy commands) as a turn; suggested after `pan`'s own. `//NAME` sends it even when `pan` has a command of that name or the session doesn't list it.
 - `/amphetamine [on|off]`: toggles keeping macOS awake via `caffeinate -dimsu`, and blocks lid-closed sleep via `pmset -a disablesleep 1/0` when a passwordless sudoers rule is configured. Sleep restores automatically on toggle-off or daemon exit/crash. Shows `⚡ awake` / `⚡ awake+lid` in the status line (CLI: `pan amphetamine [on|off|status]`).

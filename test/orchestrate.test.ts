@@ -166,23 +166,32 @@ describe("panchestrator core and MCP", () => {
 
     // Disallowed profile rejected (including via "all")
     const bad = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["claude"],
+      agents: [{ profile: "claude" }],
       prompt: "FAST nope",
     });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain("allowedProfiles");
 
     const badAll = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["all"],
+      agents: [{ profile: "all" }],
       prompt: "FAST nope",
     });
     expect(badAll.isError).toBe(true);
 
     // Parallel start_sessions calls cannot race past maxAgents: 2
     const [r1, r2, r3] = await Promise.all([
-      callTool(handle, orchToken, "start_sessions", { agents: ["codex"], prompt: "FAST w1" }),
-      callTool(handle, orchToken, "start_sessions", { agents: ["agy"], prompt: "FAST w2" }),
-      callTool(handle, orchToken, "start_sessions", { agents: ["codex"], prompt: "FAST w3" }),
+      callTool(handle, orchToken, "start_sessions", {
+        agents: [{ profile: "codex" }],
+        prompt: "FAST w1",
+      }),
+      callTool(handle, orchToken, "start_sessions", {
+        agents: [{ profile: "agy" }],
+        prompt: "FAST w2",
+      }),
+      callTool(handle, orchToken, "start_sessions", {
+        agents: [{ profile: "codex" }],
+        prompt: "FAST w3",
+      }),
     ]);
     const okCount = [r1, r2, r3].filter((r) => !r.isError).length;
     const errCount = [r1, r2, r3].filter((r) => r.isError).length;
@@ -198,7 +207,7 @@ describe("panchestrator core and MCP", () => {
     // Grandchild cannot bypass maxAgents or allowedProfiles
     const workerToken = tokenOf(world);
     const grand = await callTool(handle, workerToken, "start_sessions", {
-      agents: ["codex"],
+      agents: [{ profile: "codex" }],
       prompt: "FAST grandchild",
     });
     expect(grand.isError).toBe(true);
@@ -211,7 +220,7 @@ describe("panchestrator core and MCP", () => {
     expect(rel.isError).toBe(false);
 
     const w4 = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["codex"],
+      agents: [{ profile: "codex" }],
       prompt: "FAST w4",
     });
     expect(w4.isError).toBe(false);
@@ -226,13 +235,13 @@ describe("panchestrator core and MCP", () => {
     const orchToken = tokenOf(world);
 
     const fast = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "FAST quick",
       parentId: orch.id,
     });
     const slow = await pan.start({
-      profiles: ["agy"],
+      agents: [{ profile: "agy" }],
       cwd: "/work",
       text: "SLOW later",
       parentId: orch.id,
@@ -247,7 +256,7 @@ describe("panchestrator core and MCP", () => {
 
     // Worker hitting permission prompt settles wait with prompt summary
     const perm = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "PERMIT_SLOW dangerous",
       parentId: orch.id,
@@ -288,7 +297,7 @@ describe("panchestrator core and MCP", () => {
     expect(serialized.timedOut).toBe(false);
     const ac = new AbortController();
     const slow2 = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "SLOW abort me",
       parentId: orch.id,
@@ -303,7 +312,7 @@ describe("panchestrator core and MCP", () => {
 
     // Worker crash preserves error
     const crash = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "CRASH boom",
       parentId: orch.id,
@@ -314,7 +323,7 @@ describe("panchestrator core and MCP", () => {
 
     // Interrupting orchestrator immediately cancels its in-flight wait_sessions (no deadlock)
     const stuck = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "SLOW still working",
       parentId: orch.id,
@@ -339,7 +348,7 @@ describe("panchestrator core and MCP", () => {
     const orch = await pan.orchestrate({ cwd: "/work", text: "SLOW orch" });
     const orchToken = tokenOf(world);
     const w1 = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "PERMIT hold",
       parentId: orch.id,
@@ -409,7 +418,7 @@ describe("panchestrator core and MCP", () => {
     });
     await pan2.send({ ids: [orch.id], text: "FAST resumed" });
     const w1 = await pan2.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "FAST w1",
       parentId: orch.id,
@@ -426,7 +435,12 @@ describe("panchestrator core and MCP", () => {
 
     // Releasing w1 and starting w2 then resuming w1 cannot bypass maxAgents: 1
     await pan2.release(w1Id);
-    await pan2.start({ profiles: ["codex"], cwd: "/work", text: "FAST w2", parentId: orch.id });
+    await pan2.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST w2",
+      parentId: orch.id,
+    });
     await expect(pan2.send({ ids: [w1Id], text: "FAST resume bypass" })).rejects.toThrow(
       "maxAgents",
     );
@@ -442,7 +456,11 @@ describe("panchestrator core and MCP", () => {
         statuses.push(`${event.session.state}:${event.session.status}`);
       }
     });
-    const started = await pan.start({ profiles: ["codex"], cwd: "/work", text: "PERMIT work" });
+    const started = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "PERMIT work",
+    });
     const id = started.sessions[0]?.id ?? "";
     await Bun.sleep(25);
     const waiting = await pan.detail(id);
@@ -472,7 +490,7 @@ describe("panchestrator core and MCP", () => {
 
     // Idle orchestrator gets woken when a worker finishes without wait_sessions
     const w1 = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["codex"],
+      agents: [{ profile: "codex" }],
       prompt: "FAST task one",
     });
     expect(w1.isError).toBe(false);
@@ -483,13 +501,13 @@ describe("panchestrator core and MCP", () => {
     // Busy orchestrator batches multiple worker updates and receives them once its turn ends
     await pan.send({ ids: [orch.id], text: "SLOW thinking" });
     const w2 = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "FAST batch A",
       parentId: orch.id,
     });
     const w3 = await pan.start({
-      profiles: ["agy"],
+      agents: [{ profile: "agy" }],
       cwd: "/work",
       text: "PERMIT batch B",
       parentId: orch.id,
@@ -507,7 +525,7 @@ describe("panchestrator core and MCP", () => {
 
     // Worker actively waited on via wait_sessions does NOT emit a duplicate push notification
     const w4 = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "SLOW waited",
       parentId: orch.id,
@@ -524,7 +542,7 @@ describe("panchestrator core and MCP", () => {
 
     // Crashing worker sends a single deduplicated update (not separate turn + exit updates)
     const w5 = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "CRASH boom",
       parentId: orch.id,
@@ -548,7 +566,7 @@ describe("panchestrator core and MCP", () => {
     const orch = await pan.orchestrate({ cwd: "/work", text: "FAST boss" });
     const orchToken = tokenOf(world);
     const worker = await pan.start({
-      profiles: ["codex"],
+      agents: [{ profile: "codex" }],
       cwd: "/work",
       text: "SLOW long job",
       parentId: orch.id,
@@ -583,7 +601,7 @@ describe("panchestrator core and MCP", () => {
 
     // read_only: true defaults worktree to "none" and opens driver readOnly
     const ro = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["codex"],
+      agents: [{ profile: "codex" }],
       prompt: "FAST review",
       read_only: true,
     });
@@ -593,7 +611,7 @@ describe("panchestrator core and MCP", () => {
 
     // worktree: "none" runs directly in cwd without readOnly
     const direct = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["agy"],
+      agents: [{ profile: "agy" }],
       prompt: "FAST inspect",
       worktree: "none",
     });
@@ -603,7 +621,7 @@ describe("panchestrator core and MCP", () => {
 
     // Invalid worktree mode is rejected
     const badWt = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["codex"],
+      agents: [{ profile: "codex" }],
       prompt: "FAST bad",
       worktree: "bogus",
     });
@@ -611,7 +629,7 @@ describe("panchestrator core and MCP", () => {
 
     // Default worker gets a worktree; releasing a clean orchestrator worker removes it even under worktreeCleanup: "keep"
     const wt = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["codex"],
+      agents: [{ profile: "codex" }],
       prompt: "FAST wt worker",
     });
     expect(wt.isError).toBe(false);
@@ -623,12 +641,12 @@ describe("panchestrator core and MCP", () => {
 
     // maxAgents error shows worker states so caller knows which are idle
     const wt2 = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["agy"],
+      agents: [{ profile: "agy" }],
       prompt: "FAST fill",
     });
     expect(wt2.isError).toBe(false);
     const over = await callTool(handle, orchToken, "start_sessions", {
-      agents: ["codex"],
+      agents: [{ profile: "codex" }],
       prompt: "FAST over",
     });
     expect(over.isError).toBe(true);

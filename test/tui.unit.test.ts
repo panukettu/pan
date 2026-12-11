@@ -594,6 +594,19 @@ describe("/new", () => {
     );
     expect(mixed.notice).toBe("started claude · failed: agy: no login");
   });
+
+  test("an agent written profile/model@effort starts on that model and effort", async () => {
+    const client = starting({ sessions: [], errors: [] });
+    await runComposer(client, stateWith("a", []), "/new claude@max,codex/gpt-6.2-astra@high hi");
+    expect(client.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agents: [
+          { profile: "claude", effort: "max" },
+          { profile: "codex", model: "gpt-6.2-astra", effort: "high" },
+        ],
+      }),
+    );
+  });
 });
 
 describe("transcript", () => {

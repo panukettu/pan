@@ -45,7 +45,7 @@ async function untilEnded(ids: string[], timeoutMs: number) {
 describe.if(live)("real provider CLIs", () => {
   test("three agents read a file in parallel, then answer a group follow-up", async () => {
     const result = await pan.start({
-      profiles: ["claude", "codex", "agy"],
+      agents: [{ profile: "claude" }, { profile: "codex" }, { profile: "agy" }],
       cwd: work,
       text: "Read note.txt and reply with only the secret word.",
       permissions: "auto",
