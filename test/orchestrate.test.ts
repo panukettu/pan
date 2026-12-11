@@ -276,7 +276,13 @@ describe("panchestrator core and MCP", () => {
     expect(selfWait.isError).toBe(true);
     expect(selfWait.text).toContain("own session");
 
-    // Aborting external signal (SSE disconnect) cancels in-flight Pan.wait immediately
+    // Aborting external signal (SSE disconnect) cancels in-flight Pan.wait immediately;
+    // a serialized `{}` from remote RPC is ignored rather than throwing.
+    const serialized = await pan.wait(
+      { ids: [fastId], mode: "all", timeoutSec: 5 },
+      {} as unknown as AbortSignal,
+    );
+    expect(serialized.timedOut).toBe(false);
     const ac = new AbortController();
     const slow2 = await pan.start({
       profiles: ["codex"],

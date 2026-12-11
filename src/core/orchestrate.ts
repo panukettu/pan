@@ -291,11 +291,12 @@ async function awaitCondition(
   });
 }
 
-function combineSignals(a: AbortSignal | undefined, b: AbortSignal | undefined) {
-  if (a && b) {
-    return AbortSignal.any([a, b]);
+function combineSignals(a: AbortSignal | undefined, b: unknown) {
+  const external = b instanceof AbortSignal ? b : undefined;
+  if (a && external) {
+    return AbortSignal.any([a, external]);
   }
-  return a ?? b;
+  return a ?? external;
 }
 
 function resolvedIds(raw: string[], callerId: string | null, host: WaitHost) {
