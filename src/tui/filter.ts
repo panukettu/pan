@@ -7,10 +7,13 @@ export interface ListFilter {
   maxAgeMs: number | null;
   /** lower-cased text terms that must all appear; a quoted span is one literal term */
   terms: string[];
+  /** keeps this many most recent top-level sessions (with their sub-sessions) or groups; null keeps all */
+  limit: number | null;
 }
 
 const UNIT_MS = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 } as const;
 const AGE = /^(?<count>\d+)(?<unit>[mhdw])$/u;
+const LIMIT = /^[1-9]\d*$/u;
 const TOKEN = /"(?<quoted>[^"]*)"?|(?<word>\S+)/gu;
 const PROVIDERS: ProviderId[] = ["claude", "codex", "agy"];
 
@@ -30,6 +33,10 @@ export function knownSources(sessions: SessionInfo[], profiles: string[] = []) {
 }
 
 function addWord(parsed: ListFilter, word: string, known: Set<string>) {
+  if (LIMIT.test(word)) {
+    parsed.limit = Number(word);
+    return;
+  }
   const age = ageMs(word);
   if (age !== null) {
     parsed.maxAgeMs = age;
@@ -44,11 +51,11 @@ function addWord(parsed: ListFilter, word: string, known: Set<string>) {
 }
 
 /**
- * Words `2d`, `12h`, `30m`, `1w` are an age; a known profile or provider (`a,b` for either) a source; quoted text is a
+ * A bare number keeps that many most recent; words `2d`, `12h`, `30m`, `1w` are an age; a known profile or provider (`a,b` for either) a source; quoted text is a
  * literal phrase; the rest are text terms that all combine.
  */
 export function parseFilter(filter: string, known: Set<string>): ListFilter {
-  const parsed: ListFilter = { sources: new Set(), maxAgeMs: null, terms: [] };
+  const parsed: ListFilter = { sources: new Set(), maxAgeMs: null, terms: [], limit: null };
   for (const { groups } of filter.matchAll(TOKEN)) {
     const quoted = groups?.["quoted"];
     if (quoted) {

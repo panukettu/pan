@@ -301,18 +301,24 @@ describe("layout at different widths", () => {
     },
   );
 
-  test("opt+u hides the usage panel, its summary goes to the status line; again shows it (Finnish layout: ü)", async () => {
+  test("opt+u loops: panel → summary in the list's bottom border → no usage → panel; the status line keeps its hints (Finnish layout: ü)", async () => {
     const r = await rig(140);
     await r.until((f) => f.includes(" usage ") && f.includes("week"), "usage panel");
     await r.t.mockInput.typeText("ü");
-    const hidden = await r.until((f) => !f.includes(" usage "), "the panel hidden");
-    expect(statusRow(hidden)).toContain("Claude Code 42%");
-    expect(listBoxWidth(hidden)).toBe(140);
+    const border = await r.until((f) => !f.includes(" usage "), "the panel hidden");
+    expect(listBoxBottom(border)).toContain("Claude Code 42%");
+    expect(statusRow(border)).not.toContain("Claude Code 42%");
+    expect(statusRow(border)).toContain("q quit");
+    expect(listBoxWidth(border)).toBe(140);
     r.t.mockInput.pressKey("u", { meta: true });
-    await r.until((f) => f.includes(" usage "), "the panel again");
+    const off = await r.until((f) => !listBoxBottom(f).includes("42%"), "usage off");
+    expect(off).not.toContain("Claude Code 42%");
+    expect(off).not.toContain(" usage ");
+    r.t.mockInput.pressKey("u", { meta: true });
+    await r.until((f) => f.includes(" usage ") && f.includes("week"), "the panel again");
   });
 
-  test("redraws on resize: the usage panel moves above the list, then to the status line when rows run out", async () => {
+  test("redraws on resize: the usage panel moves above the list, then to the list's bottom border when rows run out", async () => {
     const r = await rig(140);
     await r.until((f) => f.includes(" usage ") && f.includes("week"), "usage panel");
     r.t.resize(60, 24);
@@ -322,7 +328,8 @@ describe("layout at different widths", () => {
     }
     r.t.resize(60, 12);
     const short = await r.until((f) => !f.includes(" usage "), "no room for usage");
-    expect(linesOf(short).at(-1)).toContain("Claude Code 42%");
+    expect(listBoxBottom(short)).toContain("Claude Code 42%");
+    expect(statusRow(short)).not.toContain("Claude Code 42%");
     r.t.resize(140, 30);
     await r.until((f) => f.includes(" usage "), "wide layout again");
   });
@@ -909,6 +916,13 @@ function listBoxWidth(frame: string) {
   return Bun.stringWidth(top.slice(0, top.lastIndexOf("╮") + 1));
 }
 
+/** The list box's bottom border row. */
+function listBoxBottom(frame: string) {
+  const lines = frame.split("\n");
+  const top = lines.findIndex((l) => l.includes(" sessions ("));
+  return lines.slice(top + 1).find((l) => l.startsWith("╰")) ?? "";
+}
+
 function listBoxRows(frame: string) {
   const lines = frame.split("\n");
   const top = lines.findIndex((l) => l.includes(" sessions ("));
@@ -1245,7 +1259,7 @@ describe("transcript", () => {
     expect(frame).toContain("https://example.com/");
   });
 
-  test("sub-agents start collapsed with a count badge on their root and toggle with `-`", async () => {
+  test("sub-agents start collapsed with a count badge on their root and toggle with `-` (opt+- from the composer)", async () => {
     const spy = new Spy();
     const r = await rig(100, { wrap: spy.wrap });
     const [root] = await r.pan.sessions();
@@ -1294,6 +1308,16 @@ describe("transcript", () => {
       "refolded onto root",
     );
     expect(refolded).toContain("sessions (1)");
+
+    // From the composer opt+- toggles too, as meta or as the Finnish layout's `–`, typing nothing.
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes(" write "), "composer focused");
+    r.t.mockInput.pressKey("-", { meta: true });
+    await r.until((f) => f.includes("Subagent Alpha"), "opt+- expands");
+    r.t.mockInput.pressKey("–");
+    const typed = await r.until((f) => !f.includes("Subagent Alpha"), "opt+- (–) collapses");
+    expect(typed).not.toContain("› –");
+    expect(typed).toContain(" write ");
   });
 
   test("a host with a different version shows a mismatch notice on connect", async () => {

@@ -29,6 +29,7 @@ import {
   sessionList,
   transcript,
   transcriptKey,
+  usageLine,
   usagePanel,
   usageRows,
 } from "../src/tui/view.ts";
@@ -421,20 +422,17 @@ describe("layout", () => {
     const rows = plain(usageRows([stale], 50));
     expect(rows).toContain("42%");
     expect(rows).toContain("stale");
-    const state = stateWith("b", []);
-    state.usage = [stale];
-    const summary = plain(statusLine(state, fitUsage(layoutFor(80), 3, 1)));
-    expect(summary).toContain("Codex 42%");
+    expect(usageLine([stale], 40)).toContain("Codex 42%");
   });
 
-  test("without rows for the usage panel the status line carries a usage summary and the first key hints", () => {
+  test("without rows for the usage panel its summary goes to the list's border, never the status line", () => {
+    expect(fitUsage(layoutFor(80), 3, 1).usage.place).toBe("border");
     const state = stateWith("b", []);
     state.usage = [{ ...usage, source: "codex", label: "Codex" }];
     const narrow = plain(statusLine(state, fitUsage(layoutFor(80), 3, 1)));
-    expect(narrow).toContain("Codex 42%");
-    expect(narrow).toContain("enter write · ? help");
-    expect(cells(narrow)).toBeLessThanOrEqual(80);
-    expect(plain(statusLine(state, layoutFor(140)))).not.toContain("42%");
+    expect(narrow).not.toContain("42%");
+    expect(usageLine(state.usage, 30)).toBe(" Codex 42% ");
+    expect(cells(usageLine(state.usage, 6))).toBeLessThanOrEqual(6);
   });
 
   test("status line: the selection's model@effort and its account's limits in one bracket", () => {
@@ -733,6 +731,28 @@ describe("/filter", () => {
     expect(listed("about 2d")).toEqual(["claude-new"]);
   });
 
+  test("a bare number keeps that many most recent sessions, after the other words; a sub-session counts with its root", () => {
+    expect(listed("1")).toEqual(["claude-new"]);
+    expect(listed("2")).toEqual(["codex-12h", "claude-new"]);
+    expect(listed("codex 2")).toEqual(["codex-12h", "codex-2d"]);
+    expect(listed('"5"')).toEqual([]);
+    const state = initialState({
+      cwd: "/work",
+      permissions: "ask",
+      filter: "1",
+      panchestrator: PANCHESTRATOR,
+    });
+    state.sessions = [
+      { ...aged("child", "claude", 0.5), parentId: "root" },
+      aged("other", "codex", 1),
+      aged("root", "claude", 2),
+    ];
+    state.expandedParents.add("root");
+    expect(visibleSessions(state).map((s) => s.id)).toEqual(["other"]);
+    state.filter = "2";
+    expect(visibleSessions(state).map((s) => s.id)).toEqual(["other", "root", "child"]);
+  });
+
   test("unquoted words combine across fields; quotes match a literal phrase, including sources, ages and --flags", () => {
     const state = initialState({
       cwd: "/work",
@@ -784,6 +804,7 @@ describe("/filter", () => {
     expect(run("codex")).toEqual(["g1"]);
     expect(run('"migrate auth"')).toEqual(["g1"]);
     expect(run("claude 2d")).toEqual([]);
+    expect(run("1")).toHaveLength(1);
   });
 
   test("--set-default saves a filter and applies it; --clear-default only drops the saved one; --clear drops both", async () => {

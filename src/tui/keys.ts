@@ -25,6 +25,7 @@ const OPTION_TYPED: Record<string, string> = {
   œ: "o",
   Œ: "O",
   π: "p",
+  "–": "-",
 };
 
 /** The letter of an option+letter key, upper-cased with shift: sent as meta (ESC letter), or as the layout types it. */

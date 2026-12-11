@@ -55,7 +55,7 @@ const LIST_HELP: HelpRow[] = [
     "the selected session's permission mode, and new sessions': ask, auto, full (composer too)",
   ],
   ["e", "expand / collapse every tool call and thought"],
-  ["-", "expand / collapse a session's sub-agents"],
+  ["-  opt+-", "expand / collapse a session's sub-agents (opt+-: composer too)"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
   ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],
@@ -75,7 +75,7 @@ const LIST_HELP: HelpRow[] = [
     "ctrl+y  opt+o  opt+O",
     "an /ask answer: ok (deletes its session) / continue (lists it) / open (lists and selects it)",
   ],
-  ["opt+u", "hide / show the usage panel (its summary goes to the status line)"],
+  ["opt+u", "usage: panel → summary in the list's bottom border → none → panel"],
   ["opt+p", "toggle panchestrator launch mode (composer too)"],
   ["q  ctrl+c", "quit (sessions keep running in the host)"],
 ];

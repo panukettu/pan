@@ -66,6 +66,7 @@ import {
   setTimeline,
   launchMaxAgents,
   shownPermissions,
+  NEXT_USAGE_VIEW,
   stepMaxAgents,
   swapOrchestrateDraft,
   expandAncestors,
@@ -91,6 +92,7 @@ import {
   sessionList,
   transcript,
   transcriptKey,
+  usageLine,
   usagePanel,
   usageRows,
 } from "./view.ts";
@@ -821,8 +823,9 @@ export class TuiApp {
     h: () => this.retrace(-1),
     l: () => this.retrace(1),
     p: () => this.toggleOrchestrate(),
+    "-": async () => this.toggleChildren(),
     u: () => {
-      this.state.usageShown = !this.state.usageShown;
+      this.state.usageView = NEXT_USAGE_VIEW[this.state.usageView];
     },
   };
 
@@ -1212,13 +1215,13 @@ export class TuiApp {
 
   /**
    * The top pane `top` rows tall incl. borders, hidden without room for a row: the usage panel beside the list, above
-   * it below 100 columns, or gone to the status line; then the list.
+   * it below 100 columns, or none; then the list.
    */
   private placeTop(layout: Layout, top: number, rows: number) {
     const { place, width } = layout.usage;
     this.w.top.height = top;
     this.w.top.visible = top > BORDER;
-    this.w.usageBox.visible = place !== "status";
+    this.w.usageBox.visible = place === "beside" || place === "above";
     this.w.top.flexDirection = place === "above" ? "column-reverse" : "row";
     this.w.usageBox.width = Math.max(1, width);
     this.w.usageBox.height = place === "above" ? usageAbove(layout, rows) : "auto";
@@ -1229,7 +1232,7 @@ export class TuiApp {
     if (this.renderer.isDestroyed) {
       return;
     }
-    const wide = layoutFor(this.renderer.width, this.state.usageShown);
+    const wide = layoutFor(this.renderer.width, this.state.usageView);
     const { pane, rows } = this.drawUsage(wide);
     const bar = this.drawBar(wide, pane);
     const { top, log } = paneFit(this.renderer.height, pane, bar);
@@ -1334,6 +1337,8 @@ export class TuiApp {
     w.list.content =
       state.view === "groups" ? groupList(state, layout, rows) : sessionList(state, layout, rows);
     w.listBox.title = listTitle(state, layout.list);
+    w.listBox.bottomTitle =
+      layout.usage.place === "border" ? usageLine(state.usage, layout.list) : undefined;
   }
 
   /** Frames tick while a turn runs: the spinners turn and the info line's elapsed time counts. */

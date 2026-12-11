@@ -21,7 +21,7 @@ import {
   waitingIds,
 } from "./state.ts";
 import { TONE, type Tone, chunk, clipRow, levelTone, pill } from "./theme.ts";
-import { spinner, usageSummary } from "./view.ts";
+import { spinner } from "./view.ts";
 
 /** Key hints are joined with " · "; the branch and what is said about it go together. */
 const HINTS = "hints";
@@ -272,11 +272,8 @@ const MODE: Record<Mode, { label: string; tone: Tone }> = {
   orchestrate: { label: "panchestrator", tone: TONE.orange },
 };
 
-/**
- * Lower ranks win the room on a narrow line: the session's group, the first usage source (usage has no other place
- * then), the top hints, the other sources, the permission mode, the other hints.
- */
-const RANK = { session: 1, usage: 1.5, hint: 2, more: 4, perm: 5, rest: 6 } as const;
+/** Lower ranks win the room on a narrow line: the session's group, the top hints, the permission mode, the other hints. */
+const RANK = { session: 1, hint: 2, perm: 5, rest: 6 } as const;
 const TOP_HINTS = 2;
 
 function hintRank(index: number) {
@@ -290,16 +287,6 @@ function hintChunks(hint: string): TextChunk[] {
     return [TONE.accent.fg(hint)];
   }
   return [TONE.accent.fg(hint.slice(0, space)), TONE.subtle.fg(hint.slice(space))];
-}
-
-function usageSegments(state: TuiState, layout: Layout): Segment[] {
-  if (layout.usage.place !== "status") {
-    return [];
-  }
-  return state.usage.map((r, i) => ({
-    chunks: usageSummary(r),
-    rank: i === 0 ? RANK.usage : RANK.more + i / 10,
-  }));
 }
 
 function connectionChunk(state: TuiState) {
@@ -393,7 +380,7 @@ function amphetamineChunk(state: TuiState) {
   return TONE.orange.fg(bold(state.amphetamine.lidClosed ? "⚡ awake+lid" : "⚡ awake"));
 }
 
-function statusSegments(state: TuiState, layout: Layout, now: number): Segment[] {
+function statusSegments(state: TuiState, now: number): Segment[] {
   const waiting = waitingIds(state).length;
   const mode = MODE[modeOf(state)];
   const flag = waiting > 0 ? `⚑ ${waiting} waiting` : "";
@@ -404,7 +391,6 @@ function statusSegments(state: TuiState, layout: Layout, now: number): Segment[]
     { chunks: [connectionChunk(state)], rank: 0 },
     { chunks: [TONE.yellow.fg(bold(flag))], rank: 0 },
     { chunks: sessionChunks(state, now), rank: RANK.session },
-    ...usageSegments(state, layout),
   ];
 }
 
@@ -416,6 +402,6 @@ export function statusLine(state: TuiState, layout: Layout, now = Date.now()) {
     right: true,
     chain: HINTS,
   }));
-  const kept = fitted([...statusSegments(state, layout, now), ...hints], layout.width);
+  const kept = fitted([...statusSegments(state, now), ...hints], layout.width);
   return new StyledText(clipRow(spread(kept, layout.width), layout.width));
 }

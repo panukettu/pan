@@ -26,6 +26,14 @@ export type ListView = "sessions" | "groups";
 
 /** Where keys go: the list (and groups view), the composer, or panchestrator launch mode. */
 export type Focus = "list" | "composer" | "orchestrate";
+/** the usage panel, its summary in the list's bottom border, or no usage */
+export type UsageView = "panel" | "border" | "off";
+/** what opt+u steps each view to */
+export const NEXT_USAGE_VIEW: Record<UsageView, UsageView> = {
+  panel: "border",
+  border: "off",
+  off: "panel",
+};
 
 /** A working tree as `git status` reports it. */
 export interface GitInfo {
@@ -106,7 +114,7 @@ export interface TuiState {
   /** what was left unsent in the composer, per session */
   drafts: Map<string, string>;
   /** the usage panel, else its summary in the status line */
-  usageShown: boolean;
+  usageView: UsageView;
   history: History;
   trail: Trail;
   focus: Focus;
@@ -171,7 +179,7 @@ export function initialState({ cwd, permissions, filter, panchestrator }: TuiSta
     draft: "",
     answers: [],
     images: [],
-    usageShown: true,
+    usageView: "panel",
     history: { lines: [], at: 0, draft: "" },
     trail: { ids: [], at: -1 },
     focus: "list",
@@ -222,7 +230,24 @@ export interface ChildSummary {
 function filteredSessions(state: TuiState) {
   const filter = listFilter(state);
   const now = Date.now();
-  return state.sessions.filter((s) => !s.ephemeral && sessionMatches(filter, s, now));
+  const matched = state.sessions.filter((s) => !s.ephemeral && sessionMatches(filter, s, now));
+  return filter.limit === null ? matched : newestTrees(matched, filter.limit);
+}
+
+/** Sessions whose parent isn't among them. */
+function rootsOf(sessions: SessionInfo[]) {
+  const ids = new Set(sessions.map((s) => s.id));
+  return sessions.filter((s) => !s.parentId || !ids.has(s.parentId));
+}
+
+/** The `limit` most recent roots, each with its descendants, in list order. */
+function newestTrees(sessions: SessionInfo[], limit: number) {
+  const children = Map.groupBy(sessions, (s) => s.parentId ?? "");
+  const roots = rootsOf(sessions)
+    .toSorted((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, limit);
+  const kept = new Set(roots.flatMap((r) => [r, ...descendantsOf(r.id, children)]));
+  return sessions.filter((s) => kept.has(s));
 }
 
 function withChildren(
@@ -240,10 +265,8 @@ function withChildren(
 }
 
 function treeSessions(sessions: SessionInfo[], expanded: Set<string>) {
-  const ids = new Set(sessions.map((s) => s.id));
   const children = Map.groupBy(sessions, (s) => s.parentId ?? "");
-  const roots = sessions.filter((s) => !s.parentId || !ids.has(s.parentId));
-  return roots.flatMap((s) => withChildren(s, children, expanded));
+  return rootsOf(sessions).flatMap((s) => withChildren(s, children, expanded));
 }
 
 /** Shown sessions newest first, each followed by its expanded child / sub-agent sessions. */
@@ -537,7 +560,8 @@ export function visibleGroups(state: TuiState) {
   const now = Date.now();
   return state.groups
     .filter((g) => groupMatches(filter, g, state.sessions, now))
-    .toSorted((a, b) => b.createdAt - a.createdAt);
+    .toSorted((a, b) => b.createdAt - a.createdAt)
+    .slice(0, filter.limit ?? undefined);
 }
 
 export function cursorGroup(state: TuiState) {

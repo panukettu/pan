@@ -16,16 +16,18 @@ export interface Columns {
   spare: number;
 }
 
+import type { UsageView } from "./state.ts";
+
 /**
- * Where the usage panel goes: beside the list, above it across the terminal with a row per source, or, without the
- * rows for that, into the status line as a summary.
+ * Where usage goes: the panel beside the list, or above it across the terminal with a row per source; a summary in
+ * the list's bottom border (also without the rows for the panel); or nowhere.
  */
-export type UsagePlace = "beside" | "above" | "status";
+export type UsagePlace = "beside" | "above" | "border" | "off";
 
 export interface Layout {
   /** terminal width the layout was made for */
   width: number;
-  /** the panel's width incl. border; 0 in the status line */
+  /** the panel's width incl. border; 0 without the panel */
   usage: { place: UsagePlace; width: number };
   /** cells inside the list box */
   list: number;
@@ -69,9 +71,8 @@ export function columnsFor(inner: number): Columns {
   return { meta, profile, id, title, cwd, model, spare };
 }
 
-/** `panel` false puts the usage panel's summary into the status line. */
-export function layoutFor(width: number, panel = true): Layout {
-  const usage: Layout["usage"] = panel ? usageFor(width) : { place: "status", width: 0 };
+export function layoutFor(width: number, view: UsageView = "panel"): Layout {
+  const usage: Layout["usage"] = view === "panel" ? usageFor(width) : { place: view, width: 0 };
   const beside = usage.place === "beside" ? usage.width : 0;
   const list = Math.max(1, width - beside - BORDER);
   return { width, usage, list, columns: columnsFor(list) };
@@ -82,12 +83,12 @@ export function usageAbove(layout: Layout, rows: number) {
   return layout.usage.place === "above" ? rows + BORDER : 0;
 }
 
-/** The layout for a top pane `top` rows tall: a panel above the list that would leave it no row goes to the status line. */
+/** The layout for a top pane `top` rows tall: a panel above the list that would leave it no row goes to its border. */
 export function fitUsage(layout: Layout, top: number, rows: number): Layout {
   if (top - BORDER - usageAbove(layout, rows) >= 1) {
     return layout;
   }
-  return { ...layout, usage: { place: "status", width: 0 } };
+  return { ...layout, usage: { place: "border", width: 0 } };
 }
 
 const PANE_MIN = 5;

@@ -113,7 +113,8 @@ plain `pan` opens host TUI (OpenTUI):
 - `/rename [NAME]`: the selected session's name, shown in the list instead of its latest message; alone clears it
 - `/filter` (`ctrl+f`): words combine. A profile or provider (`codex`, `work,agy`) keeps its sessions; an age keeps
   sessions active within it, its last unit included (`12h`: under 13 hours, `2d`: under 3 days; `m` `h` `d` `w`); quoted
-  text (`"my phrase"`, `"--json"`) matches literally; the rest are words the name, title, latest message, folder or
+  text (`"my phrase"`, `"--json"`) matches literally; a bare number keeps that many most recent sessions (their
+  sub-sessions included; groups in the groups view), after the other words (`/filter codex 10`); the rest are words the name, title, latest message, folder or
   profile must all contain. `/filter codex 2d`. `--set-default agy 12h` applies a filter and saves it as `filter` in the
   config, so the list starts with it; `--clear-default` drops the saved one, `--clear` both. `/filter` alone clears the
   list's filter.
@@ -169,13 +170,14 @@ composer itself stays empty (with no session, it suggests `/new`). a message to 
 - each session keeps its own unsent draft: selecting another session shows its draft, coming back restores yours
 - `opt+j` / `opt+k` select the session below / above, `opt+h` / `opt+l` go back / forward through the sessions
   selected this run (the list too)
+- `opt+-` expands / collapses the selected session's sub-agents (`-` in the list)
 
 #### copy
 
 - dragging over text (the transcript, say) selects it and copies it when you let go (OSC 52 clipboard write;
   some terminals need it allowed). `opt+c` copies a selection again.
 - option keys work whether the terminal sends option as meta or types the Finnish Mac layout's character
-  (opt+a ``, opt+c `ç`, opt+u `ü`, opt+j `√`, opt+k `ª`, opt+h `˛`, opt+l `ﬁ`, opt+o `œ`, opt+shift+o `Œ`, opt+p `π`).
+  (opt+a ``, opt+c `ç`, opt+u `ü`, opt+j `√`, opt+k `ª`, opt+h `˛`, opt+l `ﬁ`, opt+o `œ`, opt+shift+o `Œ`, opt+p `π`, opt+- `–`).
 
 #### output/thinking
 
@@ -193,7 +195,8 @@ composer itself stays empty (with no session, it suggests `/new`). a message to 
 - listing pane size equals it's rows (max. 42% of the screen)
 - usage panel shrinks <130 columns; below 100 it moves above the sessions, a source's windows side by side,
   wrapping under its label; window labels too long for the panel beside the list get their own row
-  - `opt+u` hides / shows it; hidden, or without rows for it, the status line shows a one-line usage summary
+  - `opt+u` steps: panel → a one-line summary in the sessions box's bottom border → no usage → panel. without rows
+    for the panel, the summary goes to the border too
 - narrow lines drop parts by priority: status line keeps the mode chip + bracket, info line keeps target + notice
 - `q` or `ctrl+c` quits
 

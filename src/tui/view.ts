@@ -501,6 +501,18 @@ export function usageSummary(report: UsageReport): TextChunk[] {
   return [TONE.subtle.fg(`${clipCells(report.label, 12)} `), value];
 }
 
+/** Every source's summary in one line `width` cells wide at most, for the list's bottom border; "" without sources. */
+export function usageLine(reports: UsageReport[], width: number) {
+  const text = reports
+    .map((r) =>
+      usageSummary(r)
+        .map((c) => c.text)
+        .join(""),
+    )
+    .join(" · ");
+  return text ? clipCells(` ${text} `, width) : "";
+}
+
 type Entry = Item | Work;
 
 function itemChunks(item: Entry, view: TranscriptView): TextChunk[] {

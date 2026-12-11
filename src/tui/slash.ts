@@ -24,9 +24,9 @@ export const COMMANDS = {
   },
   rename: { usage: "[NAME]", about: "the selected session's name in the list; alone clears it" },
   filter: {
-    usage: "[TEXT|PROFILE|2d]…",
+    usage: "[TEXT|PROFILE|2d|N]…",
     about:
-      'filter by text, "phrase", profile, age (2d: under 3 days); --set-default …, --clear-default, --clear',
+      'filter by text, "phrase", profile, age (2d: under 3 days), N most recent; --set-default …, --clear-default, --clear',
   },
   amphetamine: {
     usage: "[on|off]",
