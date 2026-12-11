@@ -468,29 +468,32 @@ describe("layout", () => {
     return plain(infoBorder(state, layout, TONE.faint));
   }
 
-  test("info line: folder@branch state, a short target, the notice; the target's state at the right end", () => {
+  test("info line: profile · folder@branch state · description in its own color; the target's state at the right end, no notice", () => {
     const id = "claude:f134c41b-a579-4016-83df-135ea118e8de";
     const state = stateWith(id, []);
     state.sessions.push(session(id, "Streaming parser refactor that goes on and on"));
     state.cwd = "/work/repo/.claude/worktrees/ui";
     state.git = { branch: "feat/ui", dirty: true, upstream: true, ahead: 2, behind: 1 };
     state.notice = "sent to claude";
-    const line = info(state, layoutFor(120));
-    expect(line).toContain("repo/ui@feat/ui ● ↑2 ↓1  → claude · Streaming parser");
-    expect(line).toMatch(/sent to claude ─+ ● idle ─╮$/u);
-    expect(line).toContain("sent to claude");
+    const styled = infoBorder(state, layoutFor(120), TONE.faint);
+    const line = plain(styled);
+    expect(line).toMatch(/^╭─ claude · repo\/ui@feat\/ui ● ↑2 ↓1 · Streaming parser/u);
+    expect(line).toMatch(/─+ ● idle ─╮$/u);
+    expect(line).not.toContain("sent to claude");
     expect(line).not.toContain("f134c41b");
+    const description = styled.chunks.find((c) => c.text.startsWith("Streaming"));
+    expect(description?.fg).toEqual(TONE.cream.color);
     expect(cells(line)).toBeLessThanOrEqual(120);
     state.git = { branch: "main", dirty: false, upstream: false, ahead: 0, behind: 0 };
     state.marked = new Set(["a", "b", "c"]);
     state.unseen = true;
     const marked = info(state, layoutFor(120));
-    expect(marked).toContain("@main  (no upstream)  → 3 marked");
+    expect(marked).toContain("@main  (no upstream) · 3 marked");
     expect(marked).toMatch(/^╭─ \S.*─ ↓ new output · end ─╮$/u);
     expect(cells(marked)).toBe(120);
   });
 
-  test("a narrow info line drops the branch with what is said about it; the target and notice stay", () => {
+  test("a narrow info line drops the branch with what is said about it; the profile and description stay", () => {
     const state = stateWith("a", []);
     state.git = {
       branch: "feat/a-long-branch/06-12/23-55",
@@ -501,8 +504,8 @@ describe("layout", () => {
     };
     state.notice = "failed to start: claude: not installed; agy: no login";
     const line = info(state, layoutFor(44));
-    expect(line).toContain("→ claude · alpha");
-    expect(line).toContain("fail");
+    expect(line).toMatch(/claude · .*alpha/u);
+    expect(line).not.toContain("fail");
     expect(line).not.toContain("upstream");
     expect(cells(line)).toBeLessThanOrEqual(44);
     expect(cells(info(state, layoutFor(20)))).toBeLessThanOrEqual(20);

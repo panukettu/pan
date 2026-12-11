@@ -404,9 +404,9 @@ describe("mouse", () => {
     const row = (f: string, text: string) => linesOf(f).findIndex((l) => l.includes(text));
     const frame = await r.frame();
     await r.t.mockMouse.click(10, row(frame, "日本"));
-    await r.until((f) => f.includes("→ codex"), "the clicked row selected");
+    await r.until((f) => f.includes("╭─ codex · "), "the clicked row selected");
     await r.t.mockMouse.click(10, row(frame, "claude"));
-    await r.until((f) => f.includes("→ claude"), "the other row selected");
+    await r.until((f) => f.includes("╭─ claude · "), "the other row selected");
     await r.t.mockMouse.click(10, linesOf(frame).length - 3);
     await r.until((f) => linesOf(f).at(-1)!.includes(" write "), "the composer has the keys");
   });
@@ -441,7 +441,7 @@ describe("keys", () => {
     expect(r.t.renderer.isDestroyed).toBe(true);
   });
 
-  test("a drag over the transcript copies its text; opt+c copies the selection again, ctrl+c quits all the same", async () => {
+  test("a drag over the transcript copies its text, noted at the right of the composer's bottom border; opt+c copies the selection again, ctrl+c quits all the same", async () => {
     const r = await rig(100, { items: [assistant("copy this line please")] });
     const copied: string[] = [];
     spyOn(r.t.renderer, "copyToClipboardOSC52").mockImplementation((text: string) => {
@@ -452,7 +452,9 @@ describe("keys", () => {
     const y = linesOf(frame).findIndex((l) => l.includes("copy this line"));
     const x = linesOf(frame)[y]!.indexOf("copy");
     await r.t.mockMouse.drag(x, y, x + 13, y);
-    await r.until((f) => f.includes("copied"), "the copy notice");
+    const notice = await r.until((f) => f.includes("copied"), "the copy notice");
+    expect(linesOf(notice).at(-2)).toMatch(/^╰─+.*copied 14 chars.*╯$/u);
+    expect(linesOf(notice).findLast((l) => l.startsWith("╭─ "))).not.toContain("copied");
     expect(copied).toEqual(["copy this line"]);
     r.t.mockInput.pressKey("c", { meta: true });
     await r.frame();
@@ -773,9 +775,7 @@ describe("keys", () => {
     });
     const initial = await r.frame();
     expect(initial).toContain('sessions (0/1) · filter "agy"');
-    const initialComposerTop = initial
-      .split("\n")
-      .find((l) => l.startsWith("╭─ ") && l.includes("→ "))!;
+    const initialComposerTop = initial.split("\n").findLast((l) => l.startsWith("╭─ "))!;
     expect(initialComposerTop).not.toContain('filter "agy"');
     r.t.mockInput.pressKey("f", { ctrl: true });
     await r.until((f) => composerRow(f).includes("│› /filter agy "), "prefilled filter");
@@ -800,7 +800,7 @@ describe("keys", () => {
     await r.t.mockInput.typeText("filter --set-default codex");
     r.t.mockInput.pressEnter();
     await r.until(
-      (f) => f.includes("sessions (1/1)") && f.includes("disk full") && !f.includes("→ none"),
+      (f) => f.includes("sessions (1/1)") && f.includes("disk full") && f.includes("╭─ codex · "),
       "visible session selected and save error shown",
     );
   });
@@ -930,8 +930,8 @@ function listBoxRows(frame: string) {
   return lines.findIndex((l, i) => i > top && l.startsWith("╰")) - top + 1;
 }
 
-/** Rows of the transcript: from below the list box down to the line with `below`, the composer's border title with the target if not given. */
-function transcriptRows(frame: string, below = "→ ") {
+/** Rows of the transcript: from below the list box down to the line with `below`, the composer's top border if not given. */
+function transcriptRows(frame: string, below = "╭─ ") {
   const lines = frame.split("\n");
   const listTop = lines.findIndex((l) => l.includes(" sessions ("));
   const top = listTop + listBoxRows(frame);
@@ -1048,7 +1048,7 @@ describe("composer and list pane", () => {
 
   test("↑ / ↓ recall sent lines; the info line names where enter sends, the composer and notice don't repeat it", async () => {
     const r = await rig(100);
-    const first = await r.until((f) => f.includes("→ codex · 日本語"), "the target");
+    const first = await r.until((f) => /╭─ codex · .* · 日本語/u.test(f), "the target");
     expect(emptyComposer(first)).toBe(true);
     r.t.mockInput.pressTab();
     for (const text of ["first note", "second note"]) {

@@ -2,6 +2,7 @@ import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import {
   BUSY_MARK,
+  PROVIDER_COLOR,
   STATE_MARK,
   contextPercent,
   modelName,
@@ -9,7 +10,7 @@ import {
   twoDigits,
 } from "../shared/format.ts";
 import type { PermissionMode, SessionInfo } from "../types.ts";
-import { type Row, labelChunk, widthOf } from "./bars.ts";
+import { type Row, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart } from "./cells.ts";
 import type { Layout } from "./layout.ts";
 import {
@@ -20,7 +21,7 @@ import {
   type TuiState,
   waitingIds,
 } from "./state.ts";
-import { TONE, type Tone, chunk, clipRow, pill } from "./theme.ts";
+import { TONE, type Tone, chunk, clipRow, painted, pill } from "./theme.ts";
 import { spinner } from "./view.ts";
 
 /** Key hints are joined with " · "; the branch and what is said about it go together. */
@@ -153,32 +154,27 @@ function orchestrateSummary(state: TuiState) {
   return `panchestrator · ${who} · max ${launchMaxAgents(state)}`;
 }
 
-/** `→ profile · title` of the selected session, or the marked count; never the full id. */
+/** The selected session's profile in its provider's color, leading the line. */
+function profileChunks(state: TuiState): TextChunk[] {
+  const session = state.focus === "orchestrate" ? undefined : targetSession(state);
+  return session ? [painted(session.profile, PROVIDER_COLOR[session.provider])] : [];
+}
+
+/** The selected session's name or latest message, the marked count, or the launch summary; never the full id. */
 function targetChunks(state: TuiState, width: number): TextChunk[] {
   if (state.focus === "orchestrate") {
     const label = clipCells(orchestrateSummary(state), Math.max(TARGET_MIN, width));
     return [TONE.orange.fg(bold("◈ ")), TONE.orange.fg(label)];
   }
   if (state.marked.size > 0) {
-    return [TONE.subtle.fg("→ "), TONE.yellow.fg(`${state.marked.size} marked`)];
+    return [TONE.yellow.fg(`${state.marked.size} marked`)];
   }
   const session = targetSession(state);
   if (!session) {
-    return [TONE.subtle.fg("→ none")];
+    return [];
   }
-  return [
-    TONE.subtle.fg("→ "),
-    labelChunk(state, session.id, Math.max(TARGET_MIN, Math.floor(width / 4))),
-  ];
-}
-
-/** The notice gets the room the other rank-0 segments leave, half the line at most. */
-function noticeSegment(state: TuiState, others: Segment[], width: number): Segment {
-  const room = width - widthOf(joined(visible(others))) - GAP.length;
-  return {
-    chunks: [TONE.yellow.fg(clipCells(state.notice, Math.min(Math.floor(width / 2), room)))],
-    rank: 0,
-  };
+  const description = session.name || session.title || session.nativeId;
+  return [TONE.cream.fg(clipCells(description, Math.max(TARGET_MIN, Math.floor(width / 3))))];
 }
 
 const NEW_OUTPUT = "↓ new output · end";
@@ -192,23 +188,24 @@ function infoStatus(state: TuiState, now: number) {
   return session ? stateText(state, session, now) : "";
 }
 
+const DOT = " · ";
+
 function infoSegments(state: TuiState, width: number, now: number): Segment[] {
   const { git } = state;
-  const target = { chunks: targetChunks(state, width), rank: 0 };
   const status = infoStatus(state, now);
   const unseen = { chunks: [TONE.accent.fg(state.unseen ? NEW_OUTPUT : "")], rank: 0, right: true };
-  const right = [unseen, { chunks: [TONE.subtle.fg(status)], rank: 0, right: true }];
   return [
-    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder },
+    { chunks: profileChunks(state), rank: 0 },
+    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder, glue: DOT },
     { chunks: git ? gitChunks(git) : [], rank: INFO_RANK.git, chain: GIT, glue: "@" },
     {
       chunks: [TONE.subtle.fg(git && !git.upstream ? "(no upstream)" : "")],
       rank: INFO_RANK.upstream,
       chain: GIT,
     },
-    target,
-    noticeSegment(state, [target, ...right], width),
-    ...right,
+    { chunks: targetChunks(state, width), rank: 0, glue: DOT },
+    unseen,
+    { chunks: [TONE.subtle.fg(status)], rank: 0, right: true },
   ];
 }
 
@@ -224,9 +221,9 @@ function titled(row: Row): Row {
 }
 
 /**
- * The composer's top border in `frame`, the info in it: at the left, where new sessions start and its branch, what a
- * message goes to, the last notice; at the right, a hint while the transcript is scrolled up past new output, then the
- * target's state.
+ * The composer's top border in `frame`, the info in it: at the left, the target's profile, where new sessions start
+ * and its branch, the target's name; at the right, a hint while the transcript is scrolled up past new output, then
+ * the target's state.
  */
 export function infoBorder(state: TuiState, layout: Layout, frame: Tone, now = Date.now()) {
   const inner = Math.max(0, layout.width - cells(CORNERS.left + CORNERS.right));

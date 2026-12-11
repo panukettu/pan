@@ -218,6 +218,7 @@ function composerPane(ctx: RenderContext) {
     ...PANEL,
     id: "composer-box",
     border: ["left", "right", "bottom"],
+    bottomTitleAlignment: "right",
     height: COMPOSER_ROWS - TOP_BORDER,
     flexShrink: 0,
     flexDirection: "row",
@@ -1251,6 +1252,8 @@ export class TuiApp {
     const tone = FOCUS_TONE[state.focus === "list" ? state.view : state.focus];
     paintFrame(w.listBox, composing ? null : tone);
     paintFrame(w.composerBox, composing ? tone : null);
+    w.composerBox.titleColor = TONE.yellow.color;
+    w.composerBox.bottomTitle = noticeTitle(state.notice, layout.width);
     w.info.content = infoBorder(state, layout, composing ? tone : TONE.faint);
     w.glyph.content = state.focus === "orchestrate" ? "◈ " : COMPOSER_GLYPH;
     w.glyph.fg = (composing ? tone : TONE.faint).color;
@@ -1447,6 +1450,14 @@ function listTitle(state: TuiState, width: number) {
       ? ` groups (${listCount(visibleGroups(state).length, state.groups.length, filtered)})${filter} · G sessions `
       : ` sessions (${listCount(visibleSessions(state).length, totalSessions(state), filtered)})${filter} `;
   return clipCells(title, width);
+}
+
+/** cells the composer's bottom border keeps clear of the notice: a corner and a dash each side */
+const NOTICE_CHROME = 4;
+
+/** The last notice in the composer's bottom border, a space each side; none when empty. */
+function noticeTitle(notice: string, width: number) {
+  return notice ? ` ${clipCells(notice, Math.max(0, width - NOTICE_CHROME - 2))} ` : undefined;
 }
 
 function paintFrame(box: BoxRenderable, tone: Tone | null) {

@@ -74,7 +74,8 @@ Plain `pan` opens the host TUI (OpenTUI).
   - Hierarchy and live activity: a session started from another (handoff, Claude sub-agent, panchestrator worker) lists right under it with `↳`; orchestrator sessions carry `◈`. While working (`running` / `waiting`), the title column shows live activity (e.g. `Editing app.ts`, `waiting: Bash`) and unselected working rows get a subtle tint; when idle, it reverts to the name or latest message. A Claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
 - Usage panel.
 - Live transcript (no border).
-- Info line in the composer's top border (like the `sessions (N)` title, which also shows `shown/total · filter "…"` when filtered): `folder@branch` (`repo/worktree` in a worktree), `●` dirty, `↑`ahead, `↓`behind, the target (`→ claude · <title>`, `→ 3 marked`), and the last notice; at the right end, `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
+- Info line in the composer's top border (like the `sessions (N)` title, which also shows `shown/total · filter "…"` when filtered): `profile · folder@branch · name` for the target. The profile is in its provider's color and the name or latest message in its own. `folder@branch` is where new sessions start (`repo/worktree` in a worktree), with `●` dirty, `↑`ahead, `↓`behind. With marks, `folder@branch · 3 marked`. At the right end: `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
+- Notices (`copied 14 chars`, errors, `sent to N sessions`) sit at the right of the composer's bottom border.
 - Composer.
 - Status line: focused mode chip (`list` / `groups` / `write` / `panchestrator`), permission mode right after it (`[ write ] auto [opus 5.5 …]` — the selected session's mode, else new sessions' mode, or launch permissions while in `opt+p` panchestrator mode), `⚑ N waiting`, the selection as `[model@effort]` (filled with context use), and key hints.
 - Focus and navigation:
@@ -155,7 +156,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - List pane height equals its rows (max 42% of the screen).
 - The usage panel shrinks below 130 columns; below 100 columns it moves above the sessions with a source's windows side by side, wrapping under its label. Window labels too long for the side panel get their own row.
 - `opt+u` steps through usage views: panel → one-line summary in the sessions box's bottom border → no usage → panel. Without enough rows for the panel, the summary moves to the border automatically.
-- Narrow lines drop parts by priority: the status line keeps the mode chip + bracket; the info line keeps target + notice.
+- Narrow lines drop parts by priority: the status line keeps the mode chip + bracket; the info line keeps the profile and name.
 - `q` or `ctrl+c` quits.
 
 ### Dev
