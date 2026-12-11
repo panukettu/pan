@@ -116,6 +116,24 @@ describe("pan CLI", () => {
     expect(ls.stdout).toStartWith("usage: pan ls [-n N] [-p provider] [-s search] [--json]\n");
     const answer = await cli(["help", "answer"]);
     expect(answer.stdout).toStartWith("usage: pan answer ID PROMPT_ID OPTION_ID [TEXT]\n");
+    const chest = await cli(["chestrator", "--help"]);
+    expect(chest.code).toBe(0);
+    expect(chest.stdout).toContain("--no-wait");
+    expect(chest.stdout).toContain("--max-agents");
+  });
+
+  test("chestrator validates --max-agents, --perm, and prompt before contacting host", async () => {
+    const badAgents = await cli(["chestrator", "--max-agents", "0", "ship it"]);
+    expect(badAgents.code).toBe(1);
+    expect(badAgents.stderr).toContain("--max-agents");
+
+    const badPerm = await cli(["chestrator", "--perm", "bogus", "ship it"]);
+    expect(badPerm.code).toBe(1);
+    expect(badPerm.stderr).toContain("unknown permission mode");
+
+    const missing = await cli(["chestrator"]);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("missing prompt text");
   });
 
   test("bad arguments print the command's usage line; a missing ID fails before a host starts", async () => {

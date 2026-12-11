@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
-import type { Config, ImgConfig, ImgProvider, Profile } from "../types.ts";
+import type { Config, ImgConfig, ImgProvider, PanchestratorConfig, Profile } from "../types.ts";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
 
@@ -114,18 +114,36 @@ const DEFAULTS = {
   handoffChars: 48_000,
   worktree: "none",
   worktreeCleanup: "keep",
-} satisfies Omit<Config, "home" | "profiles" | "img">;
+} satisfies Omit<Config, "home" | "profiles" | "img" | "panchestrator">;
 
 const IMG_PROVIDER: ImgProvider = "openrouter";
 const IMG_MODEL = "google/gemini-3.1-flash-image";
 
+const PANCHESTRATOR_DEFAULTS: PanchestratorConfig = {
+  profile: "claude",
+  maxAgents: 4,
+  worktree: "worktree",
+};
+
 /** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */
-const TRACKED_DEFAULTS = { ...DEFAULTS, img: { provider: IMG_PROVIDER, model: IMG_MODEL } };
+const TRACKED_DEFAULTS = {
+  ...DEFAULTS,
+  img: { provider: IMG_PROVIDER, model: IMG_MODEL },
+  panchestrator: PANCHESTRATOR_DEFAULTS,
+};
 
 type Json = Record<string, unknown>;
 
-function defaults(): Omit<Config, "home" | "profiles" | "img"> {
+function defaults(): Omit<Config, "home" | "profiles" | "img" | "panchestrator"> {
   return { ...DEFAULTS, port: Number(process.env["PAN_PORT"] ?? DEFAULTS.port) };
+}
+
+function panchestratorDefaults(raw: Partial<PanchestratorConfig> | undefined): PanchestratorConfig {
+  const merged = { ...PANCHESTRATOR_DEFAULTS, ...raw };
+  if (!Number.isInteger(merged.maxAgents) || merged.maxAgents < 1) {
+    throw new Error(`panchestrator.maxAgents must be an integer >= 1, got ${merged.maxAgents}`);
+  }
+  return merged;
 }
 
 function imgDefaults(home: string, raw: Partial<ImgConfig> | undefined): ImgConfig {
@@ -217,6 +235,7 @@ export async function filledConfigFile() {
     ...defaults(),
     ...raw,
     img: imgDefaults(home, raw.img),
+    panchestrator: panchestratorDefaults(raw.panchestrator),
     profiles: raw.profiles ?? [],
   });
   return { path, exists, content };
@@ -225,7 +244,7 @@ export async function filledConfigFile() {
 export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
-  const { profiles, img, filter, ...rest } = raw;
+  const { profiles, img, panchestrator, filter, ...rest } = raw;
   return {
     ...defaults(),
     ...rest,
@@ -233,6 +252,7 @@ export async function loadConfig(): Promise<Config> {
     home,
     profiles: mergeProfiles(profiles ?? []),
     img: imgConfig(home, img),
+    panchestrator: panchestratorDefaults(panchestrator),
   };
 }
 

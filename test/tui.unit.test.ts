@@ -7,7 +7,7 @@ import { promptBar } from "../src/tui/bars.ts";
 import { cells, clipCells, fit } from "../src/tui/cells.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
 import { parseStatus } from "../src/tui/git.ts";
-import { keyName } from "../src/tui/keys.ts";
+import { keyName, optionLetter } from "../src/tui/keys.ts";
 import { fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
 import { infoBorder, statusLine } from "../src/tui/lines.ts";
 import { choiceMatches, completeSlash } from "../src/tui/slash.ts";
@@ -64,6 +64,8 @@ function session(id: string, title: string, updatedAt = Date.now()): SessionInfo
     permissions: "ask",
     ephemeral: false,
     transcriptOnly: false,
+    orchestrator: false,
+    status: "",
   };
 }
 
@@ -91,8 +93,15 @@ const usage: UsageReport = {
   fetchedAt: Date.now(),
 };
 
+const PANCHESTRATOR = { profile: "claude", maxAgents: 4, worktree: "worktree" as const };
+
 function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState {
-  const state = initialState({ cwd: "/work", permissions: "ask", filter: "" });
+  const state = initialState({
+    cwd: "/work",
+    permissions: "ask",
+    filter: "",
+    panchestrator: PANCHESTRATOR,
+  });
   state.sessions = [session("a", "alpha", 3), session("b", "beta", 2), session("c", "gamma", 1)];
   state.selected = selected;
   state.prompts = prompts;
@@ -698,7 +707,12 @@ describe("/filter", () => {
   }
 
   function listed(filter: string) {
-    const state = initialState({ cwd: "/work", permissions: "ask", filter });
+    const state = initialState({
+      cwd: "/work",
+      permissions: "ask",
+      filter,
+      panchestrator: PANCHESTRATOR,
+    });
     state.sessions = [
       aged("codex-12h", "codex", 12.5),
       aged("codex-2d", "codex", 2.5 * 24),
@@ -720,7 +734,12 @@ describe("/filter", () => {
   });
 
   test("unquoted words combine across fields; quotes match a literal phrase, including sources, ages and --flags", () => {
-    const state = initialState({ cwd: "/work", permissions: "ask", filter: "" });
+    const state = initialState({
+      cwd: "/work",
+      permissions: "ask",
+      filter: "",
+      panchestrator: PANCHESTRATOR,
+    });
     state.sessions = [
       aged("codex-12h", "codex", 12.5, "fix --json output"),
       aged("claude-new", "claude", 1, "ask codex about it"),
@@ -740,7 +759,12 @@ describe("/filter", () => {
   });
 
   test("groups match by source, latest member activity, and text terms", () => {
-    const state = initialState({ cwd: "/work", permissions: "ask", filter: "" });
+    const state = initialState({
+      cwd: "/work",
+      permissions: "ask",
+      filter: "",
+      panchestrator: PANCHESTRATOR,
+    });
     const now = Date.now();
     state.sessions = [aged("codex-new", "codex", 2), aged("claude-old", "claude", 5 * 24)];
     state.groups = [
@@ -764,7 +788,12 @@ describe("/filter", () => {
 
   test("--set-default saves a filter and applies it; --clear-default only drops the saved one; --clear drops both", async () => {
     const client = {} as PanClient;
-    const state = initialState({ cwd: "/work", permissions: "ask", filter: "" });
+    const state = initialState({
+      cwd: "/work",
+      permissions: "ask",
+      filter: "",
+      panchestrator: PANCHESTRATOR,
+    });
     expect(await runComposer(client, state, "/filter --set-default agy 12h")).toMatchObject({
       defaultFilter: "agy 12h",
     });
@@ -842,5 +871,61 @@ describe("/amphetamine", () => {
     expect(choiceMatches("/amphetamine ", empty).map((c) => c.value)).toEqual(["on", "off"]);
     expect(completeSlash("/amphetamine o", empty)).toBe("/amphetamine o");
     expect(completeSlash("/amphetamine of", empty)).toBe("/amphetamine off ");
+  });
+});
+
+describe("panchestrator TUI and live session status", () => {
+  test("optionLetter maps macOS π to p; /chestrator invokes client.orchestrate and expands parent", async () => {
+    expect(optionLetter({ name: "π", sequence: "π", ctrl: false, meta: false, shift: false })).toBe(
+      "p",
+    );
+    const created = { ...session("claude:orch1", "build it"), orchestrator: true };
+    const orchestrate = mock(async () => created);
+    const client = { orchestrate } as unknown as PanClient;
+    const state = stateWith("a", []);
+    const res = await runComposer(client, state, "/chestrator build it");
+    expect(orchestrate).toHaveBeenCalledTimes(1);
+    expect(res.reveal).toBe("claude:orch1");
+    expect(state.expandedParents.has("claude:orch1")).toBe(true);
+    await expect(runComposer(client, state, "/chestrator")).rejects.toThrow("usage:");
+  });
+
+  test("sessionList shows live working status + active tint on unselected running/waiting rows and ◈ badge for orchestrators", () => {
+    const state = stateWith("a", []);
+    state.sessions = [
+      { ...session("a", "alpha", 3), orchestrator: true },
+      { ...session("b", "beta", 2), state: "running", status: "Editing app.ts" },
+      { ...session("c", "gamma", 1), state: "idle", status: "" },
+    ];
+    const rendered = sessionList(state, layoutFor(140), 5);
+    const text = plain(rendered);
+    expect(text).toContain("◈ alpha");
+    expect(text).toContain("Editing app.ts");
+    expect(text).not.toContain("beta");
+    expect(text).toContain("gamma");
+
+    // Unselected working row gets TONE.active background tint; idle unselected row has no bg
+    const runningChunk = rendered.chunks.find((c) => c.text.includes("Editing app.ts"));
+    const idleChunk = rendered.chunks.find((c) => c.text.includes("gamma"));
+    expect(runningChunk?.bg).toEqual(TONE.active.color);
+    expect(idleChunk?.bg).toBeUndefined();
+  });
+
+  test("orchestrate focus paints panchestrator status chip, info border summary, and launch permissions", () => {
+    const state = stateWith("a", []);
+    state.panchestrator = {
+      profile: "agy",
+      model: "gemini-pro",
+      maxAgents: 3,
+      permissions: "auto",
+      worktree: "worktree",
+    };
+    state.focus = "orchestrate";
+    const status = plain(statusLine(state, layoutFor(120)));
+    const info = plain(infoBorder(state, layoutFor(120), TONE.orange));
+    expect(status).toContain("panchestrator");
+    expect(status).toContain("auto");
+    expect(info).toContain("◈ panchestrator · agy/gemini-pro · max 3");
+    expect(info).toContain("opt+p / esc cancel");
   });
 });

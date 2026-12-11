@@ -9,6 +9,7 @@ import type {
   AskRequest,
   PanClient,
   PermissionMode,
+  SessionInfo,
   SessionSettings,
   StartResult,
 } from "../types.ts";
@@ -16,7 +17,9 @@ import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slas
 import {
   type Output,
   type TuiState,
+  applyEvent,
   selectedPrompt,
+  shownPermissions,
   targets,
   visibleSessions,
   waitingElsewhere,
@@ -26,6 +29,8 @@ export interface CommandResult {
   notice?: string;
   output?: Output;
   select?: string;
+  /** reveal a session across views/filters and select it */
+  reveal?: string;
   /** the filter the TUI starts with from now on; null: none */
   defaultFilter?: string | null;
 }
@@ -71,6 +76,7 @@ const LIST_HELP: HelpRow[] = [
     "an /ask answer: ok (deletes its session) / continue (lists it) / open (lists and selects it)",
   ],
   ["opt+u", "hide / show the usage panel (its summary goes to the status line)"],
+  ["opt+p", "toggle panchestrator launch mode (composer too)"],
   ["q  ctrl+c", "quit (sessions keep running in the host)"],
 ];
 
@@ -80,6 +86,7 @@ const COMPOSER_HELP: HelpRow[] = [
   ["esc  ←  tab", "back to the list (← and tab in an empty composer)"],
   ["↑ ↓", "recall lines sent this run (on the first / last line)"],
   ["opt+a", "select the whole draft: opt+c copies it, backspace clears it"],
+  ["opt+p", "toggle panchestrator launch mode (enter launches, shift+tab perm, esc cancels)"],
   ["/", "pan's commands, then the session's own (//name: only its own); tab completes"],
 ];
 
@@ -145,6 +152,32 @@ function startNotice({ sessions, errors }: StartResult) {
   const started = `started ${sessions.map((s) => s.profile).join(", ")}`;
   return errors.length > 0 ? `${started} · failed: ${failed}` : started;
 }
+
+function launchPermissions(state: TuiState) {
+  return shownPermissions({ ...state, focus: "orchestrate" });
+}
+
+function registerOrchestrator(state: TuiState, session: SessionInfo) {
+  state.images = [];
+  state.marked.clear();
+  state.expandedParents.add(session.id);
+  applyEvent(state, { type: "session", session });
+}
+
+const chestratorCmd: Handler = async (client, state, arg) => {
+  const prompt = arg.trim();
+  if (!prompt) {
+    throw new Error(usage("chestrator"));
+  }
+  const session = await client.orchestrate({
+    cwd: state.cwd,
+    text: prompt,
+    permissions: launchPermissions(state),
+    ...attached(state),
+  });
+  registerOrchestrator(state, session);
+  return { notice: `panchestrator started (${session.profile})`, reveal: session.id };
+};
 
 const handoffCmd: Handler = async (client, state, arg) => {
   const { head, rest } = splitFirst(arg);
@@ -367,6 +400,7 @@ const amphetamineCmd: Handler = async (client, state, arg) => {
 
 const HANDLERS: Record<CommandName, Handler> = {
   new: startCmd,
+  chestrator: chestratorCmd,
   handoff: handoffCmd,
   consult: consultCmd,
   ask: askCmd,

@@ -26,6 +26,8 @@ import type {
   Listener,
   McpBridge,
   NativeSession,
+  OrchestrateRequest,
+  OrchestratorPolicy,
   PanClient,
   PanEvent,
   PermissionMode,
@@ -38,7 +40,10 @@ import type {
   StartRequest,
   StartResult,
   TerminalCommand,
+  WaitEntry,
+  WaitRequest,
   Worktree,
+  WorktreeMode,
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
 import { claudeDir, claudeDirs, profileEnv, scrubbedPrefixes } from "./config.ts";
@@ -50,14 +55,25 @@ import {
   generateImages,
   imageFileName,
 } from "./img.ts";
-import { latestMessage } from "./items.ts";
+import { lastReply, latestMessage } from "./items.ts";
 import { LiveSession } from "./live.ts";
+import {
+  type WaitHost,
+  attachedDescendants,
+  checkOrchestratorSpawn,
+  defaultOrchestratorPolicy,
+  liveEntry,
+  orchestratorRoot,
+  resolveOrchestrate,
+  waitForSessions,
+} from "./orchestrate.ts";
 import {
   type ContextSource,
   consultPrompt,
   deliveryMessage,
   gitSnapshot,
   handoffPrompt,
+  orchestratePrompt,
   withFiles,
 } from "./prompts.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
@@ -71,6 +87,7 @@ import {
 
 const LIST_TTL_MS = 3000;
 const DEFAULT_LIMIT = 200;
+const EXITED_MAX = 100;
 const INTERRUPT_TIMEOUT_MS = 5000;
 const BRIDGE_PREFIX = "bridge:";
 /** Asks and consults stay off the event stream except their prompts and usage. */
@@ -102,6 +119,7 @@ interface OpenSpec {
   readOnly: boolean;
   groupId: string | null;
   parentId: string | null;
+  orchestrator?: boolean;
   /** what the native listing showed of a resumed session */
   known?: Known;
   /** an ephemeral session the provider saves anyway, so `keep` can list it */
@@ -165,10 +183,22 @@ async function withTimeout<T>(work: Promise<T>, ms: number, message: string): Pr
   }
 }
 
+async function interruptOne(live: LiveSession) {
+  const { handle } = live;
+  if (!handle) {
+    return;
+  }
+  await withTimeout(
+    handle.interrupt(),
+    INTERRUPT_TIMEOUT_MS,
+    `interrupt timed out after ${INTERRUPT_TIMEOUT_MS / 1000}s; press R (or run \`pan release\`) to reset the session`,
+  );
+}
+
 /** Sends the prompt and waits for the turn it starts; resolves to that turn's error. */
 async function replyOf(live: LiveSession, input: Input) {
   const done = live.nextTurnEnd();
-  await live.handle?.send(input);
+  await live.send(input);
   return done;
 }
 
@@ -235,7 +265,7 @@ function matches(info: SessionInfo, query: SessionQuery) {
 
 type MetaFields = Pick<
   SessionMeta,
-  "profile" | "groupId" | "parentId" | "ephemeral" | "permissions"
+  "profile" | "groupId" | "parentId" | "ephemeral" | "permissions" | "orchestrator"
 >;
 
 function metaOrDefault(provider: ProviderId, meta: MetaFields | undefined): MetaFields {
@@ -246,6 +276,7 @@ function metaOrDefault(provider: ProviderId, meta: MetaFields | undefined): Meta
       parentId: null,
       ephemeral: false,
       permissions: null,
+      orchestrator: false,
     }
   );
 }
@@ -306,6 +337,8 @@ function nativeInfo(
     permissions: meta.permissions,
     ephemeral: meta.ephemeral,
     transcriptOnly: session.parent !== undefined,
+    orchestrator: meta.orchestrator,
+    status: "",
   };
 }
 
@@ -348,6 +381,8 @@ function placeholder(spec: OpenSpec): SessionInfo {
     permissions: spec.readOnly ? null : spec.permissions,
     ephemeral: spec.ephemeral,
     transcriptOnly: false,
+    orchestrator: Boolean(spec.orchestrator),
+    status: "",
   };
 }
 
@@ -360,6 +395,14 @@ export class Pan implements PanClient {
   private readonly opening = new Map<string, Promise<LiveSession>>();
   private readonly closing = new Map<string, Promise<void>>();
   private readonly byToken = new Map<string, LiveSession>();
+  /** per orchestrator root: effective spawn policy (falls back to config on resume) */
+  private readonly policies = new Map<string, OrchestratorPolicy>();
+  /** per orchestrator root: worker slots reserved synchronously while `openAll` runs */
+  private readonly pendingChildren = new Map<string, number>();
+  /** serializes `git worktree add` across concurrent `start` calls */
+  private worktreeLock: Promise<void> = Promise.resolve();
+  /** last snapshot captured before a live session detached, for `wait` */
+  private readonly exited = new Map<string, WaitEntry>();
   /** per source session id: the consults its running turn waits on (`withTurn`) */
   private readonly turnConsults = new Map<string, Set<AbortController>>();
   private readonly listeners = new Set<Listener>();
@@ -425,15 +468,60 @@ export class Pan implements PanClient {
 
   async start(req: StartRequest): Promise<StartResult> {
     const profiles = expandAll(req.profiles).map((p) => this.profile(p));
+    const { parentId } = this.lineage(req);
+    const rootId = orchestratorRoot(parentId, this.live, this.store);
+    const worktreeMode = rootId ? this.reserveSlots(rootId, profiles) : this.config.worktree;
     const group = profiles.length > 1 ? newGroup(req) : null;
-    const { lives, errors } = await this.openAll(req, profiles, group?.id ?? null);
+    const { lives, errors } = await this.openAll(
+      req,
+      profiles,
+      group?.id ?? null,
+      worktreeMode,
+      rootId,
+    );
+    return this.finishStart(req, group, lives, errors);
+  }
+
+  private async finishStart(
+    req: StartRequest,
+    group: Group | null,
+    lives: LiveSession[],
+    errors: string[],
+  ): Promise<StartResult> {
     const first = await this.sendFirst(lives, req);
     const saved = group ? { ...group, sessionIds: first.started.map((l) => l.info.id) } : null;
     if (saved) {
       this.saveGroup(saved);
     }
-    const sessions = first.started.map((l) => l.info);
-    return { group: saved, sessions, errors: [...errors, ...first.errors] };
+    return {
+      group: saved,
+      sessions: first.started.map((l) => l.info),
+      errors: [...errors, ...first.errors],
+    };
+  }
+
+  async orchestrate(req: OrchestrateRequest): Promise<SessionInfo> {
+    if (!this.bridge) {
+      throw new Error("panchestrator requires bridge: true");
+    }
+    const spec = resolveOrchestrate(this.config, req, (id) => this.profile(id));
+    const live = await this.open({
+      profile: spec.profile,
+      cwd: req.cwd,
+      resume: null,
+      permissions: spec.permissions,
+      model: spec.model,
+      ephemeral: false,
+      readOnly: false,
+      groupId: null,
+      parentId: null,
+      orchestrator: true,
+    });
+    return this.launchOrchestrator(live, req, spec);
+  }
+
+  async wait(req: WaitRequest, signal?: AbortSignal) {
+    return waitForSessions(req, this.waitHost(), signal);
   }
 
   async send(req: SendRequest) {
@@ -441,7 +529,7 @@ export class Pan implements PanClient {
     const results = await Promise.allSettled(
       req.ids.map(async (id) => {
         const live = await this.ensureLive(id);
-        await live.handle?.send(input);
+        await live.send(input);
       }),
     );
     const failed = results.flatMap((r, i) =>
@@ -453,14 +541,24 @@ export class Pan implements PanClient {
   }
 
   async interrupt(id: string) {
-    const { handle } = this.requireLive(id);
-    if (!handle) {
-      return;
+    const live = this.requireLive(id);
+    this.cancelTurn(live.info.id);
+    const descendants = live.info.orchestrator ? this.interruptibleDescendants(live.info.id) : [];
+    for (const child of descendants) {
+      this.cancelTurn(child.info.id);
     }
-    await withTimeout(
-      handle.interrupt(),
-      INTERRUPT_TIMEOUT_MS,
-      `interrupt timed out after ${INTERRUPT_TIMEOUT_MS / 1000}s; press R (or run \`pan release\`) to reset the session`,
+    try {
+      await interruptOne(live);
+    } finally {
+      if (descendants.length > 0) {
+        await Promise.allSettled(descendants.map(async (child) => interruptOne(child)));
+      }
+    }
+  }
+
+  private interruptibleDescendants(rootId: string) {
+    return attachedDescendants(rootId, this.live, this.store).filter(
+      (child) => child.info.state === "running" || child.info.state === "waiting",
     );
   }
 
@@ -499,6 +597,20 @@ export class Pan implements PanClient {
   /** With `worktreeCleanup: "delete"`, the session's worktree goes too unless it has changes. */
   async release(id: string) {
     const live = this.requireLive(id);
+    const { orchestrator } = live.info;
+    this.cancelTurn(live.info.id);
+    await this.releaseOne(live);
+    if (!orchestrator) {
+      return;
+    }
+    const descendants = attachedDescendants(live.info.id, this.live, this.store);
+    for (const child of descendants) {
+      this.cancelTurn(child.info.id);
+    }
+    await Promise.allSettled(descendants.map(async (child) => this.releaseOne(child)));
+  }
+
+  private async releaseOne(live: LiveSession) {
     await this.releaseLive(live);
     const tree = this.store.worktree(live.info.id);
     if (tree && this.config.worktreeCleanup === "delete" && !this.inUse(tree)) {
@@ -513,14 +625,43 @@ export class Pan implements PanClient {
 
   async handoff(req: HandoffRequest) {
     const source = await this.contextOf(req.from);
-    const tree = await this.restoredWorktree(source.session.id);
-    const git = await gitSnapshot(source.session.cwd);
     const target = this.profile(req.to);
+    const live = await this.openHandoffReserved(source, target, req.permissions);
+    const git = await gitSnapshot(source.session.cwd);
+    await live.send({ text: handoffPrompt({ ...source, git }, target.label, req.instruction) });
+    return live.info;
+  }
+
+  private async openHandoffReserved(
+    source: ContextSource,
+    target: Profile,
+    permissions: PermissionMode | undefined,
+  ) {
+    const rootId = orchestratorRoot(source.session.id, this.live, this.store);
+    if (rootId) {
+      this.reserveSlots(rootId, [target]);
+    }
+    try {
+      const tree = await this.restoredWorktree(source.session.id);
+      return await this.openHandoff(source, target, permissions, tree);
+    } finally {
+      if (rootId) {
+        this.releaseSlots(rootId, 1);
+      }
+    }
+  }
+
+  private async openHandoff(
+    source: ContextSource,
+    target: Profile,
+    permissions: PermissionMode | undefined,
+    tree: Worktree | undefined,
+  ) {
     const live = await this.open({
       profile: target,
       cwd: source.session.cwd,
       resume: null,
-      permissions: req.permissions ?? source.session.permissions ?? this.config.permissions,
+      permissions: permissions ?? source.session.permissions ?? this.config.permissions,
       model: null,
       ephemeral: false,
       readOnly: false,
@@ -530,10 +671,7 @@ export class Pan implements PanClient {
     if (tree) {
       this.store.putWorktree(live.info.id, tree);
     }
-    await live.handle?.send({
-      text: handoffPrompt({ ...source, git }, target.label, req.instruction),
-    });
-    return live.info;
+    return live;
   }
 
   async consult(req: ConsultRequest) {
@@ -647,8 +785,9 @@ export class Pan implements PanClient {
   /** The native CLI command to continue a session; releases pan's process first so only one drives it. */
   async terminal(id: string): Promise<TerminalCommand> {
     const info = writable(await this.findInfo(id));
-    if (this.live.has(info.id)) {
-      await this.release(info.id);
+    const live = this.live.get(info.id);
+    if (live) {
+      await this.releaseOne(live);
     }
     const profile = this.profile(info.profile);
     const argv = this.drivers[info.provider].terminal(info.nativeId, profile);
@@ -731,7 +870,14 @@ export class Pan implements PanClient {
       (p) => p.provider === "claude" && session.configDir === claudeDir(p),
     );
     return profile
-      ? { profile: profile.id, groupId: null, parentId: null, ephemeral: false, permissions: null }
+      ? {
+          profile: profile.id,
+          groupId: null,
+          parentId: null,
+          ephemeral: false,
+          permissions: null,
+          orchestrator: false,
+        }
       : undefined;
   }
 
@@ -826,30 +972,53 @@ export class Pan implements PanClient {
     if (!info.cwd) {
       throw new Error(`unknown session ${id}`);
     }
-    await this.restoredWorktree(info.id);
+    const profile = this.profile(info.profile);
+    const rootId = orchestratorRoot(info.parentId, this.live, this.store);
+    if (rootId) {
+      this.reserveSlots(rootId, [profile]);
+    }
+    try {
+      await this.restoredWorktree(info.id);
+      return await this.openResume(info, profile);
+    } finally {
+      if (rootId) {
+        this.releaseSlots(rootId, 1);
+      }
+    }
+  }
+
+  private async openResume(info: SessionInfo, profile: Profile) {
     return this.open({
-      profile: this.profile(info.profile),
+      profile,
       cwd: info.cwd,
       resume: info.nativeId,
-      permissions: this.store.meta(id)?.permissions ?? this.config.permissions,
+      permissions: this.store.meta(info.id)?.permissions ?? this.config.permissions,
       model: null,
       ephemeral: false,
       readOnly: false,
       groupId: info.groupId,
       parentId: info.parentId,
+      orchestrator: info.orchestrator,
       known: info,
     });
   }
 
   /** The sessions `start` opens, one per profile; those that failed to open become errors. */
-  private async openAll(req: StartRequest, profiles: Profile[], groupId: string | null) {
+  private async openAll(
+    req: StartRequest,
+    profiles: Profile[],
+    groupId: string | null,
+    worktreeMode: WorktreeMode,
+    rootId: string | null,
+  ) {
     const spec = { cwd: req.cwd, resume: null, model: req.model ?? null, ...this.lineage(req) };
-    const trees = await this.newWorktrees(req.cwd, profiles);
+    const trees = await this.openWorktrees(req.cwd, profiles, worktreeMode, rootId);
     const opened = await Promise.allSettled(
       profiles.map(async (profile, i) =>
-        this.openNew(
+        this.openReserved(
           { ...spec, profile, ephemeral: false, readOnly: false, groupId },
           trees[i] ?? null,
+          rootId,
         ),
       ),
     );
@@ -858,6 +1027,32 @@ export class Pan implements PanClient {
       r.status === "rejected" ? [`${profiles[i]?.id}: ${errorText(r.reason)}`] : [],
     );
     return { lives, errors };
+  }
+
+  private async openWorktrees(
+    cwd: string,
+    profiles: Profile[],
+    mode: WorktreeMode,
+    rootId: string | null,
+  ) {
+    try {
+      return await this.newWorktrees(cwd, profiles, mode);
+    } catch (error) {
+      if (rootId) {
+        this.releaseSlots(rootId, profiles.length);
+      }
+      throw error;
+    }
+  }
+
+  private async openReserved(spec: OpenSpec, tree: Worktree | null, rootId: string | null) {
+    try {
+      return await this.openNew(spec, tree);
+    } finally {
+      if (rootId) {
+        this.releaseSlots(rootId, 1);
+      }
+    }
   }
 
   /** The session's worktree, checked out again if `release` removed it. */
@@ -869,17 +1064,33 @@ export class Pan implements PanClient {
     return tree;
   }
 
-  /** One worktree per new session in `worktree` mode, made one after another so git isn't raced; else none. */
-  private async newWorktrees(cwd: string, profiles: Profile[]) {
-    const trees: (Worktree | null)[] = [];
-    if (this.config.worktree !== "worktree") {
+  /** One worktree per new session in `worktree` mode, serialized so parallel `start` calls don't race git. */
+  private async newWorktrees(cwd: string, profiles: Profile[], mode: WorktreeMode) {
+    if (mode !== "worktree") {
+      return [];
+    }
+    return this.withWorktreeLock(async () => {
+      const trees: (Worktree | null)[] = [];
+      const at = new Date();
+      for (const profile of profiles) {
+        trees.push(await createWorktree({ cwd, home: this.config.home, label: profile.id, at }));
+      }
       return trees;
+    });
+  }
+
+  private async withWorktreeLock<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.worktreeLock;
+    let release: (() => void) | undefined;
+    this.worktreeLock = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release?.();
     }
-    const at = new Date();
-    for (const profile of profiles) {
-      trees.push(await createWorktree({ cwd, home: this.config.home, label: profile.id, at }));
-    }
-    return trees;
   }
 
   /** A new session, in `tree` when there is one: recorded with it, or, when it fails to open, without it. */
@@ -954,6 +1165,7 @@ export class Pan implements PanClient {
   private adopt(live: LiveSession, spec: OpenSpec) {
     this.live.set(live.info.id, live);
     this.byToken.set(live.token, live);
+    this.exited.delete(live.info.id);
     this.listCache = null;
     if (!spec.ephemeral) {
       this.store.claim(live.info.id);
@@ -966,6 +1178,7 @@ export class Pan implements PanClient {
       ephemeral: spec.ephemeral,
       createdAt: Date.now(),
       permissions: spec.readOnly ? null : spec.permissions,
+      orchestrator: Boolean(spec.orchestrator),
     });
   }
 
@@ -983,6 +1196,9 @@ export class Pan implements PanClient {
 
   /** What a listing can't tell is kept; a session no longer attached is let go. */
   private onSession(live: LiveSession, session: SessionInfo) {
+    if (this.disposed) {
+      return;
+    }
     if (!session.ephemeral) {
       this.store.putSeen(session.id, session);
     }
@@ -1001,7 +1217,9 @@ export class Pan implements PanClient {
       return;
     }
     if (this.live.get(id) === live) {
+      this.rememberExited(live);
       this.live.delete(id);
+      this.policies.delete(id);
       this.cancelTurn(id);
     }
     this.byToken.delete(live.token);
@@ -1021,7 +1239,7 @@ export class Pan implements PanClient {
 
   /** Start = open + first message: a session whose first message failed is released and reported as an error. */
   private async sendFirst(lives: LiveSession[], input: Input) {
-    const sent = await Promise.allSettled(lives.map(async (l) => l.handle?.send(input)));
+    const sent = await Promise.allSettled(lives.map(async (l) => l.send(input)));
     const failed = lives.filter((_, i) => sent[i]?.status === "rejected");
     await Promise.allSettled(failed.map(async (l) => this.releaseLive(l)));
     const errors = sent.flatMap((r, i) =>
@@ -1148,5 +1366,111 @@ export class Pan implements PanClient {
         await this.releaseLive(live);
       }
     }
+  }
+
+  private rememberExited(live: LiveSession) {
+    if (live.info.ephemeral) {
+      return;
+    }
+    const { id } = live.info;
+    this.exited.delete(id);
+    this.exited.set(id, liveEntry(live));
+    if (this.exited.size > EXITED_MAX) {
+      const oldest = this.exited.keys().next().value;
+      if (oldest !== undefined) {
+        this.exited.delete(oldest);
+      }
+    }
+  }
+
+  private policyOf(rootId: string): OrchestratorPolicy {
+    return (
+      this.policies.get(rootId) ??
+      this.store.meta(rootId)?.policy ??
+      defaultOrchestratorPolicy(this.config)
+    );
+  }
+
+  private reserveSlots(rootId: string, profiles: Profile[]) {
+    const policy = this.policyOf(rootId);
+    const reserved = this.pendingChildren.get(rootId) ?? 0;
+    checkOrchestratorSpawn(rootId, profiles, policy, this.live, this.store, reserved);
+    this.pendingChildren.set(rootId, reserved + profiles.length);
+    return policy.worktree;
+  }
+
+  private releaseSlots(rootId: string, count: number) {
+    const next = (this.pendingChildren.get(rootId) ?? 0) - count;
+    if (next > 0) {
+      this.pendingChildren.set(rootId, next);
+    } else {
+      this.pendingChildren.delete(rootId);
+    }
+  }
+
+  private initOrchestratorMeta(
+    live: LiveSession,
+    req: OrchestrateRequest,
+    policy: OrchestratorPolicy,
+  ) {
+    const label = clip(req.text, 80);
+    this.store.setName(live.info.id, label);
+    live.rename(label);
+    this.policies.set(live.info.id, policy);
+    this.store.setPolicy(live.info.id, policy);
+  }
+
+  private async launchOrchestrator(
+    live: LiveSession,
+    req: OrchestrateRequest,
+    spec: ReturnType<typeof resolveOrchestrate>,
+  ) {
+    this.initOrchestratorMeta(live, req, spec.policy);
+    try {
+      if (spec.effort) {
+        await live.handle?.configure({ effort: spec.effort });
+      }
+      const prompt = orchestratePrompt({
+        task: req.text,
+        maxAgents: spec.policy.maxAgents,
+        profiles: spec.profiles,
+        worktree: spec.policy.worktree,
+      });
+      await live.send({ text: prompt, ...(req.images ? { images: req.images } : {}) });
+      return live.info;
+    } catch (error) {
+      this.policies.delete(live.info.id);
+      await this.releaseLive(live);
+      throw error;
+    }
+  }
+
+  private waitHost(): WaitHost {
+    return {
+      resolveId: (id) => this.resolveId(id),
+      liveOf: (id) => this.live.get(id),
+      exitedOf: (id) => this.exited.get(id),
+      isOpening: (id) => this.opening.has(id),
+      fallbackEntry: async (id) => this.detachedEntry(id),
+      subscribe: (listener) => this.subscribe(listener),
+      joinTurn: (callerId) => {
+        const controller = this.joinTurn(callerId);
+        return { signal: controller.signal, leave: () => this.leaveTurn(callerId, controller) };
+      },
+    };
+  }
+
+  private async detachedEntry(id: string): Promise<WaitEntry> {
+    const detail = await this.detail(id);
+    const { session, items } = detail;
+    return {
+      id: session.id,
+      profile: session.profile,
+      state: session.state,
+      attached: session.attached,
+      reply: lastReply(items),
+      error: null,
+      prompt: null,
+    };
   }
 }

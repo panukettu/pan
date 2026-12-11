@@ -8,7 +8,7 @@
 ```
 
 - `src/types.ts`: every shared type. `PanApi` is the whole UI surface; `PanClient` adds `subscribe`/`close`.
-- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), usage board, prompts for handoff/consult,
+- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), orchestrator policy and wait (`orchestrate.ts`), usage board, prompts for handoff/consult/orchestrate,
   image generation, store. Imports nothing from `server/`, `mcp/`, `cli/`, `tui/` (lint-enforced).
 - `src/providers/<name>/`: one `Driver` per provider: list native sessions, read native history, open/resume a live
   session (`Handle`: send, interrupt, answer, close), usage, native resume command, delete a saved session (null for
@@ -121,11 +121,11 @@ it or `discard(id)` deletes it; a session open in its CLI isn't deleted.
   interrupted) or its process exits, the asks are released and answer "cancelled with the asking turn". CLI and TUI
   consults run to completion.
 - MCP bridge (Streamable HTTP at `/mcp` on `pan serve`, injected when `bridge: true`; Claude receives its `--mcp-config`
-  as a `0600` file under `<home>/mcp/` removed on exit): tools `ask_agents`, `handoff`, `start_sessions`,
-  `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (model and effort only, so an agent can't change a permission mode; the caller's own session when no id is given). The calling session is identified by `x-pan-session` alongside the daemon's bearer token.
-  `start_sessions` and `send_to_sessions` take `images` (paths from the caller's folder).
-  `start_sessions` records the caller as `parentId` and starts the children in its permission mode; lineage only,
-  cancelling or releasing the parent leaves them running.
+  as a `0600` file under `<home>/mcp/` removed on exit, plus a default `MCP_TOOL_TIMEOUT=3600000` so long waits don't time out): tools `ask_agents`, `handoff`, `start_sessions`,
+  `list_sessions`, `read_session`, `send_to_sessions`, `configure_session` (model and effort only, so an agent can't change a permission mode; the caller's own session when no id is given), `wait_sessions`, `interrupt_session`, `release_session` (the last two forbid self-targeting). The calling session is identified by `x-pan-session` alongside the daemon's bearer token.
+  `start_sessions` and `send_to_sessions` take `images` (paths from the caller's folder); `start_sessions` returns each worker's id and `cwd`.
+  `start_sessions` records the caller as `parentId` and starts the children in its permission mode; for ordinary sessions that is lineage only (cancelling or releasing the parent leaves them running).
+- Panchestrator (`orchestrate`): runs as a normal provider session with `orchestrator: true`, named from the user's task, and governed by `config.panchestrator` (`profile`, `model`, `effort`, `permissions`, `maxAgents`, `allowedProfiles`, `worktree`). Spawns under an orchestrator ancestor enforce `allowedProfiles` and `maxAgents` (with synchronous slot reservation across concurrent `start_sessions` calls) and isolate workers per `panchestrator.worktree` (default `"worktree"`). `interrupt` cascades to running/waiting descendants (cancelling in-flight `wait_sessions` first to avoid deadlocks); `release` closes the orchestrator first, then releases attached descendants (`terminal` releases only the orchestrator without killing workers).
   `POST /mcp` negotiates protocol `2025-06-18` and streams SSE replies (flushing headers immediately with a keepalive comment) when `Accept` includes `text/event-stream`, returning JSON otherwise; notifications return 202, `DELETE` returns 204, `GET` returns 405.
 
 ## Layer boundaries (lint-enforced)

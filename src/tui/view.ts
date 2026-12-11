@@ -142,29 +142,65 @@ function badgeChunk(id: string, room: number, marks: RowMarks): TextChunk[] {
   return tag ? [badgeTone(info, expanded).fg(tag)] : [];
 }
 
+function isWorking(session: SessionInfo, waiting: boolean) {
+  return (
+    waiting ||
+    (session.attached &&
+      (session.state === "starting" || session.state === "running" || session.state === "waiting"))
+  );
+}
+
+function showLiveStatus(session: SessionInfo) {
+  return (
+    session.attached &&
+    (session.state === "running" || session.state === "waiting") &&
+    session.status !== ""
+  );
+}
+
+function titleBodyChunk(session: SessionInfo, waiting: boolean, body: string) {
+  if (showLiveStatus(session)) {
+    const tone = waiting || session.state === "waiting" ? TONE.yellow : TONE.cyan;
+    return tone.fg(italic(`${body} `));
+  }
+  return session.attached ? bold(`${body} `) : chunk(`${body} `);
+}
+
+function titleText(session: SessionInfo) {
+  if (showLiveStatus(session)) {
+    return session.status;
+  }
+  return session.name || session.lastMessage || session.title || session.id;
+}
+
+function titlePrefix(session: SessionInfo, room: number, marks: RowMarks): TextChunk[] {
+  const lead = marks.children.has(session.id) ? clipCells("↳ ", room) : "";
+  const orch = session.orchestrator ? clipCells("◈ ", room - cells(lead)) : "";
+  const badge = badgeChunk(session.id, room - cells(lead) - cells(orch), marks);
+  return [
+    ...(lead ? [TONE.subtle.fg(lead)] : []),
+    ...(orch ? [TONE.orange.fg(orch)] : []),
+    ...badge,
+  ];
+}
+
 function titleChunks(session: SessionInfo, width: number, marks: RowMarks): TextChunk[] {
   if (width <= 0) {
     return [];
   }
-  const text = session.name || session.lastMessage || session.title || session.id;
   const room = width - 1;
-  const lead = marks.children.has(session.id) ? clipCells("↳ ", room) : "";
-  const badge = badgeChunk(session.id, room - cells(lead), marks);
-  const used = cells(lead) + widthOf(badge);
-  const body = fit(text, Math.max(0, room - used));
-  return [
-    ...(lead ? [TONE.subtle.fg(lead)] : []),
-    ...badge,
-    session.attached ? bold(`${body} `) : chunk(`${body} `),
-  ];
+  const prefix = titlePrefix(session, room, marks);
+  const body = fit(titleText(session), Math.max(0, room - widthOf(prefix)));
+  return [...prefix, titleBodyChunk(session, marks.waiting.has(session.id), body)];
 }
 
 function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, marks: RowMarks) {
   const selected = session.id === state.selected;
+  const waiting = marks.waiting.has(session.id);
   const model = showsModel(session, columns);
   const row = [
     leadChunk(state, state.marked.has(session.id), selected),
-    stateChunk(state, session, marks.waiting.has(session.id)),
+    stateChunk(state, session, waiting),
     TONE.subtle.fg(` ${cell(ago(session.updatedAt), columns.meta)}`),
     painted(cell(session.profile, columns.profile), PROVIDER_COLOR[session.provider]),
     TONE.subtle.fg(idCell(state, session, columns.id)),
@@ -173,7 +209,10 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, mar
     ...(model ? modelCell(session, columns.model) : []),
     chunk(NL),
   ];
-  return selected ? over(row, TONE.select) : row;
+  if (selected) {
+    return over(row, TONE.select);
+  }
+  return isWorking(session, waiting) ? over(row, TONE.active) : row;
 }
 
 /** The slice of `count` rows that keeps `index` in view. */

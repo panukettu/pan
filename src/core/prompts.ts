@@ -1,5 +1,5 @@
 import { renderTranscript } from "../shared/text.ts";
-import type { AskResult, Item, SessionInfo } from "../types.ts";
+import type { AskResult, Item, SessionInfo, WorktreeMode } from "../types.ts";
 
 export interface ContextSource {
   session: SessionInfo;
@@ -75,6 +75,30 @@ export function deliveryMessage(question: string, results: AskResult[]) {
   return [`Opinions from other agents on: ${question || "the approach so far"}`, ...answers].join(
     "\n\n",
   );
+}
+
+export interface OrchestratePromptSpec {
+  task: string;
+  maxAgents: number;
+  profiles: string[];
+  worktree: WorktreeMode;
+}
+
+export function orchestratePrompt(spec: OrchestratePromptSpec) {
+  const worktreeLine =
+    spec.worktree === "worktree"
+      ? "Workers run in isolated git worktrees (paths returned by start_sessions). Instruct workers that edit files to commit their changes on their branch so you can inspect, diff, or merge from the main repo."
+      : "Workers share this working folder; partition file ownership so parallel workers do not clobber each other.";
+  return [
+    "<orchestrator>",
+    "You are running in panchestrator mode: plan the task, delegate independent work to worker sessions over pan's MCP tools, verify results, and synthesize the final answer.",
+    "Tools: start_sessions (spawn workers), wait_sessions (block until any/all settle — do not poll), read_session (inspect transcript), send_to_sessions (follow up/steer), interrupt_session (stop a stuck worker), release_session (close finished workers to free slots).",
+    `Limits: at most ${spec.maxAgents} live worker(s) at once; allowed profiles: ${spec.profiles.join(", ")}.`,
+    worktreeLine,
+    "If wait_sessions reports a worker in waiting state (pending user permission or question), inform the user what it is waiting on instead of looping.",
+    "</orchestrator>",
+    spec.task,
+  ].join("\n\n");
 }
 
 export async function withFiles(text: string, files: string[]) {

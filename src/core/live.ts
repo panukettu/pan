@@ -2,6 +2,7 @@ import { clip } from "../shared/text.ts";
 import type {
   DriverEvent,
   Handle,
+  Input,
   Item,
   PanEvent,
   PendingPrompt,
@@ -10,7 +11,7 @@ import type {
   SessionInfo,
   SessionState,
 } from "../types.ts";
-import { latestMessage } from "./items.ts";
+import { lastReply as replyFromItems, latestMessage, liveStatus } from "./items.ts";
 
 const TITLE_CHARS = 80;
 
@@ -20,6 +21,14 @@ type MetaEvent = Extract<DriverEvent, { type: "meta" }>;
 
 interface TurnWaiter {
   resolve: (error: string | null) => void;
+}
+
+/** Sync live status when assistant starts streaming or a reasoning block finishes its first line. */
+function shouldSyncDelta(kind: "user" | "assistant" | "reasoning", prev: string, next: string) {
+  if (kind === "assistant") {
+    return !prev.trim() && Boolean(next.trim());
+  }
+  return kind === "reasoning" && !prev.includes("\n") && next.includes("\n");
 }
 
 /** A session pan holds a process for: its timeline, pending prompts and state. */
@@ -36,6 +45,8 @@ export class LiveSession {
   private readonly emit: Emit;
   private ready = false;
   private running = false;
+  private pendingSends = 0;
+  private turnError: string | null = null;
   private onUsage: ((event: Extract<DriverEvent, { type: "usage" }>) => void) | null = null;
 
   constructor(info: SessionInfo, emit: Emit) {
@@ -80,13 +91,39 @@ export class LiveSession {
 
   /** Text the assistant produced after the most recent user message. */
   lastReply() {
-    const lastUser = this.items.findLastIndex((i) => i.kind === "user");
-    return this.items
-      .slice(lastUser + 1)
-      .filter((i) => i.kind === "assistant")
-      .map((i) => (i.kind === "assistant" ? i.text : ""))
-      .join("\n\n")
-      .trim();
+    return replyFromItems(this.items);
+  }
+
+  /** Send `input` and track pending sends until the turn starts/ends or the send fails. */
+  async send(input: Input) {
+    if (!this.handle) {
+      throw new Error("session is not attached");
+    }
+    this.pendingSends += 1;
+    try {
+      await this.handle.send(input);
+    } catch (error) {
+      this.pendingSends = Math.max(0, this.pendingSends - 1);
+      throw error;
+    }
+  }
+
+  isInFlight() {
+    return this.pendingSends > 0 || this.running;
+  }
+
+  lastError() {
+    return this.turnError;
+  }
+
+  /** One-line summary of the oldest pending prompt, or null when nothing waits. */
+  pendingSummary() {
+    const first = this.prompts.values().next().value;
+    if (!first) {
+      return null;
+    }
+    const line = first.detail.split("\n").find((l) => l.trim()) ?? "";
+    return clip(line ? `${first.title}: ${line}` : first.title, 160);
   }
 
   async nextTurnEnd() {
@@ -99,8 +136,7 @@ export class LiveSession {
   apply(event: DriverEvent) {
     switch (event.type) {
       case "item": {
-        this.upsert(event.item);
-        this.publish({ type: "item", sessionId: this.info.id, item: event.item });
+        this.onItem(event.item);
         break;
       }
       case "delta": {
@@ -108,16 +144,26 @@ export class LiveSession {
         break;
       }
       case "prompt": {
-        const prompt = { ...event.prompt, sessionId: this.info.id };
-        this.prompts.set(prompt.id, prompt);
-        this.publish({ type: "prompt", prompt });
-        this.setState("waiting");
+        this.onPrompt(event.prompt);
         break;
       }
       default: {
         this.applyLifecycle(event);
       }
     }
+  }
+
+  private onItem(item: Item) {
+    this.upsert(item);
+    this.publish({ type: "item", sessionId: this.info.id, item });
+    this.syncStatus();
+  }
+
+  private onPrompt(raw: Omit<PendingPrompt, "sessionId">) {
+    const prompt = { ...raw, sessionId: this.info.id };
+    this.prompts.set(prompt.id, prompt);
+    this.publish({ type: "prompt", prompt });
+    this.setState("waiting");
   }
 
   private applyLifecycle(event: DriverEvent) {
@@ -155,23 +201,23 @@ export class LiveSession {
     if (!this.prompts.delete(promptId)) {
       return;
     }
+    const afterPrompt = this.running ? "running" : "idle";
+    this.setState(this.prompts.size > 0 ? "waiting" : afterPrompt);
     this.publish({ type: "prompt_resolved", sessionId: this.info.id, promptId });
-    if (this.prompts.size > 0) {
-      return this.setState("waiting");
-    }
-    return this.setState(this.running ? "running" : "idle");
   }
 
   private onTurn(phase: "started" | "ended", error: string | null) {
-    this.publish({ type: "turn", sessionId: this.info.id, phase, error });
     this.running = phase === "started";
+    if (phase === "started") {
+      this.pendingSends = Math.max(0, this.pendingSends - 1);
+    }
+    this.turnError = phase === "started" ? null : error;
+    this.publish({ type: "turn", sessionId: this.info.id, phase, error });
     if (phase === "started") {
       return this.setState("running");
     }
     this.setState(error ? "error" : "idle");
-    for (const waiter of this.waiters.splice(0)) {
-      waiter.resolve(error);
-    }
+    this.flushWaiters(error);
     return undefined;
   }
 
@@ -200,16 +246,22 @@ export class LiveSession {
       return;
     }
     this.handle = null;
+    this.pendingSends = 0;
     const reason = error ?? "session process exited";
+    this.turnError = error ?? this.turnError;
     if (this.running) {
       this.onTurn("ended", reason);
     }
-    for (const waiter of this.waiters.splice(0)) {
-      waiter.resolve(reason);
-    }
+    this.flushWaiters(reason);
     this.dropPrompts();
     this.info = { ...this.info, attached: false };
     this.setState(error ? "error" : "closed");
+  }
+
+  private flushWaiters(reason: string | null) {
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.resolve(reason);
+    }
   }
 
   private dropPrompts() {
@@ -237,13 +289,27 @@ export class LiveSession {
     if (at === undefined || !item || item.kind === "tool" || item.kind === "notice") {
       return;
     }
-    this.items[at] = { ...item, text: item.text + text };
+    const nextText = item.text + text;
+    this.items[at] = { ...item, text: nextText };
     this.publish({ type: "delta", sessionId: this.info.id, itemId, text });
+    if (shouldSyncDelta(item.kind, item.text, nextText)) {
+      this.syncStatus();
+    }
+  }
+
+  private syncStatus() {
+    const status = liveStatus(this.items, this.pending(), this.info.state);
+    if (status === this.info.status) {
+      return;
+    }
+    this.info = { ...this.info, status };
+    this.publishInfo();
   }
 
   private setState(state: SessionState) {
     const lastMessage = latestMessage(this.items) || this.info.lastMessage;
-    this.info = { ...this.info, state, lastMessage, updatedAt: Date.now() };
+    const status = liveStatus(this.items, this.pending(), state);
+    this.info = { ...this.info, state, lastMessage, status, updatedAt: Date.now() };
     this.publishInfo();
   }
 

@@ -163,9 +163,13 @@ async function finishSse(
 function sseResponse(spec: StreamSpec) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
+  const abort = new AbortController();
+  const signal = spec.ctx.signal ? AbortSignal.any([spec.ctx.signal, abort.signal]) : abort.signal;
+  const ctx: ToolContext = { ...spec.ctx, signal };
   const stop = () => {
     closed = true;
     clearInterval(timer);
+    abort.abort(new Error("MCP stream disconnected"));
   };
   const stream = new ReadableStream<Uint8Array>({
     start: (controller) => {
@@ -175,7 +179,7 @@ function sseResponse(spec: StreamSpec) {
           stop();
         }
       }, KEEPALIVE_MS);
-      void finishSse(controller, spec, () => closed, stop);
+      void finishSse(controller, { ...spec, ctx }, () => closed, stop);
     },
     cancel: stop,
   });
@@ -199,7 +203,7 @@ async function dispatchPost(api: PanApi, request: Request, sessionToken: string,
   if (replyId === null) {
     return new Response(null, { status: 202, headers: { "mcp-session-id": sessionToken } });
   }
-  const ctx: ToolContext = { api, self: `bridge:${sessionToken}` };
+  const ctx: ToolContext = { api, self: `bridge:${sessionToken}`, signal: request.signal };
   if (acceptsSse(request)) {
     return sseResponse({ ctx, sessionToken, id: replyId, method, params });
   }

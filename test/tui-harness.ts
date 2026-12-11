@@ -26,6 +26,7 @@ export function testConfig(home: string): Config {
       { id: "agy", provider: "agy", label: "Antigravity" },
     ],
     img: { provider: "openrouter", model: "x", dir: home },
+    panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     handoffChars: 10_000,
     worktree: "none",
     worktreeCleanup: "keep",

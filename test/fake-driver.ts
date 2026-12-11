@@ -123,6 +123,9 @@ class FakeHandle implements Handle {
 
   private async reply(text: string) {
     await Bun.sleep(text.includes("SLOW") ? SLOW_MS : 5);
+    if (this.closing) {
+      return;
+    }
     if (text.includes("CRASH")) {
       this.world.alive.delete(this.key());
       this.sink({ type: "exit", error: "crashed" });
@@ -148,6 +151,9 @@ class FakeHandle implements Handle {
         });
       });
       suffix = ` (${optionId})`;
+      if (text.includes("PERMIT_SLOW")) {
+        await Bun.sleep(40);
+      }
     }
     this.finish(text, suffix);
   }
@@ -262,6 +268,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
       { id: "work", provider: "claude", label: "Claude (work account)" },
     ],
     img: { provider: "openrouter", model: "x", dir: home },
+    panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     handoffChars: 10_000,
     worktree: "none",
     worktreeCleanup: "keep",

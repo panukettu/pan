@@ -165,6 +165,9 @@ describe("MCP Streamable HTTP server", () => {
       "read_session",
       "send_to_sessions",
       "configure_session",
+      "wait_sessions",
+      "interrupt_session",
+      "release_session",
     ]);
     expect(text(2)).toContain(source);
     expect(text(3)).toContain("source task");
@@ -174,10 +177,11 @@ describe("MCP Streamable HTTP server", () => {
     expect(peer?.images).toEqual([`${selfCwd}/shots/a.png`, "/abs/b.png"]);
     expect(world.sent.find((s) => s.text === "side task")?.images).toEqual([`${selfCwd}/c.png`]);
     expect(text(5)).toStartWith("codex: codex:");
-    const child = text(5)?.split(": ")[1] ?? "";
+    const child = text(5)?.split(": ")[1]?.split(" ")[0] ?? "";
     const started = (await pan.detail(child)).session;
     const sourceCwd = (await pan.detail(source)).session.cwd;
     expect(started).toMatchObject({ parentId: source, cwd: `${sourceCwd}/sub` });
+    expect(text(5)).toContain(`(${sourceCwd}/sub)`);
     expect(text(6)).toStartWith("Started agy session agy:");
     expect([text(7), text(8)]).toEqual([
       "Set model opus from the next turn.",

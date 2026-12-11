@@ -111,6 +111,15 @@ function sessionModel(model: ModelInfo): SessionModel {
 }
 
 const READ_ONLY_FLAGS = ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"];
+const DEFAULT_MCP_TOOL_TIMEOUT = "3600000";
+
+function claudeEnv(opts: OpenOptions) {
+  const env = profileEnv(opts.profile);
+  if (opts.bridge && !env["MCP_TOOL_TIMEOUT"] && !process.env["MCP_TOOL_TIMEOUT"]) {
+    env["MCP_TOOL_TIMEOUT"] = DEFAULT_MCP_TOOL_TIMEOUT;
+  }
+  return env;
+}
 
 export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: string | null) {
   const args = [
@@ -192,7 +201,7 @@ export class ClaudeSession implements Handle {
       this.proc = spawnLines({
         argv: claudeArgs(opts, this.nativeId, this.mcpConfigPath),
         cwd: opts.cwd,
-        env: profileEnv(opts.profile),
+        env: claudeEnv(opts),
         onLine: (line) => this.onLine(line),
         onExit: (code, stderr) => this.onExit(code, stderr),
       });

@@ -45,6 +45,10 @@ export interface SessionInfo {
   ephemeral: boolean;
   /** a transcript pan shows but can't send to: a Claude sub-agent's */
   transcriptOnly: boolean;
+  /** a panchestrator session that coordinates worker sessions over MCP */
+  orchestrator: boolean;
+  /** live one-line activity while the session is working; empty when idle or detached */
+  status: string;
 }
 
 /** A command or skill a running session's agent offers; `runCommand` runs it as a turn. */
@@ -353,6 +357,47 @@ export interface ImgResult {
   error: string | null;
 }
 
+export interface OrchestrateRequest extends Input {
+  cwd: string;
+  profile?: string;
+  model?: string;
+  effort?: string;
+  permissions?: PermissionMode;
+  maxAgents?: number;
+  allowedProfiles?: string[];
+}
+
+export type WaitMode = "any" | "all";
+
+export interface WaitRequest {
+  ids: string[];
+  mode?: WaitMode;
+  timeoutSec?: number;
+  /** calling session (`bridge:<token>` or id); aborting its turn cancels the wait */
+  callerId?: string;
+}
+
+export interface WaitEntry {
+  id: string;
+  profile: string;
+  state: SessionState;
+  attached: boolean;
+  reply: string;
+  error: string | null;
+  prompt: string | null;
+}
+
+export interface OrchestratorPolicy {
+  maxAgents: number;
+  allowedProfiles: string[] | null;
+  worktree: WorktreeMode;
+}
+
+export interface WaitResult {
+  entries: WaitEntry[];
+  timedOut: boolean;
+}
+
 export interface SessionDetail {
   session: SessionInfo;
   items: Item[];
@@ -367,6 +412,8 @@ export interface PanApi {
   sessions: (query?: SessionQuery) => Promise<SessionInfo[]>;
   detail: (id: string) => Promise<SessionDetail>;
   start: (req: StartRequest) => Promise<StartResult>;
+  orchestrate: (req: OrchestrateRequest) => Promise<SessionInfo>;
+  wait: (req: WaitRequest, signal?: AbortSignal) => Promise<WaitResult>;
   send: (req: SendRequest) => Promise<void>;
   interrupt: (id: string) => Promise<void>;
   configure: (req: ConfigureRequest) => Promise<void>;
@@ -573,6 +620,16 @@ export interface Worktree {
   baseCommit: string;
 }
 
+export interface PanchestratorConfig {
+  profile: string;
+  model?: string;
+  effort?: string;
+  permissions?: PermissionMode;
+  maxAgents: number;
+  allowedProfiles?: string[];
+  worktree: WorktreeMode;
+}
+
 export interface Config {
   home: string;
   port: number;
@@ -583,6 +640,7 @@ export interface Config {
   listRefreshMs: number;
   profiles: Profile[];
   img: ImgConfig;
+  panchestrator: PanchestratorConfig;
   handoffChars: number;
   worktree: WorktreeMode;
   worktreeCleanup: WorktreeCleanup;

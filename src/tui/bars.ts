@@ -260,8 +260,14 @@ export function promptBar(state: TuiState, room: BarRoom) {
   return { content: new StyledText(chunks), lines: shown.length };
 }
 
-/** Only with nothing to write to: the info line names the target, the status line the keys. */
+/** Only with nothing to write to (or in orchestrate mode): the info line names the target, the status line the keys. */
 export function composerPlaceholder(state: TuiState, width: number) {
+  if (state.focus === "orchestrate") {
+    return clipCells(
+      "describe the task to orchestrate — enter launches, shift+tab perm, esc cancels",
+      width,
+    );
+  }
   if (state.selected || state.marked.size > 0) {
     return "";
   }

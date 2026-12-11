@@ -22,7 +22,7 @@ pan drives ToS-compliant vendor interfaces:
 
 the MCP server `pan` provides:
 
-`ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`, `configure_session`.
+`ask_agents`, `handoff`, `start_sessions`, `list_sessions`, `read_session`, `send_to_sessions`, `configure_session`, `wait_sessions`, `interrupt_session`, `release_session`.
 
 **no credentials or agent loops** BUT **use at your own risk**, read: [docs/architecture](docs/architecture.md)
 
@@ -45,6 +45,7 @@ pan config --write                    # then "worktree": "worktree" runs each ne
 pan run 6fac96 compact                # a session's own command / skill as a turn
 pan handoff 6fac96 agy "execute this plan"               # handoff to another agent
 pan consult 6fac96 codex,agy "is this design sound?"      # claude uses codex/agy as read-only consult
+pan chestrator "split and implement feature X"            # orchestrator session coordinating workers (-p, -m, --max-agents, --no-wait)
 pan usage                             # check usages
 pan ask -p codex,claude "why is the sky blue"             # 1shots
 pan img a red paper boat on a pond    # 1shot gfx -> ~/.pan/img (-p agy|openrouter)
@@ -85,13 +86,12 @@ plain `pan` opens host TUI (OpenTUI):
     fills with the context use (purple, yellow from 50%, red from 80%). a claude transcript has no window size: pan
     uses the one it last saw for the session or its model. narrow lists drop the model first, then the folder, then
     the age.
-  - a session started from another (a handoff, a claude sub-agent) lists right under it, its message marked `↳`. a
-    claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
+  - a session started from another (a handoff, a claude sub-agent, a panchestrator worker) lists right under it, its message marked `↳`. orchestrator sessions carry `◈`. while a session is working (`running` / `waiting`), its title column shows live activity (e.g. `Editing app.ts`, `waiting: Bash`) and unselected working rows get a subtle tint; when idle it reverts to its name or latest message. a claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
 - usage panel
 - live transcript (no border)
 - info line in the composer's top border (like the `sessions (N)` title, which also shows `shown/total · filter "…"` when filtered): `folder@branch` (`repo/worktree` in a worktree) `●` dirty `↑`ahead `↓`behind, the target (`→ claude · <title>`, `→ 3 marked`), last notice; at the right end `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
 - composer
-- status line: what has the keys (`list` / `groups` / `write`), `⚑ N waiting`, the selection as `[model@effort · 5h%:reset · 7d%]` (model fills with the context use; limits are its account's first two usage windows), key hints. the permission mode sits right after the mode chip (`[ write ] auto [opus 5.5 …]`): the selected session's, else the one new sessions start in.
+- status line: what has the keys (`list` / `groups` / `write` / `panchestrator`), `⚑ N waiting`, the selection as `[model@effort · 5h%:reset · 7d%]` (model fills with the context use; limits are its account's first two usage windows), key hints. the permission mode sits right after the mode chip (`[ write ] auto [opus 5.5 …]`): the selected session's, else the one new sessions start in (or launch permissions while in `opt+p` panchestrator mode).
 - typing sends to the marked / selected sessions.
 - `→` / `enter` on a row writes to it, `←` in an empty composer (or `esc`) goes back to the list; a click selects a row or the composer.
 - the box that has the keys takes the color of the status line's mode chip.
@@ -101,6 +101,7 @@ plain `pan` opens host TUI (OpenTUI):
 
 - `?`: shows keys (`?`/`esc` to close)  
   `/new claude,codex,agy TEXT`: group with `permissions` from `/perm`
+- `opt+p` (`π`) / `/chestrator PROMPT`: launch a panchestrator session in the cwd (`opt+p` switches the composer to panchestrator mode with its own draft, `shift+tab` launch permissions, `enter` launches & auto-expands workers, `esc` cancels)
 - `/handoff`: tbd
 - `/consult`: tbd
 - `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else from `askProfile`, shown above the composer
@@ -174,7 +175,7 @@ composer itself stays empty (with no session, it suggests `/new`). a message to 
 - dragging over text (the transcript, say) selects it and copies it when you let go (OSC 52 clipboard write;
   some terminals need it allowed). `opt+c` copies a selection again.
 - option keys work whether the terminal sends option as meta or types the Finnish Mac layout's character
-  (opt+a ``, opt+c `ç`, opt+u `ü`, opt+j `√`, opt+k `ª`, opt+h `˛`, opt+l `ﬁ`, opt+o `œ`, opt+shift+o `Œ`).
+  (opt+a ``, opt+c `ç`, opt+u `ü`, opt+j `√`, opt+k `ª`, opt+h `˛`, opt+l `ﬁ`, opt+o `œ`, opt+shift+o `Œ`, opt+p `π`).
 
 #### output/thinking
 

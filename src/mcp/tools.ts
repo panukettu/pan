@@ -2,12 +2,14 @@ import path from "node:path";
 
 import { expandAll } from "../shared/modes.ts";
 import { renderTranscript } from "../shared/text.ts";
-import type { AskResult, PanApi, SessionSettings } from "../types.ts";
+import type { AskResult, PanApi, SessionSettings, WaitEntry, WaitMode } from "../types.ts";
 
 export interface ToolContext {
   api: PanApi;
   /** `bridge:<token>`: the session that called the tool */
   self: string;
+  /** aborted when the MCP stream disconnects */
+  signal?: AbortSignal;
 }
 
 export interface ToolDef {
@@ -70,7 +72,7 @@ async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
     ...(search ? { search } : {}),
   });
   return list
-    .map((s) => `${s.id}\t${s.state}${s.attached ? "*" : ""}\t${s.cwd}\t${s.title}`)
+    .map((s) => `${s.id}\t${s.state}${s.attached ? "*" : ""}\t${s.cwd}\t${s.name || s.title}`)
     .join("\n");
 }
 
@@ -116,8 +118,73 @@ async function start(ctx: ToolContext, args: Record<string, unknown>) {
     images: await imagesOf(ctx, args),
     parentId: ctx.self,
   });
-  const started = result.sessions.map((s) => `${s.profile}: ${s.id}`);
+  const started = result.sessions.map((s) => `${s.profile}: ${s.id} (${s.cwd})`);
   return [...started, ...result.errors.map((e) => `failed ${e}`)].join("\n");
+}
+
+function formatWaitEntry(entry: WaitEntry) {
+  const head = `## ${entry.id} (${entry.profile}, ${entry.state})`;
+  if (entry.prompt) {
+    return `${head}\nwaiting on user prompt: ${entry.prompt}`;
+  }
+  if (entry.error) {
+    return `${head}\nerror: ${entry.error}${entry.reply ? `\n\n${entry.reply}` : ""}`;
+  }
+  return `${head}\n${entry.reply || "(no reply)"}`;
+}
+
+function waitModeOf(value: unknown): WaitMode {
+  if (value === undefined || value === null || value === "all") {
+    return "all";
+  }
+  if (value === "any") {
+    return "any";
+  }
+  const shown = typeof value === "string" ? value : JSON.stringify(value);
+  throw new Error(`unknown wait mode "${shown}" (any, all)`);
+}
+
+async function waitSessions(ctx: ToolContext, args: Record<string, unknown>) {
+  const ids = strings(args["session_ids"]);
+  const mode = waitModeOf(args["mode"]);
+  const rawTimeout = args["timeout_sec"];
+  const timeoutSec =
+    rawTimeout === undefined || rawTimeout === null ? undefined : Number(rawTimeout);
+  const result = await ctx.api.wait(
+    {
+      ids,
+      mode,
+      callerId: ctx.self,
+      ...(timeoutSec === undefined ? {} : { timeoutSec }),
+    },
+    ctx.signal,
+  );
+  const body = result.entries.map(formatWaitEntry).join("\n\n");
+  return result.timedOut ? `${body}\n\n[timed out]` : body;
+}
+
+async function forbidSelf(ctx: ToolContext, target: string, action: string) {
+  if (!target) {
+    throw new Error(`session_id is required for ${action}`);
+  }
+  const { session } = await ctx.api.detail(ctx.self);
+  if (target === ctx.self || target === session.id) {
+    throw new Error(`cannot ${action} your own session (${session.id})`);
+  }
+}
+
+async function interruptSession(ctx: ToolContext, args: Record<string, unknown>) {
+  const id = str(args["session_id"]);
+  await forbidSelf(ctx, id, "interrupt");
+  await ctx.api.interrupt(id);
+  return `Interrupted ${id}.`;
+}
+
+async function releaseSession(ctx: ToolContext, args: Record<string, unknown>) {
+  const id = str(args["session_id"]);
+  await forbidSelf(ctx, id, "release");
+  await ctx.api.release(id);
+  return `Released ${id}.`;
 }
 
 export const TOOLS: ToolDef[] = [
@@ -214,5 +281,48 @@ export const TOOLS: ToolDef[] = [
       },
     },
     run: configure,
+  },
+  {
+    name: "wait_sessions",
+    description:
+      "Wait for one or more sessions to finish their current turn (or stop for a user prompt / exit). Prefer this over polling list_sessions or read_session.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        session_ids: { type: "array", items: { type: "string" } },
+        mode: {
+          type: "string",
+          enum: ["any", "all"],
+          description: "all (default): wait until every session settles; any: return on the first.",
+        },
+        timeout_sec: {
+          type: "number",
+          description: "Maximum seconds to wait (default 300, max 600).",
+        },
+      },
+      required: ["session_ids"],
+    },
+    run: waitSessions,
+  },
+  {
+    name: "interrupt_session",
+    description: "Interrupt a running session's current turn without closing its process.",
+    inputSchema: {
+      type: "object",
+      properties: { session_id: { type: "string" } },
+      required: ["session_id"],
+    },
+    run: interruptSession,
+  },
+  {
+    name: "release_session",
+    description:
+      "Stop pan's process for a session (frees an orchestrator maxAgents slot and removes a clean worktree when configured).",
+    inputSchema: {
+      type: "object",
+      properties: { session_id: { type: "string" } },
+      required: ["session_id"],
+    },
+    run: releaseSession,
   },
 ];

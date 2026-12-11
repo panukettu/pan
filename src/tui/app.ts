@@ -65,6 +65,7 @@ import {
   setSessions,
   setTimeline,
   shownPermissions,
+  swapOrchestrateDraft,
   expandAncestors,
   toggleChildren,
   toggleGroupMarks,
@@ -149,10 +150,11 @@ const PANEL = {
 } as const;
 
 /** The border and title of the box that has the keys, as the status line's mode chip. */
-const FOCUS_TONE: Record<ListView | "composer", Tone> = {
+const FOCUS_TONE: Record<ListView | "composer" | "orchestrate", Tone> = {
   sessions: TONE.accent,
   groups: TONE.cyan,
   composer: TONE.green,
+  orchestrate: TONE.orange,
 };
 
 function topPane(ctx: RenderContext) {
@@ -297,6 +299,7 @@ export class TuiApp {
   /** the list refresh interval and the default filter's store */
   private readonly host: Pick<TuiInit, "listRefreshMs" | "saveFilter">;
   private quitting: Promise<void> | null = null;
+  private launching = false;
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
   private title = "";
@@ -321,8 +324,14 @@ export class TuiApp {
     this.w.scroll.verticalScrollBar.onChange = () => this.onScrolled();
     this.w.composer.onContentChange = () => this.onDraft();
     this.w.listBox.onMouseDown = (event) => this.onListClick(event);
-    this.w.composerBox.onMouseDown = () => this.setFocus("composer");
-    this.w.info.onMouseDown = () => this.setFocus("composer");
+    this.w.composerBox.onMouseDown = () => this.focusComposer();
+    this.w.info.onMouseDown = () => this.focusComposer();
+  }
+
+  private focusComposer() {
+    if (this.state.focus !== "orchestrate") {
+      this.setFocus("composer");
+    }
   }
 
   async run() {
@@ -771,9 +780,13 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
-  /** The next permission mode for the selected session and new sessions, as `/perm` sets it. */
+  /** The next permission mode for launch (in orchestrate mode), else the selected session and new sessions. */
   private async cyclePermissions() {
     const mode = nextPermissionMode(shownPermissions(this.state));
+    if (this.state.focus === "orchestrate") {
+      this.state.orchestratePermissions = mode;
+      return;
+    }
     await this.apply(setPermissions(this.client, this.state, mode));
   }
 
@@ -787,10 +800,15 @@ export class TuiApp {
     O: async () => this.openAnswer(),
     h: () => this.retrace(-1),
     l: () => this.retrace(1),
+    p: () => this.toggleOrchestrate(),
     u: () => {
       this.state.usageShown = !this.state.usageShown;
     },
   };
+
+  private toggleOrchestrate() {
+    this.setFocus(this.state.focus === "orchestrate" ? "list" : "orchestrate");
+  }
 
   /** The composer's selection, else the screen's. */
   private copySelected() {
@@ -822,7 +840,7 @@ export class TuiApp {
     if (key.name === "escape") {
       this.closeOutput();
     }
-    if (this.state.focus === "composer") {
+    if (this.state.focus === "composer" || this.state.focus === "orchestrate") {
       return this.onComposerKey(key);
     }
     if (key.name === "tab") {
@@ -863,6 +881,9 @@ export class TuiApp {
     const draft = this.w.composer.plainText;
     if (!draft) {
       this.setFocus("list");
+      return;
+    }
+    if (this.state.focus === "orchestrate") {
       return;
     }
     const completed = completeSlash(draft, sessionOffer(this.state));
@@ -979,8 +1000,8 @@ export class TuiApp {
   }
 
   private startFilter() {
-    this.setDraft(this.state.filter ? `/filter ${this.state.filter} ` : "/filter ");
     this.setFocus("composer");
+    this.setDraft(this.state.filter ? `/filter ${this.state.filter} ` : "/filter ");
   }
 
   /** `/` on the list starts a command in the composer. */
@@ -1041,10 +1062,18 @@ export class TuiApp {
     if (!text) {
       return;
     }
+    if (this.state.focus === "orchestrate") {
+      await this.submitOrchestrate(text);
+      return;
+    }
     this.setDraft("");
     this.closeOutput();
     remember(this.state.history, text);
     await this.apply(runComposer(this.client, this.state, text));
+    this.afterSubmit(text);
+  }
+
+  private afterSubmit(text: string) {
     if (text.startsWith("/filter")) {
       this.setFocus("list");
     }
@@ -1053,20 +1082,76 @@ export class TuiApp {
     }
   }
 
+  private async submitOrchestrate(text: string) {
+    if (this.launching) {
+      return;
+    }
+    this.launching = true;
+    this.closeOutput();
+    this.state.notice = "starting panchestrator…";
+    this.scheduleRedraw();
+    try {
+      const session = await this.launchOrchestrate(text);
+      await this.afterOrchestrate(session, text);
+    } catch (error) {
+      this.state.notice = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.launching = false;
+    }
+    this.scheduleRedraw();
+  }
+
+  private async launchOrchestrate(text: string) {
+    const images = this.state.images.length > 0 ? { images: this.state.images } : {};
+    return this.client.orchestrate({
+      cwd: this.state.cwd,
+      text,
+      permissions: shownPermissions(this.state),
+      ...images,
+    });
+  }
+
+  private recordOrchestrateLaunch(session: SessionInfo, text: string) {
+    this.state.images = [];
+    this.state.orchestrateDraft = "";
+    this.state.marked.clear();
+    remember(this.state.history, text);
+    this.state.expandedParents.add(session.id);
+    applyEvent(this.state, { type: "session", session });
+    this.state.notice = `panchestrator started (${session.profile})`;
+  }
+
+  private async afterOrchestrate(session: SessionInfo, text: string) {
+    const stayed = this.state.focus === "orchestrate";
+    this.recordOrchestrateLaunch(session, text);
+    if (!stayed) {
+      return;
+    }
+    await this.reveal(session.id);
+    this.state.focus = "composer";
+    this.setDraft("");
+    this.w.composer.focus();
+  }
+
+  private async applyResult(result: CommandResult) {
+    this.state.notice = result.notice ?? "";
+    if (result.output !== undefined) {
+      this.state.output = result.output;
+    }
+    if (result.reveal) {
+      await this.reveal(result.reveal);
+    } else if (result.select) {
+      expandAncestors(this.state, result.select);
+      await this.select(result.select);
+    }
+    if (result.defaultFilter !== undefined) {
+      await this.host.saveFilter(result.defaultFilter);
+    }
+  }
+
   private async apply(pending: Promise<CommandResult>) {
     try {
-      const result = await pending;
-      this.state.notice = result.notice ?? "";
-      if (result.output !== undefined) {
-        this.state.output = result.output;
-      }
-      if (result.select) {
-        expandAncestors(this.state, result.select);
-        await this.select(result.select);
-      }
-      if (result.defaultFilter !== undefined) {
-        await this.host.saveFilter(result.defaultFilter);
-      }
+      await this.applyResult(await pending);
     } catch (error) {
       this.state.notice = error instanceof Error ? error.message : String(error);
     }
@@ -1074,8 +1159,19 @@ export class TuiApp {
   }
 
   private setFocus(focus: Focus) {
-    this.state.focus = focus;
-    if (focus === "composer") {
+    const prev = this.state.focus;
+    if (prev !== focus && (prev === "orchestrate" || focus === "orchestrate")) {
+      const next = swapOrchestrateDraft(
+        this.state,
+        this.w.composer.plainText,
+        focus === "orchestrate",
+      );
+      this.state.focus = focus;
+      this.setDraft(next);
+    } else {
+      this.state.focus = focus;
+    }
+    if (focus === "composer" || focus === "orchestrate") {
       this.w.composer.focus();
     } else {
       this.w.composer.blur();
@@ -1127,11 +1223,13 @@ export class TuiApp {
   /** Around the panes: the focus colors, the info line in the composer's top border, the status line, the terminal title. */
   private drawChrome(layout: Layout) {
     const { w, state } = this;
-    const composing = state.focus === "composer";
-    paintFrame(w.listBox, composing ? null : FOCUS_TONE[state.view]);
-    paintFrame(w.composerBox, composing ? FOCUS_TONE.composer : null);
-    w.info.content = infoBorder(state, layout, composing ? FOCUS_TONE.composer : TONE.faint);
-    w.glyph.fg = (composing ? FOCUS_TONE.composer : TONE.faint).color;
+    const composing = state.focus === "composer" || state.focus === "orchestrate";
+    const tone = FOCUS_TONE[state.focus === "list" ? state.view : state.focus];
+    paintFrame(w.listBox, composing ? null : tone);
+    paintFrame(w.composerBox, composing ? tone : null);
+    w.info.content = infoBorder(state, layout, composing ? tone : TONE.faint);
+    w.glyph.content = state.focus === "orchestrate" ? "◈ " : COMPOSER_GLYPH;
+    w.glyph.fg = (composing ? tone : TONE.faint).color;
     w.status.content = statusLine(state, layout);
     this.drawTitle();
   }

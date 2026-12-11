@@ -1,5 +1,14 @@
 import { clip } from "../shared/text.ts";
-import type { Item, NoticeItem, TextItem, ToolAction, ToolItem, ToolStatus } from "../types.ts";
+import type {
+  Item,
+  NoticeItem,
+  PendingPrompt,
+  SessionState,
+  TextItem,
+  ToolAction,
+  ToolItem,
+  ToolStatus,
+} from "../types.ts";
 
 const SUMMARY_MAX = 160;
 const OUTPUT_MAX = 4000;
@@ -116,6 +125,85 @@ export function latestMessage(items: Item[]) {
   return clip(texts.findLast((t) => t.trim()) ?? "", MESSAGE_MAX);
 }
 
+/** Text the assistant produced after the most recent user message. */
+export function lastReply(items: Item[]) {
+  const lastUser = items.findLastIndex((i) => i.kind === "user");
+  return items
+    .slice(lastUser + 1)
+    .filter((i) => i.kind === "assistant")
+    .map((i) => (i.kind === "assistant" ? i.text : ""))
+    .join("\n\n")
+    .trim();
+}
+
 export function withTime<T extends Item>(item: T, at: number): T {
   return { ...item, at };
+}
+
+const STATUS_MAX = 80;
+const CD_PREFIX = /^cd \S+ *(?:&&|;) */u;
+
+const ACTION_VERB: Record<ToolAction, string> = {
+  read: "Reading",
+  search: "Searching",
+  edit: "Editing",
+  run: "Running",
+  web: "Browsing",
+  delegate: "Delegating",
+  other: "Calling",
+};
+
+function shortTarget(action: ToolAction, target: string) {
+  if (action === "read" || action === "edit") {
+    return target.split("/").at(-1) || target;
+  }
+  return action === "run" ? target.replace(CD_PREFIX, "") : target;
+}
+
+function toolStatus(tool: ToolItem) {
+  const target = shortTarget(tool.action, tool.targets[0] ?? tool.name);
+  return clip(`${ACTION_VERB[tool.action]} ${target}`.trim(), STATUS_MAX);
+}
+
+function reasoningStatus(text: string) {
+  const first = text.split("\n").find((line) => line.trim()) ?? "";
+  const clean = first
+    .replace(/^#+\s*/u, "")
+    .replaceAll(/\*\*|`/gu, "")
+    .trim();
+  return clean ? clip(clean, STATUS_MAX) : "Thinking…";
+}
+
+function turnItems(items: Item[]) {
+  const lastUser = items.findLastIndex((i) => i.kind === "user");
+  return lastUser === -1 ? items : items.slice(lastUser + 1);
+}
+
+function activeItemStatus(active: Item[]) {
+  const runningTool = active.findLast(
+    (i): i is ToolItem => i.kind === "tool" && i.status === "running",
+  );
+  if (runningTool) {
+    return toolStatus(runningTool);
+  }
+  const latest = active.at(-1);
+  if (!latest) {
+    return "Working…";
+  }
+  if (latest.kind === "reasoning") {
+    return reasoningStatus(latest.text);
+  }
+  return latest.kind === "assistant" && latest.text.trim() ? "Responding…" : "Working…";
+}
+
+/** One-line live activity while a session is working; empty when idle or closed. */
+export function liveStatus(items: Item[], prompts: PendingPrompt[], state: SessionState) {
+  if (state !== "running" && state !== "waiting") {
+    return "";
+  }
+  const [first] = prompts;
+  if (first) {
+    return clip(`waiting: ${first.title}`, STATUS_MAX);
+  }
+  return activeItemStatus(turnItems(items));
 }

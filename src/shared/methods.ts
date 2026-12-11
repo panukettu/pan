@@ -5,6 +5,8 @@ const METHOD_SET = {
   sessions: true,
   detail: true,
   start: true,
+  orchestrate: true,
+  wait: true,
   send: true,
   interrupt: true,
   configure: true,

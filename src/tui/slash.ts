@@ -3,6 +3,7 @@ import type { SessionCommand, SessionModel } from "../types.ts";
 /** Composer slash commands: what each takes and does. */
 export const COMMANDS = {
   new: { usage: "P1,P2 TEXT", about: "start sessions in the cwd with one prompt" },
+  chestrator: { usage: "PROMPT", about: "launch a panchestrator session in the cwd" },
   handoff: {
     usage: "PROFILE TEXT",
     about: "continue the selected session's task in another agent",

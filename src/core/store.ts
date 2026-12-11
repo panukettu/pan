@@ -2,8 +2,8 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import nodePath from "node:path";
 
-import { wire } from "../shared/wire.ts";
-import type { ContextUse, Group, PermissionMode, Worktree } from "../types.ts";
+import { parseJson, wire } from "../shared/wire.ts";
+import type { ContextUse, Group, OrchestratorPolicy, PermissionMode, Worktree } from "../types.ts";
 
 export interface SessionMeta {
   id: string;
@@ -14,6 +14,8 @@ export interface SessionMeta {
   createdAt: number;
   /** the mode pan last ran the session with; null for sessions it never ran */
   permissions: PermissionMode | null;
+  orchestrator: boolean;
+  policy?: OrchestratorPolicy | null;
 }
 
 interface MetaRow {
@@ -24,6 +26,8 @@ interface MetaRow {
   ephemeral: number;
   created_at: number;
   permissions: PermissionMode | null;
+  orchestrator: number;
+  policy: string | null;
 }
 
 /** What pan last saw of a session, for listings that don't tell. */
@@ -130,6 +134,14 @@ function toSeen(r: SeenRow): Seen {
   return { lastMessage: r.last_message, context };
 }
 
+function parsePolicy(raw: string | null): OrchestratorPolicy | null {
+  if (!raw) {
+    return null;
+  }
+  const parsed = parseJson(raw);
+  return parsed && typeof parsed === "object" ? wire<OrchestratorPolicy>(parsed) : null;
+}
+
 function toMeta(r: MetaRow): SessionMeta {
   return {
     id: r.id,
@@ -139,6 +151,8 @@ function toMeta(r: MetaRow): SessionMeta {
     ephemeral: r.ephemeral === 1,
     createdAt: r.created_at,
     permissions: r.permissions,
+    orchestrator: r.orchestrator === 1,
+    policy: parsePolicy(r.policy),
   };
 }
 
@@ -166,15 +180,22 @@ export class Store {
     if (!columns.some((c) => c.name === "permissions")) {
       this.db.exec("alter table sessions add column permissions text");
     }
+    if (!columns.some((c) => c.name === "orchestrator")) {
+      this.db.exec("alter table sessions add column orchestrator integer not null default 0");
+    }
+    if (!columns.some((c) => c.name === "policy")) {
+      this.db.exec("alter table sessions add column policy text");
+    }
   }
 
   putMeta(meta: SessionMeta) {
     this.db
       .query(
-        `insert into sessions (id, profile, group_id, parent_id, ephemeral, created_at, permissions)
-         values (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        `insert into sessions (id, profile, group_id, parent_id, ephemeral, created_at, permissions, orchestrator, policy)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          on conflict(id) do update set profile = ?2, group_id = coalesce(?3, group_id),
-           parent_id = coalesce(?4, parent_id), ephemeral = ?5, permissions = coalesce(?7, permissions)`,
+           parent_id = coalesce(?4, parent_id), ephemeral = ?5, permissions = coalesce(?7, permissions),
+           orchestrator = max(orchestrator, ?8), policy = coalesce(?9, policy)`,
       )
       .run(
         meta.id,
@@ -184,7 +205,13 @@ export class Store {
         meta.ephemeral ? 1 : 0,
         meta.createdAt,
         meta.permissions,
+        meta.orchestrator ? 1 : 0,
+        meta.policy ? JSON.stringify(meta.policy) : null,
       );
+  }
+
+  setPolicy(id: string, policy: OrchestratorPolicy) {
+    this.db.query("update sessions set policy = ?2 where id = ?1").run(id, JSON.stringify(policy));
   }
 
   dropMeta(id: string) {

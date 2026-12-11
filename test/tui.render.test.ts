@@ -156,6 +156,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       permissions,
       listRefreshMs,
       filter,
+      panchestrator: pan.config.panchestrator,
       saveFilter,
     },
     terminal,
@@ -1284,5 +1285,95 @@ describe("transcript", () => {
       });
     const r = await rig(120, { wrap });
     await r.until((f) => f.includes("host 0.5.0 ≠ tui"), "version mismatch notice");
+  });
+
+  test("opt+p toggles panchestrator mode, isolates drafts and shift+tab permissions, and launches on enter", async () => {
+    const calls: unknown[] = [];
+    const wrap = (client: PanClient): PanClient =>
+      new Proxy(client, {
+        get: (target, key, receiver) => {
+          if (key === "orchestrate") {
+            return async (req: unknown) => {
+              calls.push(req);
+              const started = await target.start({
+                profiles: ["claude"],
+                cwd: (req as { cwd: string }).cwd,
+                text: `FAST ${(req as { text: string }).text}`,
+              });
+              const created = started.sessions[0]!;
+              return { ...created, orchestrator: true, name: (req as { text: string }).text };
+            };
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    const r = await rig(120, { wrap });
+    // Draft something in normal composer first
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes(" write "), "composer focused");
+    await r.t.mockInput.typeText("session draft");
+    await r.until((f) => f.includes("session draft"), "session draft typed");
+
+    // Enter panchestrator mode via macOS π (opt+p): session draft stashed, mode chip switches
+    r.t.mockInput.pressKey("π");
+    const orchFrame = await r.until((f) => f.includes(" panchestrator "), "panchestrator mode");
+    expect(orchFrame).toContain("◈ panchestrator");
+    expect(orchFrame).not.toContain("session draft");
+
+    // shift+tab in orchestrate mode steps launch permissions without touching selected session
+    r.t.mockInput.pressTab({ shift: true });
+    await r.until((f) => f.includes(" panchestrator ") && f.includes("auto"), "launch perm auto");
+    await r.t.mockInput.typeText("orchestrate task");
+    await r.until((f) => f.includes("orchestrate task"), "orchestrate draft typed");
+
+    // esc cancels back to list, restoring session draft and original ask perm
+    r.t.mockInput.pressEscape();
+    const back = await r.until((f) => f.includes(" list ") && f.includes("session draft"), "back");
+    expect(back).toContain("ask");
+
+    // Re-enter via opt+p: orchestrateDraft and launch perm preserved, enter launches
+    r.t.mockInput.pressKey("π");
+    await r.until((f) => f.includes("orchestrate task"), "orchestrate draft restored");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("panchestrator started"), "orchestrator launched");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ text: "orchestrate task", permissions: "auto" });
+
+    // Stashed draft on the original session survives launching an orchestrator
+    r.t.mockInput.pressEscape();
+    await r.until((f) => f.includes(" list "), "back to list");
+    r.t.mockInput.pressKey("j");
+    await r.until((f) => f.includes("session draft"), "original session draft preserved");
+  });
+
+  test("orchestrate mode keeps draft on error and ignores selection changes while empty", async () => {
+    const wrap = (client: PanClient): PanClient =>
+      new Proxy(client, {
+        get: (target, key, receiver) =>
+          key === "orchestrate"
+            ? async () => {
+                throw new Error("bridge disabled");
+              }
+            : Reflect.get(target, key, receiver),
+      });
+    const r = await rig(120, { wrap });
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes(" write "), "composer focused");
+    await r.t.mockInput.typeText("keep me");
+    await r.until((f) => f.includes("keep me"), "draft typed");
+
+    r.t.mockInput.pressKey("π");
+    await r.until((f) => f.includes(" panchestrator "), "orchestrate mode");
+    // Moving selection while orchestrate composer is empty must not pull in session draft
+    r.t.mockInput.pressKey("j", { meta: true });
+    const stillEmpty = await r.frame();
+    expect(stillEmpty).not.toContain("keep me");
+
+    await r.t.mockInput.typeText("retry me");
+    await r.until((f) => f.includes("retry me"), "retry draft");
+    r.t.mockInput.pressEnter();
+    const errored = await r.until((f) => f.includes("bridge disabled"), "error shown");
+    expect(errored).toContain("retry me");
+    expect(errored).toContain(" panchestrator ");
   });
 });

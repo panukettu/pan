@@ -8,7 +8,13 @@ import {
   tildify,
   twoDigits,
 } from "../shared/format.ts";
-import type { PermissionMode, SessionInfo, UsageReport, UsageWindow } from "../types.ts";
+import type {
+  PanchestratorConfig,
+  PermissionMode,
+  SessionInfo,
+  UsageReport,
+  UsageWindow,
+} from "../types.ts";
 import { type Row, labelChunk, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart } from "./cells.ts";
 import type { Layout } from "./layout.ts";
@@ -146,8 +152,17 @@ function targetSession(state: TuiState) {
   return state.marked.size > 0 ? undefined : state.sessions.find((s) => s.id === state.selected);
 }
 
+function orchestrateSummary(config: PanchestratorConfig) {
+  const who = config.model ? `${config.profile}/${modelName(config.model)}` : config.profile;
+  return `panchestrator · ${who} · max ${config.maxAgents}`;
+}
+
 /** `→ profile · title` of the selected session, or the marked count; never the full id. */
 function targetChunks(state: TuiState, width: number): TextChunk[] {
+  if (state.focus === "orchestrate") {
+    const label = clipCells(orchestrateSummary(state.panchestrator), Math.max(TARGET_MIN, width));
+    return [TONE.orange.fg(bold("◈ ")), TONE.orange.fg(label)];
+  }
   if (state.marked.size > 0) {
     return [TONE.subtle.fg("→ "), TONE.yellow.fg(`${state.marked.size} marked`)];
   }
@@ -173,11 +188,18 @@ function noticeSegment(state: TuiState, others: Segment[], width: number): Segme
 const NEW_OUTPUT = "↓ new output · end";
 const INFO_RANK = { folder: 1, git: 2, upstream: 6 } as const;
 
+function infoStatus(state: TuiState, now: number) {
+  if (state.focus === "orchestrate") {
+    return "opt+p / esc cancel";
+  }
+  const session = targetSession(state);
+  return session ? stateText(state, session, now) : "";
+}
+
 function infoSegments(state: TuiState, width: number, now: number): Segment[] {
   const { git } = state;
   const target = { chunks: targetChunks(state, width), rank: 0 };
-  const session = targetSession(state);
-  const status = session ? stateText(state, session, now) : "";
+  const status = infoStatus(state, now);
   const unseen = { chunks: [TONE.accent.fg(state.unseen ? NEW_OUTPUT : "")], rank: 0, right: true };
   const right = [unseen, { chunks: [TONE.subtle.fg(status)], rank: 0, right: true }];
   return [
@@ -228,13 +250,22 @@ export function infoBorder(state: TuiState, layout: Layout, frame: Tone, now = D
   ]);
 }
 
-type Mode = ListView | "composer";
+type Mode = ListView | "composer" | "orchestrate";
 
 /** Key hints, most useful first: a narrow line keeps the first ones; `?` lists every key. */
 const KEYS: Record<Mode, string[]> = {
-  sessions: ["enter write", "? help", "space mark", "ctrl+f filter", "G groups", "q quit"],
+  sessions: [
+    "enter write",
+    "? help",
+    "opt+p orchestrate",
+    "space mark",
+    "ctrl+f filter",
+    "G groups",
+    "q quit",
+  ],
   groups: ["enter write to group", "? help", "space mark group", "G sessions"],
   composer: ["enter send", "esc list", "/ commands", "↑↓ history"],
+  orchestrate: ["enter launch", "shift+tab perm", "opt+p / esc cancel"],
 };
 
 /** What has the keys, as the chip that opens the status line. */
@@ -242,6 +273,7 @@ const MODE: Record<Mode, { label: string; tone: Tone }> = {
   sessions: { label: "list", tone: TONE.accent },
   groups: { label: "groups", tone: TONE.cyan },
   composer: { label: "write", tone: TONE.green },
+  orchestrate: { label: "panchestrator", tone: TONE.orange },
 };
 
 /**
@@ -330,10 +362,10 @@ function bracketed(parts: TextChunk[][]): TextChunk[] {
   return [TONE.subtle.fg("["), ...body, TONE.subtle.fg("]")];
 }
 
-/** `[model@effort · 5h%:reset · 7d%]` of the selected session; nothing while marks choose the targets. */
+/** `[model@effort · 5h%:reset · 7d%]` of the selected session; nothing while marks or orchestrate mode active. */
 function sessionChunks(state: TuiState, now: number): TextChunk[] {
   const session = state.sessions.find((s) => s.id === state.selected);
-  if (!session || state.marked.size > 0) {
+  if (!session || state.marked.size > 0 || state.focus === "orchestrate") {
     return [];
   }
   const windows = usageOf(state, session)?.windows.slice(0, LIMITS) ?? [];
@@ -341,6 +373,9 @@ function sessionChunks(state: TuiState, now: number): TextChunk[] {
 }
 
 function modeOf(state: TuiState): Mode {
+  if (state.focus === "orchestrate") {
+    return "orchestrate";
+  }
   return state.focus === "composer" ? "composer" : state.view;
 }
 

@@ -5,6 +5,7 @@ import type {
   ConnectionState,
   Group,
   Item,
+  PanchestratorConfig,
   PanEvent,
   PendingPrompt,
   PermissionMode,
@@ -23,8 +24,8 @@ export interface Timeline {
 
 export type ListView = "sessions" | "groups";
 
-/** Where keys go: the list (and groups view) or the composer. */
-export type Focus = "list" | "composer";
+/** Where keys go: the list (and groups view), the composer, or panchestrator launch mode. */
+export type Focus = "list" | "composer" | "orchestrate";
 
 /** A working tree as `git status` reports it. */
 export interface GitInfo {
@@ -116,9 +117,16 @@ export interface TuiState {
   /** output arrived for the transcript while it was scrolled up */
   unseen: boolean;
   amphetamine: AmphetamineState;
+  panchestrator: PanchestratorConfig;
+  /** unsent text kept for opt+p panchestrator mode */
+  orchestrateDraft: string;
+  /** unsent text kept while opt+p is open when no single session owns the draft (marked / none) */
+  unownedDraft: string;
+  /** per-run permission override in opt+p mode; null inherits panchestrator.permissions / permissions */
+  orchestratePermissions: PermissionMode | null;
 }
 
-type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter">;
+type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator">;
 export type TuiInit = TuiStart &
   Pick<Config, "listRefreshMs"> & {
     /** records the filter the TUI starts with; null drops it */
@@ -135,10 +143,13 @@ function initialCollections() {
     expandedParents: new Set<string>(),
     turns: new Map<string, number>(),
     drafts: new Map<string, string>(),
+    orchestrateDraft: "",
+    unownedDraft: "",
+    orchestratePermissions: null,
   };
 }
 
-export function initialState({ cwd, permissions, filter }: TuiStart): TuiState {
+export function initialState({ cwd, permissions, filter, panchestrator }: TuiStart): TuiState {
   return {
     sessions: [],
     selected: null,
@@ -165,6 +176,7 @@ export function initialState({ cwd, permissions, filter }: TuiStart): TuiState {
     git: null,
     unseen: false,
     amphetamine: { active: false, lidClosed: false },
+    panchestrator,
     ...initialCollections(),
   };
 }
@@ -554,20 +566,25 @@ export function toggleGroupMarks(state: TuiState, group: Group) {
  * with no listed session selected, to the marked sessions, or to the session selected again stays in the composer.
  */
 export function selectDraft(state: TuiState, text: string, id: string | null) {
-  if (id === state.selected) {
+  if (id === state.selected || state.focus === "orchestrate") {
+    state.selected = id;
     return text;
   }
   const unsent = unsentText(state.history, text);
   const owner = draftOwner(state);
   state.selected = id;
-  state.history.at = state.history.lines.length;
-  state.history.draft = "";
+  resetHistory(state.history);
   const kept = (id && state.drafts.get(id)) ?? "";
   if (owner === null) {
     return unsent || kept;
   }
   storeDraft(state.drafts, owner, unsent);
   return kept;
+}
+
+function resetHistory(history: History) {
+  history.at = history.lines.length;
+  history.draft = "";
 }
 
 function storeDraft(drafts: Map<string, string>, id: string, text: string) {
@@ -582,6 +599,32 @@ function storeDraft(drafts: Map<string, string>, id: string, text: string) {
 function draftOwner(state: TuiState) {
   const listed = state.sessions.some((s) => s.id === state.selected);
   return listed && state.marked.size === 0 ? state.selected : null;
+}
+
+function restoreNonOrchestrate(state: TuiState, owner: string | null) {
+  if (owner) {
+    return state.drafts.get(owner) ?? "";
+  }
+  const restored = state.unownedDraft;
+  state.unownedDraft = "";
+  return restored;
+}
+
+/** Stash/restore composer text when entering or leaving `orchestrate` focus. */
+export function swapOrchestrateDraft(state: TuiState, text: string, entering: boolean): string {
+  const unsent = unsentText(state.history, text);
+  resetHistory(state.history);
+  const owner = draftOwner(state);
+  if (!entering) {
+    state.orchestrateDraft = unsent;
+    return restoreNonOrchestrate(state, owner);
+  }
+  if (owner) {
+    storeDraft(state.drafts, owner, unsent);
+  } else {
+    state.unownedDraft = unsent;
+  }
+  return state.orchestrateDraft;
 }
 
 /** The composer's text, or the text a recalled sent line stands in for. */
@@ -628,8 +671,11 @@ export function sessionOffer(state: TuiState): Offer {
   };
 }
 
-/** The selected session's permission mode, else the one new sessions start in. */
+/** The permission mode shown in the status bar: launch mode while orchestrating, else the selected session's. */
 export function shownPermissions(state: TuiState) {
+  if (state.focus === "orchestrate") {
+    return state.orchestratePermissions ?? state.panchestrator.permissions ?? state.permissions;
+  }
   const session = state.sessions.find((s) => s.id === state.selected);
   return session?.permissions ?? state.permissions;
 }

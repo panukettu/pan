@@ -16,7 +16,11 @@ const WIDTH = 140;
 /** A fake core served from this process, published in a scratch home the CLI runs against. */
 const home = tempHome();
 const { world, drivers } = fakeDrivers();
-const pan = new Pan({ config: testConfig(home), drivers });
+const pan = new Pan({
+  config: testConfig(home),
+  drivers,
+  bridge: (t) => ({ url: "http://127.0.0.1:7433/mcp", headers: { "x-pan-session": t } }),
+});
 const token = "output-token";
 const server = serve(pan, 0, { token });
 writeDaemonInfo({ port: server.port ?? 0, pid: process.pid, token, home });
@@ -245,5 +249,19 @@ describe("pan show", () => {
     expect(colored.stdout).toContain("\u001B]8;;https://example.com\u001B\\");
     expect(colored.stdout).not.toContain("\u001B]52;");
     expect(colored.stdout).not.toContain("\u001B[2J");
+  });
+});
+
+describe("pan chestrator", () => {
+  test("launches an orchestrator and streams by default; --no-wait detaches", async () => {
+    const streamed = await cli(["chestrator", "--max-agents", "2", "FAST ship release"]);
+    expect(streamed.code).toBe(0);
+    expect(streamed.stdout).toMatch(/^orchestrator\tclaude:/mu);
+    expect(streamed.stdout).toContain("claude heard:");
+
+    const detached = await cli(["chestrator", "--no-wait", "SLOW background task"]);
+    expect(detached.code).toBe(0);
+    expect(detached.stdout).toMatch(/^orchestrator\tclaude:/mu);
+    expect(detached.stdout).not.toContain("turn ended");
   });
 });

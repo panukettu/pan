@@ -93,6 +93,50 @@
         }
       }
     },
+    "panchestrator": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Multi-agent orchestrator defaults (opt+p / /chestrator in TUI, `pan chestrator` in CLI).",
+      "properties": {
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "default": "claude",
+          "description": "Profile used to run the orchestrator session."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional model override for the orchestrator session."
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional reasoning effort for the orchestrator session."
+        },
+        "permissions": {
+          "enum": ["ask", "auto", "full"],
+          "description": "Optional permission mode for orchestrator runs; omitted inherits the global/TUI permission mode."
+        },
+        "maxAgents": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 4,
+          "description": "Maximum live worker sessions an orchestrator may hold attached at once."
+        },
+        "allowedProfiles": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Profiles the orchestrator is allowed to spawn as workers; omitted allows all configured profiles."
+        },
+        "worktree": {
+          "enum": ["none", "worktree"],
+          "default": "worktree",
+          "description": "\"worktree\" (default) isolates each spawned worker in its own git worktree; \"none\" shares the working folder."
+        }
+      }
+    },
     "profiles": {
       "type": "array",
       "default": [],

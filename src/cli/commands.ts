@@ -11,6 +11,7 @@ import { VERSION } from "../shared/version.ts";
 import type {
   Group,
   Config,
+  OrchestrateRequest,
   PanClient,
   PermissionMode,
   ProviderId,
@@ -540,13 +541,85 @@ const tui: Command = {
     const { runTui } = await import("../tui/app.ts");
     const client = await ensureHost(config);
     try {
-      const { permissions, listRefreshMs, home, filter = "" } = config;
+      const { permissions, listRefreshMs, home, panchestrator, filter = "" } = config;
       const save = async (next: string | null) => saveFilter(home, next);
-      const init = { cwd: process.cwd(), permissions, listRefreshMs, filter, saveFilter: save };
+      const init = {
+        cwd: process.cwd(),
+        permissions,
+        listRefreshMs,
+        filter,
+        panchestrator,
+        saveFilter: save,
+      };
       await runTui(client, init, SELF);
     } finally {
       client.close();
     }
+  },
+};
+
+interface ChestratorFlags {
+  p?: string | undefined;
+  m?: string | undefined;
+  effort?: string | undefined;
+  perm?: string | undefined;
+  "max-agents"?: string | undefined;
+  C?: string | undefined;
+  i?: string[] | undefined;
+  "no-wait"?: boolean | undefined;
+}
+
+function maxAgentsArg(value: string | undefined) {
+  if (value === undefined) {
+    return undefined;
+  }
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new UsageError(`--max-agents takes an integer >= 1, not "${value}"`);
+  }
+  return n;
+}
+
+function chestratorRequest(values: ChestratorFlags, positionals: string[]): OrchestrateRequest {
+  const maxAgents = maxAgentsArg(values["max-agents"]);
+  const images = list(values.i).map((p) => nodePath.resolve(p));
+  return {
+    cwd: nodePath.resolve(values.C ?? process.cwd()),
+    text: text(positionals),
+    ...(images.length > 0 ? { images } : {}),
+    ...(values.p ? { profile: values.p } : {}),
+    ...(values.m ? { model: values.m } : {}),
+    ...(values.effort ? { effort: values.effort } : {}),
+    ...(values.perm ? { permissions: permissionOf(values.perm) } : {}),
+    ...(maxAgents === undefined ? {} : { maxAgents }),
+  };
+}
+
+const chestrator: Command = {
+  group: "multi-agent",
+  args: "[-p profile] [-m model] [--effort level] [--perm ask|auto|full] [--max-agents N] [-C dir] [-i image] [--no-wait] PROMPT",
+  about: "launch a panchestrator session that coordinates worker agents",
+  run: async (argv, config) => {
+    const { values, positionals } = parse(argv, {
+      p: { type: "string" },
+      m: { type: "string" },
+      effort: { type: "string" },
+      perm: { type: "string" },
+      "max-agents": { type: "string" },
+      C: { type: "string" },
+      i: { type: "string", multiple: true },
+      "no-wait": { type: "boolean" },
+    });
+    const request = chestratorRequest(values, positionals);
+    await withHost(config, async (client) => {
+      const watcher = values["no-wait"] ? null : startWatch(client, false);
+      const session = await client.orchestrate(request);
+      out(`orchestrator\t${session.id}`);
+      if (watcher) {
+        watcher.track([session.id]);
+        await watcher.done;
+      }
+    });
   },
 };
 
@@ -801,6 +874,7 @@ export const COMMANDS: Record<string, Command> = {
     lines: async (groups, c) =>
       groupTable({ items: groups, all: await allSessions(c), color: COLOR }),
   }),
+  chestrator,
   handoff: simple(
     {
       group: "multi-agent",

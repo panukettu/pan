@@ -27,6 +27,8 @@ export const TONE = {
   night: tone("#1a1b26"),
   /** tinted blocks: a user message */
   surface: tone("#24283b"),
+  /** subtle row tint for running or waiting sessions */
+  active: tone("#22263a"),
   /** the selected row */
   select: tone("#2e3452"),
   /** borders, rules, a meter's empty cells */
