@@ -8,7 +8,6 @@ export type SessionState = "starting" | "idle" | "running" | "waiting" | "closed
 export interface Profile {
   id: string;
   provider: ProviderId;
-  label: string;
   model?: string;
   env?: Record<string, string>;
   args?: string[];
@@ -260,6 +259,10 @@ export interface StartRequest extends Input {
   title?: string;
   /** the session starting these; a `bridge:<token>` id resolves to it */
   parentId?: string;
+  /** overrides config / orchestrator worktree mode (`"none"` runs in `cwd` directly) */
+  worktree?: WorktreeMode;
+  /** run read-only (no edits); defaults `worktree` to `"none"` unless explicitly set */
+  readOnly?: boolean;
 }
 
 export interface StartResult {
@@ -393,9 +396,16 @@ export interface OrchestratorPolicy {
   worktree: WorktreeMode;
 }
 
+export interface InterruptOptions {
+  /** also interrupt running/waiting descendants when the target is an orchestrator (default false) */
+  cascade?: boolean;
+}
+
 export interface WaitResult {
   entries: WaitEntry[];
   timedOut: boolean;
+  /** true when a new message arrived for the waiting session and ended the wait early */
+  interrupted?: boolean;
 }
 
 export interface SessionDetail {
@@ -415,7 +425,7 @@ export interface PanApi {
   orchestrate: (req: OrchestrateRequest) => Promise<SessionInfo>;
   wait: (req: WaitRequest, signal?: AbortSignal) => Promise<WaitResult>;
   send: (req: SendRequest) => Promise<void>;
-  interrupt: (id: string) => Promise<void>;
+  interrupt: (id: string, options?: InterruptOptions) => Promise<void>;
   configure: (req: ConfigureRequest) => Promise<void>;
   rename: (req: RenameRequest) => Promise<void>;
   runCommand: (req: CommandRequest) => Promise<void>;

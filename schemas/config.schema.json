@@ -144,7 +144,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "provider", "label"],
+        "required": ["id", "provider"],
         "properties": {
           "id": {
             "type": "string",
@@ -154,11 +154,6 @@
           "provider": {
             "enum": ["claude", "codex", "agy"],
             "description": "The CLI the profile runs."
-          },
-          "label": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Name shown in lists."
           },
           "model": {
             "type": "string",

@@ -2,7 +2,14 @@ import path from "node:path";
 
 import { expandAll } from "../shared/modes.ts";
 import { renderTranscript } from "../shared/text.ts";
-import type { AskResult, PanApi, SessionSettings, WaitEntry, WaitMode } from "../types.ts";
+import type {
+  AskResult,
+  PanApi,
+  SessionSettings,
+  WaitEntry,
+  WaitMode,
+  WorktreeMode,
+} from "../types.ts";
 
 export interface ToolContext {
   api: PanApi;
@@ -107,16 +114,31 @@ async function imagesOf(ctx: ToolContext, args: Record<string, unknown>) {
   return strings(args["images"]).map((p) => path.resolve(session.cwd, p));
 }
 
+function worktreeModeOf(value: unknown): WorktreeMode | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (value === "none" || value === "worktree") {
+    return value;
+  }
+  const shown = typeof value === "string" ? value : JSON.stringify(value);
+  throw new Error(`unknown worktree mode "${shown}" (none, worktree)`);
+}
+
 async function start(ctx: ToolContext, args: Record<string, unknown>) {
   const { session } = await ctx.api.detail(ctx.self);
   const cwd =
     typeof args["cwd"] === "string" ? path.resolve(session.cwd, args["cwd"]) : session.cwd;
+  const worktree = worktreeModeOf(args["worktree"]);
+  const readOnly = args["read_only"] === true;
   const result = await ctx.api.start({
     profiles: strings(args["agents"]),
     cwd,
     text: str(args["prompt"]),
     images: await imagesOf(ctx, args),
     parentId: ctx.self,
+    ...(worktree ? { worktree } : {}),
+    ...(readOnly ? { readOnly } : {}),
   });
   const started = result.sessions.map((s) => `${s.profile}: ${s.id} (${s.cwd})`);
   return [...started, ...result.errors.map((e) => `failed ${e}`)].join("\n");
@@ -160,6 +182,9 @@ async function waitSessions(ctx: ToolContext, args: Record<string, unknown>) {
     ctx.signal,
   );
   const body = result.entries.map(formatWaitEntry).join("\n\n");
+  if (result.interrupted) {
+    return `${body}\n\n[interrupted by incoming message]`;
+  }
   return result.timedOut ? `${body}\n\n[timed out]` : body;
 }
 
@@ -228,6 +253,17 @@ export const TOOLS: ToolDef[] = [
         prompt: { type: "string" },
         cwd: { type: "string" },
         images: IMAGES_PROP,
+        worktree: {
+          type: "string",
+          enum: ["none", "worktree"],
+          description:
+            'Override worktree mode; "none" runs in cwd directly without a git worktree.',
+        },
+        read_only: {
+          type: "boolean",
+          description:
+            'Run workers read-only (no edits); defaults worktree to "none" unless explicitly set.',
+        },
       },
       required: ["agents", "prompt"],
     },
@@ -285,7 +321,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "wait_sessions",
     description:
-      "Wait for one or more sessions to finish their current turn (or stop for a user prompt / exit). Prefer this over polling list_sessions or read_session.",
+      "Wait for one or more sessions to finish their current turn (or stop for a user prompt / exit). Under panchestrator mode pan pushes worker updates automatically, so prefer ending your turn instead of blocking here.",
     inputSchema: {
       type: "object",
       properties: {

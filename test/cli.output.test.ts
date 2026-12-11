@@ -192,8 +192,8 @@ describe("pending", () => {
 describe("profiles and groups", () => {
   test("aligned tables, --json for the raw form", async () => {
     const profiles = await cli(["profiles"]);
-    expect(profiles.stdout).toMatch(/^ID +PROVIDER +LABEL +MODEL\n/u);
-    expect(profiles.stdout).toMatch(/^work +claude +Claude \(work account\)$/mu);
+    expect(profiles.stdout).toMatch(/^ID +PROVIDER +MODEL\n/u);
+    expect(profiles.stdout).toMatch(/^work +claude$/mu);
     const json = await cli(["profiles", "--json"]);
     expect(JSON.parse(json.stdout).map((p: { id: string }) => p.id)).toEqual([
       "claude",

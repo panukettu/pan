@@ -5,10 +5,16 @@ import { TOOLS, type ToolContext } from "./tools.ts";
 
 type Id = number | string;
 
+export interface McpHttpOptions {
+  /** SSE keepalive / progress notification interval in ms (default 15_000) */
+  keepaliveMs?: number;
+}
+
 interface McpParams {
   protocolVersion?: string;
   name?: string;
   arguments?: Record<string, unknown>;
+  _meta?: { progressToken?: unknown };
 }
 
 type Params = McpParams | undefined;
@@ -27,6 +33,7 @@ interface StreamSpec {
   id: Id;
   method: string;
   params: Params;
+  keepaliveMs: number;
 }
 
 const PROTOCOL_VERSION = "2025-06-18";
@@ -142,6 +149,26 @@ function sseHeaders(sessionToken: string) {
   };
 }
 
+function sseMessage(payload: object) {
+  return ENCODER.encode(`event: message\ndata: ${JSON.stringify(payload)}\n\n`);
+}
+
+function progressTokenOf(params: Params) {
+  const token = params?._meta?.progressToken;
+  return isId(token) ? token : null;
+}
+
+function heartbeatFrame(token: Id | null, tick: number) {
+  if (token === null) {
+    return KEEPALIVE;
+  }
+  return sseMessage({
+    jsonrpc: "2.0",
+    method: "notifications/progress",
+    params: { progressToken: token, progress: tick },
+  });
+}
+
 async function finishSse(
   controller: ReadableStreamDefaultController<Uint8Array>,
   spec: StreamSpec,
@@ -151,8 +178,7 @@ async function finishSse(
   try {
     const result = await reply(spec.ctx, spec.method, spec.params);
     if (!isClosed()) {
-      const payload = JSON.stringify({ jsonrpc: "2.0", id: spec.id, ...result });
-      safeEnqueue(controller, ENCODER.encode(`event: message\ndata: ${payload}\n\n`));
+      safeEnqueue(controller, sseMessage({ jsonrpc: "2.0", id: spec.id, ...result }));
     }
   } finally {
     stop();
@@ -163,6 +189,8 @@ async function finishSse(
 function sseResponse(spec: StreamSpec) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
+  let ticks = 0;
+  const token = progressTokenOf(spec.params);
   const abort = new AbortController();
   const signal = spec.ctx.signal ? AbortSignal.any([spec.ctx.signal, abort.signal]) : abort.signal;
   const ctx: ToolContext = { ...spec.ctx, signal };
@@ -175,10 +203,11 @@ function sseResponse(spec: StreamSpec) {
     start: (controller) => {
       safeEnqueue(controller, KEEPALIVE);
       timer = setInterval(() => {
-        if (!closed && !safeEnqueue(controller, KEEPALIVE)) {
+        ticks += 1;
+        if (!closed && !safeEnqueue(controller, heartbeatFrame(token, ticks))) {
           stop();
         }
-      }, KEEPALIVE_MS);
+      }, spec.keepaliveMs);
       void finishSse(controller, { ...spec, ctx }, () => closed, stop);
     },
     cancel: stop,
@@ -194,7 +223,13 @@ async function parseBody(request: Request) {
   }
 }
 
-async function dispatchPost(api: PanApi, request: Request, sessionToken: string, parsed: unknown) {
+async function dispatchPost(
+  api: PanApi,
+  request: Request,
+  sessionToken: string,
+  parsed: unknown,
+  keepaliveMs: number,
+) {
   const { id, method, params } = envelopeOf(parsed);
   const replyId = isId(id) ? id : null;
   if (typeof method !== "string" || (id !== undefined && replyId === null)) {
@@ -205,12 +240,12 @@ async function dispatchPost(api: PanApi, request: Request, sessionToken: string,
   }
   const ctx: ToolContext = { api, self: `bridge:${sessionToken}`, signal: request.signal };
   if (acceptsSse(request)) {
-    return sseResponse({ ctx, sessionToken, id: replyId, method, params });
+    return sseResponse({ ctx, sessionToken, id: replyId, method, params, keepaliveMs });
   }
   return jsonRpc(replyId, await reply(ctx, method, params), sessionToken);
 }
 
-async function onPost(api: PanApi, request: Request, sessionToken: string) {
+async function onPost(api: PanApi, request: Request, sessionToken: string, keepaliveMs: number) {
   if (mediaType(request) !== JSON_TYPE) {
     return new Response(`expected ${JSON_TYPE}`, { status: 415 });
   }
@@ -218,14 +253,15 @@ async function onPost(api: PanApi, request: Request, sessionToken: string) {
   if (!body.ok) {
     return jsonRpc(null, failure(PARSE_ERROR, "parse error"), sessionToken, 400);
   }
-  return dispatchPost(api, request, sessionToken, body.value);
+  return dispatchPost(api, request, sessionToken, body.value, keepaliveMs);
 }
 
 /** Streamable HTTP MCP handler (`POST` JSON/SSE, `DELETE` session end, `GET` 405) backed by `api`. */
-export function mcpHttpHandler(api: PanApi): McpHandler {
+export function mcpHttpHandler(api: PanApi, options?: McpHttpOptions): McpHandler {
+  const keepaliveMs = options?.keepaliveMs ?? KEEPALIVE_MS;
   return async (request, sessionToken) => {
     if (request.method === "POST") {
-      return onPost(api, request, sessionToken);
+      return onPost(api, request, sessionToken, keepaliveMs);
     }
     if (request.method === "DELETE") {
       return new Response(null, { status: 204 });

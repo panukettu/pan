@@ -6,7 +6,9 @@ import { wire } from "../src/shared/wire.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 interface McpReply {
-  id: number | null;
+  id?: number | null;
+  method?: string;
+  params?: { progressToken?: string | number; progress?: number };
   result?: { protocolVersion?: string; tools?: { name: string }[]; content?: { text: string }[] };
   error?: { code: number };
 }
@@ -258,5 +260,41 @@ describe("MCP Streamable HTTP server", () => {
       release();
       await server.stop(true);
     }
+  });
+
+  test("SSE streams emit MCP notifications/progress while a tool runs when _meta.progressToken is set", async () => {
+    const { pan, token } = await rig();
+    const handle = mcpHttpHandler(pan, { keepaliveMs: 20 });
+    let release = () => {};
+    spyOn(pan, "sessions").mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return [];
+    });
+    const body = rpc(7, "tools/call", {
+      name: "list_sessions",
+      arguments: {},
+      _meta: { progressToken: "tok-7" },
+    });
+    const pending = send(handle, token, body);
+    await Bun.sleep(65);
+    release();
+    const { replies } = await pending;
+    const progress = replies.filter((r) => r.method === "notifications/progress");
+    expect(progress.length).toBeGreaterThanOrEqual(2);
+    expect(progress.map((r) => r.params)).toEqual(
+      progress.map((_, i) => ({ progressToken: "tok-7", progress: i + 1 })),
+    );
+    expect(replies.at(-1)?.id).toBe(7);
+
+    // Without _meta.progressToken, no progress notifications are emitted
+    const plainPending = send(handle, token, call(8, "list_sessions", {}));
+    await Bun.sleep(50);
+    release();
+    const plain = await plainPending;
+    expect(plain.replies.filter((r) => r.method === "notifications/progress")).toHaveLength(0);
+    expect(plain.replies).toHaveLength(1);
+    expect(plain.replies[0]?.id).toBe(8);
   });
 });

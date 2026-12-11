@@ -197,6 +197,12 @@ class FakeHandle implements Handle {
   }
 }
 
+const USAGE_LABEL: Record<ProviderId, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  agy: "Antigravity",
+};
+
 function fakeDriver(provider: ProviderId, world: FakeWorld): Driver {
   const mine = () => [...world.saved.entries()].filter(([k]) => k.startsWith(`${provider}:`));
   return {
@@ -209,7 +215,7 @@ function fakeDriver(provider: ProviderId, world: FakeWorld): Driver {
     },
     usage: async (profile) => ({
       source: profile.provider,
-      label: profile.label,
+      label: USAGE_LABEL[profile.provider],
       windows: [{ label: "week", usedPercent: 42, resetsAt: null }],
       note: null,
       error: null,
@@ -262,10 +268,10 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     askProfile: "codex",
     listRefreshMs: 10_000,
     profiles: [
-      { id: "claude", provider: "claude", label: "Claude Code" },
-      { id: "codex", provider: "codex", label: "Codex" },
-      { id: "agy", provider: "agy", label: "Antigravity" },
-      { id: "work", provider: "claude", label: "Claude (work account)" },
+      { id: "claude", provider: "claude" },
+      { id: "codex", provider: "codex" },
+      { id: "agy", provider: "agy" },
+      { id: "work", provider: "claude" },
     ],
     img: { provider: "openrouter", model: "x", dir: home },
     panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },

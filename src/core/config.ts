@@ -7,9 +7,9 @@ import type { Config, ImgConfig, ImgProvider, PanchestratorConfig, Profile } fro
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
 
 const BUILTIN_PROFILES: Profile[] = [
-  { id: "claude", provider: "claude", label: "Claude Code" },
-  { id: "codex", provider: "codex", label: "Codex" },
-  { id: "agy", provider: "agy", label: "Antigravity" },
+  { id: "claude", provider: "claude" },
+  { id: "codex", provider: "codex" },
+  { id: "agy", provider: "agy" },
 ];
 
 const KEYED_PROFILES: { key: string; profile: Profile }[] = [
@@ -18,7 +18,6 @@ const KEYED_PROFILES: { key: string; profile: Profile }[] = [
     profile: {
       id: "zai",
       provider: "claude",
-      label: "Z.ai (Claude Code)",
       env: {
         ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic",
         ANTHROPIC_AUTH_TOKEN: "$ZAI_API_KEY",
@@ -32,7 +31,6 @@ const KEYED_PROFILES: { key: string; profile: Profile }[] = [
     profile: {
       id: "openrouter",
       provider: "claude",
-      label: "OpenRouter (Claude Code)",
       env: {
         ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
         ANTHROPIC_AUTH_TOKEN: "$OPENROUTER_API_KEY",

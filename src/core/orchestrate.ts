@@ -24,6 +24,11 @@ export interface ResolvedOrchestrate {
   profiles: string[];
 }
 
+export interface WaitRegistration {
+  wake: AbortSignal;
+  leave: () => void;
+}
+
 export interface WaitHost {
   resolveId: (id: string) => string;
   liveOf: (id: string) => LiveSession | undefined;
@@ -32,6 +37,7 @@ export interface WaitHost {
   fallbackEntry: (id: string) => Promise<WaitEntry>;
   subscribe: (listener: Listener) => () => void;
   joinTurn?: (callerId: string) => { signal: AbortSignal; leave: () => void };
+  registerWait?: (callerId: string, ids: string[]) => WaitRegistration;
 }
 
 const DEFAULT_WAIT_SEC = 300;
@@ -163,7 +169,7 @@ export function checkOrchestratorSpawn(
   }
   const active = attachedDescendants(rootId, live, store);
   if (active.length + reserved + profiles.length > policy.maxAgents) {
-    const ids = active.map((l) => l.info.id).join(", ");
+    const ids = active.map((l) => `${l.info.id} (${l.info.state})`).join(", ");
     throw new Error(
       `maxAgents limit (${policy.maxAgents}) reached (${active.length + reserved} active: ${ids || "starting"}); release finished workers with release_session first`,
     );
@@ -230,7 +236,13 @@ function clearWaitingIfChanged(event: PanEvent, initiallyWaiting: Set<string>) {
 
 interface WaitOutcome {
   timedOut: boolean;
+  interrupted: boolean;
   aborted: Error | null;
+}
+
+interface WaitSignals {
+  abort: AbortSignal | undefined;
+  wake: AbortSignal | undefined;
 }
 
 interface WaitSpec {
@@ -247,13 +259,30 @@ function abortError(reason: unknown): Error {
   return new Error(typeof reason === "string" ? reason : "aborted");
 }
 
+function bindSignal(signal: AbortSignal | undefined, onFire: () => void) {
+  if (!signal) {
+    return null;
+  }
+  signal.addEventListener("abort", onFire, { once: true });
+  if (signal.aborted) {
+    onFire();
+  }
+  return () => signal.removeEventListener("abort", onFire);
+}
+
+function settledOutcome(timedOut = false, interrupted = false, aborted: Error | null = null) {
+  return { timedOut, interrupted, aborted };
+}
+
 function bindWait(
   spec: WaitSpec,
   host: WaitHost,
-  signal: AbortSignal | undefined,
+  signals: WaitSignals,
   resolve: (outcome: WaitOutcome) => void,
 ) {
   let finished = false;
+  let unbindAbort: (() => void) | null = null;
+  let unbindWake: (() => void) | null = null;
   const finish = (outcome: WaitOutcome) => {
     if (finished) {
       return;
@@ -261,33 +290,33 @@ function bindWait(
     finished = true;
     clearTimeout(timer);
     off();
-    signal?.removeEventListener("abort", onAbort);
+    unbindAbort?.();
+    unbindWake?.();
     resolve(outcome);
   };
-  const onAbort = () => finish({ timedOut: false, aborted: abortError(signal?.reason) });
   const off = host.subscribe((event) => {
     clearWaitingIfChanged(event, spec.initiallyWaiting);
     if (isDone(spec.ids, spec.mode, host, spec.initiallyWaiting)) {
-      finish({ timedOut: false, aborted: null });
+      finish(settledOutcome());
     }
   });
-  const timer = setTimeout(() => finish({ timedOut: true, aborted: null }), spec.timeoutMs);
-  signal?.addEventListener("abort", onAbort, { once: true });
-  if (signal?.aborted) {
-    onAbort();
-  }
+  const timer = setTimeout(() => finish(settledOutcome(true)), spec.timeoutMs);
+  unbindAbort = bindSignal(signals.abort, () =>
+    finish(settledOutcome(false, false, abortError(signals.abort?.reason))),
+  );
+  unbindWake = bindSignal(signals.wake, () => finish(settledOutcome(false, true)));
 }
 
 async function awaitCondition(
   spec: WaitSpec,
   host: WaitHost,
-  signal: AbortSignal | undefined,
+  signals: WaitSignals,
 ): Promise<WaitOutcome> {
   if (isDone(spec.ids, spec.mode, host, spec.initiallyWaiting)) {
-    return { timedOut: false, aborted: null };
+    return { timedOut: false, interrupted: false, aborted: null };
   }
   return new Promise<WaitOutcome>((resolve) => {
-    bindWait(spec, host, signal, resolve);
+    bindWait(spec, host, signals, resolve);
   });
 }
 
@@ -310,6 +339,45 @@ function resolvedIds(raw: string[], callerId: string | null, host: WaitHost) {
   return ids;
 }
 
+function makeWaitResult(entries: WaitEntry[], outcome: WaitOutcome): WaitResult {
+  return {
+    entries,
+    timedOut: outcome.timedOut,
+    ...(outcome.interrupted ? { interrupted: true } : {}),
+  };
+}
+
+function buildWaitSpec(req: WaitRequest, ids: string[], host: WaitHost): WaitSpec {
+  return {
+    ids,
+    mode: req.mode ?? "all",
+    timeoutMs: clampTimeoutMs(req.timeoutSec),
+    initiallyWaiting: new Set(ids.filter((id) => host.liveOf(id)?.info.state === "waiting")),
+  };
+}
+
+async function resolveWait(spec: WaitSpec, host: WaitHost, signals: WaitSignals) {
+  const outcome = await awaitCondition(spec, host, signals);
+  if (outcome.aborted) {
+    throw outcome.aborted;
+  }
+  const entries = await Promise.all(spec.ids.map(async (id) => entryFor(id, host)));
+  return makeWaitResult(entries, outcome);
+}
+
+function attachCaller(caller: string | null, ids: string[], host: WaitHost) {
+  const turn = caller ? host.joinTurn?.(caller) : undefined;
+  const reg = caller ? host.registerWait?.(caller, ids) : undefined;
+  return {
+    turnSignal: turn?.signal,
+    wakeSignal: reg?.wake,
+    leave: () => {
+      reg?.leave();
+      turn?.leave();
+    },
+  };
+}
+
 export async function waitForSessions(
   req: WaitRequest,
   host: WaitHost,
@@ -317,23 +385,13 @@ export async function waitForSessions(
 ): Promise<WaitResult> {
   const caller = req.callerId ? host.resolveId(req.callerId) : null;
   const ids = resolvedIds(req.ids, caller, host);
-  const spec: WaitSpec = {
-    ids,
-    mode: req.mode ?? "all",
-    timeoutMs: clampTimeoutMs(req.timeoutSec),
-    initiallyWaiting: new Set(ids.filter((id) => host.liveOf(id)?.info.state === "waiting")),
-  };
-  const turn = caller && host.joinTurn ? host.joinTurn(caller) : null;
+  const handle = attachCaller(caller, ids, host);
   try {
-    const outcome = await awaitCondition(spec, host, combineSignals(turn?.signal, signal));
-    if (outcome.aborted) {
-      throw outcome.aborted;
-    }
-    return {
-      entries: await Promise.all(ids.map(async (id) => entryFor(id, host))),
-      timedOut: outcome.timedOut,
-    };
+    return await resolveWait(buildWaitSpec(req, ids, host), host, {
+      abort: combineSignals(handle.turnSignal, signal),
+      wake: handle.wakeSignal,
+    });
   } finally {
-    turn?.leave();
+    handle.leave();
   }
 }

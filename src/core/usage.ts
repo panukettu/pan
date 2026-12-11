@@ -55,7 +55,7 @@ export class UsageBoard {
     const merged = {
       ...(current ?? report),
       source,
-      label: current?.label ?? profile.label,
+      label: current?.label ?? source,
       windows: [...windows.values()],
       fetchedAt: report.fetchedAt,
       error: null,
@@ -125,10 +125,11 @@ function fetcherFor(profile: Profile, driver: Driver): Fetcher | null {
     return async () => openRouterUsage(keyOf(profile));
   }
   if (onClaudeAccount(profile)) {
+    const source = sourceOf(profile);
     return async () => ({
       ...(await driver.usage(profile)),
-      source: sourceOf(profile),
-      label: profile.label,
+      source,
+      label: source,
     });
   }
   if (profile.id !== profile.provider) {

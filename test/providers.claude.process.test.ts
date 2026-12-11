@@ -18,7 +18,7 @@ import {
 } from "./fakes/harness.ts";
 
 const cli = fakeCli("claude");
-const profile: Profile = { id: "claude", provider: "claude", label: "Claude Code" };
+const profile: Profile = { id: "claude", provider: "claude" };
 const driver = claudeDriver([]);
 
 afterAll(cli.remove);
@@ -195,13 +195,11 @@ test("rate limits from another account's session update its own report, not the 
   const keyed: Profile = {
     id: "keyed",
     provider: "claude",
-    label: "Keyed",
     env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" },
   };
   const other: Profile = {
     id: "other",
     provider: "claude",
-    label: "Other account",
     config: path.join(home, "other"),
   };
   const config = testConfig(home, { profiles: [profile, keyed, other] });
@@ -216,7 +214,7 @@ test("rate limits from another account's session update its own report, not the 
     await turnsEnded(2);
     const window = { label: "5h", usedPercent: 90, resetsAt: 1_900_000_000_000 };
     expect(usageEvents().map((u) => [u.source, u.label, u.windows])).toEqual([
-      ["other", "Other account", [window]],
+      ["other", "other", [window]],
     ]);
     const report = (await pan.usage()).find((u) => u.source === "claude");
     expect(report?.windows.map((w) => [w.label, w.usedPercent])).toEqual([["5h", 24]]);

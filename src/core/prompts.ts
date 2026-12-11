@@ -46,9 +46,9 @@ function header(source: ContextSource) {
   return `Session: ${session.title} (${session.profile}, ${session.id})\nWorking folder: ${session.cwd}`;
 }
 
-export function handoffPrompt(source: ContextSource, targetLabel: string, instruction: string) {
+export function handoffPrompt(source: ContextSource, targetProfile: string, instruction: string) {
   return [
-    `You are taking over a task from another coding agent (${source.session.profile}). You are ${targetLabel}.`,
+    `You are taking over a task from another coding agent (${source.session.profile}). You are ${targetProfile}.`,
     "The conversation so far is below. Files it mentions are in the working folder; read them rather than trusting the transcript where it matters.",
     header(source),
     ...gitBlock(source),
@@ -87,15 +87,16 @@ export interface OrchestratePromptSpec {
 export function orchestratePrompt(spec: OrchestratePromptSpec) {
   const worktreeLine =
     spec.worktree === "worktree"
-      ? "Workers run in isolated git worktrees (paths returned by start_sessions). Instruct workers that edit files to commit their changes on their branch so you can inspect, diff, or merge from the main repo."
+      ? 'Workers run in isolated git worktrees by default (paths returned by start_sessions). Instruct editing workers to commit on their branch so you can diff or merge from the main repo. Pass read_only: true or worktree: "none" on start_sessions for read-only/review tasks so they run in cwd directly without creating unused branches.'
       : "Workers share this working folder; partition file ownership so parallel workers do not clobber each other.";
   return [
     "<orchestrator>",
     "You are running in panchestrator mode: plan the task, delegate independent work to worker sessions over pan's MCP tools, verify results, and synthesize the final answer.",
-    "Tools: start_sessions (spawn workers), wait_sessions (block until any/all settle — do not poll), read_session (inspect transcript), send_to_sessions (follow up/steer), interrupt_session (stop a stuck worker), release_session (close finished workers to free slots).",
+    "Tools: start_sessions (spawn workers; supports read_only and worktree), read_session (inspect transcript), send_to_sessions (follow up/steer), interrupt_session (stop a stuck worker), release_session (close finished workers promptly to free slots and clean worktrees), wait_sessions (rare; short explicit waits only).",
+    "After dispatching workers, report what is running and end your turn — do not block on wait_sessions. Pan pushes a `[pan] worker update:` message into this session when workers finish, wait on a user prompt, error, or exit.",
     `Limits: at most ${spec.maxAgents} live worker(s) at once; allowed profiles: ${spec.profiles.join(", ")}.`,
     worktreeLine,
-    "If wait_sessions reports a worker in waiting state (pending user permission or question), inform the user what it is waiting on instead of looping.",
+    "If a worker update reports a waiting state (pending user permission or question), inform the user what it is waiting on instead of looping.",
     "</orchestrator>",
     spec.task,
   ].join("\n\n");

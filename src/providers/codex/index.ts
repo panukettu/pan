@@ -120,7 +120,7 @@ export function codexDriver(): Driver {
     hosts.set(profile.id, host);
     return host;
   };
-  const defaultHost = hostFor({ id: "codex", provider: "codex", label: "Codex" });
+  const defaultHost = hostFor({ id: "codex", provider: "codex" });
   return {
     provider: "codex",
     list: async () => listThreads(defaultHost),

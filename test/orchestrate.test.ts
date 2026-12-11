@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { Pan } from "../src/core/pan.ts";
@@ -65,6 +65,7 @@ async function gitRepo() {
     ["git", "init", "-b", "main"],
     ["git", "config", "user.email", "test@example.com"],
     ["git", "config", "user.name", "Test"],
+    ["git", "config", "commit.gpgsign", "false"],
   ]) {
     const proc = Bun.spawn(args, { cwd: dir, stdout: "ignore", stderr: "ignore" });
     await proc.exited;
@@ -109,6 +110,8 @@ describe("panchestrator core and MCP", () => {
     expect(session.effort).toBe("high");
     expect(world.sent[0]?.text).toContain("<orchestrator>");
     expect(world.sent[0]?.text).toContain("FAST ship panchestrator");
+    expect(world.sent[0]?.text).toContain("allowed profiles: codex, agy.");
+    expect(world.sent[0]?.text).toContain("end your turn");
 
     await pan.release(session.id);
     const pan2 = new Pan({ config, drivers });
@@ -357,9 +360,14 @@ describe("panchestrator core and MCP", () => {
     expect(world.alive.has(orch.id)).toBe(false);
     expect(world.alive.has(w1Id)).toBe(true);
 
-    // Resume orchestrator, verify cascade interrupt stops waiting/running workers, then release cascades
+    // Resume orchestrator: default interrupt leaves workers running/waiting; cascade: true stops them
     await pan.send({ ids: [orch.id], text: "SLOW back" });
     await pan.interrupt(orch.id);
+    expect((await pan.detail(w1Id)).session.state).toBe("waiting");
+    expect(world.alive.has(w1Id)).toBe(true);
+
+    await pan.send({ ids: [orch.id], text: "SLOW back again" });
+    await pan.interrupt(orch.id, { cascade: true });
     const w1Detail = await pan.detail(w1Id);
     expect(w1Detail.session.state).not.toBe("running");
 
@@ -448,6 +456,188 @@ describe("panchestrator core and MCP", () => {
     expect(done.session.state).toBe("idle");
     expect(done.session.status).toBe("");
     expect(statuses.some((s) => s.startsWith("running:"))).toBe(true);
+    await pan.dispose();
+  });
+
+  test("pushes worker updates on settle (batched when orchestrator is busy, suppressed when waited on)", async () => {
+    const { pan, world, handle } = rig({
+      panchestrator: { profile: "claude", maxAgents: 6, worktree: "none" },
+    });
+    const orch = await pan.orchestrate({ cwd: "/work", text: "FAST boss" });
+    const orchToken = tokenOf(world);
+    const orchSent = () =>
+      world.sent.filter(
+        (m) => `${m.provider}:${m.nativeId}` === orch.id && m.text.startsWith("[pan]"),
+      );
+
+    // Idle orchestrator gets woken when a worker finishes without wait_sessions
+    const w1 = await callTool(handle, orchToken, "start_sessions", {
+      agents: ["codex"],
+      prompt: "FAST task one",
+    });
+    expect(w1.isError).toBe(false);
+    await Bun.sleep(100);
+    expect(orchSent()).toHaveLength(1);
+    expect(orchSent()[0]?.text).toContain("codex heard: FAST task one");
+
+    // Busy orchestrator batches multiple worker updates and receives them once its turn ends
+    await pan.send({ ids: [orch.id], text: "SLOW thinking" });
+    const w2 = await pan.start({
+      profiles: ["codex"],
+      cwd: "/work",
+      text: "FAST batch A",
+      parentId: orch.id,
+    });
+    const w3 = await pan.start({
+      profiles: ["agy"],
+      cwd: "/work",
+      text: "PERMIT batch B",
+      parentId: orch.id,
+    });
+    await Bun.sleep(100);
+    // Still mid-turn (SLOW_MS = 300): no update pushed yet
+    expect(orchSent()).toHaveLength(1);
+    await Bun.sleep(320);
+    // Orchestrator settled -> single batched update with both workers
+    expect(orchSent()).toHaveLength(2);
+    expect(orchSent()[1]?.text).toContain(w2.sessions[0]?.id ?? "");
+    expect(orchSent()[1]?.text).toContain("batch A");
+    expect(orchSent()[1]?.text).toContain(w3.sessions[0]?.id ?? "");
+    expect(orchSent()[1]?.text).toContain("waiting on user prompt: Bash");
+
+    // Worker actively waited on via wait_sessions does NOT emit a duplicate push notification
+    const w4 = await pan.start({
+      profiles: ["codex"],
+      cwd: "/work",
+      text: "SLOW waited",
+      parentId: orch.id,
+    });
+    const w4Id = w4.sessions[0]?.id ?? "";
+    const waited = await callTool(handle, orchToken, "wait_sessions", {
+      session_ids: [w4Id],
+      mode: "all",
+      timeout_sec: 5,
+    });
+    expect(waited.isError).toBe(false);
+    await Bun.sleep(100);
+    expect(orchSent()).toHaveLength(2);
+
+    // Crashing worker sends a single deduplicated update (not separate turn + exit updates)
+    const w5 = await pan.start({
+      profiles: ["codex"],
+      cwd: "/work",
+      text: "CRASH boom",
+      parentId: orch.id,
+    });
+    await Bun.sleep(120);
+    expect(orchSent()).toHaveLength(3);
+    expect(orchSent()[2]?.text).toContain(w5.sessions[0]?.id ?? "");
+    expect(orchSent()[2]?.text).toContain("crashed");
+
+    // Releasing a worker does not push an update
+    await pan.release(w2.sessions[0]?.id ?? "");
+    await Bun.sleep(100);
+    expect(orchSent()).toHaveLength(3);
+    await pan.dispose();
+  });
+
+  test("send() unblocks an in-flight wait_sessions immediately with current worker status", async () => {
+    const { pan, world, handle } = rig({
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "none" },
+    });
+    const orch = await pan.orchestrate({ cwd: "/work", text: "FAST boss" });
+    const orchToken = tokenOf(world);
+    const worker = await pan.start({
+      profiles: ["codex"],
+      cwd: "/work",
+      text: "SLOW long job",
+      parentId: orch.id,
+    });
+    const workerId = worker.sessions[0]?.id ?? "";
+
+    const startedAt = Date.now();
+    const waiting = callTool(handle, orchToken, "wait_sessions", {
+      session_ids: [workerId],
+      mode: "all",
+      timeout_sec: 30,
+    });
+    await Bun.sleep(20);
+    await pan.send({ ids: [orch.id], text: "SLOW user interrupts wait" });
+    const res = await waiting;
+    expect(Date.now() - startedAt).toBeLessThan(250);
+    expect(res.isError).toBe(false);
+    expect(res.text).toContain(workerId);
+    expect(res.text).toContain("interrupted by incoming message");
+    await pan.dispose();
+  });
+
+  test("start_sessions supports read_only and worktree: none, and release cleans clean orchestrator worktrees", async () => {
+    const repo = await gitRepo();
+    const { pan, world, handle } = rig({
+      worktree: "none",
+      worktreeCleanup: "keep",
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
+    });
+    await pan.orchestrate({ cwd: repo, text: "FAST boss" });
+    const orchToken = tokenOf(world);
+
+    // read_only: true defaults worktree to "none" and opens driver readOnly
+    const ro = await callTool(handle, orchToken, "start_sessions", {
+      agents: ["codex"],
+      prompt: "FAST review",
+      read_only: true,
+    });
+    expect(ro.isError).toBe(false);
+    expect(ro.text).toContain(`(${repo})`);
+    expect(world.opened.at(-1)?.readOnly).toBe(true);
+
+    // worktree: "none" runs directly in cwd without readOnly
+    const direct = await callTool(handle, orchToken, "start_sessions", {
+      agents: ["agy"],
+      prompt: "FAST inspect",
+      worktree: "none",
+    });
+    expect(direct.isError).toBe(false);
+    expect(direct.text).toContain(`(${repo})`);
+    expect(world.opened.at(-1)?.readOnly).toBe(false);
+
+    // Invalid worktree mode is rejected
+    const badWt = await callTool(handle, orchToken, "start_sessions", {
+      agents: ["codex"],
+      prompt: "FAST bad",
+      worktree: "bogus",
+    });
+    expect(badWt.isError).toBe(true);
+
+    // Default worker gets a worktree; releasing a clean orchestrator worker removes it even under worktreeCleanup: "keep"
+    const wt = await callTool(handle, orchToken, "start_sessions", {
+      agents: ["codex"],
+      prompt: "FAST wt worker",
+    });
+    expect(wt.isError).toBe(false);
+    const wtPath = /\(([^)]+)\)/u.exec(wt.text)?.[1] ?? "";
+    const wtId = /codex:[^\s)]+/u.exec(wt.text)?.[0] ?? "";
+    expect(wtPath).not.toBe(repo);
+    expect(wtPath).toContain("worktrees");
+    expect(existsSync(wtPath)).toBe(true);
+
+    // maxAgents error shows worker states so caller knows which are idle
+    const wt2 = await callTool(handle, orchToken, "start_sessions", {
+      agents: ["agy"],
+      prompt: "FAST fill",
+    });
+    expect(wt2.isError).toBe(false);
+    const over = await callTool(handle, orchToken, "start_sessions", {
+      agents: ["codex"],
+      prompt: "FAST over",
+    });
+    expect(over.isError).toBe(true);
+    expect(over.text).toContain("(idle)");
+
+    // Release clean worker -> worktree directory removed despite worktreeCleanup: "keep"
+    const rel = await callTool(handle, orchToken, "release_session", { session_id: wtId });
+    expect(rel.isError).toBe(false);
+    expect(existsSync(wtPath)).toBe(false);
     await pan.dispose();
   });
 });

@@ -108,7 +108,7 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
     hosts.set(profile.id, host);
     return host;
   };
-  const defaultProfile = options.profile ?? { id: "agy", provider: "agy", label: "Antigravity" };
+  const defaultProfile = options.profile ?? { id: "agy", provider: "agy" };
   const defaultHost = hostFor(defaultProfile);
   const history = new AgyHistory(defaultHost);
   return {

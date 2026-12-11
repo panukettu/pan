@@ -23,6 +23,7 @@ import type {
   ImgRequest,
   ImgResult,
   Input,
+  InterruptOptions,
   Listener,
   McpBridge,
   NativeSession,
@@ -57,8 +58,10 @@ import {
 } from "./img.ts";
 import { lastReply, latestMessage } from "./items.ts";
 import { LiveSession } from "./live.ts";
+import { WorkerNotifier } from "./notify.ts";
 import {
   type WaitHost,
+  type WaitRegistration,
   attachedDescendants,
   checkOrchestratorSpawn,
   defaultOrchestratorPolicy,
@@ -386,6 +389,25 @@ function placeholder(spec: OpenSpec): SessionInfo {
   };
 }
 
+interface ActiveWait {
+  ids: Set<string>;
+  controller: AbortController;
+}
+
+/** What a settled worker event contributes to an orchestrator notification, or null if not a settlement. */
+function settledEntry(live: LiveSession, event: PanEvent): WaitEntry | null {
+  if (event.type === "turn" && event.phase === "ended") {
+    return { ...liveEntry(live), state: event.error ? "error" : "idle" };
+  }
+  if (event.type === "prompt") {
+    return { ...liveEntry(live), state: "waiting" };
+  }
+  if (event.type === "session" && !event.session.attached) {
+    return liveEntry(live);
+  }
+  return null;
+}
+
 /** The core service. Every UI talks to this, in-process or through the server. */
 export class Pan implements PanClient {
   readonly config: Config;
@@ -405,6 +427,9 @@ export class Pan implements PanClient {
   private readonly exited = new Map<string, WaitEntry>();
   /** per source session id: the consults its running turn waits on (`withTurn`) */
   private readonly turnConsults = new Map<string, Set<AbortController>>();
+  /** per calling session id: in-flight `wait_sessions` calls (woken by `send`, suppress push dupes) */
+  private readonly activeWaits = new Map<string, Set<ActiveWait>>();
+  private readonly notifier: WorkerNotifier;
   private readonly listeners = new Set<Listener>();
   private readonly board: UsageBoard;
   private readonly awake: Amphetamine;
@@ -429,6 +454,12 @@ export class Pan implements PanClient {
       options.amphetamine,
     );
     this.bridge = options.config.bridge ? (options.bridge ?? null) : null;
+    this.notifier = new WorkerNotifier({
+      liveOf: (id) => this.live.get(id),
+      isClosing: (id) => this.closing.has(id),
+      isWaitedBy: (rootId, workerId) => this.isWaitedBy(rootId, workerId),
+      disposed: () => this.disposed,
+    });
   }
 
   subscribe(listener: Listener) {
@@ -470,7 +501,8 @@ export class Pan implements PanClient {
     const profiles = expandAll(req.profiles).map((p) => this.profile(p));
     const { parentId } = this.lineage(req);
     const rootId = orchestratorRoot(parentId, this.live, this.store);
-    const worktreeMode = rootId ? this.reserveSlots(rootId, profiles) : this.config.worktree;
+    const defaultWorktree = rootId ? this.reserveSlots(rootId, profiles) : this.config.worktree;
+    const worktreeMode = req.worktree ?? (req.readOnly ? "none" : defaultWorktree);
     const group = profiles.length > 1 ? newGroup(req) : null;
     const { lives, errors } = await this.openAll(
       req,
@@ -529,6 +561,7 @@ export class Pan implements PanClient {
     const results = await Promise.allSettled(
       req.ids.map(async (id) => {
         const live = await this.ensureLive(id);
+        this.wakeWaits(live.info.id);
         await live.send(input);
       }),
     );
@@ -540,10 +573,11 @@ export class Pan implements PanClient {
     }
   }
 
-  async interrupt(id: string) {
+  async interrupt(id: string, options?: InterruptOptions) {
     const live = this.requireLive(id);
     this.cancelTurn(live.info.id);
-    const descendants = live.info.orchestrator ? this.interruptibleDescendants(live.info.id) : [];
+    const descendants =
+      live.info.orchestrator && options?.cascade ? this.interruptibleDescendants(live.info.id) : [];
     for (const child of descendants) {
       this.cancelTurn(child.info.id);
     }
@@ -611,9 +645,11 @@ export class Pan implements PanClient {
   }
 
   private async releaseOne(live: LiveSession) {
+    const isOrchWorker = orchestratorRoot(live.info.parentId, this.live, this.store) !== null;
     await this.releaseLive(live);
     const tree = this.store.worktree(live.info.id);
-    if (tree && this.config.worktreeCleanup === "delete" && !this.inUse(tree)) {
+    const clean = this.config.worktreeCleanup === "delete" || isOrchWorker;
+    if (tree && clean && !this.inUse(tree)) {
       await removeCleanWorktree(tree);
     }
   }
@@ -628,7 +664,7 @@ export class Pan implements PanClient {
     const target = this.profile(req.to);
     const live = await this.openHandoffReserved(source, target, req.permissions);
     const git = await gitSnapshot(source.session.cwd);
-    await live.send({ text: handoffPrompt({ ...source, git }, target.label, req.instruction) });
+    await live.send({ text: handoffPrompt({ ...source, git }, target.id, req.instruction) });
     return live.info;
   }
 
@@ -805,6 +841,7 @@ export class Pan implements PanClient {
 
   async dispose() {
     this.disposed = true;
+    this.notifier.dispose();
     await Promise.allSettled([this.awake.disable()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));
     await Promise.allSettled(Object.values(this.drivers).map(async (d) => d.dispose()));
@@ -1013,10 +1050,11 @@ export class Pan implements PanClient {
   ) {
     const spec = { cwd: req.cwd, resume: null, model: req.model ?? null, ...this.lineage(req) };
     const trees = await this.openWorktrees(req.cwd, profiles, worktreeMode, rootId);
+    const readOnly = Boolean(req.readOnly);
     const opened = await Promise.allSettled(
       profiles.map(async (profile, i) =>
         this.openReserved(
-          { ...spec, profile, ephemeral: false, readOnly: false, groupId },
+          { ...spec, profile, ephemeral: false, readOnly, groupId },
           trees[i] ?? null,
           rootId,
         ),
@@ -1189,8 +1227,30 @@ export class Pan implements PanClient {
     if (event.type === "turn" && event.phase === "ended") {
       this.cancelTurn(event.sessionId);
     }
+    this.notifyOrchestrator(live, event);
     if (!live.info.ephemeral || !EPHEMERAL_HIDDEN.has(event.type)) {
       this.emit(event);
+    }
+  }
+
+  private notifyOrchestrator(live: LiveSession, event: PanEvent) {
+    if (this.disposed || live.info.ephemeral) {
+      return;
+    }
+    if (live.info.orchestrator && event.type === "session" && event.session.state === "idle") {
+      this.notifier.onOrchestratorIdle(live.info.id);
+    }
+    this.enqueueWorkerUpdate(live, event);
+  }
+
+  private enqueueWorkerUpdate(live: LiveSession, event: PanEvent) {
+    if (this.closing.has(live.info.id)) {
+      return;
+    }
+    const entry = settledEntry(live, event);
+    const rootId = entry ? orchestratorRoot(live.info.parentId, this.live, this.store) : null;
+    if (rootId && entry) {
+      this.notifier.enqueue(rootId, entry);
     }
   }
 
@@ -1217,16 +1277,23 @@ export class Pan implements PanClient {
       return;
     }
     if (this.live.get(id) === live) {
-      this.rememberExited(live);
-      this.live.delete(id);
-      this.policies.delete(id);
-      this.cancelTurn(id);
+      this.evictLive(live);
     }
     this.byToken.delete(live.token);
     // A reopen of the same session in flight already holds (or is taking) the lease: keep it.
     if (!this.disposed && !live.info.ephemeral && !this.live.has(id) && !this.opening.has(id)) {
       this.store.unclaim(id);
     }
+  }
+
+  private evictLive(live: LiveSession) {
+    const { id } = live.info;
+    this.rememberExited(live);
+    this.live.delete(id);
+    this.policies.delete(id);
+    this.notifier.drop(id);
+    this.wakeWaits(id);
+    this.cancelTurn(id);
   }
 
   /** The session stays listed (and leased) until its process is closed; a send meanwhile waits, then resumes it. */
@@ -1445,6 +1512,39 @@ export class Pan implements PanClient {
     }
   }
 
+  private isWaitedBy(callerId: string, workerId: string) {
+    const waits = this.activeWaits.get(callerId);
+    return waits ? [...waits].some((w) => w.ids.has(workerId)) : false;
+  }
+
+  private registerWait(callerId: string, ids: string[]): WaitRegistration {
+    this.notifier.clearFor(callerId, ids);
+    const entry: ActiveWait = { ids: new Set(ids), controller: new AbortController() };
+    const waits = this.activeWaits.get(callerId) ?? new Set();
+    waits.add(entry);
+    this.activeWaits.set(callerId, waits);
+    return {
+      wake: entry.controller.signal,
+      leave: () => {
+        waits.delete(entry);
+        if (waits.size === 0) {
+          this.activeWaits.delete(callerId);
+        }
+        this.notifier.clearFor(callerId, ids);
+      },
+    };
+  }
+
+  private wakeWaits(callerId: string) {
+    const waits = this.activeWaits.get(callerId);
+    if (!waits) {
+      return;
+    }
+    for (const wait of waits) {
+      wait.controller.abort();
+    }
+  }
+
   private waitHost(): WaitHost {
     return {
       resolveId: (id) => this.resolveId(id),
@@ -1457,6 +1557,7 @@ export class Pan implements PanClient {
         const controller = this.joinTurn(callerId);
         return { signal: controller.signal, leave: () => this.leaveTurn(callerId, controller) };
       },
+      registerWait: (callerId, ids) => this.registerWait(callerId, ids),
     };
   }
 

@@ -139,10 +139,9 @@ export function profileTable(profiles: Profile[], color: ColorMode) {
   const rows = profiles.map((p) => [
     seg(stripTerminalEscapes(p.id)),
     seg(p.provider, PROVIDER_COLOR[p.provider]),
-    seg(stripTerminalEscapes(p.label)),
     seg(stripTerminalEscapes(p.model ?? ""), "dim"),
   ]);
-  return aligned([header(["ID", "PROVIDER", "LABEL", "MODEL"]), ...rows], painter(color));
+  return aligned([header(["ID", "PROVIDER", "MODEL"]), ...rows], painter(color));
 }
 
 /** How the CLI names a group: `g:` and the start of its id. */

@@ -306,13 +306,13 @@ describe("layout at different widths", () => {
     await r.until((f) => f.includes(" usage ") && f.includes("week"), "usage panel");
     await r.t.mockInput.typeText("ü");
     const border = await r.until((f) => !f.includes(" usage "), "the panel hidden");
-    expect(listBoxBottom(border)).toContain("Claude Code 42%");
-    expect(statusRow(border)).not.toContain("Claude Code 42%");
+    expect(listBoxBottom(border)).toContain("claude 42%");
+    expect(statusRow(border)).not.toContain("claude 42%");
     expect(statusRow(border)).toContain("q quit");
     expect(listBoxWidth(border)).toBe(140);
     r.t.mockInput.pressKey("u", { meta: true });
     const off = await r.until((f) => !listBoxBottom(f).includes("42%"), "usage off");
-    expect(off).not.toContain("Claude Code 42%");
+    expect(off).not.toContain("claude 42%");
     expect(off).not.toContain(" usage ");
     r.t.mockInput.pressKey("u", { meta: true });
     await r.until((f) => f.includes(" usage ") && f.includes("week"), "the panel again");
@@ -328,8 +328,8 @@ describe("layout at different widths", () => {
     }
     r.t.resize(60, 12);
     const short = await r.until((f) => !f.includes(" usage "), "no room for usage");
-    expect(listBoxBottom(short)).toContain("Claude Code 42%");
-    expect(statusRow(short)).not.toContain("Claude Code 42%");
+    expect(listBoxBottom(short)).toContain("claude 42%");
+    expect(statusRow(short)).not.toContain("claude 42%");
     r.t.resize(140, 30);
     await r.until((f) => f.includes(" usage "), "wide layout again");
   });

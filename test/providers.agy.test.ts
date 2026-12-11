@@ -82,7 +82,7 @@ test("agy shares one host across list, history, and live sessions while protecti
     },
     summaries: "/nonexistent",
   });
-  const profile: Profile = { id: "agy", provider: "agy", label: "Antigravity" };
+  const profile: Profile = { id: "agy", provider: "agy" };
   const events: DriverEvent[] = [];
   const opts = {
     cwd: "/w",
@@ -135,7 +135,7 @@ test("agy open waits for an in-flight history read of the same session before re
     return { sessionId: String(params["sessionId"] ?? "s1") };
   });
   const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
-  const profile: Profile = { id: "agy", provider: "agy", label: "Antigravity" };
+  const profile: Profile = { id: "agy", provider: "agy" };
   const reading = driver.history("s1", "/w");
   await Bun.sleep(10);
   const opening = driver.open({ ...openOptions(profile), resume: "s1" }, () => undefined);
@@ -160,7 +160,7 @@ test("agy open that fails after session/new closes the new session on the shared
   };
   const { host, calls, listeners } = fakeHost(respond);
   const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
-  const profile: Profile = { id: "agy", provider: "agy", label: "Antigravity" };
+  const profile: Profile = { id: "agy", provider: "agy" };
   await expect(driver.open(openOptions(profile), () => undefined)).rejects.toThrow("mode refused");
   expect(calls.map((c) => [c.method, c.params["sessionId"]])).toEqual([
     ["session/new", undefined],
@@ -259,7 +259,6 @@ test("agy default host inherits env from a custom agy profile", async () => {
   const profile: Profile = {
     id: "agy",
     provider: "agy",
-    label: "Antigravity Custom",
     env: { AGY_CUSTOM_FLAG: "enabled" },
   };
   const driver = agyDriver({

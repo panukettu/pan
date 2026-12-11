@@ -21,7 +21,7 @@ const cli = fakeCli("codex");
 afterAll(cli.remove);
 
 async function open(env: Record<string, string> = {}) {
-  const profile: Profile = { id: "codex-fake", provider: "codex", label: "Codex", env };
+  const profile: Profile = { id: "codex-fake", provider: "codex", env };
   const driver = codexDriver();
   const rec = new Recorder();
   const handle = await driver.open(openOptions(profile), rec.sink);

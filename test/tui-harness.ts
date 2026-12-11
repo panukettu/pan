@@ -21,9 +21,9 @@ export function testConfig(home: string): Config {
     askProfile: "codex",
     listRefreshMs: 10_000,
     profiles: [
-      { id: "claude", provider: "claude", label: "Claude Code" },
-      { id: "codex", provider: "codex", label: "Codex" },
-      { id: "agy", provider: "agy", label: "Antigravity" },
+      { id: "claude", provider: "claude" },
+      { id: "codex", provider: "codex" },
+      { id: "agy", provider: "agy" },
     ],
     img: { provider: "openrouter", model: "x", dir: home },
     panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },

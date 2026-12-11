@@ -20,7 +20,7 @@ const cli = fakeCli("agy");
 afterAll(cli.remove);
 
 async function open(extra: Partial<OpenOptions> = {}, env: Record<string, string> = {}) {
-  const profile: Profile = { id: "agy-fake", provider: "agy", label: "Antigravity", env };
+  const profile: Profile = { id: "agy-fake", provider: "agy", env };
   const driver = agyDriver();
   const rec = new Recorder();
   const handle = await driver.open(openOptions(profile, extra), rec.sink);
