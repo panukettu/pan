@@ -64,6 +64,20 @@
       "type": "string",
       "description": "The TUI's session-list filter at start, as /filter takes it: words, quoted phrases, profiles or providers (\"codex\", \"claude,agy\"), an age (\"12h\": active in under 13 hours, \"2d\": under 3 days; m, h, d, w). /filter --set-default writes it."
     },
+    "composerStyle": {
+      "enum": [
+        "classic",
+        "docked",
+        "docked-chips",
+        "docked-tinted",
+        "docked-borders",
+        "chips-border",
+        "chips-toolbar",
+        "chips-soft"
+      ],
+      "default": "classic",
+      "description": "The TUI composer's layout. \"classic\": the target in the top border, model and keys in the status line under it. \"docked\": one full-width panel with the mascot inside, model/perm/folder in a row under a divider, keys in the bottom border. \"docked-chips\": the panel with profile/model/perm chips and the title in the top border, folder@branch and keys in the bottom border. \"docked-tinted\": the panel without the divider, the draft on a tinted block. \"docked-borders\": the panel with model/perm and folder@branch in the bottom border, keys under it. \"chips-border\": chips and title in the box's top border, folder@branch and keys under it. \"chips-toolbar\": the title above the box, chips and folder@branch in a toolbar inside it, keys in its bottom border. \"chips-soft\": tinted chips and the title above the box, folder@branch and keys in its bottom border."
+    },
     "img": {
       "type": "object",
       "additionalProperties": false,

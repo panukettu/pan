@@ -20,6 +20,7 @@ export function testConfig(home: string): Config {
     permissions: "ask",
     askProfile: "codex",
     listRefreshMs: 10_000,
+    composerStyle: "classic",
     profiles: [
       { id: "claude", provider: "claude" },
       { id: "codex", provider: "codex" },

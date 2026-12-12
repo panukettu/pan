@@ -9,6 +9,7 @@ import { TuiApp } from "../src/tui/app.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import { TONE } from "../src/tui/theme.ts";
 import type {
+  ComposerStyle,
   Item,
   Listener,
   PanClient,
@@ -18,6 +19,7 @@ import type {
   ToolAction,
   ToolItem,
 } from "../src/types.ts";
+import { COMPOSER_STYLES } from "../src/types.ts";
 import { fakePan, tempHome } from "./tui-harness.ts";
 
 const WIDE = "日本語のレビュー 🚀 wide title";
@@ -55,6 +57,7 @@ interface RigOptions {
   filter?: string;
   /** overrides default-filter persistence; defaults to recording into `rig.saved` */
   saveFilter?: (filter: string | null) => Promise<void>;
+  composerStyle?: ComposerStyle;
 }
 
 /** When a held-back detail() takes its snapshot: before or after the events that arrive while it is held. */
@@ -146,6 +149,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const {
     clipboard = async () => null,
     filter = "",
+    composerStyle = "classic",
     saveFilter = async (next: string | null) => {
       saved.push(next);
     },
@@ -178,6 +182,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       permissions,
       listRefreshMs,
       filter,
+      composerStyle,
       panchestrator: pan.config.panchestrator,
       saveFilter,
     },
@@ -1766,4 +1771,19 @@ test("composer mascot flashes angry after three failed tools then resumes cookin
   }
   await r.until(() => mascotHasColor(r, ANGRY), "angry flash");
   await r.until(() => mascotHasColor(r, COOKING), "flash ended", 4000);
+});
+
+describe("composerStyle", () => {
+  for (const style of COMPOSER_STYLES) {
+    test(`${style}: the draft, its target and the keys show around the composer, its foot on the last row`, async () => {
+      const r = await rig(120, { height: 34, composerStyle: style });
+      r.t.mockInput.pressEnter();
+      await r.t.mockInput.typeText("draft text");
+      const frame = await r.until((f) => f.includes("› draft text"), "the draft");
+      const foot = linesOf(frame).slice(-10).join("\n");
+      expect(foot).toContain("日本語");
+      expect(foot).toContain("enter send");
+      expect(linesOf(frame).at(-1)).toMatch(/╯ *$|enter send/u);
+    });
+  }
 });

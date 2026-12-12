@@ -29,7 +29,7 @@ const HINTS = "hints";
 const GIT = "git";
 type Chain = typeof HINTS | typeof GIT;
 
-interface Segment {
+export interface Segment {
   chunks: TextChunk[];
   /** a line too narrow drops the highest ranks first; rank 0 always stays */
   rank: number;
@@ -41,7 +41,7 @@ interface Segment {
   glue?: string;
 }
 
-const GAP = "  ";
+export const GAP = "  ";
 
 function visible(segments: Segment[]) {
   return segments.filter((s) => widthOf(s.chunks) > 0);
@@ -144,7 +144,7 @@ function stateText(state: TuiState, session: SessionInfo, now: number) {
 const TARGET_MIN = 20;
 
 /** The selected session, unless sessions are marked. */
-function targetSession(state: TuiState) {
+export function targetSession(state: TuiState) {
   return state.marked.size > 0 ? undefined : state.sessions.find((s) => s.id === state.selected);
 }
 
@@ -180,6 +180,36 @@ function targetChunks(state: TuiState, width: number): TextChunk[] {
 const NEW_OUTPUT = "↓ new output · end";
 const INFO_RANK = { folder: 1, git: 2, upstream: 6 } as const;
 
+/** Where new sessions start and its branch, dropped from the branch's end on a narrow line. */
+export function whereSegments(state: TuiState): Segment[] {
+  const { git } = state;
+  return [
+    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder, chain: GIT },
+    { chunks: git ? gitChunks(git) : [], rank: INFO_RANK.git, chain: GIT, glue: "@" },
+    {
+      chunks: [TONE.subtle.fg(git && !git.upstream ? "(no upstream)" : "")],
+      rank: INFO_RANK.upstream,
+      chain: GIT,
+    },
+  ];
+}
+
+/** At the line's right end: a hint while the transcript is scrolled up past new output, then the target's state. */
+export function stateSegments(state: TuiState, now: number): Segment[] {
+  return [
+    { chunks: [TONE.accent.fg(state.unseen ? NEW_OUTPUT : "")], rank: 0, right: true },
+    { chunks: [TONE.subtle.fg(infoStatus(state, now))], rank: 0, right: true },
+  ];
+}
+
+export function profileSegment(state: TuiState): Segment {
+  return { chunks: profileChunks(state), rank: 0 };
+}
+
+export function targetSegment(state: TuiState, width: number): Segment {
+  return { chunks: targetChunks(state, width), rank: 0 };
+}
+
 function infoStatus(state: TuiState, now: number) {
   if (state.focus === "orchestrate") {
     return "opt+p / esc cancel";
@@ -188,29 +218,30 @@ function infoStatus(state: TuiState, now: number) {
   return session ? stateText(state, session, now) : "";
 }
 
-const DOT = " · ";
+export const DOT = " · ";
+
+/** The segments, the first joined to the one before by `glue`. */
+export function led(segments: Segment[], glue: string): Segment[] {
+  return segments.map((s, i) => (i === 0 ? { ...s, glue } : s));
+}
 
 function infoSegments(state: TuiState, width: number, now: number): Segment[] {
-  const { git } = state;
-  const status = infoStatus(state, now);
-  const unseen = { chunks: [TONE.accent.fg(state.unseen ? NEW_OUTPUT : "")], rank: 0, right: true };
   return [
-    { chunks: profileChunks(state), rank: 0 },
-    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder, chain: GIT, glue: DOT },
-    { chunks: git ? gitChunks(git) : [], rank: INFO_RANK.git, chain: GIT, glue: "@" },
-    {
-      chunks: [TONE.subtle.fg(git && !git.upstream ? "(no upstream)" : "")],
-      rank: INFO_RANK.upstream,
-      chain: GIT,
-    },
-    { chunks: targetChunks(state, width), rank: 0, glue: DOT },
-    unseen,
-    { chunks: [TONE.subtle.fg(status)], rank: 0, right: true },
+    profileSegment(state),
+    ...led(whereSegments(state), DOT),
+    { ...targetSegment(state, width), glue: DOT },
+    ...stateSegments(state, now),
   ];
 }
 
-/** a rounded border's top corners, each with its dash */
-const CORNERS = { left: "╭─", right: "─╮" } as const;
+/** A rounded border's corners on one side, each with its dash. */
+export interface Corners {
+  left: string;
+  right: string;
+}
+
+export const TOP: Corners = { left: "╭─", right: "─╮" };
+export const BOTTOM: Corners = { left: "╰─", right: "─╯" };
 const DASH = "─";
 /** the space each side of a title */
 const TITLE_PAD = 2;
@@ -226,21 +257,35 @@ function titled(row: Row): Row {
  * the target's state.
  */
 export function infoBorder(state: TuiState, layout: Layout, frame: Tone, now = Date.now()) {
-  const inner = Math.max(0, layout.width - cells(CORNERS.left + CORNERS.right));
-  const width = Math.max(0, inner - GAP.length * 2);
-  const kept = fitted(infoSegments(state, width, now), width);
+  const width = Math.max(0, titleRoom(layout.width, TOP) - GAP.length * 2);
+  return borderLine(infoSegments(state, width, now), layout.width, frame, TOP);
+}
+
+function titleRoom(width: number, corners: Corners) {
+  return Math.max(0, width - cells(corners.left + corners.right));
+}
+
+/** A border `width` cells wide in `frame`, the segments as its titles: left ones at its start, right ones at its end. */
+export function borderLine(segments: Segment[], width: number, frame: Tone, corners: Corners) {
+  const inner = titleRoom(width, corners);
+  const kept = fitted(segments, Math.max(0, inner - GAP.length * 2));
   const right = titled(joined(kept.filter((s) => s.right)));
   const left = titled(
     clipRow(joined(kept.filter((s) => !s.right)), inner - widthOf(right) - TITLE_PAD),
   );
   const fill = Math.max(0, inner - widthOf(left) - widthOf(right));
   return new StyledText([
-    frame.fg(CORNERS.left),
+    frame.fg(corners.left),
     ...left,
     frame.fg(DASH.repeat(fill)),
     ...right,
-    frame.fg(CORNERS.right),
+    frame.fg(corners.right),
   ]);
+}
+
+/** The segments that fit `width` cells: left ones from its start, right ones at its end. */
+export function plainLine(segments: Segment[], width: number): Row {
+  return clipRow(spread(fitted(segments, width), width), width);
 }
 
 type Mode = ListView | "composer" | "orchestrate";
@@ -287,10 +332,14 @@ function connectionChunk(state: TuiState) {
   );
 }
 
+export function modelLabel(session: SessionInfo) {
+  const name = session.model ? modelName(session.model) : "";
+  return [name, session.effort ?? ""].filter(Boolean).join("@");
+}
+
 /** `model@effort`, filled with the context use when it is known. */
 function modelChunks(session: SessionInfo): TextChunk[] {
-  const name = session.model ? modelName(session.model) : "";
-  const label = [name, session.effort ?? ""].filter(Boolean).join("@");
+  const label = modelLabel(session);
   const percent = contextPercent(session.context);
   if (percent === null) {
     return [TONE.cream.fg(label)];
@@ -316,7 +365,7 @@ function modeOf(state: TuiState): Mode {
 }
 
 /** The more a mode lets through unasked, the louder it shows. */
-const PERM_TONE: Record<PermissionMode, Tone> = {
+export const PERM_TONE: Record<PermissionMode, Tone> = {
   ask: TONE.subtle,
   auto: TONE.yellow,
   full: TONE.red,
@@ -333,25 +382,36 @@ function amphetamineChunk(state: TuiState) {
   return TONE.orange.fg(bold(state.amphetamine.lidClosed ? "⚡ awake+lid" : "⚡ awake"));
 }
 
-function statusSegments(state: TuiState): Segment[] {
+/** Keep-awake, a lost host and prompts waiting: they always show. */
+export function alertSegments(state: TuiState): Segment[] {
   const waiting = waitingIds(state).length;
   const flag = waiting > 0 ? `⚑ ${waiting} waiting` : "";
   return [
-    { chunks: permChunks(shownPermissions(state)), rank: RANK.perm },
     { chunks: [amphetamineChunk(state)], rank: 0 },
     { chunks: [connectionChunk(state)], rank: 0 },
     { chunks: [TONE.yellow.fg(bold(flag))], rank: 0 },
+  ];
+}
+
+function statusSegments(state: TuiState): Segment[] {
+  return [
+    { chunks: permChunks(shownPermissions(state)), rank: RANK.perm },
+    ...alertSegments(state),
     { chunks: sessionChunks(state), rank: RANK.session },
   ];
 }
 
-export function statusLine(state: TuiState, layout: Layout) {
-  const hints = KEYS[modeOf(state)].map((h, i): Segment => ({
+/** The key hints of the focus at the line's right end, the most useful kept on a narrow line. */
+export function hintSegments(state: TuiState): Segment[] {
+  return KEYS[modeOf(state)].map((h, i): Segment => ({
     chunks: hintChunks(h),
     rank: hintRank(i),
     right: true,
     chain: HINTS,
   }));
-  const kept = fitted([...statusSegments(state), ...hints], layout.width);
-  return new StyledText(clipRow(spread(kept, layout.width), layout.width));
+}
+
+export function statusLine(state: TuiState, layout: Layout) {
+  const row = plainLine([...statusSegments(state), ...hintSegments(state)], layout.width);
+  return new StyledText(row);
 }

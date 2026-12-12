@@ -79,6 +79,14 @@ Plain `pan` opens the host TUI (OpenTUI).
 - Notices (`copied 14 chars`, errors, `sent to N sessions`) sit at the right of the composer's bottom border.
 - Composer.
 - The status line starts with the selected session’s permission mode, the default for new sessions if none is selected, or the launch permissions in panchestrator mode. It also shows sleep prevention, connection warnings, `⚑ N waiting`, the selected session’s `[model@effort]` with context fill, and key hints for the current focus.
+- `composerStyle` in the config picks another layout for the above (default `"classic"`). The others show the same things arranged differently: the target's profile, model with context fill (`model@effort 46%`), and permission mode as text or chips; notices and alerts go before the key hints.
+  - `docked`: one full-width panel with the mascot inside. A divider separates the model, permission mode, and folder from the draft, and the key hints sit in the bottom border.
+  - `docked-chips`: the panel with chips and the name in the top border, and `folder@branch` and the key hints in the bottom border.
+  - `docked-tinted`: the panel without the divider, with the draft on a tinted block.
+  - `docked-borders`: the panel with the model, permission mode, and `folder@branch` in its bottom border, and the key hints under it.
+  - `chips-border`: chips and the name in the box's top border, with `folder@branch` and the key hints under it.
+  - `chips-toolbar`: the name above the box, the chips and folder in a toolbar inside it, and the key hints in its bottom border.
+  - `chips-soft`: tinted chips and the name above the box, with `folder@branch` and the key hints in its bottom border.
 - Focus and navigation:
   - Typing sends to the marked or selected sessions.
   - `→` / `enter` on a row writes to it; `←` in an empty composer (or `esc`) returns to the list; clicking selects a row or the composer.
@@ -144,7 +152,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - `opt+j` / `opt+k` select the session below / above; `opt+h` / `opt+l` go back / forward through the sessions selected this run (also works in the list).
 - `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
 - `opt+space` marks / unmarks the selected session for a shared message (`space` in the list).
-- At 80 columns by 22 rows or larger, an animated pan mascot sits to the left of the composer. It starts `happy`.
+- At 80 columns by 22 rows or larger, an animated pan mascot sits to the left of the composer (inside its panel in the `docked` styles). It starts `happy`.
   - After the first interaction, the mascot shows `inspecting` in the list. In the composer it looks `confused` if a target’s latest reply ends in `?` and `happy` otherwise. After more than 5 idle minutes it switches to `sleeping`.
   - Drafting `/new` shows `happy`. Drafting `/chestrator` or entering panchestrator mode shows `orchestrating`. Pending prompts, `/ask`, and `/consult` show `confused`.
   - Typing or pasting a new `?` flashes `confused` for 3 seconds. Restoring a draft or recalling history skips the flash. Two or more consecutive exclamation marks (`!!`) in the draft show `angry`.

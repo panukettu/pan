@@ -3,7 +3,14 @@ import { homedir } from "node:os";
 import nodePath from "node:path";
 
 import { isEnvRef } from "../shared/env.ts";
-import type { Config, ImgConfig, ImgProvider, PanchestratorConfig, Profile } from "../types.ts";
+import {
+  COMPOSER_STYLES,
+  type Config,
+  type ImgConfig,
+  type ImgProvider,
+  type PanchestratorConfig,
+  type Profile,
+} from "../types.ts";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
 
@@ -121,6 +128,7 @@ const DEFAULTS = {
   handoffChars: 48_000,
   worktree: "none",
   worktreeCleanup: "keep",
+  composerStyle: "classic",
 } satisfies Omit<Config, "home" | "profiles" | "img" | "panchestrator">;
 
 const IMG_PROVIDER: ImgProvider = "openrouter";
@@ -248,10 +256,17 @@ export async function filledConfigFile() {
   return { path, exists, content };
 }
 
+function checkComposerStyle(style: string) {
+  if (!COMPOSER_STYLES.some((s) => s === style)) {
+    throw new Error(`composerStyle must be one of ${COMPOSER_STYLES.join(", ")}, got "${style}"`);
+  }
+}
+
 export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
   const { profiles, img, panchestrator, filter, ...rest } = raw;
+  checkComposerStyle(rest.composerStyle ?? DEFAULTS.composerStyle);
   return {
     ...defaults(),
     ...rest,

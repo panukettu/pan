@@ -23,16 +23,17 @@
   - `theme.ts`: color palette, model pill, and meters.
   - `view.ts`: styled list, transcript, and usage text.
   - `bars.ts`: prompt bar and terminal title.
-  - `lines.ts` renders the info line in the composer’s top border and selects status line key hints by focus and list view.
+  - `lines.ts` renders the info line in the composer’s top border and selects status line key hints by focus and list view. Its segment groups (target, state, `folder@branch`, alerts, hints) and its border and plain line renderers serve `frame.ts` too.
+  - `frame.ts`: the non-classic `composerStyle` layouts. Each `FrameSpec` says where the mascot sits (beside or docked inside the frame) and what the header, top border, rows under the draft, bottom border and status line show. `footGeometry` gives the footer's cells and its `FootShape`.
   - `git.ts`: cwd branch state from `git status`.
   - `slash.ts`: slash command table and completion.
   - `filter.ts`: `/filter` matching logic.
   - `attach.ts`: clipboard images (`osascript`) and dropped paths.
   - `md.ts`: markdown layout as rows.
   - `commands.ts`: composer commands and help.
-  - `layout.ts` computes column widths and pane heights. The optional `sideRows` argument reserves space for a slot beside the composer when the slot is taller than the input.
+  - `layout.ts` computes column widths and pane heights. A `FootShape` describes the footer's rows: those around the draft, the rows the draft's area keeps, and the mascot's floor (beside it, or docked in the frame), so a draft grows into rows the mascot already holds.
   - `mascot-art.ts` defines three animated truecolor variants for each of seven moods.
-  - `mascot.ts` mounts a standalone listener that inserts its widget before the composer. `mountMascot` returns the function that sizes the left slot. The listener caches `StyledText` frames, drives animation, and derives the mood and its next deadline together.
+  - `mascot.ts` mounts a standalone listener that inserts its widget before the composer, or inside the frame in a docked style. `mountMascot` returns the function that sizes the left slot. The listener caches `StyledText` frames, drives animation, and derives the mood and its next deadline together.
   - `rex.ts`: program status (OSC 7501) and Rex panes.
   - `app.ts` owns the widgets, keys, and mouse. Its `subscribe` and `emit` methods deliver `TuiEvent` notifications for core events, interaction, draft changes, submission, drawing, animation ticks, suspension and shutdown. The `draft` event marks typing and paste with `typed: true` and programmatic replacements with `typed: false`.
   - `TuiApp.suspendFor` hands the terminal to a native CLI or `/editor` until the process exits. The TUI and `pan config --edit` share editor selection and argument handling in `src/shared/env.ts`.

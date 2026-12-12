@@ -28,6 +28,7 @@ const init = {
   cwd: home,
   permissions: "ask" as const,
   listRefreshMs: 10_000,
+  composerStyle: pan.config.composerStyle,
   filter: "",
   panchestrator: pan.config.panchestrator,
   saveFilter: async (filter: string | null) => saveFilter(home, filter),

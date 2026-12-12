@@ -10,6 +10,7 @@ import {
   type MouseEvent,
   type ProgramStatus,
   type RenderContext,
+  type Renderable,
   ScrollBoxRenderable,
   type Selection,
   type StyledText,
@@ -26,6 +27,15 @@ import { clipboardImage, pastedImages } from "./attach.ts";
 import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
 import { answerPrompt, type CommandResult, runComposer, setPermissions } from "./commands.ts";
+import {
+  type FootGeometry,
+  type FrameSpec,
+  footGeometry,
+  frameOf,
+  frameRows,
+  frameTexts,
+  ruleText,
+} from "./frame.ts";
 import { gitInfo } from "./git.ts";
 import { keyName, optionLetter } from "./keys.ts";
 import {
@@ -130,6 +140,20 @@ interface Widgets {
   glyph: TextRenderable;
   composer: TextareaRenderable;
   status: TextRenderable;
+  /** the framed styles' parts; null in the classic one */
+  frame: FrameWidgets | null;
+  /** where the mascot goes: beside the composer, or inside a docked frame */
+  slot: BoxRenderable;
+}
+
+/** The lines above and under a framed style's border, the rule beside its mascot, the rows under its draft. */
+interface FrameWidgets {
+  spec: FrameSpec;
+  header: TextRenderable;
+  bottom: TextRenderable;
+  rule: TextRenderable;
+  input: BoxRenderable;
+  extra: TextRenderable;
 }
 
 export type TuiEvent =
@@ -159,8 +183,6 @@ const USAGE_REFRESH_MS = 120_000;
 const GIT_REFRESH_MS = 10_000;
 const SPIN_MS = 120;
 const COMPOSER_GLYPH = "› ";
-/** the composer's borders and glyph */
-const COMPOSER_CHROME = BORDER + COMPOSER_GLYPH.length;
 const BEL = "\u0007";
 /** the composer's top border is the info line */
 const TOP_BORDER = 1;
@@ -252,6 +274,28 @@ const COMPOSER_KEYS: KeyBinding[] = [
   { name: "return", shift: true, action: "newline" },
 ];
 
+/** The prompt glyph and the editable textarea, on `tint` when given. */
+function draftPane(ctx: RenderContext, tint: Tone | null) {
+  const glyph = new TextRenderable(ctx, {
+    id: "composer-glyph",
+    content: COMPOSER_GLYPH,
+    width: COMPOSER_GLYPH.length,
+    flexShrink: 0,
+    fg: TONE.faint.color,
+    ...(tint ? { bg: tint.color } : {}),
+  });
+  const composer = new TextareaRenderable(ctx, {
+    id: "composer",
+    flexGrow: 1,
+    wrapMode: "char",
+    keyBindings: COMPOSER_KEYS,
+    placeholderColor: TONE.subtle.color,
+    cursorColor: TONE.cream.color,
+    ...(tint ? { backgroundColor: tint.color, focusedBackgroundColor: tint.color } : {}),
+  });
+  return { glyph, composer };
+}
+
 /** Creates the composer border box, prompt glyph, and editable textarea. */
 function composerBoxPane(ctx: RenderContext) {
   const box = new BoxRenderable(ctx, {
@@ -263,31 +307,18 @@ function composerBoxPane(ctx: RenderContext) {
     flexShrink: 0,
     flexDirection: "row",
   });
-  const glyph = new TextRenderable(ctx, {
-    id: "composer-glyph",
-    content: COMPOSER_GLYPH,
-    width: COMPOSER_GLYPH.length,
-    flexShrink: 0,
-    fg: TONE.faint.color,
-  });
-  const composer = new TextareaRenderable(ctx, {
-    id: "composer",
-    flexGrow: 1,
-    wrapMode: "char",
-    keyBindings: COMPOSER_KEYS,
-    placeholderColor: TONE.subtle.color,
-    cursorColor: TONE.cream.color,
-  });
+  const { glyph, composer } = draftPane(ctx, null);
   box.add(glyph);
   box.add(composer);
   return { box, glyph, composer };
 }
 
-/** A textarea, not an input: no length cap, and pasted lines stay lines. It wraps by cell, as `draftRows` counts. */
-function composerPane(ctx: RenderContext) {
-  const { box, glyph, composer } = composerBoxPane(ctx);
-  // the info line draws the box's top border, with the info in it
-  const info = new TextRenderable(ctx, { id: "info", content: "", height: 1, wrapMode: "none" });
+function oneLine(ctx: RenderContext, id: string) {
+  return new TextRenderable(ctx, { id, content: "", height: 1, flexShrink: 0, wrapMode: "none" });
+}
+
+/** The column the info line and the box stack in, in the row the mascot can sit beside. */
+function footPane(ctx: RenderContext) {
   const foot = new BoxRenderable(ctx, {
     id: "foot",
     flexGrow: 1,
@@ -295,8 +326,6 @@ function composerPane(ctx: RenderContext) {
     minWidth: 0,
     flexDirection: "column",
   });
-  foot.add(info);
-  foot.add(box);
   const composerRow = new BoxRenderable(ctx, {
     id: "composer-row",
     flexDirection: "row",
@@ -304,7 +333,98 @@ function composerPane(ctx: RenderContext) {
     flexShrink: 0,
   });
   composerRow.add(foot);
-  return { composerRow, foot, box, glyph, composer, info };
+  return { foot, composerRow };
+}
+
+/** A textarea, not an input: no length cap, and pasted lines stay lines. It wraps by cell, as `draftRows` counts. */
+function composerPane(ctx: RenderContext) {
+  const { box, glyph, composer } = composerBoxPane(ctx);
+  // the info line draws the box's top border, with the info in it
+  const info = oneLine(ctx, "info");
+  const { foot, composerRow } = footPane(ctx);
+  foot.add(info);
+  foot.add(box);
+  return { composerRow, foot, box, glyph, composer, info, frame: null, slot: composerRow };
+}
+
+/** The draft's row, tinted with its padding in the tinted style, the rows under it at the column's foot. */
+function draftColumn(ctx: RenderContext, spec: FrameSpec) {
+  const tint = spec.tint ? TONE.surface : null;
+  const column = new BoxRenderable(ctx, {
+    id: "composer-content",
+    flexGrow: 1,
+    minWidth: 0,
+    alignSelf: "stretch",
+    flexDirection: "column",
+    justifyContent: "space-between",
+    paddingTop: spec.padTop,
+  });
+  const input = new BoxRenderable(ctx, {
+    id: "composer-input",
+    flexDirection: "row",
+    flexShrink: 0,
+    ...(tint ? { backgroundColor: tint.color, padding: 1 } : {}),
+  });
+  const { glyph, composer } = draftPane(ctx, tint);
+  const extra = new TextRenderable(ctx, {
+    id: "composer-extra",
+    content: "",
+    height: spec.extra.length,
+    flexShrink: 0,
+    wrapMode: "none",
+  });
+  input.add(glyph);
+  input.add(composer);
+  column.add(input);
+  column.add(extra);
+  return { column, input, glyph, composer, extra };
+}
+
+function addTo(parent: BoxRenderable, child: Renderable | null) {
+  if (child) {
+    parent.add(child);
+  }
+}
+
+/** The box's sides around the (docked) mascot, the rule beside it and the draft's column. */
+function frameBox(ctx: RenderContext, spec: FrameSpec) {
+  const box = new BoxRenderable(ctx, {
+    ...PANEL,
+    id: "composer-box",
+    border: ["left", "right"],
+    flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "flex-end",
+  });
+  const rule = new TextRenderable(ctx, {
+    id: "composer-rule",
+    content: "",
+    width: 1,
+    flexShrink: 0,
+    alignSelf: "stretch",
+    wrapMode: "none",
+  });
+  const draft = draftColumn(ctx, spec);
+  for (const child of [spec.rule ? rule : null, draft.column]) {
+    addTo(box, child);
+  }
+  return { box, rule, draft };
+}
+
+/** A framed style: its lines drawn as text around its box. */
+function framedPane(ctx: RenderContext, spec: FrameSpec) {
+  const { box, rule, draft } = frameBox(ctx, spec);
+  const header = oneLine(ctx, "header");
+  const info = oneLine(ctx, "info");
+  const bottom = oneLine(ctx, "bottom");
+  const { foot, composerRow } = footPane(ctx);
+  for (const child of [spec.header ? header : null, info, box, bottom]) {
+    addTo(foot, child);
+  }
+  const frame = { spec, header, bottom, rule, input: draft.input, extra: draft.extra };
+  const { glyph, composer } = draft;
+  const slot = spec.docked ? box : composerRow;
+  return { composerRow, foot, box, glyph, composer, info, frame, slot };
 }
 
 /** The one-row texts around the composer: the prompt bar grows with a prompt, the status line stays. */
@@ -316,7 +436,7 @@ function linePanes(ctx: RenderContext) {
   };
 }
 
-function layout(renderer: CliRenderer): Widgets {
+function layout(renderer: CliRenderer, spec: FrameSpec | null): Widgets {
   const ctx = contextOf(renderer);
   const root = new BoxRenderable(ctx, {
     id: "root",
@@ -328,11 +448,20 @@ function layout(renderer: CliRenderer): Widgets {
   });
   const top = topPane(ctx);
   const log = transcriptPane(ctx);
-  const input = composerPane(ctx);
+  const input = spec ? framedPane(ctx, spec) : composerPane(ctx);
   const lines = linePanes(ctx);
-  for (const child of [top.top, log.scroll, lines.prompt, input.composerRow, lines.status]) {
-    root.add(child);
+  // a framed style's status line sits under its frame, beside the mascot
+  const framedStatus = spec?.status ? lines.status : null;
+  for (const child of [
+    top.top,
+    log.scroll,
+    lines.prompt,
+    input.composerRow,
+    spec ? null : lines.status,
+  ]) {
+    addTo(root, child);
   }
+  addTo(input.foot, framedStatus);
   renderer.root.add(root);
   return {
     ...top,
@@ -344,6 +473,8 @@ function layout(renderer: CliRenderer): Widgets {
     glyph: input.glyph,
     composer: input.composer,
     info: input.info,
+    frame: input.frame,
+    slot: input.slot,
   };
 }
 
@@ -387,12 +518,21 @@ export class TuiApp {
     this.host = init;
     this.state = initialState(init);
     this.status = programStatus(this.state, "idle");
-    this.w = layout(renderer);
+    this.w = layout(renderer, frameOf(init.composerStyle));
     this.w.scroll.verticalScrollBar.onChange = () => this.onScrolled();
     this.w.composer.onContentChange = () => this.onDraft(this.w.composer.plainText, true);
     this.w.listBox.onMouseDown = (event) => this.onListClick(event);
-    this.w.composerBox.onMouseDown = () => this.focusComposer();
-    this.w.info.onMouseDown = () => this.focusComposer();
+    this.clickToCompose();
+  }
+
+  /** A click on the composer or a line of its frame writes there. */
+  private clickToCompose() {
+    const { w } = this;
+    for (const part of [w.composerBox, w.info, w.frame?.header, w.frame?.bottom]) {
+      if (part) {
+        part.onMouseDown = () => this.focusComposer();
+      }
+    }
   }
 
   private focusComposer() {
@@ -428,7 +568,7 @@ export class TuiApp {
     this.w.composer.onPaste = (event) => this.onPaste(event);
     this.sideSlot = mountMascot({
       renderer: this.renderer,
-      row: this.w.composerRow,
+      row: this.w.slot,
       state: this.state,
       subscribe: (listener) => this.subscribe(listener),
     });
@@ -1371,9 +1511,9 @@ export class TuiApp {
     this.drawList(layout, top - usageAbove(layout, rows));
   }
 
-  private drawFooter(layout: Layout, cWidth: number, footTop: number, sideRows: number) {
-    this.drawComposer(cWidth, footTop, sideRows);
-    this.drawChrome(layout, cWidth);
+  private drawFooter(layout: Layout, foot: FootGeometry, footTop: number, side: SideSlot) {
+    this.drawComposer(foot, footTop, side);
+    this.drawChrome(layout, foot);
     this.syncTick();
     this.emit({
       type: "draw",
@@ -1386,15 +1526,15 @@ export class TuiApp {
 
   private renderLayout(width: number, height: number) {
     const side = this.sideSlot?.(width, height) ?? NO_SLOT;
-    const cWidth = width - side.width;
+    const foot = footGeometry(this.w.frame?.spec ?? null, width, height, side);
     const wide = layoutFor(width, this.state.usageView);
     const { pane, rows } = this.drawUsage(wide);
-    const bar = this.drawBar(wide, pane, side.rows, cWidth);
-    const { top, log } = paneFit(height, pane, bar, side.rows);
+    const bar = this.drawBar(wide, pane, foot);
+    const { top, log } = paneFit(height, pane, bar, foot.shape);
     const layout = fitUsage(wide, top, rows);
     this.placeTop(layout, top, rows);
     this.drawTranscript(layout.width - LOG_CHROME, log);
-    this.drawFooter(layout, cWidth, top + bar, side.rows);
+    this.drawFooter(layout, foot, top + bar, side);
   }
 
   private redraw() {
@@ -1415,18 +1555,20 @@ export class TuiApp {
   }
 
   /** Around the panes: the focus colors, the info line in the composer's top border, the status line, the terminal title. */
-  private drawChrome(layout: Layout, cWidth: number) {
+  private drawChrome(layout: Layout, foot: FootGeometry) {
     const { w, state } = this;
     const composing = state.focus === "composer" || state.focus === "orchestrate";
     const tone = FOCUS_TONE[state.focus === "list" ? state.view : state.focus];
+    const frame = composing ? tone : TONE.faint;
     this.drawListChrome(layout, composing ? null : tone);
     paintFrame(w.composerBox, composing ? tone : null);
-    w.composerBox.titleColor = TONE.yellow.color;
-    w.composerBox.bottomTitle = noticeTitle(state.notice, cWidth);
-    w.info.content = infoBorder(state, { ...layout, width: cWidth }, composing ? tone : TONE.faint);
+    if (w.frame) {
+      drawFrameTexts(w, w.frame, frameTexts(w.frame.spec, state, foot, frame));
+    } else {
+      drawClassicTexts(w, state, layout, foot, frame);
+    }
     w.glyph.content = state.focus === "orchestrate" ? "◈ " : COMPOSER_GLYPH;
-    w.glyph.fg = (composing ? tone : TONE.faint).color;
-    w.status.content = statusLine(state, layout);
+    w.glyph.fg = frame.color;
     this.drawTitle();
   }
 
@@ -1450,23 +1592,27 @@ export class TuiApp {
   }
 
   /** The prompt bar under a top pane `pane` tall, and the composer's placeholder; returns the bar's rows. */
-  private drawBar(layout: Layout, pane: number, sideRows: number, cWidth: number) {
-    const room = { width: layout.width, ...barRows(this.renderer.height, pane, sideRows) };
+  private drawBar(layout: Layout, pane: number, foot: FootGeometry) {
+    const room = { width: layout.width, ...barRows(this.renderer.height, pane, foot.shape) };
     const bar = promptBar(this.state, room);
     this.w.prompt.content = bar.content;
     this.w.prompt.height = bar.lines;
-    this.w.composer.placeholder = composerPlaceholder(this.state, cWidth - COMPOSER_CHROME);
+    this.w.composer.placeholder = composerPlaceholder(this.state, foot.text);
     return bar.lines;
   }
 
   /** A multi-line draft grows the composer into rows the transcript can spare; a tall terminal spaces it out. */
-  private drawComposer(cWidth: number, above: number, sideRows: number) {
+  private drawComposer(foot: FootGeometry, above: number, side: SideSlot) {
     const { height } = this.renderer;
-    const rows = draftRows(this.w.composer.plainText, cWidth - COMPOSER_CHROME);
+    const rows = draftRows(this.w.composer.plainText, foot.text);
+    const lines = composerLines(height, above, rows, foot.shape);
+    if (this.w.frame) {
+      sizeFrame(this.w, this.w.frame, foot, frameRows(this.w.frame.spec, lines, side));
+      return;
+    }
     const pad = spacing(height);
-    const lines = composerLines(height, above, rows, sideRows);
-    const padBottom = sideRows > 0 && lines === 1 ? 1 : 0;
-    this.w.foot.paddingTop = sideRows > 0 ? 0 : pad;
+    const padBottom = side.rows > 0 && lines === 1 ? 1 : 0;
+    this.w.foot.paddingTop = side.rows > 0 ? 0 : pad;
     this.w.composerBox.paddingTop = pad;
     this.w.composerBox.paddingBottom = padBottom;
     this.w.composerBox.height = BORDER - TOP_BORDER + pad + padBottom + lines;
@@ -1635,6 +1781,42 @@ const NOTICE_CHROME = 4;
 /** The last notice in the composer's bottom border, a space each side; none when empty. */
 function noticeTitle(notice: string, width: number) {
   return notice ? ` ${clipCells(notice, Math.max(0, width - NOTICE_CHROME - 2))} ` : undefined;
+}
+
+/** A framed style's box `rows.inner` tall, its draft's area `rows.input`, the rule beside a shown mascot. */
+function sizeFrame(
+  w: Widgets,
+  frame: FrameWidgets,
+  foot: FootGeometry,
+  rows: ReturnType<typeof frameRows>,
+) {
+  w.composerBox.height = rows.inner;
+  w.composerBox.paddingLeft = foot.inset;
+  frame.input.height = rows.input;
+  frame.rule.visible = foot.rule > 0;
+  frame.rule.content = ruleText(frame.spec, rows.inner);
+}
+
+/** The info line in the composer's top border, the notice in its bottom one, the status line across the terminal. */
+function drawClassicTexts(
+  w: Widgets,
+  state: TuiState,
+  layout: Layout,
+  foot: FootGeometry,
+  frame: Tone,
+) {
+  w.composerBox.titleColor = TONE.yellow.color;
+  w.composerBox.bottomTitle = noticeTitle(state.notice, foot.width);
+  w.info.content = infoBorder(state, { ...layout, width: foot.width }, frame);
+  w.status.content = statusLine(state, layout);
+}
+
+function drawFrameTexts(w: Widgets, frame: FrameWidgets, texts: ReturnType<typeof frameTexts>) {
+  frame.header.content = texts.header;
+  w.info.content = texts.top;
+  frame.bottom.content = texts.bottom;
+  frame.extra.content = texts.extra;
+  w.status.content = texts.status;
 }
 
 function paintFrame(box: BoxRenderable, tone: Tone | null) {

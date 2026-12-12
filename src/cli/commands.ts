@@ -546,7 +546,14 @@ const tui: Command = {
     const { runTui } = await import("../tui/app.ts");
     const client = await ensureHost(config);
     try {
-      const { permissions, listRefreshMs, home, panchestrator, filter = "" } = config;
+      const {
+        permissions,
+        listRefreshMs,
+        home,
+        panchestrator,
+        composerStyle,
+        filter = "",
+      } = config;
       const save = async (next: string | null) => saveFilter(home, next);
       const init = {
         cwd: process.cwd(),
@@ -554,6 +561,7 @@ const tui: Command = {
         listRefreshMs,
         filter,
         panchestrator,
+        composerStyle,
         saveFilter: save,
       };
       await runTui(client, init, SELF);

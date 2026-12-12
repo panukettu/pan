@@ -74,6 +74,7 @@ const client = await connect("ws://127.0.0.1:7433/ws", { token, events: [session
 - `$schema` points to [`schemas/config.schema.json`](../schemas/config.schema.json), published at `https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json` for editors.
 - Built-in profiles stay out of `config.json` (`pan profiles` lists them). pan records its defaults in `~/.pan/defaults.json`; when defaults change, `config.json` gets every changed default (overwriting its value) and any missing keys, keeping the rest.
 - `worktree`: `"none"` runs new sessions (`start`: `/new`, `pan new`, groups, `start_sessions`) in the starting folder. `"worktree"` creates a branch `pan/<base>/<profile>/<dd-mm>/<hh-mm>` (`-2`… on a clash) off the current commit, checks it out under `~/.pan/worktrees/<repo>/`, and runs in the same subfolder there. Outside a git repo (or in one without commits), the session runs in place. Uncommitted changes aren't carried over. The worktree, branch, and base (branch and commit) are recorded in `pan.db`; a handoff works in its source's worktree.
+- `composerStyle`: the TUI composer's layout: `"classic"`, `"docked"`, `"docked-chips"`, `"docked-tinted"`, `"docked-borders"`, `"chips-border"`, `"chips-toolbar"` or `"chips-soft"` (see the README's TUI section). Another value fails config loading.
 - `worktreeCleanup`: on `release`, `"delete"` removes the worktree unless it has uncommitted changes, untracked files, or another live session working in it, and deletes its branch when it has no commits beyond the base; `"keep"` leaves both (clean worktrees of released panchestrator workers are still removed). Resuming a session whose worktree was removed checks it out again at the same path.
 
 ```json
@@ -87,6 +88,7 @@ const client = await connect("ws://127.0.0.1:7433/ws", { token, events: [session
   "handoffChars": 48000,
   "worktree": "none",
   "worktreeCleanup": "keep",
+  "composerStyle": "classic",
   "allowedOrigins": ["views://"],
   "filter": "codex 2d",
   "img": {

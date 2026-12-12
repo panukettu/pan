@@ -636,6 +636,20 @@ export interface Worktree {
   baseCommit: string;
 }
 
+/** How the TUI lays out its composer; "classic" keeps the info line in the top border and the status line under it. */
+export const COMPOSER_STYLES = [
+  "classic",
+  "docked",
+  "docked-chips",
+  "docked-tinted",
+  "docked-borders",
+  "chips-border",
+  "chips-toolbar",
+  "chips-soft",
+] as const;
+
+export type ComposerStyle = (typeof COMPOSER_STYLES)[number];
+
 export interface PanchestratorConfig {
   profile: string;
   model?: string;
@@ -664,4 +678,5 @@ export interface Config {
   allowedOrigins?: string[];
   /** the TUI's session-list filter at start, as `/filter` takes it */
   filter?: string;
+  composerStyle: ComposerStyle;
 }

@@ -108,14 +108,32 @@ export function spacing(rows: number) {
   return rows >= SPACED_FROM ? 1 : 0;
 }
 
-/** The composer with one text row and its spacing (or a taller side slot), and the status line. */
-function foot(rows: number, sideRows = 0) {
-  return Math.max(COMPOSER_ROWS + 2 * spacing(rows), sideRows) + STATUS_ROWS;
+/**
+ * The rows under the prompt bar for a draft: `fixed` rows around its text area, which keeps at least `input` rows;
+ * the mascot keeps them at `floor` or more; `status` rows go under all of it.
+ */
+export interface FootShape {
+  fixed: number;
+  input: number;
+  floor: number;
+  status: number;
+}
+
+/** Classic: the info line, the box's bottom border and the spacing; beside a mascot the spacer above goes. */
+export function classicShape(rows: number, sideRows: number): FootShape {
+  const pad = spacing(rows);
+  const fixed = COMPOSER_ROWS - 1 + (sideRows > 0 ? pad : 2 * pad);
+  return { fixed, input: 1, floor: sideRows, status: STATUS_ROWS };
+}
+
+/** The footer's rows with a draft `lines` rows long. */
+function foot(shape: FootShape, lines = 1) {
+  return Math.max(shape.fixed + Math.max(lines, shape.input), shape.floor) + shape.status;
 }
 
 /** Rows under the top pane besides the prompt bar. */
-function below(rows: number, sideRows = 0) {
-  return LOG_MIN + foot(rows, sideRows);
+function below(shape: FootShape) {
+  return LOG_MIN + foot(shape);
 }
 /** the top pane gives way to the prompt bar down to one list row */
 const PANE_FLOOR = BORDER + 1;
@@ -129,11 +147,11 @@ export function paneHeight(rows: number, content: number) {
  * Rows for the prompt bar on a terminal `rows` tall: `spare` leaves the top pane its `pane` rows, `rows` shrinks it
  * down to one list row, `most` is every row above the composer, for the prompt's header and options.
  */
-export function barRows(rows: number, pane: number, sideRows = 0) {
+export function barRows(rows: number, pane: number, shape: FootShape) {
   return {
-    rows: Math.max(0, rows - below(rows, sideRows) - PANE_FLOOR),
-    spare: Math.max(0, rows - below(rows, sideRows) - pane),
-    most: Math.max(0, rows - foot(rows, sideRows)),
+    rows: Math.max(0, rows - below(shape) - PANE_FLOOR),
+    spare: Math.max(0, rows - below(shape) - pane),
+    most: Math.max(0, rows - foot(shape)),
   };
 }
 
@@ -142,8 +160,8 @@ export function barRows(rows: number, pane: number, sideRows = 0) {
  * transcript keeps LOG_MIN rows. With less room the transcript gives way down to one row, then goes while the list
  * keeps a row. The list box under its borders' rows can't be drawn: the caller hides it.
  */
-export function paneFit(rows: number, pane: number, bar: number, sideRows = 0) {
-  const free = Math.max(0, rows - foot(rows, sideRows) - bar);
+export function paneFit(rows: number, pane: number, bar: number, shape: FootShape) {
+  const free = Math.max(0, rows - foot(shape) - bar);
   if (free >= PANE_FLOOR + LOG_MIN) {
     const top = Math.min(pane, free - LOG_MIN);
     return { top, log: free - top };
@@ -161,9 +179,15 @@ export function draftRows(text: string, inner: number) {
     .reduce((sum, line) => sum + wrapCells(line, Math.max(1, inner)).length, 0);
 }
 
-/** The composer's text rows for a draft `lines` rows long: one, more while the transcript keeps LOG_MIN rows. */
-export function composerLines(rows: number, above: number, lines: number, sideRows = 0) {
-  const reserved = Math.max(0, sideRows - COMPOSER_ROWS - spacing(rows));
-  const spare = rows - above - foot(rows, sideRows) - LOG_MIN + reserved;
-  return Math.max(1, Math.min(lines, COMPOSER_LINES, 1 + spare));
+/**
+ * The composer's text rows for a draft `lines` rows long: one, more while the transcript keeps LOG_MIN rows; rows the
+ * mascot already holds open cost none.
+ */
+export function composerLines(rows: number, above: number, lines: number, shape: FootShape) {
+  const spare = Math.max(0, rows - above - foot(shape) - LOG_MIN);
+  let shown = 1;
+  while (shown < Math.min(lines, COMPOSER_LINES) && foot(shape, shown + 1) - foot(shape) <= spare) {
+    shown += 1;
+  }
+  return shown;
 }
