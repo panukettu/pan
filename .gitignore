@@ -33,7 +33,7 @@ bun-debug.log*
 .turbo/
 
 # editors / OS
-.idea/
+.idea/*
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
@@ -43,10 +43,7 @@ bun-debug.log*
 .DS_Store
 Thumbs.db
 
-# agent scratch
-/.agent-temp
-/.agents/temp*
-
-# agent reports
-/.agent-out
-.vscode
+# agents
+/.agents/*
+/.claude/*
+/.remember/*
