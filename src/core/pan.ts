@@ -1,20 +1,27 @@
 import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import nodePath from "node:path";
 
 import { agyDriver } from "../providers/agy/index.ts";
 import { claudeDriver } from "../providers/claude/index.ts";
 import { codexDriver } from "../providers/codex/index.ts";
 import { maskedProfile } from "../shared/env.ts";
+import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
 import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
 import { clip } from "../shared/text.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   AnswerRequest,
+  ArchiveRequest,
   AskRequest,
   AskResult,
   CommandRequest,
   Config,
   ConfigureRequest,
+  CurateEntry,
+  CurateRequest,
+  CurateResult,
+  EnhanceRequest,
   RenameRequest,
   ConsultRequest,
   Driver,
@@ -76,7 +83,9 @@ import {
 import {
   type ContextSource,
   consultPrompt,
+  curatePrompt,
   deliveryMessage,
+  enhancePrompt,
   gitSnapshot,
   handoffPrompt,
   orchestratePrompt,
@@ -138,9 +147,14 @@ interface AskSpec {
   profileId: string;
   cwd: string;
   keep: boolean;
+  model?: string;
+  effort?: string;
 }
 
-type Known = Pick<SessionInfo, "title" | "name" | "lastMessage" | "model" | "effort" | "context">;
+type Known = Pick<
+  SessionInfo,
+  "title" | "name" | "lastMessage" | "model" | "effort" | "context" | "archived"
+>;
 
 const UNKNOWN: Known = {
   title: "",
@@ -149,7 +163,46 @@ const UNKNOWN: Known = {
   model: null,
   effort: null,
   context: null,
+  archived: false,
 };
+
+const CURATE_CONCURRENCY = 4;
+
+function collectDescendants(roots: string[], sessions: SessionInfo[]) {
+  const children = Map.groupBy(sessions, (s) => s.parentId ?? "");
+  const seen = new Set<string>();
+  const queue = [...roots];
+  while (queue.length > 0) {
+    const id = queue.shift();
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      const next = (children.get(id) ?? []).filter((c) => !seen.has(c.id));
+      queue.push(...next.map((c) => c.id));
+    }
+  }
+  return [...seen];
+}
+
+function cleanCuratedName(raw: string) {
+  const line =
+    raw
+      .split("\n")
+      .map((l) => l.trim())
+      .find(Boolean) ?? "";
+  return line.replace(/^["'`]+|["'`]+$/gu, "").trim();
+}
+
+async function mapConcurrent<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += limit) {
+    results.push(...(await Promise.all(items.slice(i, i + limit).map(fn))));
+  }
+  return results;
+}
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -292,6 +345,7 @@ function metaOrDefault(provider: ProviderId, meta: MetaFields | undefined): Meta
 interface Memory {
   seen: Map<string, Seen>;
   names: Map<string, string>;
+  archived: Set<string>;
   windows: Map<string, number>;
 }
 
@@ -359,6 +413,7 @@ function nativeInfo(
     ephemeral: meta.ephemeral,
     transcriptOnly: session.parent !== undefined,
     orchestrator: meta.orchestrator,
+    archived: memory.archived.has(id),
     status: "",
   };
 }
@@ -403,6 +458,7 @@ function placeholder(spec: OpenSpec): SessionInfo {
     ephemeral: spec.ephemeral,
     transcriptOnly: false,
     orchestrator: Boolean(spec.orchestrator),
+    archived: known.archived,
     status: "",
   };
 }
@@ -496,17 +552,19 @@ export class Pan implements PanClient {
     return () => this.listeners.delete(listener);
   }
 
-  async sessions(query: SessionQuery = {}) {
-    const native = await this.nativeSessions(query.provider);
+  private async allSessionInfos(provider?: ProviderId) {
+    const native = await this.nativeSessions(provider);
     const merged = new Map(native.map((s) => [s.id, s]));
     for (const live of this.live.values()) {
       const title = live.info.title || (merged.get(live.info.id)?.title ?? "");
       merged.set(live.info.id, { ...live.info, title });
     }
-    return [...merged.values()]
-      .filter((s) => matches(s, query))
-      .toSorted((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, query.limit ?? DEFAULT_LIMIT);
+    return [...merged.values()].toSorted((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async sessions(query: SessionQuery = {}) {
+    const all = await this.allSessionInfos(query.provider);
+    return all.filter((s) => matches(s, query)).slice(0, query.limit ?? DEFAULT_LIMIT);
   }
 
   async detail(id: string): Promise<SessionDetail> {
@@ -668,6 +726,97 @@ export class Pan implements PanClient {
       this.emit({ type: "session", session: { ...(await this.findInfo(id)), name: name || null } });
     }
     this.listCache = null;
+  }
+
+  /** Archive or unarchive sessions and all of their descendants. */
+  async archive(req: ArchiveRequest) {
+    const roots = req.ids.map((id) => this.resolveId(id));
+    const all = await this.allSessionInfos();
+    const byId = new Map(all.map((s) => [s.id, s]));
+    const affected = collectDescendants(roots, all);
+    this.store.setArchived(affected, req.archived);
+    for (const id of affected) {
+      await this.emitArchived(id, req.archived, byId);
+    }
+    this.listCache = null;
+    return affected;
+  }
+
+  private async emitArchived(id: string, archived: boolean, byId: Map<string, SessionInfo>) {
+    const live = this.live.get(id);
+    if (live) {
+      live.setArchived(archived);
+      return;
+    }
+    const info = byId.get(id) ?? (await this.findInfo(id));
+    this.emit({ type: "session", session: { ...info, archived } });
+  }
+
+  async curate(req: CurateRequest): Promise<CurateResult> {
+    const raw = req.filter.trim();
+    if (!raw) {
+      throw new Error("usage: curate <filter|all>");
+    }
+    const listed = await this.allSessionInfos();
+    const all = listed.filter((s) => !s.ephemeral && !s.archived && !s.transcriptOnly);
+    const matched = this.matchCurate(raw, all);
+    const entries = await mapConcurrent(matched, CURATE_CONCURRENCY, async (s) =>
+      this.curateOne(s),
+    );
+    return { entries };
+  }
+
+  async enhance(req: EnhanceRequest) {
+    const draft = req.draft.trim();
+    if (!draft) {
+      return "";
+    }
+    return this.runHandyman(enhancePrompt(draft), req.cwd);
+  }
+
+  private matchCurate(raw: string, all: SessionInfo[]) {
+    if (raw === "all") {
+      return all;
+    }
+    const known = knownSources(
+      all,
+      this.config.profiles.map((p) => p.id),
+    );
+    const parsed = parseFilter(raw, known);
+    const now = Date.now();
+    const hits = all.filter((s) => sessionMatches(parsed, s, now));
+    return parsed.limit === null ? hits : newestTrees(hits, parsed.limit);
+  }
+
+  private async curateOne(session: SessionInfo): Promise<CurateEntry> {
+    try {
+      const { items } = await this.detail(session.id);
+      const reply = await this.runHandyman(curatePrompt(session, items), homedir());
+      const name = cleanCuratedName(reply);
+      if (!name) {
+        return { id: session.id, name: null, error: "empty name from handyman" };
+      }
+      await this.rename({ id: session.id, name });
+      return { id: session.id, name, error: null };
+    } catch (error) {
+      return { id: session.id, name: null, error: errorText(error) };
+    }
+  }
+
+  private async runHandyman(prompt: string, cwd: string) {
+    const { profile, model, effort } = this.config.handyman;
+    const spec: AskSpec = {
+      profileId: profile,
+      cwd,
+      keep: false,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+    };
+    const result = await this.askOne(spec, { text: prompt });
+    if (!result.ok) {
+      throw new Error(result.text || "handyman request failed");
+    }
+    return result.text.trim();
   }
 
   async runCommand(req: CommandRequest) {
@@ -1058,6 +1207,7 @@ export class Pan implements PanClient {
     return {
       seen: this.store.allSeen(),
       names: this.store.allNames(),
+      archived: this.store.allArchived(),
       windows: this.store.allWindows(),
     };
   }
@@ -1448,14 +1598,14 @@ export class Pan implements PanClient {
     }
   }
 
-  private async openAsk({ profileId, cwd, keep }: AskSpec) {
+  private async openAsk({ profileId, cwd, keep, model }: AskSpec) {
     return this.open({
       profile: this.profile(profileId),
       cwd,
       kept: keep,
       resume: null,
       permissions: "auto",
-      model: null,
+      model: model ?? null,
       ephemeral: true,
       readOnly: true,
       groupId: null,
@@ -1470,6 +1620,9 @@ export class Pan implements PanClient {
       signal?.throwIfAborted();
       live = await this.openAsk(spec);
       signal?.throwIfAborted();
+      if (spec.effort) {
+        await live.handle?.configure({ effort: spec.effort });
+      }
       return {
         profile: spec.profileId,
         ...(await answerOf(live, input, signal)),

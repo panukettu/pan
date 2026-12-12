@@ -17,6 +17,8 @@ export function keyName(key: Pick<KeyEvent, "name" | "sequence" | "shift" | "ctr
 const OPTION_TYPED: Record<string, string> = {
   "": "a",
   ç: "c",
+  "∂": "d",
+  É: "E",
   ü: "u",
   "√": "j",
   ª: "k",

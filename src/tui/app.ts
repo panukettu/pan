@@ -75,6 +75,7 @@ import {
   type ListView,
   loadingTimeline,
   moveGroupCursor,
+  neighbourAfter,
   nextWaiting,
   type Output,
   recall,
@@ -90,9 +91,11 @@ import {
   NEXT_USAGE_VIEW,
   stepMaxAgents,
   swapOrchestrateDraft,
+  targets,
   expandAncestors,
   toggleChildren,
   toggleGroupMarks,
+  totalGroups,
   totalSessions,
   type TuiInit,
   type Answer,
@@ -216,6 +219,7 @@ const PANEL = {
 const FOCUS_TONE: Record<ListView | "composer" | "orchestrate", Tone> = {
   sessions: TONE.accent,
   groups: TONE.cyan,
+  archived: TONE.yellow,
   composer: TONE.green,
   orchestrate: TONE.orange,
 };
@@ -708,7 +712,10 @@ export class TuiApp {
       return;
     }
     setSessions(this.state, sessions);
-    if (!this.state.selected || !sessions.some((s) => s.id === this.state.selected)) {
+    const current = sessions.find((s) => s.id === this.state.selected);
+    const wrongArchive =
+      current !== undefined && current.archived !== (this.state.view === "archived");
+    if (!current || wrongArchive) {
       await this.select(visibleSessions(this.state)[0]?.id ?? null);
     }
     this.scheduleRedraw();
@@ -753,6 +760,7 @@ export class TuiApp {
   }
 
   private async select(id: string | null) {
+    this.state.enhanced = null;
     this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
     this.state.output = null;
     this.toBottom();
@@ -891,7 +899,12 @@ export class TuiApp {
   }
 
   private setView(view: ListView) {
+    const switchedArchive = (this.state.view === "archived") !== (view === "archived");
     this.state.view = view;
+    if (switchedArchive) {
+      this.state.marked.clear();
+      this.guard(this.select(visibleSessions(this.state)[0]?.id ?? null));
+    }
     if (view === "groups" && !this.state.groupCursor) {
       this.state.groupCursor = visibleGroups(this.state)[0]?.id ?? null;
     }
@@ -933,7 +946,8 @@ export class TuiApp {
 
   /** Selects `id` in the session list, expanding collapsed parents and dropping a filter only if needed. */
   private async reveal(id: string) {
-    this.state.view = "sessions";
+    const archived = this.state.sessions.find((s) => s.id === id)?.archived ?? false;
+    this.state.view = archived ? "archived" : "sessions";
     expandAncestors(this.state, id);
     if (!visibleSessions(this.state).some((s) => s.id === id)) {
       this.state.filter = "";
@@ -941,13 +955,28 @@ export class TuiApp {
     await this.select(id);
   }
 
-  /** Allows the selected session's prompt; without one, dismisses the /ask answer shown and deletes its session. */
+  /** Accepts enhanced draft, else allows the selected session's prompt, else dismisses /ask answer. */
   private async okKey() {
+    if (this.state.enhanced) {
+      this.state.enhanced = null;
+      return;
+    }
     const answer = this.shownAnswer();
     if (selectedPrompt(this.state) || !answer) {
       return this.quickAnswer("y");
     }
     await this.settle(answer, async (id) => this.client.discard(id));
+  }
+
+  /** Restores original draft when enhanced panel is open, else denies the selected session's prompt. */
+  private async denyKey() {
+    if (this.state.enhanced) {
+      const { original } = this.state.enhanced;
+      this.state.enhanced = null;
+      this.setDraft(original);
+      return;
+    }
+    await this.quickAnswer("n");
   }
 
   /** Takes `answer` off the queue while `act` runs on its session; it comes back if `act` fails. */
@@ -1035,7 +1064,7 @@ export class TuiApp {
     c: async () => this.quit(),
     g: async () => this.jumpWaiting(),
     y: async () => this.okKey(),
-    n: async () => this.quickAnswer("n"),
+    n: async () => this.denyKey(),
     f: () => this.startFilter(),
     v: async () => this.pasteImage(),
   };
@@ -1088,6 +1117,8 @@ export class TuiApp {
   private readonly optionActions: Actions = {
     a: () => this.w.composer.selectAll(),
     c: () => this.copySelected(),
+    d: async () => this.toggleArchive(),
+    E: async () => this.enhanceDraft(),
     j: () => this.move(1),
     k: () => this.move(-1),
     o: async () => this.keepAnswer(),
@@ -1101,6 +1132,81 @@ export class TuiApp {
       this.state.usageView = NEXT_USAGE_VIEW[this.state.usageView];
     },
   };
+
+  private async toggleArchive() {
+    if (this.state.focus === "orchestrate") {
+      return;
+    }
+    const ids = targets(this.state);
+    if (ids.length === 0) {
+      return;
+    }
+    const archived = this.state.view !== "archived";
+    const before = visibleSessions(this.state);
+    const prevSelected = this.state.selected;
+    try {
+      const affected = await this.client.archive({ ids, archived });
+      await this.finishArchive(affected, archived, before, prevSelected);
+    } catch (error) {
+      this.state.notice = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  private async finishArchive(
+    affected: string[],
+    archived: boolean,
+    before: SessionInfo[],
+    prevSelected: string | null,
+  ) {
+    const hidden = new Set(affected);
+    for (const id of hidden) {
+      this.state.marked.delete(id);
+    }
+    this.state.sessions = this.state.sessions.map((s) =>
+      hidden.has(s.id) ? { ...s, archived } : s,
+    );
+    if (prevSelected && hidden.has(prevSelected)) {
+      await this.select(neighbourAfter(before, prevSelected, hidden));
+    }
+    this.state.notice = `${archived ? "archived" : "unarchived"} ${affected.length}`;
+  }
+
+  private async enhanceDraft() {
+    const original = this.w.composer.plainText;
+    if (this.state.focus !== "composer" || !original.trim()) {
+      return;
+    }
+    const target = this.state.selected;
+    this.state.notice = "enhancing prompt…";
+    await this.runEnhance(original, this.state.cwd, target);
+  }
+
+  private async runEnhance(original: string, cwd: string, target: string | null) {
+    this.state.handymanBusy += 1;
+    this.scheduleRedraw();
+    try {
+      const enhanced = await this.client.enhance({ draft: original, cwd });
+      this.applyEnhanced(enhanced, original, target);
+    } catch (error) {
+      this.state.notice = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.state.handymanBusy -= 1;
+      this.scheduleRedraw();
+    }
+  }
+
+  private applyEnhanced(enhanced: string, original: string, target: string | null) {
+    if (!enhanced) {
+      return;
+    }
+    if (this.state.selected !== target || this.w.composer.plainText !== original) {
+      this.state.notice = "draft changed while enhancing";
+      return;
+    }
+    this.setDraft(enhanced);
+    this.state.enhanced = { original };
+    this.state.notice = "";
+  }
 
   private toggleOrchestrate() {
     this.setFocus(this.state.focus === "orchestrate" ? "list" : "orchestrate");
@@ -1210,6 +1316,9 @@ export class TuiApp {
       return;
     }
     this.state.draft = text;
+    if (typed && this.state.enhanced) {
+      this.state.enhanced = null;
+    }
     this.emit({ type: "draft", typed });
     this.scheduleRedraw();
   }
@@ -1250,6 +1359,7 @@ export class TuiApp {
       e: () => this.toggleToolOutput(),
       g: () => this.markGroup(),
       G: () => this.setView(this.state.view === "groups" ? "sessions" : "groups"),
+      A: () => this.setView(this.state.view === "archived" ? "sessions" : "archived"),
       w: async () => this.jumpWaiting(),
       u: () => this.state.marked.clear(),
       return: () => this.setFocus("composer"),
@@ -1284,11 +1394,18 @@ export class TuiApp {
     };
   }
 
+  private viewActions(): Actions {
+    if (this.state.view === "groups") {
+      return this.groupActions();
+    }
+    if (this.state.view === "archived") {
+      return { escape: () => this.setView("sessions") };
+    }
+    return {};
+  }
+
   private async onListKey(key: KeyEvent) {
-    const actions =
-      this.state.view === "groups"
-        ? { ...this.listActions(), ...this.groupActions() }
-        : this.listActions();
+    const actions = { ...this.listActions(), ...this.viewActions() };
     const action = actions[keyName(key)];
     if (!action) {
       return;
@@ -1381,10 +1498,18 @@ export class TuiApp {
       await this.submitOrchestrate(text);
       return;
     }
+    await this.submitComposer(text);
+  }
+
+  private async submitComposer(text: string) {
     this.beforeSubmit(text);
+    const pending = runComposer(this.client, this.state, text);
     this.emit({ type: "submit", text, focus: "composer" });
+    if (this.state.handymanBusy > 0) {
+      this.scheduleRedraw();
+    }
     try {
-      await this.apply(runComposer(this.client, this.state, text));
+      await this.apply(pending);
     } finally {
       this.emit({ type: "submitted" });
     }
@@ -1392,6 +1517,7 @@ export class TuiApp {
   }
 
   private beforeSubmit(text: string) {
+    this.state.enhanced = null;
     this.setDraft("");
     this.closeOutput();
     remember(this.state.history, text);
@@ -1858,10 +1984,15 @@ function listCount(shown: number, total: number, filtered: boolean) {
 function listTitle(state: TuiState, width: number) {
   const filtered = Boolean(state.filter);
   const filter = filtered ? ` · filter "${clipCells(state.filter, FILTER_TITLE_CELLS)}"` : "";
+  if (state.view === "groups") {
+    const count = listCount(visibleGroups(state).length, totalGroups(state), filtered);
+    return clipCells(` groups (${count})${filter} · G sessions `, width);
+  }
+  const count = listCount(visibleSessions(state).length, totalSessions(state), filtered);
   const title =
-    state.view === "groups"
-      ? ` groups (${listCount(visibleGroups(state).length, state.groups.length, filtered)})${filter} · G sessions `
-      : ` sessions (${listCount(visibleSessions(state).length, totalSessions(state), filtered)})${filter} `;
+    state.view === "archived"
+      ? ` archived (${count})${filter} · A sessions `
+      : ` sessions (${count})${filter} `;
   return clipCells(title, width);
 }
 

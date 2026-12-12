@@ -1469,12 +1469,12 @@ describe("transcript", () => {
     const expanded = await r.until((f) => f.includes("Subagent Alpha"), "expanded sub-agents");
     expect(expanded).toContain("sessions (3)");
     expect(expanded).toContain("▾2 ");
-    expect(expanded).toContain("↳ Subagent Alpha");
-    expect(expanded).toContain("↳ Subagent Beta");
+    expect(expanded).toContain("├─ Subagent Alpha");
+    expect(expanded).toContain("└─ Subagent Beta");
 
     // Pressing `-` while on a sub-agent collapses back onto its parent.
     r.t.mockInput.pressKey("j");
-    await r.until((f) => /▌.*↳ Subagent Alpha/u.test(f), "sub-agent selected");
+    await r.until((f) => /▌.*├─ Subagent Alpha/u.test(f), "sub-agent selected");
     r.t.mockInput.pressKey("-");
     const refolded = await r.until(
       (f) => f.includes("▸2 ") && !f.includes("Subagent Alpha"),
@@ -1832,4 +1832,171 @@ describe("composerStyle", () => {
       expect(cells((linesOf(frame).at(-1) ?? "").trimEnd())).toBeGreaterThanOrEqual(119);
     });
   }
+});
+
+test("archive hides session and children from default view, shows in archived view, and unarchive restores", async () => {
+  const r = await rig(120, { height: 34 });
+  const [first] = await r.pan.sessions();
+  const second = await r.pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: r.home,
+    text: "FAST keep me visible",
+  });
+  const secondId = second.sessions[0]!.id;
+  const child = await r.pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: r.home,
+    parentId: first!.id,
+    text: "FAST child task",
+  });
+  const childId = child.sessions[0]!.id;
+  await r.until((f) => f.includes("sessions (2)"), "both roots listed");
+
+  // Select the first root (with child) and archive with opt+d.
+  await r.pan.rename({ id: first!.id, name: "Root With Child" });
+  await r.pan.rename({ id: secondId, name: "Neighbour Root" });
+  await r.until((f) => f.includes("Root With Child") && f.includes("Neighbour Root"), "named");
+  r.t.mockInput.pressKey("j");
+  await r.until((f) => /▌.*Root With Child/u.test(f), "root selected");
+  r.t.mockInput.pressKey("d", { meta: true });
+  const afterArchive = await r.until(
+    (f) => f.includes("archived 2") && !f.includes("Root With Child"),
+    "archived parent+child",
+  );
+  expect(afterArchive).toContain("sessions (1)");
+  expect(afterArchive).toContain("Neighbour Root");
+
+  // Shift+A opens archived view showing the archived root (and its child when expanded).
+  r.t.mockInput.pressKey("A");
+  const archivedView = await r.until(
+    (f) => f.includes("archived (1)") && f.includes("Root With Child"),
+    "archived view",
+  );
+  expect(archivedView).not.toContain("Neighbour Root");
+  expect(archivedView).toContain("▸1 ");
+
+  // opt+d in archived view (via Finnish ∂) unarchives both; esc returns to sessions view.
+  r.t.mockInput.pressKey("∂");
+  await r.until((f) => f.includes("unarchived 2") && f.includes("archived (0)"), "unarchived");
+  r.t.mockInput.pressEscape();
+  const back = await r.until(
+    (f) => f.includes("sessions (2)") && f.includes("Root With Child"),
+    "returned to sessions view",
+  );
+  expect(back).toContain("Neighbour Root");
+  const list = await r.pan.sessions();
+  expect(list.find((s) => s.id === childId)?.archived).toBe(false);
+});
+
+test("/curate with no arg shows usage and does nothing; /curate all renames sessions via handyman", async () => {
+  const calls: string[] = [];
+  const wrap = (client: PanClient): PanClient =>
+    new Proxy(client, {
+      get: (target, key, receiver) => {
+        if (key !== "curate") {
+          return Reflect.get(target, key, receiver);
+        }
+        return async (req: { filter: string }) => {
+          calls.push(req.filter);
+          const all = await target.sessions();
+          for (const s of all) {
+            await target.rename({ id: s.id, name: "Curated Session Title" });
+          }
+          return {
+            entries: all.map((s) => ({ id: s.id, name: "Curated Session Title", error: null })),
+          };
+        };
+      },
+    });
+  const r = await rig(120, { height: 34, wrap });
+  r.t.mockInput.pressEnter();
+  await r.t.mockInput.typeText("/curate");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("usage: /curate"), "usage notice");
+  expect(calls).toEqual([]);
+
+  await r.t.mockInput.typeText("/curate all");
+  r.t.mockInput.pressEnter();
+  const after = await r.until(
+    (f) => f.includes("curated 1") && f.includes("Curated Session Title"),
+    "curated session renamed",
+  );
+  expect(after).toContain("Curated Session Title");
+  expect(calls).toEqual(["all"]);
+});
+
+test("shift+opt+e enhances draft, ctrl+n restores original, ctrl+y keeps and takes priority over pending prompt", async () => {
+  const spy = new Spy();
+  const answers: unknown[] = [];
+  const wrap = (client: PanClient): PanClient => {
+    const spied = spy.wrap(client);
+    return new Proxy(spied, {
+      get: (target, key, receiver) => {
+        if (key === "enhance") {
+          return async (req: { draft: string }) => `Enhanced: ${req.draft}`;
+        }
+        if (key === "answer") {
+          return async (req: unknown) => {
+            answers.push(req);
+          };
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  };
+  const r = await rig(120, { height: 34, wrap });
+  const [seeded] = await r.pan.sessions();
+  r.t.mockInput.pressEnter();
+  await r.until((f) => statusRow(f).includes("enter send"), "composer focused");
+
+  // Empty draft: no-op
+  r.t.mockInput.pressKey("e", { meta: true, shift: true });
+  await Bun.sleep(80);
+  expect(await r.frame()).not.toContain("enhanced prompt");
+
+  // Type draft and enhance
+  await r.t.mockInput.typeText("fix login");
+  await r.until((f) => f.includes("› fix login"), "draft typed");
+  r.t.mockInput.pressKey("É");
+  const enhanced = await r.until(
+    (f) => f.includes("enhanced prompt") && f.includes("Enhanced: fix login"),
+    "enhanced draft shown",
+  );
+  expect(enhanced).toContain("keep (ctrl+y)");
+  expect(enhanced).toContain("undo (ctrl+n)");
+
+  // Pending prompt on selected session must NOT receive ctrl+n while enhanced panel is up
+  spy.emit({
+    type: "prompt",
+    prompt: {
+      id: "p-1",
+      sessionId: seeded!.id,
+      kind: "permission",
+      title: "Bash",
+      detail: "ls",
+      options: [
+        { id: "allow", label: "Allow", kind: "allow" },
+        { id: "deny", label: "Deny", kind: "deny" },
+      ],
+      at: Date.now(),
+    },
+  });
+  r.t.mockInput.pressKey("n", { ctrl: true });
+  const undone = await r.until(
+    (f) => !f.includes("enhanced prompt") && f.includes("› fix login"),
+    "ctrl+n restores original",
+  );
+  expect(undone).not.toContain("Enhanced: fix login");
+  expect(answers).toEqual([]);
+
+  // Enhance again and accept with ctrl+y (still must not answer the pending prompt)
+  r.t.mockInput.pressKey("e", { meta: true, shift: true });
+  await r.until((f) => f.includes("enhanced prompt"), "enhanced again");
+  r.t.mockInput.pressKey("y", { ctrl: true });
+  const kept = await r.until(
+    (f) => !f.includes("enhanced prompt") && f.includes("Enhanced: fix login"),
+    "ctrl+y keeps enhanced draft",
+  );
+  expect(kept).toContain("Enhanced: fix login");
+  expect(answers).toEqual([]);
 });

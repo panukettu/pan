@@ -41,6 +41,8 @@ pan model 6fac96 opus                 # model / effort from the next turn (one s
 pan effort 6fac96 high
 pan perm 6fac96 auto                  # permission mode of a running or stopped session; kept on resume
 pan rename 6fac96 release notes       # name shown in lists instead of its text; no name clears it
+pan archive 6fac96                    # hide session (+ descendants) from default list (`unarchive` restores)
+pan curate codex 2d                   # rename matching sessions via handyman (`all` for every unarchived)
 pan config --write                    # then "worktree": "worktree" runs each new session in its own git worktree
 pan run 6fac96 compact                # a session's own command / skill as a turn
 pan handoff 6fac96 agy "execute this plan"               # handoff to another agent
@@ -72,7 +74,8 @@ Plain `pan` opens the host TUI (OpenTUI).
   - States: ● live | ⠹ running | ◆ open elsewhere | ? waiting for you | ✓ marked.
   - Row columns: age, profile, short ID (as `pan` commands take it), name or latest message (32 cells), and folder (24 cells) flush right against the model at the row's end (or the row's end with no model). When short of room, columns drop in order: model, ID, folder, then age.
   - Context use: the model's background fills with context usage (purple, yellow from 50%, red from 80%). A Claude transcript has no window size, so `pan` uses the last seen window for the session or its model.
-  - Hierarchy and live activity: a session started from another (handoff, Claude sub-agent, panchestrator worker) lists right under it with `↳`; orchestrator sessions carry `◈`. While working (`running` / `waiting`), the title column shows live activity (e.g. `Editing app.ts`, `waiting: Bash`) and unselected working rows get a subtle tint; when idle, it reverts to the name or latest message. A Claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
+  - Hierarchy and live activity: a session started from another (handoff, Claude sub-agent, panchestrator worker) lists indented under it with depth-aware tree connectors (`├─ `, `└─ `, `│  `); orchestrator sessions carry `◈`. While working (`running` / `waiting`), the title column shows live activity (e.g. `Editing app.ts`, `waiting: Bash`) and unselected working rows get a subtle tint; when idle, it reverts to the name or latest message. A Claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
+  - Archive: `opt+d` (`∂`, list and composer) archives the marked or selected session along with its descendants, hiding them from the sessions and groups views. `A` toggles the archived view (`A` or `esc` returns), where `opt+d` unarchives.
 - Usage panel.
 - Live transcript (no border).
 - Info line in the composer's top border (like the `sessions (N)` title, which also shows `shown/total · filter "…"` when filtered): `profile · folder@branch · name` for the target. The profile is in its provider's color and the name or latest message in its own. `folder@branch` is where new sessions start (`repo/worktree` in a worktree), with `●` dirty, `↑`ahead, `↓`behind. With marks, `folder@branch · 3 marked`. At the right end: `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
@@ -101,7 +104,7 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `/handoff PROFILE [TEXT]`: continues the selected session's task in a new session on `PROFILE`, in the same folder
   (its worktree, if it has one). The first message carries the transcript (up to `handoffChars`), `git status`, and
   `TEXT` as the task (default: continue where the previous agent left off). The new session starts in the `/perm` mode,
-  lists under its source (`↳`), and gets selected.
+  lists indented under its source, and gets selected.
 - `/consult P1,P2 [QUESTION]`: asks the named profiles read-only, with the selected session's transcript (up to `handoffChars`), then sends
   their answers back to that session as a message (`N/M peers answered`). Without `QUESTION` they review the approach
   so far. CLI: `pan consult ID P1,P2 "QUESTION"`.
@@ -113,6 +116,7 @@ Plain `pan` opens the host TUI (OpenTUI).
   if that folder is missing, it opens the TUI's current folder (set by `/cd`). Pan uses `$VISUAL`, then `$EDITOR`,
   then `vi`. The TUI resumes when you quit a terminal editor or as soon as a GUI launcher returns.
 - `/rename [NAME]`: sets the selected session's name (shown in the list instead of its latest message); omit `NAME` to clear it.
+- `/curate FILTER|all`: asks the `handyman` model for a short name for each matching (non-archived) session using the same syntax as `/filter` (`all` targets every unarchived session) and applies it via `rename`. CLI: `pan curate FILTER|all`.
 - `/filter` (`ctrl+f`): combines terms (`/filter` alone clears the list's filter):
   - Profile or provider (`codex`, `work,agy`): keeps matching sessions.
   - Age (`m`, `h`, `d`, `w`): keeps sessions active within it, including its last unit (`12h`: under 13 hours; `2d`: under 3 days).
@@ -149,20 +153,22 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - Typing `/` suggests commands with descriptions (`pan`'s own first, then the selected session's).
 - `tab` completes commands, and after `/model ` or `/effort ` completes the selected session's models or its model's efforts (listed as you type).
 - `opt+a` selects the whole draft (`opt+c` copies it, backspace clears it).
+- `shift+opt+e` (`É`) rewrites the drafted prompt via the `handyman` model and shows an `enhanced prompt` review panel above the composer (`ctrl+y` keeps it, `ctrl+n` restores the original draft; editing or submitting keeps it).
+- `opt+d` (`∂`) archives the marked or selected session (unarchives in the archived view).
 - Each session keeps its own unsent draft when switching sessions.
 - `opt+j` / `opt+k` select the session below / above; `opt+h` / `opt+l` go back / forward through the sessions selected this run (also works in the list).
 - `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
 - `opt+space` marks / unmarks the selected session for a shared message (`space` in the list).
 - At 80 columns by 22 rows or larger, an animated pan mascot sits to the left of the composer (inside its panel in the `docked` styles); `"panLocation": "right"` in the config moves it to the right. It starts `happy`.
   - After the first interaction, the mascot shows `inspecting` in the list. In the composer it looks `confused` if a target’s latest reply ends in `?` and `happy` otherwise. After more than 5 idle minutes it switches to `sleeping`.
-  - Drafting `/new` shows `happy`. Drafting `/chestrator` or entering panchestrator mode shows `orchestrating`. Pending prompts, `/ask`, and `/consult` show `confused`.
+  - Drafting `/new` shows `happy`. Drafting `/chestrator` or entering panchestrator mode shows `orchestrating`. Pending prompts, `/ask`, and `/consult` show `confused`. In-flight handyman requests (`/curate`, prompt enhance) show `handyman`.
   - Typing or pasting a new `?` flashes `confused` for 3 seconds. Restoring a draft or recalling history skips the flash. Two or more consecutive exclamation marks (`!!`) in the draft show `angry`.
   - During a turn the mascot starts `cooking`, looks `confused` after 2 minutes, and gets `angry` after 5 minutes. The third failed tool call in a turn and each subsequent failure flash `angry` for 3 seconds.
 
 #### Copy
 
 - Dragging over text (e.g. the transcript) selects it and copies on release via OSC 52 (some terminals require enabling clipboard writes). `opt+c` copies a selection again.
-- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+-` `–`, `opt+space` NBSP).
+- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+-` `–`, `opt+space` NBSP).
 
 #### Output / thinking
 

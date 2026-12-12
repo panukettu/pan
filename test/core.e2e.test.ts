@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { mkdirSync, utimesSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import { connect } from "../src/client/client.ts";
@@ -1062,6 +1063,176 @@ describe("pan core over the websocket API", () => {
       listed.length = 0;
       await core.detail("claude:missing-id");
       expect(listed).toEqual(["claude"]);
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("archive cascades to descendants, persists across store reload, and unarchive restores both", async () => {
+    const home = tempHome();
+    const fakes = fakeDrivers();
+    const now = Date.now();
+    fakes.world.saved.set("claude:parent-1", {
+      session: {
+        nativeId: "parent-1",
+        title: "parent task",
+        lastMessage: "",
+        cwd: home,
+        updatedAt: now,
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      items: [],
+    });
+    fakes.world.saved.set("claude:sub-1", {
+      session: {
+        nativeId: "sub-1",
+        title: "subagent",
+        lastMessage: "",
+        cwd: home,
+        updatedAt: now - 1000,
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+        parent: "parent-1",
+      },
+      items: [],
+    });
+    const core1 = new Pan({ config: testConfig(home), drivers: fakes.drivers });
+    try {
+      const affected = await core1.archive({ ids: ["claude:parent-1"], archived: true });
+      expect(new Set(affected)).toEqual(new Set(["claude:parent-1", "claude:sub-1"]));
+      const listed = await core1.sessions();
+      expect(listed.find((s) => s.id === "claude:parent-1")?.archived).toBe(true);
+      expect(listed.find((s) => s.id === "claude:sub-1")?.archived).toBe(true);
+    } finally {
+      await core1.dispose();
+    }
+
+    const core2 = new Pan({ config: testConfig(home), drivers: fakes.drivers });
+    try {
+      const reloaded = await core2.sessions();
+      expect(reloaded.find((s) => s.id === "claude:parent-1")?.archived).toBe(true);
+      expect(reloaded.find((s) => s.id === "claude:sub-1")?.archived).toBe(true);
+      await core2.archive({ ids: ["claude:parent-1"], archived: false });
+      const restored = await core2.sessions();
+      expect(restored.find((s) => s.id === "claude:parent-1")?.archived).toBe(false);
+      expect(restored.find((s) => s.id === "claude:sub-1")?.archived).toBe(false);
+    } finally {
+      await core2.dispose();
+    }
+  });
+
+  test("curate renames non-archived sessions via handyman ephemerally and enhance rewrites drafts", async () => {
+    const home = tempHome();
+    const fakes = fakeDrivers();
+    const now = Date.now();
+    fakes.world.saved.set("codex:s1", {
+      session: {
+        nativeId: "s1",
+        title: "initial auth debug",
+        lastMessage: "found token expiry bug",
+        cwd: "/nonexistent/removed-worktree/app",
+        updatedAt: now,
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      items: [{ id: "u1", kind: "user", text: "debug oauth token refresh", at: now }],
+    });
+    fakes.world.saved.set("codex:s2", {
+      session: {
+        nativeId: "s2",
+        title: "archived one",
+        lastMessage: "",
+        cwd: "/repo/app",
+        updatedAt: now - 1000,
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      items: [],
+    });
+    fakes.world.saved.set("claude:sub-1", {
+      session: {
+        nativeId: "sub-1",
+        title: "subagent transcript",
+        lastMessage: "",
+        cwd: "/repo/app",
+        updatedAt: now - 500,
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+        parent: "s1",
+      },
+      items: [],
+    });
+    const configured: unknown[] = [];
+    const origOpen = fakes.drivers.claude.open;
+    fakes.drivers.claude.open = async (opts, sink) => {
+      const handle = await origOpen(opts, sink);
+      const reply = (text: string) => {
+        const answer = {
+          id: crypto.randomUUID(),
+          kind: "assistant" as const,
+          text: "",
+          at: Date.now(),
+        };
+        sink({ type: "turn", phase: "started", error: null });
+        sink({ type: "item", item: answer });
+        sink({ type: "delta", itemId: answer.id, text });
+        sink({ type: "turn", phase: "ended", error: null });
+      };
+      const origConfigure = handle.configure.bind(handle);
+      handle.configure = async (settings) => {
+        configured.push(settings);
+        await origConfigure(settings);
+      };
+      handle.send = async (input) => {
+        fakes.world.sent.push({
+          provider: "claude",
+          nativeId: handle.nativeId,
+          text: input.text,
+          images: input.images ?? [],
+        });
+        if (input.text.includes("<draft>")) {
+          reply("Fix the OAuth token refresh bug in src/auth.ts");
+        } else {
+          reply("Fix OAuth token refresh");
+        }
+      };
+      return handle;
+    };
+    const core = new Pan({
+      config: testConfig(home, { handyman: { profile: "claude", model: "haiku", effort: "low" } }),
+      drivers: fakes.drivers,
+    });
+    try {
+      await core.archive({ ids: ["codex:s2"], archived: true });
+      const curated = await core.curate({ filter: "all" });
+      expect(curated.entries).toEqual([
+        { id: "codex:s1", name: "Fix OAuth token refresh", error: null },
+      ]);
+      const sessions = await core.sessions();
+      expect(sessions.find((s) => s.id === "codex:s1")?.name).toBe("Fix OAuth token refresh");
+      expect(sessions.find((s) => s.id === "codex:s2")?.name).toBeNull();
+      expect(sessions.find((s) => s.id === "claude:sub-1")?.name).toBeNull();
+      expect(sessions.map((s) => s.id).sort()).toEqual(["claude:sub-1", "codex:s1", "codex:s2"]);
+      expect(fakes.world.opened.at(-1)).toMatchObject({
+        ephemeral: true,
+        model: "haiku",
+        cwd: homedir(),
+      });
+      expect(configured).toContainEqual({ effort: "low" });
+
+      const rewritten = await core.enhance({ draft: "fix auth", cwd: "/repo/app" });
+      expect(rewritten).toBe("Fix the OAuth token refresh bug in src/auth.ts");
     } finally {
       await core.dispose();
     }

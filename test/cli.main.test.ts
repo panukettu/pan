@@ -277,5 +277,18 @@ describe("pan CLI", () => {
     expect(amphOff.code).toBe(0);
     expect(amphOff.stdout).toBe("amphetamine off\n");
     expect(existsSync(path.join(amphOff.home, "daemon.json"))).toBe(false);
+    const curateMissing = await cli(["curate"]);
+    expect(curateMissing.code).toBe(1);
+    expect(curateMissing.stderr).toContain("usage: pan curate");
+    expect(existsSync(path.join(curateMissing.home, "daemon.json"))).toBe(false);
+  });
+
+  test("`config` includes handyman defaults and matches config.schema.json", async () => {
+    const shown = await cli(["config"]);
+    expect(shown.code).toBe(0);
+    const parsed = JSON.parse(shown.stdout);
+    expect(parsed.handyman).toEqual({ profile: "claude", model: "haiku" });
+    const schema = await Bun.file(SCHEMA).json();
+    expect(schema.properties).toHaveProperty("handyman");
   });
 });

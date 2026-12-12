@@ -212,6 +212,7 @@ const COMPILED: CompiledCache = {
   sleeping: compileMood("sleeping"),
   inspecting: compileMood("inspecting"),
   orchestrating: compileMood("orchestrating"),
+  handyman: compileMood("handyman"),
 };
 
 function isActive(session: SessionInfo) {
@@ -319,15 +320,23 @@ function idleMood(state: TuiState, mascot: MascotState, now: number): MoodTiming
   return { mood: question ? "confused" : "happy", deadline };
 }
 
-function priorityMood(state: TuiState, mascot: MascotState, now: number): MoodTiming | null {
+function urgentMood(state: TuiState, mascot: MascotState): MascotMood | null {
   if (state.prompts.length > 0) {
-    return { mood: "confused", deadline: null };
+    return "confused";
+  }
+  if (state.handymanBusy > 0) {
+    return "handyman";
   }
   if (mascot.pendingCook) {
-    return { mood: "cooking", deadline: null };
+    return "cooking";
   }
-  if (ANGRY_RE.test(state.draft)) {
-    return { mood: "angry", deadline: null };
+  return ANGRY_RE.test(state.draft) ? "angry" : null;
+}
+
+function priorityMood(state: TuiState, mascot: MascotState, now: number): MoodTiming | null {
+  const urgent = urgentMood(state, mascot);
+  if (urgent) {
+    return { mood: urgent, deadline: null };
   }
   if (now < mascot.confusedUntil) {
     return { mood: "confused", deadline: mascot.confusedUntil };

@@ -84,6 +84,7 @@ function session(id: string, title: string, updatedAt = Date.now()): SessionInfo
     ephemeral: false,
     transcriptOnly: false,
     orchestrator: false,
+    archived: false,
     status: "",
   };
 }
@@ -354,8 +355,40 @@ describe("layout", () => {
     expect(visibleSessions(state).map((s) => s.id)).toEqual(["o", "p", "c"]);
     const expanded = plain(sessionList(state, layoutFor(140), 10)).split("\n");
     expect(expanded[1]).toContain("▾1 parent");
-    expect(expanded[2]).toContain("↳ the child's words");
-    expect(expanded[1]).not.toContain("↳");
+    expect(expanded[2]).toContain("└─ the child's words");
+    expect(expanded[1]).not.toContain("└─");
+    expect(expanded[1]).not.toContain("├─");
+  });
+
+  test("nested sub-agents render depth-aware tree connectors and clip cleanly at narrow widths", () => {
+    const state = stateWith("root", []);
+    const now = Date.now();
+    state.sessions = [
+      { ...session("root", "root"), orchestrator: true, updatedAt: now },
+      { ...session("c1", "first child"), parentId: "root", updatedAt: now - 100 },
+      { ...session("gc1", "grandchild 1"), parentId: "c1", updatedAt: now - 200 },
+      { ...session("gc2", "grandchild 2"), parentId: "c1", updatedAt: now - 300 },
+      { ...session("c2", "second child"), parentId: "root", updatedAt: now - 400 },
+      { ...session("gc3", "grandchild 3"), parentId: "c2", updatedAt: now - 500 },
+    ];
+    state.expandedParents = new Set(["root", "c1", "c2"]);
+    const rows = plain(sessionList(state, layoutFor(140), 10)).split("\n");
+    expect(rows[0]).toContain("◈ ▾5 root");
+    expect(rows[1]).toContain("├─ ▾2 first child");
+    expect(rows[2]).toContain("│  ├─ grandchild 1");
+    expect(rows[3]).toContain("│  └─ grandchild 2");
+    expect(rows[4]).toContain("└─ ▾1 second child");
+    expect(rows[5]).toContain("   └─ grandchild 3");
+    for (const width of [30, 50, 80]) {
+      const layout = layoutFor(width);
+      const narrow = plain(sessionList(state, layout, 10))
+        .split("\n")
+        .filter(Boolean);
+      expect(narrow).toHaveLength(6);
+      for (const row of narrow) {
+        expect(cells(row)).toBe(layout.list);
+      }
+    }
   });
 
   test("the folder sits right before the model, or at the row's end without one", () => {
@@ -1320,9 +1353,36 @@ test("every mascot variant animates within the composer slot", () => {
     "sleeping",
     "inspecting",
     "orchestrating",
+    "handyman",
   ] as const) {
     for (const variant of [0, 1, 2] as const) {
       checkAnimation({ ...initialMascot(), mood, variant });
     }
   }
+});
+
+test("optionLetter decodes meta and Finnish Mac chords for archive (opt+d / ∂) and enhance (shift+opt+e / É)", () => {
+  expect(
+    optionLetter({ name: "d", sequence: "\x1bd", ctrl: false, meta: true, shift: false }),
+  ).toBe("d");
+  expect(optionLetter({ name: "∂", sequence: "∂", ctrl: false, meta: false, shift: false })).toBe(
+    "d",
+  );
+  expect(optionLetter({ name: "e", sequence: "\x1bE", ctrl: false, meta: true, shift: true })).toBe(
+    "E",
+  );
+  expect(optionLetter({ name: "É", sequence: "É", ctrl: false, meta: false, shift: false })).toBe(
+    "E",
+  );
+});
+
+test("handyman mood takes priority over idle moods while handymanBusy > 0", () => {
+  const state = stateWith("a", []);
+  const mascot = engagedMascot(state);
+  expect(deriveMascotMood(state, mascot, START)).toBe("inspecting");
+  state.handymanBusy = 1;
+  expect(deriveMascotMood(state, mascot, START)).toBe("handyman");
+  expect(deriveMascotMood(state, mascot, START + SLEEPY_MS + 1000)).toBe("handyman");
+  state.handymanBusy = 0;
+  expect(deriveMascotMood(state, mascot, START)).toBe("inspecting");
 });

@@ -53,6 +53,8 @@ const LIST_HELP: HelpRow[] = [
   ["space  opt+space", "mark / unmark for a shared message (opt+space: composer too)"],
   ["g  u", "mark the selected session's group; clear marks"],
   ["G", "groups view: space marks a group, → writes to it"],
+  ["A", "archived view (A or esc returns to sessions)"],
+  ["opt+d", "archive marked / selected session (unarchives in archived view; composer too)"],
   ["w  ctrl+g", "jump to the next session waiting for an answer (? in the list)"],
   ["/  ctrl+f", "start a command; filter the list (ctrl+f works in the composer too)"],
   [
@@ -91,6 +93,7 @@ const COMPOSER_HELP: HelpRow[] = [
   ["esc  ←  tab", "back to the list (← and tab in an empty composer)"],
   ["↑ ↓", "recall lines sent this run (on the first / last line)"],
   ["opt+a", "select the whole draft: opt+c copies it, backspace clears it"],
+  ["shift+opt+e", "enhance drafted prompt with handyman (ctrl+y keep, ctrl+n undo)"],
   [
     "opt+p",
     "toggle panchestrator launch mode (enter launches, shift+tab perm, opt+↑↓ / hyper+↑↓ max agents, esc cancels)",
@@ -310,6 +313,23 @@ const renameCmd: Handler = async (client, state, arg) => {
   return {};
 };
 
+const curateCmd: Handler = async (client, state, arg) => {
+  const filter = arg.trim();
+  if (!filter) {
+    return { notice: usage("curate") };
+  }
+  state.notice = "curating…";
+  state.handymanBusy += 1;
+  try {
+    const { entries } = await client.curate({ filter });
+    const ok = entries.filter((e) => e.error === null).length;
+    const failed = entries.length - ok;
+    return { notice: failed > 0 ? `curated ${ok} (${failed} failed)` : `curated ${ok}` };
+  } finally {
+    state.handymanBusy -= 1;
+  }
+};
+
 /** What `/filter` changes: the list's filter, the saved default, or both. */
 interface FilterChange {
   filter?: string;
@@ -433,6 +453,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   editor: editorCmd,
   perm: permCmd,
   rename: renameCmd,
+  curate: curateCmd,
   filter: filterCmd,
   amphetamine: amphetamineCmd,
   settings: settingsCmd,

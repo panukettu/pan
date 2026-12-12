@@ -46,6 +46,7 @@ export interface SessionInfo {
   transcriptOnly: boolean;
   /** a panchestrator session that coordinates worker sessions over MCP */
   orchestrator: boolean;
+  archived: boolean;
   /** live one-line activity while the session is working; empty when idle or detached */
   status: string;
 }
@@ -306,6 +307,30 @@ export interface RenameRequest {
   name: string;
 }
 
+export interface ArchiveRequest {
+  ids: string[];
+  archived: boolean;
+}
+
+export interface CurateRequest {
+  filter: string;
+}
+
+export interface CurateEntry {
+  id: string;
+  name: string | null;
+  error: string | null;
+}
+
+export interface CurateResult {
+  entries: CurateEntry[];
+}
+
+export interface EnhanceRequest {
+  draft: string;
+  cwd: string;
+}
+
 export interface AnswerRequest {
   sessionId: string;
   promptId: string;
@@ -434,6 +459,9 @@ export interface PanApi {
   interrupt: (id: string, options?: InterruptOptions) => Promise<void>;
   configure: (req: ConfigureRequest) => Promise<void>;
   rename: (req: RenameRequest) => Promise<void>;
+  archive: (req: ArchiveRequest) => Promise<string[]>;
+  curate: (req: CurateRequest) => Promise<CurateResult>;
+  enhance: (req: EnhanceRequest) => Promise<string>;
   runCommand: (req: CommandRequest) => Promise<void>;
   answer: (req: AnswerRequest) => Promise<void>;
   release: (id: string) => Promise<void>;
@@ -662,6 +690,12 @@ export interface PanchestratorConfig {
   worktree: WorktreeMode;
 }
 
+export interface HandymanConfig {
+  profile: string;
+  model?: string;
+  effort?: string;
+}
+
 export interface Config {
   home: string;
   port: number;
@@ -673,6 +707,7 @@ export interface Config {
   profiles: Profile[];
   img: ImgConfig;
   panchestrator: PanchestratorConfig;
+  handyman: HandymanConfig;
   handoffChars: number;
   worktree: WorktreeMode;
   worktreeCleanup: WorktreeCleanup;

@@ -864,6 +864,53 @@ const run = withSecond(
   "NAME",
 );
 
+function archiveCommand(archived: boolean): Command {
+  return {
+    group: "sessions",
+    args: "ID...",
+    about: archived
+      ? "archive sessions and their descendants (hide from default list)"
+      : "unarchive sessions and their descendants",
+    run: async (argv, config) => {
+      const { positionals } = parse(argv, {});
+      if (positionals.length === 0) {
+        throw new UsageError("missing session ID");
+      }
+      await withAny(config, async (client) => {
+        const ids = await Promise.all(positionals.map(async (id) => resolveId(client, id)));
+        const affected = await client.archive({ ids, archived });
+        out(`${archived ? "archived" : "unarchived"} ${affected.length}`);
+      });
+    },
+  };
+}
+
+const curate: Command = {
+  group: "sessions",
+  args: "FILTER|all",
+  about: "rename matching sessions using the handyman model",
+  run: async (argv, config) => {
+    const { positionals } = parse(argv, {});
+    const filter = positionals.join(" ").trim();
+    if (!filter) {
+      throw new UsageError("missing filter (use `all` for every session)");
+    }
+    await withAny(config, async (client) => {
+      const { entries } = await client.curate({ filter });
+      for (const entry of entries) {
+        if (entry.error) {
+          process.stderr.write(`${entry.id}\tfailed: ${entry.error}\n`);
+        } else {
+          out(`${entry.id}\t${entry.name ?? ""}`);
+        }
+      }
+      if (entries.some((e) => e.error !== null)) {
+        process.exitCode = 1;
+      }
+    });
+  },
+};
+
 export const COMMANDS: Record<string, Command> = {
   tui,
   ls,
@@ -901,6 +948,9 @@ export const COMMANDS: Record<string, Command> = {
     },
     async (c, a) => c.rename({ id: a[0] ?? "", name: a.slice(1).join(" ") }),
   ),
+  archive: archiveCommand(true),
+  unarchive: archiveCommand(false),
+  curate,
   release: simple(
     { group: "sessions", args: "ID", about: "stop pan's process for a session" },
     async (c, a) => c.release(a[0] ?? ""),

@@ -240,20 +240,40 @@ function elsewhereRows(state: TuiState, width: number): Row[] {
   ];
 }
 
+function enhanceBlock(state: TuiState, width: number): Row[] {
+  if (!state.enhanced) {
+    return [];
+  }
+  const inner = width - cells(RAIL);
+  const head: Row = [
+    TONE.cyan.fg(bold("✦ ")),
+    bold(TONE.cream.fg(clipCells("enhanced prompt", Math.max(0, inner - 2)))),
+  ];
+  const options = wrap(
+    [
+      [TONE.cyan.fg(bold("keep")), TONE.subtle.fg(" (ctrl+y)")],
+      [TONE.yellow.fg(bold("undo")), TONE.subtle.fg(" (ctrl+n)")],
+    ],
+    inner - INDENT.length,
+  ).map((row) => [chunk(INDENT), ...row]);
+  return [head, ...options].map((row) => [TONE.cyan.fg(RAIL), ...tinted(row, inner)]);
+}
+
 /**
- * Above the composer: the selected session's prompt, slash command hints while composing, who else waits. At most
- * `room.rows` rows: the hints only fill what `room.spare` leaves, the prompt's detail lines give way next; its header
- * and options always show, up to `room.most`. Lines = rows to give it.
+ * Above the composer: the enhanced-prompt panel, the selected session's prompt, slash command hints while composing,
+ * who else waits.
  */
 export function promptBar(state: TuiState, room: BarRoom) {
   // right above the composer: who else waits, then what the next message carries
   const foot = [...elsewhereRows(state, room.width), ...imageRows(state, room.width)];
   const rows = room.rows - foot.length;
-  const prompt = promptBlock(state, room.width, rows);
+  const enhance = enhanceBlock(state, room.width);
+  const prompt = enhance.length > 0 ? [] : promptBlock(state, room.width, rows);
+  const active = enhance.length > 0 ? enhance : prompt;
   const slash = state.focus === "composer" ? slashRows(state, room.width) : [];
-  const hints = slash.slice(0, Math.max(0, room.spare - prompt.length - foot.length));
+  const hints = slash.slice(0, Math.max(0, room.spare - active.length - foot.length));
   // An answer waits until dismissed, so it takes the rows the hints leave.
-  const block = prompt.length > 0 ? prompt : answerBlock(state, room.width, rows - hints.length);
+  const block = active.length > 0 ? active : answerBlock(state, room.width, rows - hints.length);
   const limit = Math.min(room.most, Math.max(room.rows, block.length + hints.length + foot.length));
   const shown = [...block, ...hints, ...foot].slice(0, limit);
   const chunks = shown.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));

@@ -307,10 +307,13 @@ const KEYS: Record<Mode, string[]> = {
     "space mark",
     "ctrl+f filter",
     "G groups",
+    "A archived",
+    "opt+d archive",
     "q quit",
   ],
-  groups: ["enter write to group", "? help", "space mark group", "G sessions"],
-  composer: ["enter send", "esc list", "/ commands", "↑↓ history"],
+  groups: ["enter write to group", "? help", "space mark group", "G sessions", "A archived"],
+  archived: ["A sessions", "? help", "opt+d unarchive", "ctrl+f filter", "q quit"],
+  composer: ["enter send", "esc list", "/ commands", "shift+opt+e enhance", "↑↓ history"],
   orchestrate: ["enter launch", "shift+tab perm", "opt+↑↓ max", "opt+p / esc cancel"],
 };
 

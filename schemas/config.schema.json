@@ -156,6 +156,30 @@
         }
       }
     },
+    "handyman": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Utility model defaults for session curation (/curate, `pan curate`) and prompt enhancement (shift+opt+e).",
+      "properties": {
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "default": "claude",
+          "description": "Profile used to run handyman requests."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "default": "haiku",
+          "description": "Optional model override for handyman runs."
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional reasoning effort for handyman runs."
+        }
+      }
+    },
     "profiles": {
       "type": "array",
       "default": [],

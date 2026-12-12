@@ -27,6 +27,7 @@ export const COMMANDS = {
     about: "the selected session's permission mode, and new sessions'",
   },
   rename: { usage: "[NAME]", about: "the selected session's name in the list; alone clears it" },
+  curate: { usage: "FILTER|all", about: "rename matching sessions using the handyman model" },
   filter: {
     usage: "[TEXT|PROFILE|2d|N]…",
     about:

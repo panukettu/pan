@@ -12,6 +12,7 @@ import {
 import type {
   Config,
   ConfigPatch,
+  HandymanConfig,
   ImgConfig,
   ImgProvider,
   PanchestratorConfig,
@@ -136,7 +137,7 @@ const DEFAULTS = {
   worktreeCleanup: "keep",
   composerStyle: "classic",
   panLocation: "left",
-} satisfies Omit<Config, "home" | "profiles" | "img" | "panchestrator">;
+} satisfies Omit<Config, "home" | "profiles" | "img" | "panchestrator" | "handyman">;
 
 const IMG_PROVIDER: ImgProvider = "openrouter";
 const IMG_MODEL = "google/gemini-3.1-flash-image";
@@ -147,17 +148,27 @@ const PANCHESTRATOR_DEFAULTS: PanchestratorConfig = {
   worktree: "worktree",
 };
 
+const HANDYMAN_DEFAULTS: HandymanConfig = {
+  profile: "claude",
+  model: "haiku",
+};
+
 /** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */
 const TRACKED_DEFAULTS = {
   ...DEFAULTS,
   img: { provider: IMG_PROVIDER, model: IMG_MODEL },
   panchestrator: PANCHESTRATOR_DEFAULTS,
+  handyman: HANDYMAN_DEFAULTS,
 };
 
 type Json = Record<string, unknown>;
 
-function defaults(): Omit<Config, "home" | "profiles" | "img" | "panchestrator"> {
+function defaults(): Omit<Config, "home" | "profiles" | "img" | "panchestrator" | "handyman"> {
   return { ...DEFAULTS, port: Number(process.env["PAN_PORT"] ?? DEFAULTS.port) };
+}
+
+function handymanDefaults(raw: Partial<HandymanConfig> | undefined): HandymanConfig {
+  return { ...HANDYMAN_DEFAULTS, ...raw };
 }
 
 function panchestratorDefaults(raw: Partial<PanchestratorConfig> | undefined): PanchestratorConfig {
@@ -276,6 +287,7 @@ export async function filledConfigFile() {
     ...raw,
     img: imgDefaults(home, raw.img),
     panchestrator: panchestratorDefaults(raw.panchestrator),
+    handyman: handymanDefaults(raw.handyman),
     profiles: raw.profiles ?? [],
   });
   return { path, exists, content };
@@ -285,7 +297,7 @@ export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
   checkChoices(raw);
-  const { profiles, img, panchestrator, filter, ...rest } = raw;
+  const { profiles, img, panchestrator, handyman, filter, ...rest } = raw;
   return {
     ...defaults(),
     ...rest,
@@ -294,6 +306,7 @@ export async function loadConfig(): Promise<Config> {
     profiles: mergeProfiles(profiles ?? []),
     img: imgConfig(home, img),
     panchestrator: panchestratorDefaults(panchestrator),
+    handyman: handymanDefaults(handyman),
   };
 }
 

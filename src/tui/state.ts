@@ -1,3 +1,12 @@
+import {
+  descendantsOf,
+  groupMatches,
+  knownSources,
+  newestTrees,
+  parseFilter,
+  rootsOf,
+  sessionMatches,
+} from "../shared/filter.ts";
 import type {
   AmphetamineState,
   AskResult,
@@ -16,7 +25,6 @@ import type {
   SessionInfo,
   UsageReport,
 } from "../types.ts";
-import { groupMatches, knownSources, parseFilter, sessionMatches } from "./filter.ts";
 import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
 
@@ -25,7 +33,7 @@ export interface Timeline {
   loaded: boolean;
 }
 
-export type ListView = "sessions" | "groups";
+export type ListView = "sessions" | "groups" | "archived";
 
 /** Where keys go: the list (and groups view), the composer, or panchestrator launch mode. */
 export type Focus = "list" | "composer" | "orchestrate";
@@ -68,6 +76,19 @@ export interface Trail {
   ids: string[];
   /** the index of the selected session */
   at: number;
+}
+
+/** Pending review of a handyman-enhanced composer draft. */
+export interface EnhancedDraft {
+  original: string;
+}
+
+/** One row in the visible session tree, with depth and ancestor continuation flags for connectors. */
+export interface TreeRow {
+  session: SessionInfo;
+  depth: number;
+  guides: boolean[];
+  last: boolean;
 }
 
 /** Text shown instead of the transcript: help as rows of keys. */
@@ -141,6 +162,10 @@ export interface TuiState {
   orchestratePermissions: PermissionMode | null;
   /** per-run maxAgents override in opt+p mode; null inherits panchestrator.maxAgents */
   orchestrateMaxAgents: number | null;
+  /** in-flight handyman requests started by the TUI */
+  handymanBusy: number;
+  /** pending keep/undo prompt for an enhanced composer draft */
+  enhanced: EnhancedDraft | null;
 }
 
 type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator">;
@@ -165,6 +190,8 @@ function initialCollections() {
     unownedDraft: "",
     orchestratePermissions: null,
     orchestrateMaxAgents: null,
+    handymanBusy: 0,
+    enhanced: null,
   };
 }
 
@@ -236,71 +263,89 @@ export interface ChildSummary {
   running: boolean;
 }
 
+function inViewArchive(state: TuiState, session: SessionInfo) {
+  return state.view === "archived" ? session.archived : !session.archived;
+}
+
 function filteredSessions(state: TuiState) {
   const filter = listFilter(state);
   const now = Date.now();
-  const matched = state.sessions.filter((s) => !s.ephemeral && sessionMatches(filter, s, now));
+  const matched = state.sessions.filter(
+    (s) => !s.ephemeral && inViewArchive(state, s) && sessionMatches(filter, s, now),
+  );
   return filter.limit === null ? matched : newestTrees(matched, filter.limit);
 }
 
-/** Sessions whose parent isn't among them. */
-function rootsOf(sessions: SessionInfo[]) {
-  const ids = new Set(sessions.map((s) => s.id));
-  return sessions.filter((s) => !s.parentId || !ids.has(s.parentId));
-}
-
-/** The `limit` most recent roots, each with its descendants, in list order. */
-function newestTrees(sessions: SessionInfo[], limit: number) {
-  const children = Map.groupBy(sessions, (s) => s.parentId ?? "");
-  const roots = rootsOf(sessions)
-    .toSorted((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, limit);
-  const kept = new Set(roots.flatMap((r) => [r, ...descendantsOf(r.id, children)]));
-  return sessions.filter((s) => kept.has(s));
+interface WalkSpec {
+  children: Map<string, SessionInfo[]>;
+  expanded: Set<string>;
+  seen: Set<string>;
 }
 
 function withChildren(
   session: SessionInfo,
-  children: Map<string, SessionInfo[]>,
-  expanded: Set<string>,
-  seen = new Set<string>(),
-): SessionInfo[] {
-  seen.add(session.id);
-  if (!expanded.has(session.id)) {
-    return [session];
+  spec: WalkSpec,
+  depth: number,
+  guides: boolean[],
+  last: boolean,
+): TreeRow[] {
+  spec.seen.add(session.id);
+  const self: TreeRow = { session, depth, guides, last };
+  if (!spec.expanded.has(session.id)) {
+    return [self];
   }
-  const under = (children.get(session.id) ?? []).filter((c) => !seen.has(c.id));
-  return [session, ...under.flatMap((c) => withChildren(c, children, expanded, seen))];
+  const under = (spec.children.get(session.id) ?? []).filter((c) => !spec.seen.has(c.id));
+  const nextGuides = depth === 0 ? [] : [...guides, !last];
+  return [
+    self,
+    ...under.flatMap((c, i) =>
+      withChildren(c, spec, depth + 1, nextGuides, i === under.length - 1),
+    ),
+  ];
 }
 
-function treeSessions(sessions: SessionInfo[], expanded: Set<string>) {
-  const children = Map.groupBy(sessions, (s) => s.parentId ?? "");
-  return rootsOf(sessions).flatMap((s) => withChildren(s, children, expanded));
+function treeRows(sessions: SessionInfo[], expanded: Set<string>): TreeRow[] {
+  const spec: WalkSpec = {
+    children: Map.groupBy(sessions, (s) => s.parentId ?? ""),
+    expanded,
+    seen: new Set(),
+  };
+  const roots = rootsOf(sessions);
+  return roots.flatMap((s, i) => withChildren(s, spec, 0, [], i === roots.length - 1));
+}
+
+/** Shown sessions newest first with tree depth and connector guides. */
+export function visibleTree(state: TuiState) {
+  return treeRows(filteredSessions(state), state.expandedParents);
 }
 
 /** Shown sessions newest first, each followed by its expanded child / sub-agent sessions. */
 export function visibleSessions(state: TuiState) {
-  return treeSessions(filteredSessions(state), state.expandedParents);
+  return visibleTree(state).map((r) => r.session);
 }
 
-/** Total non-ephemeral sessions visible without the active filter (respecting collapsed sub-agents). */
+/** Total non-ephemeral sessions in the active view without the filter (respecting collapsed sub-agents). */
 export function totalSessions(state: TuiState) {
-  return treeSessions(
-    state.sessions.filter((s) => !s.ephemeral),
+  return treeRows(
+    state.sessions.filter((s) => !s.ephemeral && inViewArchive(state, s)),
     state.expandedParents,
   ).length;
 }
 
-function descendantsOf(
-  id: string,
-  children: Map<string, SessionInfo[]>,
-  seen = new Set<string>([id]),
-): SessionInfo[] {
-  const direct = (children.get(id) ?? []).filter((c) => !seen.has(c.id));
-  for (const child of direct) {
-    seen.add(child.id);
+/** Nearest visible session outside `removed`, preferring below then above `current`. */
+export function neighbourAfter(
+  visible: SessionInfo[],
+  current: string | null,
+  removed: Set<string>,
+): string | null {
+  const at = visible.findIndex((s) => s.id === current);
+  const start = at === -1 ? 0 : at;
+  const below = visible.slice(start + 1).find((s) => !removed.has(s.id));
+  if (below) {
+    return below.id;
   }
-  return direct.flatMap((c) => [c, ...descendantsOf(c.id, children, seen)]);
+  const above = visible.slice(0, start).findLast((s) => !removed.has(s.id));
+  return above?.id ?? null;
 }
 
 /** Per parent in the filtered list: total descendant count and whether any descendant waits or runs. */
@@ -611,12 +656,22 @@ export function nextWaiting(state: TuiState) {
   return order.find((id) => rank(id) > here) ?? order.find((id) => id !== state.selected) ?? null;
 }
 
-/** Groups newest first, filtered like sessions. */
+function groupHasActive(group: Group, sessions: SessionInfo[]) {
+  const members = sessions.filter((s) => group.sessionIds.includes(s.id));
+  return members.length === 0 || members.some((s) => !s.archived);
+}
+
+export function totalGroups(state: TuiState) {
+  return state.groups.filter((g) => groupHasActive(g, state.sessions)).length;
+}
+
+/** Groups newest first, filtered like sessions, excluding groups whose sessions are all archived. */
 export function visibleGroups(state: TuiState) {
   const filter = listFilter(state);
   const now = Date.now();
+  const active = state.sessions.filter((s) => !s.ephemeral && !s.archived);
   return state.groups
-    .filter((g) => groupMatches(filter, g, state.sessions, now))
+    .filter((g) => groupHasActive(g, state.sessions) && groupMatches(filter, g, active, now))
     .toSorted((a, b) => b.createdAt - a.createdAt)
     .slice(0, filter.limit ?? undefined);
 }
