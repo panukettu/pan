@@ -12,6 +12,7 @@ import { parseStatus } from "../src/tui/git.ts";
 import { keyName, optionLetter } from "../src/tui/keys.ts";
 import { fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
 import { infoBorder, statusLine } from "../src/tui/lines.ts";
+import { MASCOT_ART } from "../src/tui/mascot-art.ts";
 import {
   ANGRY_FLASH_MS,
   deriveMascotMood,
@@ -1332,12 +1333,15 @@ test("mascot holds the first observed start through updates until the session st
 });
 
 function checkAnimation(mascot: MascotState) {
+  const animation = MASCOT_ART[mascot.mood][mascot.variant];
+  const cycle = animation.sequence ?? animation.frames;
   const frames = new Set<string>();
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < cycle.length; i += 1) {
     const styled = mascotStyledText(mascot);
     frames.add(JSON.stringify(styled.chunks));
     const rows = plain(styled).split("\n");
     expect(rows).toHaveLength(MASCOT_ROWS);
+    expect(rows.at(-1)).toBe("");
     expect(Math.max(...rows.map((row) => cells(row)))).toBeLessThanOrEqual(MASCOT_WIDTH);
     stepMascotFrame(mascot);
   }
