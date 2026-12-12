@@ -192,6 +192,7 @@ describe("show -f", () => {
       ephemeral: false,
       transcriptOnly: false,
       orchestrator: false,
+      archived: false,
       status: "",
     } satisfies SessionInfo;
     const printed = captureStdout();

@@ -31,6 +31,22 @@ export function renderTranscript(items: Item[], budget: number) {
   return parts.toReversed().join("\n\n");
 }
 
+/** Render the start of a transcript within a character budget. */
+export function renderTranscriptHead(items: Item[], budget: number) {
+  const parts: string[] = [];
+  let used = 0;
+  const lines = items.map(renderItem).filter((line) => line.length > 0);
+  for (const line of lines) {
+    if (used + line.length > budget) {
+      parts.push(...(parts.length === 0 ? [sliceDetached(line, budget)] : []));
+      break;
+    }
+    parts.push(line);
+    used += line.length;
+  }
+  return parts.join("\n\n");
+}
+
 function renderItem(item: Item) {
   if (item.kind === "user") {
     return `### User\n${item.text}`;

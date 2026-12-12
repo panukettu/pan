@@ -5,11 +5,16 @@ import nodePath from "node:path";
 import { getLinkId, RGBA, type CapturedFrame } from "@opentui/core";
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
+import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { TuiApp } from "../src/tui/app.ts";
+import { cells } from "../src/tui/cells.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import { TONE } from "../src/tui/theme.ts";
 import type {
+  ConfigPatch,
+  ComposerStyle,
   Item,
+  PanLocation,
   Listener,
   PanClient,
   PanEvent,
@@ -38,6 +43,8 @@ interface Rig {
   title: () => string;
   /** the default filters /filter saved, in order (null: cleared) */
   saved: (string | null)[];
+  /** every config patch the TUI saved, in order */
+  patches: ConfigPatch[];
 }
 
 interface RigOptions {
@@ -53,8 +60,10 @@ interface RigOptions {
   clipboard?: () => Promise<string | null>;
   /** the default filter the TUI starts with */
   filter?: string;
-  /** overrides default-filter persistence; defaults to recording into `rig.saved` */
-  saveFilter?: (filter: string | null) => Promise<void>;
+  /** overrides config persistence; defaults to recording into `rig.saved` and `rig.patches` */
+  saveConfig?: (patch: ConfigPatch) => Promise<void>;
+  composerStyle?: ComposerStyle;
+  panLocation?: PanLocation;
 }
 
 /** When a held-back detail() takes its snapshot: before or after the events that arrive while it is held. */
@@ -146,11 +155,15 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const {
     clipboard = async () => null,
     filter = "",
-    saveFilter = async (next: string | null) => {
-      saved.push(next);
+    composerStyle = "classic",
+    panLocation = "left",
+    saveConfig = async (patch: ConfigPatch) => {
+      patches.push(patch);
+      if (patch.filter !== undefined) saved.push(patch.filter);
     },
   } = options;
   const saved: (string | null)[] = [];
+  const patches: ConfigPatch[] = [];
   const home = tempHome();
   const { pan, world } = fakePan(home, [
     { provider: "codex", session: { title: WIDE, updatedAt: Date.now() - 60_000 }, items },
@@ -178,8 +191,10 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       permissions,
       listRefreshMs,
       filter,
+      composerStyle,
+      panLocation,
       panchestrator: pan.config.panchestrator,
-      saveFilter,
+      saveConfig,
     },
     terminal,
   );
@@ -207,6 +222,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     frame,
     until,
     saved,
+    patches,
     bells: () => bells,
     title: () => title,
   };
@@ -853,7 +869,7 @@ describe("keys", () => {
     const r = await rig(120, {
       filter: "agy",
       ready: (f) => f.includes('no sessions match "agy"'),
-      saveFilter: async () => {
+      saveConfig: async () => {
         throw new Error("disk full");
       },
     });
@@ -1453,12 +1469,12 @@ describe("transcript", () => {
     const expanded = await r.until((f) => f.includes("Subagent Alpha"), "expanded sub-agents");
     expect(expanded).toContain("sessions (3)");
     expect(expanded).toContain("▾2 ");
-    expect(expanded).toContain("↳ Subagent Alpha");
-    expect(expanded).toContain("↳ Subagent Beta");
+    expect(expanded).toContain("├─ Subagent Alpha");
+    expect(expanded).toContain("└─ Subagent Beta");
 
     // Pressing `-` while on a sub-agent collapses back onto its parent.
     r.t.mockInput.pressKey("j");
-    await r.until((f) => /▌.*↳ Subagent Alpha/u.test(f), "sub-agent selected");
+    await r.until((f) => /▌.*├─ Subagent Alpha/u.test(f), "sub-agent selected");
     r.t.mockInput.pressKey("-");
     const refolded = await r.until(
       (f) => f.includes("▸2 ") && !f.includes("Subagent Alpha"),
@@ -1766,4 +1782,221 @@ test("composer mascot flashes angry after three failed tools then resumes cookin
   }
   await r.until(() => mascotHasColor(r, ANGRY), "angry flash");
   await r.until(() => mascotHasColor(r, COOKING), "flash ended", 4000);
+});
+
+test("/settings changes the composer's style live, the host's worktree mode, and saves each change", async () => {
+  const r = await rig(120, { height: 34 });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("› composerStyle") && f.includes("worktreeCleanup"), "the panel");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => f.includes("‹ docked ›") && f.includes("├"), "the docked composer");
+  r.t.mockInput.pressArrow("down");
+  r.t.mockInput.pressArrow("down");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => f.includes("‹ worktree ›"), "worktree picked");
+  expect(r.pan.config.worktree).toBe("worktree");
+  expect(r.patches).toEqual([{ composerStyle: "docked" }, { worktree: "worktree" }]);
+  r.t.mockInput.pressEscape();
+  await r.until((f) => !f.includes("worktreeCleanup"), "the panel closed");
+  r.t.mockInput.pressEnter();
+  await r.t.mockInput.typeText("after");
+  await r.until((f) => f.includes("› after"), "the new composer takes typing");
+});
+
+test("panLocation right: the mascot sits right of the composer, and at the right end of a docked panel", async () => {
+  for (const composerStyle of ["classic", "docked"] as const) {
+    const r = await rig(120, { height: 34, composerStyle, panLocation: "right" });
+    r.t.mockInput.pressEnter();
+    await r.t.mockInput.typeText("draft text");
+    const frame = await r.until((f) => f.includes("› draft text"), "the draft");
+    const lines = linesOf(frame);
+    expect(lines.find((l) => l.includes("› draft text"))).toMatch(/^│› draft text/u);
+    const art = lines.slice(-9).map((l) => l.slice(-MASCOT_SLOT));
+    expect(art.some((l) => /[▀▄█]/u.test(l))).toBe(true);
+  }
+});
+
+describe("composerStyle", () => {
+  for (const style of COMPOSER_STYLES) {
+    test(`${style}: the draft, its target and the keys show around the composer, its foot on the last row`, async () => {
+      const r = await rig(120, { height: 34, composerStyle: style });
+      r.t.mockInput.pressEnter();
+      await r.t.mockInput.typeText("draft text");
+      const frame = await r.until((f) => f.includes("› draft text"), "the draft");
+      const foot = linesOf(frame).slice(-10).join("\n");
+      expect(foot).toContain("日本語");
+      expect(foot).toContain("enter send");
+      // the last row's border or key hints reach the right edge
+      expect(cells((linesOf(frame).at(-1) ?? "").trimEnd())).toBeGreaterThanOrEqual(119);
+    });
+  }
+});
+
+test("archive hides session and children from default view, shows in archived view, and unarchive restores", async () => {
+  const r = await rig(120, { height: 34 });
+  const [first] = await r.pan.sessions();
+  const second = await r.pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: r.home,
+    text: "FAST keep me visible",
+  });
+  const secondId = second.sessions[0]!.id;
+  const child = await r.pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: r.home,
+    parentId: first!.id,
+    text: "FAST child task",
+  });
+  const childId = child.sessions[0]!.id;
+  await r.until((f) => f.includes("sessions (2)"), "both roots listed");
+
+  // Select the first root (with child) and archive with opt+d.
+  await r.pan.rename({ id: first!.id, name: "Root With Child" });
+  await r.pan.rename({ id: secondId, name: "Neighbour Root" });
+  await r.until((f) => f.includes("Root With Child") && f.includes("Neighbour Root"), "named");
+  r.t.mockInput.pressKey("j");
+  await r.until((f) => /▌.*Root With Child/u.test(f), "root selected");
+  r.t.mockInput.pressKey("d", { meta: true });
+  const afterArchive = await r.until(
+    (f) => f.includes("archived 2") && !f.includes("Root With Child"),
+    "archived parent+child",
+  );
+  expect(afterArchive).toContain("sessions (1)");
+  expect(afterArchive).toContain("Neighbour Root");
+
+  // Shift+A opens archived view showing the archived root (and its child when expanded).
+  r.t.mockInput.pressKey("A");
+  const archivedView = await r.until(
+    (f) => f.includes("archived (1)") && f.includes("Root With Child"),
+    "archived view",
+  );
+  expect(archivedView).not.toContain("Neighbour Root");
+  expect(archivedView).toContain("▸1 ");
+
+  // opt+d in archived view (via Finnish ∂) unarchives both; esc returns to sessions view.
+  r.t.mockInput.pressKey("∂");
+  await r.until((f) => f.includes("unarchived 2") && f.includes("archived (0)"), "unarchived");
+  r.t.mockInput.pressEscape();
+  const back = await r.until(
+    (f) => f.includes("sessions (2)") && f.includes("Root With Child"),
+    "returned to sessions view",
+  );
+  expect(back).toContain("Neighbour Root");
+  const list = await r.pan.sessions();
+  expect(list.find((s) => s.id === childId)?.archived).toBe(false);
+});
+
+test("/curate with no arg shows usage and does nothing; /curate all renames sessions via handyman", async () => {
+  const calls: string[] = [];
+  const wrap = (client: PanClient): PanClient =>
+    new Proxy(client, {
+      get: (target, key, receiver) => {
+        if (key !== "curate") {
+          return Reflect.get(target, key, receiver);
+        }
+        return async (req: { filter: string }) => {
+          calls.push(req.filter);
+          const all = await target.sessions();
+          for (const s of all) {
+            await target.rename({ id: s.id, name: "Curated Session Title" });
+          }
+          return {
+            entries: all.map((s) => ({ id: s.id, name: "Curated Session Title", error: null })),
+          };
+        };
+      },
+    });
+  const r = await rig(120, { height: 34, wrap });
+  r.t.mockInput.pressEnter();
+  await r.t.mockInput.typeText("/curate");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("usage: /curate"), "usage notice");
+  expect(calls).toEqual([]);
+
+  await r.t.mockInput.typeText("/curate all");
+  r.t.mockInput.pressEnter();
+  const after = await r.until(
+    (f) => f.includes("curated 1") && f.includes("Curated Session Title"),
+    "curated session renamed",
+  );
+  expect(after).toContain("Curated Session Title");
+  expect(calls).toEqual(["all"]);
+});
+
+test("shift+opt+e enhances draft, ctrl+n restores original, ctrl+y keeps and takes priority over pending prompt", async () => {
+  const spy = new Spy();
+  const answers: unknown[] = [];
+  const wrap = (client: PanClient): PanClient => {
+    const spied = spy.wrap(client);
+    return new Proxy(spied, {
+      get: (target, key, receiver) => {
+        if (key === "enhance") {
+          return async (req: { draft: string }) => `Enhanced: ${req.draft}`;
+        }
+        if (key === "answer") {
+          return async (req: unknown) => {
+            answers.push(req);
+          };
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  };
+  const r = await rig(120, { height: 34, wrap });
+  const [seeded] = await r.pan.sessions();
+  r.t.mockInput.pressEnter();
+  await r.until((f) => statusRow(f).includes("enter send"), "composer focused");
+
+  // Empty draft: no-op
+  r.t.mockInput.pressKey("e", { meta: true, shift: true });
+  await Bun.sleep(80);
+  expect(await r.frame()).not.toContain("enhanced prompt");
+
+  // Type draft and enhance
+  await r.t.mockInput.typeText("fix login");
+  await r.until((f) => f.includes("› fix login"), "draft typed");
+  r.t.mockInput.pressKey("É");
+  const enhanced = await r.until(
+    (f) => f.includes("enhanced prompt") && f.includes("Enhanced: fix login"),
+    "enhanced draft shown",
+  );
+  expect(enhanced).toContain("keep (ctrl+y)");
+  expect(enhanced).toContain("undo (ctrl+n)");
+
+  // Pending prompt on selected session must NOT receive ctrl+n while enhanced panel is up
+  spy.emit({
+    type: "prompt",
+    prompt: {
+      id: "p-1",
+      sessionId: seeded!.id,
+      kind: "permission",
+      title: "Bash",
+      detail: "ls",
+      options: [
+        { id: "allow", label: "Allow", kind: "allow" },
+        { id: "deny", label: "Deny", kind: "deny" },
+      ],
+      at: Date.now(),
+    },
+  });
+  r.t.mockInput.pressKey("n", { ctrl: true });
+  const undone = await r.until(
+    (f) => !f.includes("enhanced prompt") && f.includes("› fix login"),
+    "ctrl+n restores original",
+  );
+  expect(undone).not.toContain("Enhanced: fix login");
+  expect(answers).toEqual([]);
+
+  // Enhance again and accept with ctrl+y (still must not answer the pending prompt)
+  r.t.mockInput.pressKey("e", { meta: true, shift: true });
+  await r.until((f) => f.includes("enhanced prompt"), "enhanced again");
+  r.t.mockInput.pressKey("y", { ctrl: true });
+  const kept = await r.until(
+    (f) => !f.includes("enhanced prompt") && f.includes("Enhanced: fix login"),
+    "ctrl+y keeps enhanced draft",
+  );
+  expect(kept).toContain("Enhanced: fix login");
+  expect(answers).toEqual([]);
 });

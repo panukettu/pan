@@ -10,6 +10,7 @@ import {
   type MouseEvent,
   type ProgramStatus,
   type RenderContext,
+  type Renderable,
   ScrollBoxRenderable,
   type Selection,
   type StyledText,
@@ -21,11 +22,29 @@ import { editorArgv, terminalEnv } from "../shared/env.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
-import type { PanClient, PanEvent, PendingPrompt, SessionInfo, TerminalCommand } from "../types.ts";
+import type {
+  HostSettings,
+  PanClient,
+  PanEvent,
+  PanLocation,
+  PendingPrompt,
+  SessionInfo,
+  Settings,
+  TerminalCommand,
+} from "../types.ts";
 import { clipboardImage, pastedImages } from "./attach.ts";
 import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
 import { answerPrompt, type CommandResult, runComposer, setPermissions } from "./commands.ts";
+import {
+  type FootGeometry,
+  type FrameSpec,
+  footGeometry,
+  frameOf,
+  frameRows,
+  frameTexts,
+  ruleText,
+} from "./frame.ts";
 import { gitInfo } from "./git.ts";
 import { keyName, optionLetter } from "./keys.ts";
 import {
@@ -46,6 +65,7 @@ import {
 import { infoBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
+import { type SettingsPanel, movedPanel, steppedSetting } from "./settings.ts";
 import { completeSlash } from "./slash.ts";
 import {
   applyEvent,
@@ -55,6 +75,7 @@ import {
   type ListView,
   loadingTimeline,
   moveGroupCursor,
+  neighbourAfter,
   nextWaiting,
   type Output,
   recall,
@@ -70,9 +91,11 @@ import {
   NEXT_USAGE_VIEW,
   stepMaxAgents,
   swapOrchestrateDraft,
+  targets,
   expandAncestors,
   toggleChildren,
   toggleGroupMarks,
+  totalGroups,
   totalSessions,
   type TuiInit,
   type Answer,
@@ -114,6 +137,7 @@ export interface Terminal {
 }
 
 interface Widgets {
+  root: BoxRenderable;
   top: BoxRenderable;
   list: TextRenderable;
   listBox: BoxRenderable;
@@ -130,6 +154,22 @@ interface Widgets {
   glyph: TextRenderable;
   composer: TextareaRenderable;
   status: TextRenderable;
+  /** the framed styles' parts; null in the classic one */
+  frame: FrameWidgets | null;
+  /** where the mascot goes: beside the composer, or inside a docked frame */
+  slot: BoxRenderable;
+  /** the slot's end the mascot takes */
+  pan: PanLocation;
+}
+
+/** The lines above and under a framed style's border, the rule beside its mascot, the rows under its draft. */
+interface FrameWidgets {
+  spec: FrameSpec;
+  header: TextRenderable;
+  bottom: TextRenderable;
+  rule: TextRenderable;
+  input: BoxRenderable;
+  extra: TextRenderable;
 }
 
 export type TuiEvent =
@@ -159,8 +199,6 @@ const USAGE_REFRESH_MS = 120_000;
 const GIT_REFRESH_MS = 10_000;
 const SPIN_MS = 120;
 const COMPOSER_GLYPH = "› ";
-/** the composer's borders and glyph */
-const COMPOSER_CHROME = BORDER + COMPOSER_GLYPH.length;
 const BEL = "\u0007";
 /** the composer's top border is the info line */
 const TOP_BORDER = 1;
@@ -181,6 +219,7 @@ const PANEL = {
 const FOCUS_TONE: Record<ListView | "composer" | "orchestrate", Tone> = {
   sessions: TONE.accent,
   groups: TONE.cyan,
+  archived: TONE.yellow,
   composer: TONE.green,
   orchestrate: TONE.orange,
 };
@@ -252,6 +291,28 @@ const COMPOSER_KEYS: KeyBinding[] = [
   { name: "return", shift: true, action: "newline" },
 ];
 
+/** The prompt glyph and the editable textarea, on `tint` when given. */
+function draftPane(ctx: RenderContext, tint: Tone | null) {
+  const glyph = new TextRenderable(ctx, {
+    id: "composer-glyph",
+    content: COMPOSER_GLYPH,
+    width: COMPOSER_GLYPH.length,
+    flexShrink: 0,
+    fg: TONE.faint.color,
+    ...(tint ? { bg: tint.color } : {}),
+  });
+  const composer = new TextareaRenderable(ctx, {
+    id: "composer",
+    flexGrow: 1,
+    wrapMode: "char",
+    keyBindings: COMPOSER_KEYS,
+    placeholderColor: TONE.subtle.color,
+    cursorColor: TONE.cream.color,
+    ...(tint ? { backgroundColor: tint.color, focusedBackgroundColor: tint.color } : {}),
+  });
+  return { glyph, composer };
+}
+
 /** Creates the composer border box, prompt glyph, and editable textarea. */
 function composerBoxPane(ctx: RenderContext) {
   const box = new BoxRenderable(ctx, {
@@ -263,31 +324,18 @@ function composerBoxPane(ctx: RenderContext) {
     flexShrink: 0,
     flexDirection: "row",
   });
-  const glyph = new TextRenderable(ctx, {
-    id: "composer-glyph",
-    content: COMPOSER_GLYPH,
-    width: COMPOSER_GLYPH.length,
-    flexShrink: 0,
-    fg: TONE.faint.color,
-  });
-  const composer = new TextareaRenderable(ctx, {
-    id: "composer",
-    flexGrow: 1,
-    wrapMode: "char",
-    keyBindings: COMPOSER_KEYS,
-    placeholderColor: TONE.subtle.color,
-    cursorColor: TONE.cream.color,
-  });
+  const { glyph, composer } = draftPane(ctx, null);
   box.add(glyph);
   box.add(composer);
   return { box, glyph, composer };
 }
 
-/** A textarea, not an input: no length cap, and pasted lines stay lines. It wraps by cell, as `draftRows` counts. */
-function composerPane(ctx: RenderContext) {
-  const { box, glyph, composer } = composerBoxPane(ctx);
-  // the info line draws the box's top border, with the info in it
-  const info = new TextRenderable(ctx, { id: "info", content: "", height: 1, wrapMode: "none" });
+function oneLine(ctx: RenderContext, id: string) {
+  return new TextRenderable(ctx, { id, content: "", height: 1, flexShrink: 0, wrapMode: "none" });
+}
+
+/** The column the info line and the box stack in, in the row the mascot can sit beside. */
+function footPane(ctx: RenderContext) {
   const foot = new BoxRenderable(ctx, {
     id: "foot",
     flexGrow: 1,
@@ -295,8 +343,6 @@ function composerPane(ctx: RenderContext) {
     minWidth: 0,
     flexDirection: "column",
   });
-  foot.add(info);
-  foot.add(box);
   const composerRow = new BoxRenderable(ctx, {
     id: "composer-row",
     flexDirection: "row",
@@ -304,7 +350,101 @@ function composerPane(ctx: RenderContext) {
     flexShrink: 0,
   });
   composerRow.add(foot);
-  return { composerRow, foot, box, glyph, composer, info };
+  return { foot, composerRow };
+}
+
+/** A textarea, not an input: no length cap, and pasted lines stay lines. It wraps by cell, as `draftRows` counts. */
+function composerPane(ctx: RenderContext) {
+  const { box, glyph, composer } = composerBoxPane(ctx);
+  // the info line draws the box's top border, with the info in it
+  const info = oneLine(ctx, "info");
+  const { foot, composerRow } = footPane(ctx);
+  foot.add(info);
+  foot.add(box);
+  return { composerRow, foot, box, glyph, composer, info, frame: null, slot: composerRow };
+}
+
+/** The draft's row, tinted with its padding in the tinted style, the rows under it at the column's foot. */
+function draftColumn(ctx: RenderContext, spec: FrameSpec) {
+  const tint = spec.tint ? TONE.surface : null;
+  const column = new BoxRenderable(ctx, {
+    id: "composer-content",
+    flexGrow: 1,
+    minWidth: 0,
+    alignSelf: "stretch",
+    flexDirection: "column",
+    justifyContent: "space-between",
+    paddingTop: spec.padTop,
+  });
+  const input = new BoxRenderable(ctx, {
+    id: "composer-input",
+    flexDirection: "row",
+    flexShrink: 0,
+    ...(tint ? { backgroundColor: tint.color, padding: 1 } : {}),
+  });
+  const { glyph, composer } = draftPane(ctx, tint);
+  const extra = new TextRenderable(ctx, {
+    id: "composer-extra",
+    content: "",
+    height: spec.extra.length,
+    flexShrink: 0,
+    wrapMode: "none",
+  });
+  input.add(glyph);
+  input.add(composer);
+  column.add(input);
+  column.add(extra);
+  return { column, input, glyph, composer, extra };
+}
+
+function addTo(parent: BoxRenderable, child: Renderable | null) {
+  if (child) {
+    parent.add(child);
+  }
+}
+
+/** The box's sides around the (docked) mascot, the rule beside it and the draft's column. */
+/** The mascot docks at the `pan` end, the rule between it and the draft's column. */
+function frameBox(ctx: RenderContext, spec: FrameSpec, pan: PanLocation) {
+  const box = new BoxRenderable(ctx, {
+    ...PANEL,
+    id: "composer-box",
+    border: ["left", "right"],
+    flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "flex-end",
+  });
+  const rule = new TextRenderable(ctx, {
+    id: "composer-rule",
+    content: "",
+    width: 1,
+    flexShrink: 0,
+    alignSelf: "stretch",
+    wrapMode: "none",
+  });
+  const draft = draftColumn(ctx, spec);
+  const shown = spec.rule ? rule : null;
+  const order = pan === "left" ? [shown, draft.column] : [draft.column, shown];
+  for (const child of order) {
+    addTo(box, child);
+  }
+  return { box, rule, draft };
+}
+
+/** A framed style: its lines drawn as text around its box. */
+function framedPane(ctx: RenderContext, spec: FrameSpec, pan: PanLocation) {
+  const { box, rule, draft } = frameBox(ctx, spec, pan);
+  const header = oneLine(ctx, "header");
+  const info = oneLine(ctx, "info");
+  const bottom = oneLine(ctx, "bottom");
+  const { foot, composerRow } = footPane(ctx);
+  for (const child of [spec.header ? header : null, info, box, bottom]) {
+    addTo(foot, child);
+  }
+  const frame = { spec, header, bottom, rule, input: draft.input, extra: draft.extra };
+  const { glyph, composer } = draft;
+  const slot = spec.docked ? box : composerRow;
+  return { composerRow, foot, box, glyph, composer, info, frame, slot };
 }
 
 /** The one-row texts around the composer: the prompt bar grows with a prompt, the status line stays. */
@@ -316,7 +456,7 @@ function linePanes(ctx: RenderContext) {
   };
 }
 
-function layout(renderer: CliRenderer): Widgets {
+function layout(renderer: CliRenderer, spec: FrameSpec | null, pan: PanLocation): Widgets {
   const ctx = contextOf(renderer);
   const root = new BoxRenderable(ctx, {
     id: "root",
@@ -328,23 +468,36 @@ function layout(renderer: CliRenderer): Widgets {
   });
   const top = topPane(ctx);
   const log = transcriptPane(ctx);
-  const input = composerPane(ctx);
   const lines = linePanes(ctx);
-  for (const child of [top.top, log.scroll, lines.prompt, input.composerRow, lines.status]) {
+  for (const child of [top.top, log.scroll, lines.prompt]) {
     root.add(child);
   }
+  const input = composerArea(ctx, root, lines.status, spec, pan);
   renderer.root.add(root);
-  return {
-    ...top,
-    ...log,
-    ...lines,
-    composerRow: input.composerRow,
-    foot: input.foot,
-    composerBox: input.box,
-    glyph: input.glyph,
-    composer: input.composer,
-    info: input.info,
-  };
+  return { root, ...top, ...log, ...lines, ...composerWidgets(input), pan };
+}
+
+/** The composer's row at the root's foot, the status line under it; a framed style's sits under its frame. */
+function composerArea(
+  ctx: RenderContext,
+  root: BoxRenderable,
+  status: TextRenderable,
+  spec: FrameSpec | null,
+  pan: PanLocation,
+) {
+  const input = spec ? framedPane(ctx, spec, pan) : composerPane(ctx);
+  root.add(input.composerRow);
+  if (!spec) {
+    root.add(status);
+  } else if (spec.status) {
+    input.foot.add(status);
+  }
+  return input;
+}
+
+function composerWidgets(input: ReturnType<typeof composerPane | typeof framedPane>) {
+  const { composerRow, foot, box, glyph, composer, info, frame, slot } = input;
+  return { composerRow, foot, composerBox: box, glyph, composer, info, frame, slot };
 }
 
 /** The pan terminal UI: one PanClient, rendered with OpenTUI. */
@@ -353,18 +506,20 @@ export class TuiApp {
   private listRows = 0;
   private readonly client: PanClient;
   private readonly renderer: CliRenderer;
-  private readonly w: Widgets;
+  private w: Widgets;
+  /** the composer's style and the mascot's side, which `/settings` changes */
+  private style: Pick<Settings, "composerStyle" | "panLocation">;
   private readonly state: TuiState;
   private redrawTimer: ReturnType<typeof setTimeout> | null = null;
   /** counts animation frames while a session runs a turn */
   private tick: ReturnType<typeof setInterval> | null = null;
   private readonly listeners = new Set<TuiListener>();
-  private sideSlot: ((width: number, height: number) => SideSlot) | null = null;
+  private mascot: ReturnType<typeof mountMascot> | null = null;
   private closed: (() => void) | null = null;
   private unsubscribe: (() => void) | null = null;
   private readonly terminal: Terminal;
   /** the list refresh interval and the default filter's store */
-  private readonly host: Pick<TuiInit, "listRefreshMs" | "saveFilter">;
+  private readonly host: Pick<TuiInit, "listRefreshMs" | "saveConfig">;
   private quitting: Promise<void> | null = null;
   private launching = false;
   /** refreshes started, so one that a later one overtook drops its list */
@@ -387,12 +542,25 @@ export class TuiApp {
     this.host = init;
     this.state = initialState(init);
     this.status = programStatus(this.state, "idle");
-    this.w = layout(renderer);
+    const { composerStyle, panLocation } = init;
+    this.style = { composerStyle, panLocation };
+    this.w = layout(renderer, frameOf(composerStyle), panLocation);
     this.w.scroll.verticalScrollBar.onChange = () => this.onScrolled();
-    this.w.composer.onContentChange = () => this.onDraft(this.w.composer.plainText, true);
     this.w.listBox.onMouseDown = (event) => this.onListClick(event);
-    this.w.composerBox.onMouseDown = () => this.focusComposer();
-    this.w.info.onMouseDown = () => this.focusComposer();
+    this.wireComposer();
+  }
+
+  /** The composer's handlers; a click on it or a line of its frame writes there. */
+  private wireComposer() {
+    const { w } = this;
+    w.composer.onContentChange = () => this.onDraft(w.composer.plainText, true);
+    w.composer.onSubmit = () => this.guard(this.submit());
+    w.composer.onPaste = (event) => this.onPaste(event);
+    for (const part of [w.composerBox, w.info, w.frame?.header, w.frame?.bottom]) {
+      if (part) {
+        part.onMouseDown = () => this.focusComposer();
+      }
+    }
   }
 
   private focusComposer() {
@@ -424,11 +592,10 @@ export class TuiApp {
     this.renderer.on(CliRenderEvents.SELECTION, (selection: Selection) =>
       this.copySelection(selection),
     );
-    this.w.composer.onSubmit = () => this.guard(this.submit());
-    this.w.composer.onPaste = (event) => this.onPaste(event);
-    this.sideSlot = mountMascot({
+    this.mascot = mountMascot({
       renderer: this.renderer,
-      row: this.w.composerRow,
+      row: this.w.slot,
+      side: this.w.pan,
       state: this.state,
       subscribe: (listener) => this.subscribe(listener),
     });
@@ -545,7 +712,10 @@ export class TuiApp {
       return;
     }
     setSessions(this.state, sessions);
-    if (!this.state.selected || !sessions.some((s) => s.id === this.state.selected)) {
+    const current = sessions.find((s) => s.id === this.state.selected);
+    const wrongArchive =
+      current !== undefined && current.archived !== (this.state.view === "archived");
+    if (!current || wrongArchive) {
       await this.select(visibleSessions(this.state)[0]?.id ?? null);
     }
     this.scheduleRedraw();
@@ -590,6 +760,7 @@ export class TuiApp {
   }
 
   private async select(id: string | null) {
+    this.state.enhanced = null;
     this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
     this.state.output = null;
     this.toBottom();
@@ -728,7 +899,12 @@ export class TuiApp {
   }
 
   private setView(view: ListView) {
+    const switchedArchive = (this.state.view === "archived") !== (view === "archived");
     this.state.view = view;
+    if (switchedArchive) {
+      this.state.marked.clear();
+      this.guard(this.select(visibleSessions(this.state)[0]?.id ?? null));
+    }
     if (view === "groups" && !this.state.groupCursor) {
       this.state.groupCursor = visibleGroups(this.state)[0]?.id ?? null;
     }
@@ -770,7 +946,8 @@ export class TuiApp {
 
   /** Selects `id` in the session list, expanding collapsed parents and dropping a filter only if needed. */
   private async reveal(id: string) {
-    this.state.view = "sessions";
+    const archived = this.state.sessions.find((s) => s.id === id)?.archived ?? false;
+    this.state.view = archived ? "archived" : "sessions";
     expandAncestors(this.state, id);
     if (!visibleSessions(this.state).some((s) => s.id === id)) {
       this.state.filter = "";
@@ -778,13 +955,28 @@ export class TuiApp {
     await this.select(id);
   }
 
-  /** Allows the selected session's prompt; without one, dismisses the /ask answer shown and deletes its session. */
+  /** Accepts enhanced draft, else allows the selected session's prompt, else dismisses /ask answer. */
   private async okKey() {
+    if (this.state.enhanced) {
+      this.state.enhanced = null;
+      return;
+    }
     const answer = this.shownAnswer();
     if (selectedPrompt(this.state) || !answer) {
       return this.quickAnswer("y");
     }
     await this.settle(answer, async (id) => this.client.discard(id));
+  }
+
+  /** Restores original draft when enhanced panel is open, else denies the selected session's prompt. */
+  private async denyKey() {
+    if (this.state.enhanced) {
+      const { original } = this.state.enhanced;
+      this.state.enhanced = null;
+      this.setDraft(original);
+      return;
+    }
+    await this.quickAnswer("n");
   }
 
   /** Takes `answer` off the queue while `act` runs on its session; it comes back if `act` fails. */
@@ -872,7 +1064,7 @@ export class TuiApp {
     c: async () => this.quit(),
     g: async () => this.jumpWaiting(),
     y: async () => this.okKey(),
-    n: async () => this.quickAnswer("n"),
+    n: async () => this.denyKey(),
     f: () => this.startFilter(),
     v: async () => this.pasteImage(),
   };
@@ -925,6 +1117,8 @@ export class TuiApp {
   private readonly optionActions: Actions = {
     a: () => this.w.composer.selectAll(),
     c: () => this.copySelected(),
+    d: async () => this.toggleArchive(),
+    E: async () => this.enhanceDraft(),
     j: () => this.move(1),
     k: () => this.move(-1),
     o: async () => this.keepAnswer(),
@@ -938,6 +1132,81 @@ export class TuiApp {
       this.state.usageView = NEXT_USAGE_VIEW[this.state.usageView];
     },
   };
+
+  private async toggleArchive() {
+    if (this.state.focus === "orchestrate") {
+      return;
+    }
+    const ids = targets(this.state);
+    if (ids.length === 0) {
+      return;
+    }
+    const archived = this.state.view !== "archived";
+    const before = visibleSessions(this.state);
+    const prevSelected = this.state.selected;
+    try {
+      const affected = await this.client.archive({ ids, archived });
+      await this.finishArchive(affected, archived, before, prevSelected);
+    } catch (error) {
+      this.state.notice = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  private async finishArchive(
+    affected: string[],
+    archived: boolean,
+    before: SessionInfo[],
+    prevSelected: string | null,
+  ) {
+    const hidden = new Set(affected);
+    for (const id of hidden) {
+      this.state.marked.delete(id);
+    }
+    this.state.sessions = this.state.sessions.map((s) =>
+      hidden.has(s.id) ? { ...s, archived } : s,
+    );
+    if (prevSelected && hidden.has(prevSelected)) {
+      await this.select(neighbourAfter(before, prevSelected, hidden));
+    }
+    this.state.notice = `${archived ? "archived" : "unarchived"} ${affected.length}`;
+  }
+
+  private async enhanceDraft() {
+    const original = this.w.composer.plainText;
+    if (this.state.focus !== "composer" || !original.trim()) {
+      return;
+    }
+    const target = this.state.selected;
+    this.state.notice = "enhancing prompt…";
+    await this.runEnhance(original, this.state.cwd, target);
+  }
+
+  private async runEnhance(original: string, cwd: string, target: string | null) {
+    this.state.handymanBusy += 1;
+    this.scheduleRedraw();
+    try {
+      const enhanced = await this.client.enhance({ draft: original, cwd });
+      this.applyEnhanced(enhanced, original, target);
+    } catch (error) {
+      this.state.notice = error instanceof Error ? error.message : String(error);
+    } finally {
+      this.state.handymanBusy -= 1;
+      this.scheduleRedraw();
+    }
+  }
+
+  private applyEnhanced(enhanced: string, original: string, target: string | null) {
+    if (!enhanced) {
+      return;
+    }
+    if (this.state.selected !== target || this.w.composer.plainText !== original) {
+      this.state.notice = "draft changed while enhancing";
+      return;
+    }
+    this.setDraft(enhanced);
+    this.state.enhanced = { original };
+    this.state.notice = "";
+  }
 
   private toggleOrchestrate() {
     this.setFocus(this.state.focus === "orchestrate" ? "list" : "orchestrate");
@@ -970,6 +1239,9 @@ export class TuiApp {
   }
 
   private async onPlainKey(key: KeyEvent) {
+    if (this.state.settings) {
+      return this.onSettingsKey(key, this.state.settings);
+    }
     if (key.name === "escape") {
       this.closeOutput();
     }
@@ -1044,6 +1316,9 @@ export class TuiApp {
       return;
     }
     this.state.draft = text;
+    if (typed && this.state.enhanced) {
+      this.state.enhanced = null;
+    }
     this.emit({ type: "draft", typed });
     this.scheduleRedraw();
   }
@@ -1084,6 +1359,7 @@ export class TuiApp {
       e: () => this.toggleToolOutput(),
       g: () => this.markGroup(),
       G: () => this.setView(this.state.view === "groups" ? "sessions" : "groups"),
+      A: () => this.setView(this.state.view === "archived" ? "sessions" : "archived"),
       w: async () => this.jumpWaiting(),
       u: () => this.state.marked.clear(),
       return: () => this.setFocus("composer"),
@@ -1118,11 +1394,18 @@ export class TuiApp {
     };
   }
 
+  private viewActions(): Actions {
+    if (this.state.view === "groups") {
+      return this.groupActions();
+    }
+    if (this.state.view === "archived") {
+      return { escape: () => this.setView("sessions") };
+    }
+    return {};
+  }
+
   private async onListKey(key: KeyEvent) {
-    const actions =
-      this.state.view === "groups"
-        ? { ...this.listActions(), ...this.groupActions() }
-        : this.listActions();
+    const actions = { ...this.listActions(), ...this.viewActions() };
     const action = actions[keyName(key)];
     if (!action) {
       return;
@@ -1215,10 +1498,18 @@ export class TuiApp {
       await this.submitOrchestrate(text);
       return;
     }
+    await this.submitComposer(text);
+  }
+
+  private async submitComposer(text: string) {
     this.beforeSubmit(text);
+    const pending = runComposer(this.client, this.state, text);
     this.emit({ type: "submit", text, focus: "composer" });
+    if (this.state.handymanBusy > 0) {
+      this.scheduleRedraw();
+    }
     try {
-      await this.apply(runComposer(this.client, this.state, text));
+      await this.apply(pending);
     } finally {
       this.emit({ type: "submitted" });
     }
@@ -1226,6 +1517,7 @@ export class TuiApp {
   }
 
   private beforeSubmit(text: string) {
+    this.state.enhanced = null;
     this.setDraft("");
     this.closeOutput();
     remember(this.state.history, text);
@@ -1312,8 +1604,72 @@ export class TuiApp {
       await this.select(result.select);
     }
     if (result.defaultFilter !== undefined) {
-      await this.host.saveFilter(result.defaultFilter);
+      await this.host.saveConfig({ filter: result.defaultFilter });
     }
+    if (result.settings) {
+      this.openSettings(result.settings);
+    }
+  }
+
+  /** The panel takes the list's keys; the TUI's own values join the host's. */
+  private openSettings(host: HostSettings) {
+    this.state.output = null;
+    this.state.settings = { values: { ...this.style, ...host }, row: 0 };
+    this.setFocus("list");
+  }
+
+  /** While `/settings` is open it takes every plain key: ↑↓ jk pick, ←→ hl enter space change, esc q close. */
+  private async onSettingsKey(key: KeyEvent, panel: SettingsPanel) {
+    key.preventDefault();
+    const actions: Actions = {
+      up: () => this.pickSetting(panel, -1),
+      k: () => this.pickSetting(panel, -1),
+      down: () => this.pickSetting(panel, 1),
+      j: () => this.pickSetting(panel, 1),
+      left: async () => this.changeSetting(panel, -1),
+      h: async () => this.changeSetting(panel, -1),
+      right: async () => this.changeSetting(panel, 1),
+      l: async () => this.changeSetting(panel, 1),
+      return: async () => this.changeSetting(panel, 1),
+      space: async () => this.changeSetting(panel, 1),
+      escape: () => this.pickSetting(null, 0),
+      q: () => this.pickSetting(null, 0),
+    };
+    await actions[keyName(key)]?.();
+    this.scheduleRedraw();
+  }
+
+  /** The cursor `delta` rows on; a null panel closes it. */
+  private pickSetting(panel: SettingsPanel | null, delta: number) {
+    this.state.settings = panel && movedPanel(panel, delta);
+  }
+
+  /** The host takes a worktree change for this run, the composer a style or side one; the config file keeps both. */
+  private async changeSetting(panel: SettingsPanel, delta: number) {
+    const patch = steppedSetting(panel, delta);
+    const values = { ...panel.values, ...patch };
+    if (patch.worktree || patch.worktreeCleanup) {
+      await this.client.settings(patch);
+    } else {
+      this.relayout(values);
+    }
+    this.state.settings = { ...panel, values };
+    await this.host.saveConfig(patch);
+  }
+
+  /** A new composer area in the old one's place, the draft and the mascot carried over. */
+  private relayout({ composerStyle, panLocation }: Settings) {
+    const { w } = this;
+    w.status.parent?.remove(w.status);
+    w.root.remove(w.composerRow);
+    const ctx = contextOf(this.renderer);
+    const input = composerArea(ctx, w.root, w.status, frameOf(composerStyle), panLocation);
+    this.mascot?.dock(input.slot, panLocation);
+    w.composerRow.destroyRecursively();
+    this.w = { ...w, ...composerWidgets(input), pan: panLocation };
+    this.style = { composerStyle, panLocation };
+    this.wireComposer();
+    this.w.composer.setText(this.state.draft);
   }
 
   private async apply(pending: Promise<CommandResult>) {
@@ -1371,9 +1727,9 @@ export class TuiApp {
     this.drawList(layout, top - usageAbove(layout, rows));
   }
 
-  private drawFooter(layout: Layout, cWidth: number, footTop: number, sideRows: number) {
-    this.drawComposer(cWidth, footTop, sideRows);
-    this.drawChrome(layout, cWidth);
+  private drawFooter(layout: Layout, foot: FootGeometry, footTop: number, side: SideSlot) {
+    this.drawComposer(foot, footTop, side);
+    this.drawChrome(layout, foot);
     this.syncTick();
     this.emit({
       type: "draw",
@@ -1385,16 +1741,16 @@ export class TuiApp {
   }
 
   private renderLayout(width: number, height: number) {
-    const side = this.sideSlot?.(width, height) ?? NO_SLOT;
-    const cWidth = width - side.width;
+    const side = this.mascot?.slot(width, height) ?? NO_SLOT;
+    const foot = footGeometry(this.w.frame?.spec ?? null, width, height, side);
     const wide = layoutFor(width, this.state.usageView);
     const { pane, rows } = this.drawUsage(wide);
-    const bar = this.drawBar(wide, pane, side.rows, cWidth);
-    const { top, log } = paneFit(height, pane, bar, side.rows);
+    const bar = this.drawBar(wide, pane, foot);
+    const { top, log } = paneFit(height, pane, bar, foot.shape);
     const layout = fitUsage(wide, top, rows);
     this.placeTop(layout, top, rows);
     this.drawTranscript(layout.width - LOG_CHROME, log);
-    this.drawFooter(layout, cWidth, top + bar, side.rows);
+    this.drawFooter(layout, foot, top + bar, side);
   }
 
   private redraw() {
@@ -1415,18 +1771,20 @@ export class TuiApp {
   }
 
   /** Around the panes: the focus colors, the info line in the composer's top border, the status line, the terminal title. */
-  private drawChrome(layout: Layout, cWidth: number) {
+  private drawChrome(layout: Layout, foot: FootGeometry) {
     const { w, state } = this;
     const composing = state.focus === "composer" || state.focus === "orchestrate";
     const tone = FOCUS_TONE[state.focus === "list" ? state.view : state.focus];
+    const frame = composing ? tone : TONE.faint;
     this.drawListChrome(layout, composing ? null : tone);
     paintFrame(w.composerBox, composing ? tone : null);
-    w.composerBox.titleColor = TONE.yellow.color;
-    w.composerBox.bottomTitle = noticeTitle(state.notice, cWidth);
-    w.info.content = infoBorder(state, { ...layout, width: cWidth }, composing ? tone : TONE.faint);
+    if (w.frame) {
+      drawFrameTexts(w, w.frame, frameTexts(w.frame.spec, state, foot, frame));
+    } else {
+      drawClassicTexts(w, state, layout, foot, frame);
+    }
     w.glyph.content = state.focus === "orchestrate" ? "◈ " : COMPOSER_GLYPH;
-    w.glyph.fg = (composing ? tone : TONE.faint).color;
-    w.status.content = statusLine(state, layout);
+    w.glyph.fg = frame.color;
     this.drawTitle();
   }
 
@@ -1450,23 +1808,27 @@ export class TuiApp {
   }
 
   /** The prompt bar under a top pane `pane` tall, and the composer's placeholder; returns the bar's rows. */
-  private drawBar(layout: Layout, pane: number, sideRows: number, cWidth: number) {
-    const room = { width: layout.width, ...barRows(this.renderer.height, pane, sideRows) };
+  private drawBar(layout: Layout, pane: number, foot: FootGeometry) {
+    const room = { width: layout.width, ...barRows(this.renderer.height, pane, foot.shape) };
     const bar = promptBar(this.state, room);
     this.w.prompt.content = bar.content;
     this.w.prompt.height = bar.lines;
-    this.w.composer.placeholder = composerPlaceholder(this.state, cWidth - COMPOSER_CHROME);
+    this.w.composer.placeholder = composerPlaceholder(this.state, foot.text);
     return bar.lines;
   }
 
   /** A multi-line draft grows the composer into rows the transcript can spare; a tall terminal spaces it out. */
-  private drawComposer(cWidth: number, above: number, sideRows: number) {
+  private drawComposer(foot: FootGeometry, above: number, side: SideSlot) {
     const { height } = this.renderer;
-    const rows = draftRows(this.w.composer.plainText, cWidth - COMPOSER_CHROME);
+    const rows = draftRows(this.w.composer.plainText, foot.text);
+    const lines = composerLines(height, above, rows, foot.shape);
+    if (this.w.frame) {
+      sizeFrame(this.w, this.w.frame, foot, frameRows(this.w.frame.spec, lines, side));
+      return;
+    }
     const pad = spacing(height);
-    const lines = composerLines(height, above, rows, sideRows);
-    const padBottom = sideRows > 0 && lines === 1 ? 1 : 0;
-    this.w.foot.paddingTop = sideRows > 0 ? 0 : pad;
+    const padBottom = side.rows > 0 && lines === 1 ? 1 : 0;
+    this.w.foot.paddingTop = side.rows > 0 ? 0 : pad;
     this.w.composerBox.paddingTop = pad;
     this.w.composerBox.paddingBottom = padBottom;
     this.w.composerBox.height = BORDER - TOP_BORDER + pad + padBottom + lines;
@@ -1622,10 +1984,15 @@ function listCount(shown: number, total: number, filtered: boolean) {
 function listTitle(state: TuiState, width: number) {
   const filtered = Boolean(state.filter);
   const filter = filtered ? ` · filter "${clipCells(state.filter, FILTER_TITLE_CELLS)}"` : "";
+  if (state.view === "groups") {
+    const count = listCount(visibleGroups(state).length, totalGroups(state), filtered);
+    return clipCells(` groups (${count})${filter} · G sessions `, width);
+  }
+  const count = listCount(visibleSessions(state).length, totalSessions(state), filtered);
   const title =
-    state.view === "groups"
-      ? ` groups (${listCount(visibleGroups(state).length, state.groups.length, filtered)})${filter} · G sessions `
-      : ` sessions (${listCount(visibleSessions(state).length, totalSessions(state), filtered)})${filter} `;
+    state.view === "archived"
+      ? ` archived (${count})${filter} · A sessions `
+      : ` sessions (${count})${filter} `;
   return clipCells(title, width);
 }
 
@@ -1635,6 +2002,41 @@ const NOTICE_CHROME = 4;
 /** The last notice in the composer's bottom border, a space each side; none when empty. */
 function noticeTitle(notice: string, width: number) {
   return notice ? ` ${clipCells(notice, Math.max(0, width - NOTICE_CHROME - 2))} ` : undefined;
+}
+
+function sizeFrame(
+  w: Widgets,
+  frame: FrameWidgets,
+  foot: FootGeometry,
+  rows: ReturnType<typeof frameRows>,
+) {
+  w.composerBox.height = rows.inner;
+  w.composerBox.paddingLeft = w.pan === "left" ? foot.inset : 0;
+  w.composerBox.paddingRight = w.pan === "right" ? foot.inset : 0;
+  frame.input.height = rows.input;
+  frame.rule.visible = foot.rule > 0;
+  frame.rule.content = ruleText(frame.spec, rows.inner, w.pan);
+}
+
+function drawClassicTexts(
+  w: Widgets,
+  state: TuiState,
+  layout: Layout,
+  foot: FootGeometry,
+  frame: Tone,
+) {
+  w.composerBox.titleColor = TONE.yellow.color;
+  w.composerBox.bottomTitle = noticeTitle(state.notice, foot.width);
+  w.info.content = infoBorder(state, { ...layout, width: foot.width }, frame);
+  w.status.content = statusLine(state, layout);
+}
+
+function drawFrameTexts(w: Widgets, frame: FrameWidgets, texts: ReturnType<typeof frameTexts>) {
+  frame.header.content = texts.header;
+  w.info.content = texts.top;
+  frame.bottom.content = texts.bottom;
+  frame.extra.content = texts.extra;
+  w.status.content = texts.status;
 }
 
 function paintFrame(box: BoxRenderable, tone: Tone | null) {

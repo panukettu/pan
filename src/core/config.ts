@@ -3,7 +3,21 @@ import { homedir } from "node:os";
 import nodePath from "node:path";
 
 import { isEnvRef } from "../shared/env.ts";
-import type { Config, ImgConfig, ImgProvider, PanchestratorConfig, Profile } from "../types.ts";
+import {
+  COMPOSER_STYLES,
+  PAN_LOCATIONS,
+  WORKTREE_CLEANUPS,
+  WORKTREE_MODES,
+} from "../shared/modes.ts";
+import type {
+  Config,
+  ConfigPatch,
+  HandymanConfig,
+  ImgConfig,
+  ImgProvider,
+  PanchestratorConfig,
+  Profile,
+} from "../types.ts";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
 
@@ -121,7 +135,9 @@ const DEFAULTS = {
   handoffChars: 48_000,
   worktree: "none",
   worktreeCleanup: "keep",
-} satisfies Omit<Config, "home" | "profiles" | "img" | "panchestrator">;
+  composerStyle: "classic",
+  panLocation: "left",
+} satisfies Omit<Config, "home" | "profiles" | "img" | "panchestrator" | "handyman">;
 
 const IMG_PROVIDER: ImgProvider = "openrouter";
 const IMG_MODEL = "google/gemini-3.1-flash-image";
@@ -132,17 +148,27 @@ const PANCHESTRATOR_DEFAULTS: PanchestratorConfig = {
   worktree: "worktree",
 };
 
+const HANDYMAN_DEFAULTS: HandymanConfig = {
+  profile: "claude",
+  model: "haiku",
+};
+
 /** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */
 const TRACKED_DEFAULTS = {
   ...DEFAULTS,
   img: { provider: IMG_PROVIDER, model: IMG_MODEL },
   panchestrator: PANCHESTRATOR_DEFAULTS,
+  handyman: HANDYMAN_DEFAULTS,
 };
 
 type Json = Record<string, unknown>;
 
-function defaults(): Omit<Config, "home" | "profiles" | "img" | "panchestrator"> {
+function defaults(): Omit<Config, "home" | "profiles" | "img" | "panchestrator" | "handyman"> {
   return { ...DEFAULTS, port: Number(process.env["PAN_PORT"] ?? DEFAULTS.port) };
+}
+
+function handymanDefaults(raw: Partial<HandymanConfig> | undefined): HandymanConfig {
+  return { ...HANDYMAN_DEFAULTS, ...raw };
 }
 
 function panchestratorDefaults(raw: Partial<PanchestratorConfig> | undefined): PanchestratorConfig {
@@ -219,17 +245,34 @@ function withSchema<T extends Json>(config: T) {
   return { $schema: SCHEMA_URL, ...config };
 }
 
-/** Sets (null: removes) the TUI's default filter in the config file, keeping the rest of it as it is. */
-export async function saveFilter(home: string, filter: string | null) {
+/** Sets the patch's keys in the config file (null removes one), keeping the rest of it as it is. */
+export async function saveConfig(home: string, patch: ConfigPatch) {
   const file = Bun.file(configPath(home));
   const exists = await file.exists();
-  if (!exists && filter === null) {
+  if (!exists && Object.values(patch).every((value) => value === null)) {
     return;
   }
   const raw: Json = exists ? await file.json() : {};
-  const { filter: _old, ...rest } = raw;
-  const next = withSchema({ ...rest, ...(filter === null ? {} : { filter }) });
-  await Bun.write(file, jsonText(next));
+  const next = Object.entries({ ...raw, ...patch }).filter(([, value]) => value !== null);
+  await Bun.write(file, jsonText(withSchema(Object.fromEntries(next))));
+}
+
+/** Keys whose value is one of a few names. */
+const CHOICES: [keyof ConfigFile, readonly unknown[]][] = [
+  ["composerStyle", COMPOSER_STYLES],
+  ["panLocation", PAN_LOCATIONS],
+  ["worktree", WORKTREE_MODES],
+  ["worktreeCleanup", WORKTREE_CLEANUPS],
+];
+
+/** Each of those the config (or a change to it) has must name one of its choices. */
+export function checkChoices(raw: ConfigFile) {
+  for (const [key, choices] of CHOICES) {
+    const value: unknown = raw[key];
+    if (value !== undefined && !choices.includes(value)) {
+      throw new Error(`${key} must be one of ${choices.join(", ")}, got ${JSON.stringify(value)}`);
+    }
+  }
 }
 
 /** The config file with every default filled in; built-in and keyed profiles stay out. */
@@ -238,11 +281,13 @@ export async function filledConfigFile() {
   const path = configPath(home);
   const exists = await Bun.file(path).exists();
   const raw = await readConfigFile(home);
+  checkChoices(raw);
   const content = withSchema({
     ...defaults(),
     ...raw,
     img: imgDefaults(home, raw.img),
     panchestrator: panchestratorDefaults(raw.panchestrator),
+    handyman: handymanDefaults(raw.handyman),
     profiles: raw.profiles ?? [],
   });
   return { path, exists, content };
@@ -251,7 +296,8 @@ export async function filledConfigFile() {
 export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
-  const { profiles, img, panchestrator, filter, ...rest } = raw;
+  checkChoices(raw);
+  const { profiles, img, panchestrator, handyman, filter, ...rest } = raw;
   return {
     ...defaults(),
     ...rest,
@@ -260,6 +306,7 @@ export async function loadConfig(): Promise<Config> {
     profiles: mergeProfiles(profiles ?? []),
     img: imgConfig(home, img),
     panchestrator: panchestratorDefaults(panchestrator),
+    handyman: handymanDefaults(handyman),
   };
 }
 

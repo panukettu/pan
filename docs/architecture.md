@@ -4,13 +4,13 @@
  TUI ─┐                                                             ┌─ claude -p --input/output-format stream-json  (one process per session)
  CLI ─┼─ WS /ws · POST /rpc/<method> · POST /mcp ─ host (Pan core) ─┼─ codex app-server  (JSON-RPC, one process, many threads)
  MCP ─┘               127.0.0.1:7433                      │         └─ agy acp           (Agent Client Protocol, one process)
- (agents)                                                 └─ ~/.pan/pan.db (profiles, groups, parent links, last seen)
+ (agents)                                                 └─ ~/.pan/pan.db (profiles, groups, parent links, names, archived, last seen)
 ```
 
 - `src/types.ts`: every shared type. `PanApi` is the full UI surface; `PanClient` adds `subscribe` and `close`.
-- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), orchestrator policy and wait (`orchestrate.ts`), worker settlement notifications (`notify.ts`), usage board, prompts for handoff/consult/orchestrate, image generation, and store. Imports nothing from `server/`, `mcp/`, `cli/`, or `tui/` (lint-enforced).
+- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), orchestrator policy and wait (`orchestrate.ts`), worker settlement notifications (`notify.ts`), usage board, prompts for handoff/consult/orchestrate/curate/enhance, image generation, and store. Imports nothing from `server/`, `mcp/`, `cli/`, or `tui/` (lint-enforced).
 - `src/providers/<name>/`: one `Driver` per provider: list native sessions, read native history, open/resume a live session (`Handle`: send, interrupt, answer, close), read usage, build native resume command, and delete a saved session (`null` for agy, which can't).
-- `src/shared/`: pure helpers shared across layers: formatting plus the glyph, color, and usage-level tables used by both terminal UIs (`format.ts`), markdown parsing and layout into styled segments (`markdown.ts`), ANSI rendering with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), provider image types (`images.ts`), transcript text, RPC method list, and `wire`.
+- `src/shared/`: pure helpers shared across layers: formatting plus the glyph, color, and usage-level tables used by both terminal UIs (`format.ts`), markdown parsing and layout into styled segments (`markdown.ts`), ANSI rendering with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), session list filter parsing and matching (`filter.ts`), provider image types (`images.ts`), transcript text, RPC method list, and `wire`.
 - `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, and heartbeats.
 - `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core.
 - `desktop/`: optional Electrobun 2 client. The Bun process reads the daemon file, connects through `pan/client`, presents the native folder picker, and reads the selected folder's Git branch for the prompt. It also validates and saves desktop shortcuts in `$PAN_HOME/desktop/keybindings.json`. The WebKit view stores appearance preferences locally, routes keyboard, menu and palette actions through the same commands, and uses typed RPC for session actions and Pan events. Daemon credentials stay in Bun. The desktop has its own dependencies and SDK so CLI builds can run without Hutch.
@@ -23,17 +23,18 @@
   - `state.ts`: pure state and event reducer.
   - `theme.ts`: color palette, model pill, and meters.
   - `view.ts`: styled list, transcript, and usage text.
-  - `bars.ts`: prompt bar and terminal title.
-  - `lines.ts` renders the info line in the composer’s top border and selects status line key hints by focus and list view.
+  - `bars.ts`: prompt bar (including enhanced-prompt review panel) and terminal title.
+  - `lines.ts` renders the info line in the composer’s top border and selects status line key hints by focus and list view. Its segment groups (target, state, `folder@branch`, alerts, hints) and its border and plain line renderers serve `frame.ts` too.
+  - `frame.ts`: the non-classic `composerStyle` layouts. Each `FrameSpec` says where the mascot sits (beside or docked inside the frame) and what the header, top border, rows under the draft, bottom border and status line show. `footGeometry` gives the footer's cells and its `FootShape`.
   - `git.ts`: cwd branch state from `git status`.
   - `slash.ts`: slash command table and completion.
-  - `filter.ts`: `/filter` matching logic.
+  - `settings.ts`: the `/settings` panel: its rows, value stepping and text. A style or side change rebuilds the composer area in place (`relayout`, the mascot re-docked); worktree changes go to the host's `settings`.
   - `attach.ts`: clipboard images (`osascript`) and dropped paths.
   - `md.ts`: markdown layout as rows.
   - `commands.ts`: composer commands and help.
-  - `layout.ts` computes column widths and pane heights. The optional `sideRows` argument reserves space for a slot beside the composer when the slot is taller than the input.
-  - `mascot-art.ts` defines three animated truecolor variants for each of seven moods.
-  - `mascot.ts` mounts a standalone listener that inserts its widget before the composer. `mountMascot` returns the function that sizes the left slot. The listener caches `StyledText` frames, drives animation, and derives the mood and its next deadline together.
+  - `layout.ts` computes column widths and pane heights. A `FootShape` describes the footer's rows: those around the draft, the rows the draft's area keeps, and the mascot's floor (beside it, or docked in the frame), so a draft grows into rows the mascot already holds.
+  - `mascot-art.ts` defines three animated truecolor variants for each of eight moods.
+  - `mascot.ts` mounts a standalone listener that inserts its widget before the composer, or inside the frame in a docked style. `mountMascot` returns the function that sizes the left slot. The listener caches `StyledText` frames, drives animation, and derives the mood and its next deadline together.
   - `rex.ts`: program status (OSC 7501) and Rex panes.
   - `app.ts` owns the widgets, keys, and mouse. Its `subscribe` and `emit` methods deliver `TuiEvent` notifications for core events, interaction, draft changes, submission, drawing, animation ticks, suspension and shutdown. The `draft` event marks typing and paste with `typed: true` and programmatic replacements with `typed: false`.
   - `TuiApp.suspendFor` hands the terminal to a native CLI or `/editor` until the process exits. The TUI and `pan config --edit` share editor selection and argument handling in `src/shared/env.ts`.

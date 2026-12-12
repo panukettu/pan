@@ -11,6 +11,9 @@ const METHOD_SET = {
   interrupt: true,
   configure: true,
   rename: true,
+  archive: true,
+  curate: true,
+  enhance: true,
   runCommand: true,
   answer: true,
   release: true,
@@ -26,6 +29,7 @@ const METHOD_SET = {
   pending: true,
   terminal: true,
   amphetamine: true,
+  settings: true,
   version: true,
 } satisfies Record<PanMethod, true>;
 

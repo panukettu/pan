@@ -2,7 +2,7 @@ import { userInfo } from "node:os";
 import nodePath from "node:path";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
-import { configPath, filledConfigFile, loadConfig, saveFilter } from "../core/config.ts";
+import { configPath, filledConfigFile, loadConfig, saveConfig } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
 import { editorArgv, maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
@@ -11,6 +11,7 @@ import { VERSION } from "../shared/version.ts";
 import type {
   Group,
   Config,
+  ConfigPatch,
   OrchestrateRequest,
   PanClient,
   PermissionMode,
@@ -546,15 +547,25 @@ const tui: Command = {
     const { runTui } = await import("../tui/app.ts");
     const client = await ensureHost(config);
     try {
-      const { permissions, listRefreshMs, home, panchestrator, filter = "" } = config;
-      const save = async (next: string | null) => saveFilter(home, next);
+      const {
+        permissions,
+        listRefreshMs,
+        home,
+        panchestrator,
+        composerStyle,
+        panLocation,
+        filter = "",
+      } = config;
+      const save = async (patch: ConfigPatch) => saveConfig(home, patch);
       const init = {
         cwd: process.cwd(),
         permissions,
         listRefreshMs,
         filter,
         panchestrator,
-        saveFilter: save,
+        composerStyle,
+        panLocation,
+        saveConfig: save,
       };
       await runTui(client, init, SELF);
     } finally {
@@ -853,6 +864,53 @@ const run = withSecond(
   "NAME",
 );
 
+function archiveCommand(archived: boolean): Command {
+  return {
+    group: "sessions",
+    args: "ID...",
+    about: archived
+      ? "archive sessions and their descendants (hide from default list)"
+      : "unarchive sessions and their descendants",
+    run: async (argv, config) => {
+      const { positionals } = parse(argv, {});
+      if (positionals.length === 0) {
+        throw new UsageError("missing session ID");
+      }
+      await withAny(config, async (client) => {
+        const ids = await Promise.all(positionals.map(async (id) => resolveId(client, id)));
+        const affected = await client.archive({ ids, archived });
+        out(`${archived ? "archived" : "unarchived"} ${affected.length}`);
+      });
+    },
+  };
+}
+
+const curate: Command = {
+  group: "sessions",
+  args: "FILTER|all",
+  about: "rename matching sessions using the handyman model",
+  run: async (argv, config) => {
+    const { positionals } = parse(argv, {});
+    const filter = positionals.join(" ").trim();
+    if (!filter) {
+      throw new UsageError("missing filter (use `all` for every session)");
+    }
+    await withAny(config, async (client) => {
+      const { entries } = await client.curate({ filter });
+      for (const entry of entries) {
+        if (entry.error) {
+          process.stderr.write(`${entry.id}\tfailed: ${entry.error}\n`);
+        } else {
+          out(`${entry.id}\t${entry.name ?? ""}`);
+        }
+      }
+      if (entries.some((e) => e.error !== null)) {
+        process.exitCode = 1;
+      }
+    });
+  },
+};
+
 export const COMMANDS: Record<string, Command> = {
   tui,
   ls,
@@ -890,6 +948,9 @@ export const COMMANDS: Record<string, Command> = {
     },
     async (c, a) => c.rename({ id: a[0] ?? "", name: a.slice(1).join(" ") }),
   ),
+  archive: archiveCommand(true),
+  unarchive: archiveCommand(false),
+  curate,
   release: simple(
     { group: "sessions", args: "ID", about: "stop pan's process for a session" },
     async (c, a) => c.release(a[0] ?? ""),

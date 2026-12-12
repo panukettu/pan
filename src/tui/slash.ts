@@ -27,6 +27,7 @@ export const COMMANDS = {
     about: "the selected session's permission mode, and new sessions'",
   },
   rename: { usage: "[NAME]", about: "the selected session's name in the list; alone clears it" },
+  curate: { usage: "FILTER|all", about: "rename matching sessions using the handyman model" },
   filter: {
     usage: "[TEXT|PROFILE|2d|N]…",
     about:
@@ -35,6 +36,10 @@ export const COMMANDS = {
   amphetamine: {
     usage: "[on|off]",
     about: "keep Mac awake (toggle; lid-closed too with sudoers pmset rule)",
+  },
+  settings: {
+    usage: "",
+    about: "inspect and change composerStyle, panLocation, worktree and worktreeCleanup",
   },
   version: { usage: "", about: "this TUI's version and the host's" },
   help: { usage: "", about: "all keys and commands" },

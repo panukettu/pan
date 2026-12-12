@@ -64,6 +64,25 @@
       "type": "string",
       "description": "The TUI's session-list filter at start, as /filter takes it: words, quoted phrases, profiles or providers (\"codex\", \"claude,agy\"), an age (\"12h\": active in under 13 hours, \"2d\": under 3 days; m, h, d, w). /filter --set-default writes it."
     },
+    "composerStyle": {
+      "enum": [
+        "classic",
+        "docked",
+        "docked-chips",
+        "docked-tinted",
+        "docked-borders",
+        "chips-border",
+        "chips-toolbar",
+        "chips-soft"
+      ],
+      "default": "classic",
+      "description": "The TUI composer's layout. \"classic\": the target in the top border, model and keys in the status line under it. \"docked\": one full-width panel with the mascot inside, folder@branch in the top border, model/perm/profile/name in a row under a divider, keys in the bottom border. \"docked-chips\": the panel with profile/model/perm chips and the title in the top border, folder@branch and keys in the bottom border. \"docked-tinted\": the docked panel without the divider, the draft on a tinted block. \"docked-borders\": the panel with folder@branch in the top border, model/perm/profile/name in the bottom border, keys under it. \"chips-border\": chips and title in the box's top border, folder@branch and keys under it. \"chips-toolbar\": the title above the box, chips and folder@branch in a toolbar inside it, keys in its bottom border. \"chips-soft\": tinted chips and the title above the box, folder@branch and keys in its bottom border."
+    },
+    "panLocation": {
+      "enum": ["left", "right"],
+      "default": "left",
+      "description": "The side of the TUI composer the pan mascot sits on; in the docked composer styles, the end of the panel it docks at."
+    },
     "img": {
       "type": "object",
       "additionalProperties": false,
@@ -134,6 +153,30 @@
           "enum": ["none", "worktree"],
           "default": "worktree",
           "description": "\"worktree\" (default) isolates each spawned worker in its own git worktree; \"none\" shares the working folder."
+        }
+      }
+    },
+    "handyman": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Utility model defaults for session curation (/curate, `pan curate`) and prompt enhancement (shift+opt+e).",
+      "properties": {
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "default": "claude",
+          "description": "Profile used to run handyman requests."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "default": "haiku",
+          "description": "Optional model override for handyman runs."
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional reasoning effort for handyman runs."
         }
       }
     },

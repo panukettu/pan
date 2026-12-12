@@ -1,8 +1,30 @@
-import type { ImgProvider, PermissionMode, ProviderId, StartAgent } from "../types.ts";
+import type {
+  ComposerStyle,
+  ImgProvider,
+  PanLocation,
+  PermissionMode,
+  ProviderId,
+  StartAgent,
+  WorktreeCleanup,
+  WorktreeMode,
+} from "../types.ts";
 
 const PROVIDERS: readonly ProviderId[] = ["claude", "codex", "agy"];
 const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
 const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
+export const COMPOSER_STYLES: readonly ComposerStyle[] = [
+  "classic",
+  "docked",
+  "docked-chips",
+  "docked-tinted",
+  "docked-borders",
+  "chips-border",
+  "chips-toolbar",
+  "chips-soft",
+];
+export const PAN_LOCATIONS: readonly PanLocation[] = ["left", "right"];
+export const WORKTREE_MODES: readonly WorktreeMode[] = ["none", "worktree"];
+export const WORKTREE_CLEANUPS: readonly WorktreeCleanup[] = ["keep", "delete"];
 
 export function isProvider(value: string): value is ProviderId {
   return PROVIDERS.some((p) => p === value);

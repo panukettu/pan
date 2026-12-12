@@ -98,6 +98,9 @@ create table if not exists names (
   id text primary key,
   name text not null
 );
+create table if not exists archived (
+  id text primary key
+);
 create table if not exists worktrees (
   id text primary key,
   repo text not null,
@@ -324,6 +327,24 @@ export class Store {
   allNames() {
     const rows = this.db.query<{ id: string; name: string }, []>("select * from names").all();
     return new Map(rows.map((r) => [r.id, r.name]));
+  }
+
+  setArchived(ids: string[], archived: boolean) {
+    const update = this.db.transaction(() => {
+      const sql = archived
+        ? "insert or ignore into archived (id) values (?1)"
+        : "delete from archived where id = ?1";
+      const stmt = this.db.query(sql);
+      for (const id of ids) {
+        stmt.run(id);
+      }
+    });
+    update();
+  }
+
+  allArchived() {
+    const rows = this.db.query<{ id: string }, []>("select id from archived").all();
+    return new Set(rows.map((r) => r.id));
   }
 
   putWorktree(id: string, tree: Worktree) {

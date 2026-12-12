@@ -13,7 +13,7 @@ import {
 } from "@opentui/core";
 
 import { wire } from "../shared/wire.ts";
-import type { PanEvent, SessionInfo } from "../types.ts";
+import type { PanEvent, PanLocation, SessionInfo } from "../types.ts";
 import type { SideSlot, TuiEvent, TuiListener } from "./app.ts";
 import { MASCOT_ART, type MascotMood, type MascotVariant } from "./mascot-art.ts";
 import { isCommand } from "./slash.ts";
@@ -53,6 +53,8 @@ export interface MascotState {
 interface MascotHost {
   renderer: CliRenderer;
   row: BoxRenderable;
+  /** the end of `row` the mascot takes */
+  side: PanLocation;
   state: TuiState;
   subscribe: (listener: TuiListener) => () => void;
 }
@@ -210,6 +212,7 @@ const COMPILED: CompiledCache = {
   sleeping: compileMood("sleeping"),
   inspecting: compileMood("inspecting"),
   orchestrating: compileMood("orchestrating"),
+  handyman: compileMood("handyman"),
 };
 
 function isActive(session: SessionInfo) {
@@ -317,15 +320,23 @@ function idleMood(state: TuiState, mascot: MascotState, now: number): MoodTiming
   return { mood: question ? "confused" : "happy", deadline };
 }
 
-function priorityMood(state: TuiState, mascot: MascotState, now: number): MoodTiming | null {
+function urgentMood(state: TuiState, mascot: MascotState): MascotMood | null {
   if (state.prompts.length > 0) {
-    return { mood: "confused", deadline: null };
+    return "confused";
+  }
+  if (state.handymanBusy > 0) {
+    return "handyman";
   }
   if (mascot.pendingCook) {
-    return { mood: "cooking", deadline: null };
+    return "cooking";
   }
-  if (ANGRY_RE.test(state.draft)) {
-    return { mood: "angry", deadline: null };
+  return ANGRY_RE.test(state.draft) ? "angry" : null;
+}
+
+function priorityMood(state: TuiState, mascot: MascotState, now: number): MoodTiming | null {
+  const urgent = urgentMood(state, mascot);
+  if (urgent) {
+    return { mood: urgent, deadline: null };
   }
   if (now < mascot.confusedUntil) {
     return { mood: "confused", deadline: mascot.confusedUntil };
@@ -508,6 +519,7 @@ export function handleMascotEvent(
 }
 
 interface MascotView {
+  side: PanLocation;
   state: TuiState;
   mascot: MascotState;
   widget: TextRenderable;
@@ -587,7 +599,8 @@ function onDraw(view: MascotView, event: Extract<TuiEvent, { type: "draw" }>) {
   widget.visible = visible;
   widget.width = visible ? MASCOT_WIDTH : 0;
   widget.height = slot.rows;
-  widget.marginRight = visible ? MASCOT_GAP : 0;
+  widget.marginRight = visible && view.side === "left" ? MASCOT_GAP : 0;
+  widget.marginLeft = visible && view.side === "right" ? MASCOT_GAP : 0;
   view.suspended = event.suspended;
   view.spinning = event.spinning;
   refresh(view);
@@ -631,7 +644,15 @@ function onEvent(view: MascotView, event: TuiEvent) {
   }
 }
 
-export function mountMascot(host: MascotHost): (width: number, height: number) => SideSlot {
+/** Moves the mascot to `row`'s `side` end. */
+function dock(view: MascotView, row: BoxRenderable, side: PanLocation) {
+  view.widget.parent?.remove(view.widget);
+  view.side = side;
+  row.add(view.widget, side === "left" ? 0 : undefined);
+}
+
+/** The mascot's slot size for a terminal size, and `dock`, which moves it to another row or end. */
+export function mountMascot(host: MascotHost) {
   const widget = new TextRenderable(wire<RenderContext>(host.renderer), {
     id: "mascot",
     content: "",
@@ -642,6 +663,7 @@ export function mountMascot(host: MascotHost): (width: number, height: number) =
     visible: false,
   });
   const view: MascotView = {
+    side: host.side,
     state: host.state,
     mascot: initialMascot(),
     widget,
@@ -649,11 +671,14 @@ export function mountMascot(host: MascotHost): (width: number, height: number) =
     spinning: false,
     deadline: null,
   };
-  host.row.add(widget, 0);
+  dock(view, host.row, host.side);
   const unsubscribe = host.subscribe((event) => onEvent(view, event));
   host.renderer.once(CliRenderEvents.DESTROY, () => {
     unsubscribe();
     stopTimers(view);
   });
-  return mascotSlot;
+  return {
+    slot: mascotSlot,
+    dock: (row: BoxRenderable, side: PanLocation) => dock(view, row, side),
+  };
 }

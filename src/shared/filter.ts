@@ -113,3 +113,31 @@ export function groupMatches(
     containsAll(group.title.toLowerCase(), filter.terms)
   );
 }
+
+/** Sessions whose parent isn't among them. */
+export function rootsOf(sessions: SessionInfo[]) {
+  const ids = new Set(sessions.map((s) => s.id));
+  return sessions.filter((s) => !s.parentId || !ids.has(s.parentId));
+}
+
+export function descendantsOf(
+  id: string,
+  children: Map<string, SessionInfo[]>,
+  seen = new Set<string>([id]),
+): SessionInfo[] {
+  const direct = (children.get(id) ?? []).filter((c) => !seen.has(c.id));
+  for (const child of direct) {
+    seen.add(child.id);
+  }
+  return direct.flatMap((c) => [c, ...descendantsOf(c.id, children, seen)]);
+}
+
+/** The `limit` most recent roots, each with its descendants, in list order. */
+export function newestTrees(sessions: SessionInfo[], limit: number) {
+  const children = Map.groupBy(sessions, (s) => s.parentId ?? "");
+  const roots = rootsOf(sessions)
+    .toSorted((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, limit);
+  const kept = new Set(roots.flatMap((r) => [r, ...descendantsOf(r.id, children)]));
+  return sessions.filter((s) => kept.has(s));
+}

@@ -327,6 +327,11 @@ export class LiveSession {
     this.publishInfo();
   }
 
+  setArchived(archived: boolean) {
+    this.info = { ...this.info, archived };
+    this.publishInfo();
+  }
+
   private publishInfo() {
     this.publish({ type: "session", session: this.info });
   }

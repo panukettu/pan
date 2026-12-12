@@ -30,16 +30,19 @@ import { type Row, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart, fit, splitCells, wrapWords } from "./cells.ts";
 import type { Columns, Layout } from "./layout.ts";
 import { TAB, markdownRows } from "./md.ts";
+import { settingsText } from "./settings.ts";
 import { HELP_KEYS } from "./slash.ts";
 import {
   type ChildSummary,
   type Output,
+  type TreeRow,
   type TuiState,
   cursorGroup,
   groupMarked,
   sessionChildrenInfo,
   visibleGroups,
   visibleSessions,
+  visibleTree,
   waitingIds,
 } from "./state.ts";
 import {
@@ -117,12 +120,20 @@ function idCell(state: TuiState, session: SessionInfo, width: number) {
   return width > 0 ? cell(shortId(session, state.sessions), width) : "";
 }
 
-/** Listed sessions that wait for an answer, child markers, and parent descendant summaries. */
+/** Listed sessions that wait for an answer, tree connectors, and parent descendant summaries. */
 interface RowMarks {
   waiting: Set<string>;
-  children: Set<string>;
+  connectors: Map<string, string>;
   groups: Map<string, ChildSummary>;
   expanded: Set<string>;
+}
+
+function treeConnector(row: TreeRow) {
+  if (row.depth === 0) {
+    return "";
+  }
+  const ancestors = row.guides.map((more) => (more ? "│  " : "   ")).join("");
+  return `${ancestors}${row.last ? "└─ " : "├─ "}`;
 }
 
 function badgeTone(info: ChildSummary, expanded: boolean) {
@@ -177,7 +188,7 @@ function titleText(session: SessionInfo) {
 }
 
 function titlePrefix(session: SessionInfo, room: number, marks: RowMarks): TextChunk[] {
-  const lead = marks.children.has(session.id) ? clipCells("↳ ", room) : "";
+  const lead = clipCells(marks.connectors.get(session.id) ?? "", room);
   const orch = session.orchestrator ? clipCells("◈ ", room - cells(lead)) : "";
   const badge = badgeChunk(session.id, room - cells(lead) - cells(orch), marks);
   return [
@@ -244,7 +255,12 @@ export function listRowId(state: TuiState, height: number, row: number) {
 }
 
 function noSessions(state: TuiState) {
-  if (state.filter && state.sessions.length > 0) {
+  if (state.view === "archived") {
+    return state.filter && state.sessions.some((s) => !s.ephemeral && s.archived)
+      ? `no archived sessions match "${state.filter}"`
+      : "no archived sessions — opt+d archives a session";
+  }
+  if (state.filter && state.sessions.some((s) => !s.ephemeral && !s.archived)) {
     return `no sessions match "${state.filter}"`;
   }
   return "no sessions yet — type /new claude,codex,agy <prompt>";
@@ -252,15 +268,14 @@ function noSessions(state: TuiState) {
 
 /** The visible slice of the session list, keeping the selection in view. */
 export function sessionList(state: TuiState, layout: Layout, height: number) {
-  const sessions = visibleSessions(state);
-  if (sessions.length === 0) {
+  const tree = visibleTree(state);
+  if (tree.length === 0) {
     return new StyledText([TONE.subtle.fg(clipCells(noSessions(state), layout.list))]);
   }
-  const ids = new Set(sessions.map((s) => s.id));
-  const children = sessions.filter((s) => s.parentId !== null && ids.has(s.parentId));
+  const sessions = tree.map((r) => r.session);
   const marks: RowMarks = {
     waiting: new Set(waitingIds(state)),
-    children: new Set(children.map((s) => s.id)),
+    connectors: new Map(tree.map((r) => [r.session.id, treeConnector(r)])),
     groups: sessionChildrenInfo(state),
     expanded: state.expandedParents,
   };
@@ -594,6 +609,7 @@ export function transcriptKey(state: TuiState, width: number): unknown[] {
   const provider = selectedSession(state)?.provider;
   return [
     state.output,
+    state.settings,
     width,
     id,
     provider,
@@ -621,11 +637,15 @@ function outputText({ text }: Output) {
   return new StyledText(trimEnd(text.split(NL).flatMap(helpLine)));
 }
 
-/** The selected session's transcript, `width` cells wide, or the output shown instead. */
+/** The selected session's transcript, `width` cells wide, or the panel or output shown instead. */
 export function transcript(state: TuiState, width: number) {
-  if (state.output !== null) {
-    return outputText(state.output);
+  if (state.settings !== null) {
+    return settingsText(state.settings);
   }
+  return state.output === null ? sessionTranscript(state, width) : outputText(state.output);
+}
+
+function sessionTranscript(state: TuiState, width: number) {
   const id = state.selected ?? "";
   const timeline = state.timelines.get(id);
   if (!timeline) {

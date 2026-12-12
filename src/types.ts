@@ -46,6 +46,7 @@ export interface SessionInfo {
   transcriptOnly: boolean;
   /** a panchestrator session that coordinates worker sessions over MCP */
   orchestrator: boolean;
+  archived: boolean;
   /** live one-line activity while the session is working; empty when idle or detached */
   status: string;
 }
@@ -306,6 +307,30 @@ export interface RenameRequest {
   name: string;
 }
 
+export interface ArchiveRequest {
+  ids: string[];
+  archived: boolean;
+}
+
+export interface CurateRequest {
+  filter: string;
+}
+
+export interface CurateEntry {
+  id: string;
+  name: string | null;
+  error: string | null;
+}
+
+export interface CurateResult {
+  entries: CurateEntry[];
+}
+
+export interface EnhanceRequest {
+  draft: string;
+  cwd: string;
+}
+
 export interface AnswerRequest {
   sessionId: string;
   promptId: string;
@@ -434,6 +459,9 @@ export interface PanApi {
   interrupt: (id: string, options?: InterruptOptions) => Promise<void>;
   configure: (req: ConfigureRequest) => Promise<void>;
   rename: (req: RenameRequest) => Promise<void>;
+  archive: (req: ArchiveRequest) => Promise<string[]>;
+  curate: (req: CurateRequest) => Promise<CurateResult>;
+  enhance: (req: EnhanceRequest) => Promise<string>;
   runCommand: (req: CommandRequest) => Promise<void>;
   answer: (req: AnswerRequest) => Promise<void>;
   release: (id: string) => Promise<void>;
@@ -451,6 +479,8 @@ export interface PanApi {
   pending: () => Promise<PendingPrompt[]>;
   terminal: (id: string) => Promise<TerminalCommand>;
   amphetamine: (active?: boolean) => Promise<AmphetamineState>;
+  /** the host's worktree settings, the given ones changed first (for this run; the config file is the caller's) */
+  settings: (patch?: Partial<HostSettings>) => Promise<HostSettings>;
   version: () => Promise<string>;
 }
 
@@ -636,6 +666,20 @@ export interface Worktree {
   baseCommit: string;
 }
 
+/** How the TUI lays out its composer; "classic" keeps the info line in the top border and the status line under it. */
+export type ComposerStyle =
+  | "classic"
+  | "docked"
+  | "docked-chips"
+  | "docked-tinted"
+  | "docked-borders"
+  | "chips-border"
+  | "chips-toolbar"
+  | "chips-soft";
+
+/** The side of the composer the pan mascot sits on. */
+export type PanLocation = "left" | "right";
+
 export interface PanchestratorConfig {
   profile: string;
   model?: string;
@@ -644,6 +688,12 @@ export interface PanchestratorConfig {
   maxAgents: number;
   allowedProfiles?: string[];
   worktree: WorktreeMode;
+}
+
+export interface HandymanConfig {
+  profile: string;
+  model?: string;
+  effort?: string;
 }
 
 export interface Config {
@@ -657,6 +707,7 @@ export interface Config {
   profiles: Profile[];
   img: ImgConfig;
   panchestrator: PanchestratorConfig;
+  handyman: HandymanConfig;
   handoffChars: number;
   worktree: WorktreeMode;
   worktreeCleanup: WorktreeCleanup;
@@ -664,4 +715,18 @@ export interface Config {
   allowedOrigins?: string[];
   /** the TUI's session-list filter at start, as `/filter` takes it */
   filter?: string;
+  composerStyle: ComposerStyle;
+  panLocation: PanLocation;
 }
+
+/** The config values the TUI's `/settings` shows and changes. */
+export type Settings = Pick<
+  Config,
+  "composerStyle" | "panLocation" | "worktree" | "worktreeCleanup"
+>;
+
+/** Those the host applies: new sessions' worktree mode, and what `release` does with a worktree. */
+export type HostSettings = Pick<Settings, "worktree" | "worktreeCleanup">;
+
+/** Keys the TUI writes to the config file; null removes the key (the default filter, say). */
+export type ConfigPatch = Partial<Settings> & { filter?: string | null };

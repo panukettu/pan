@@ -1,4 +1,6 @@
-import { renderTranscript } from "../shared/text.ts";
+import nodePath from "node:path";
+
+import { renderTranscript, renderTranscriptHead } from "../shared/text.ts";
 import type { AskResult, Item, SessionInfo, WorktreeMode } from "../types.ts";
 
 export interface ContextSource {
@@ -125,4 +127,31 @@ export function stripOrchestratorItem(item: Item): Item {
   }
   const text = item.text.replace(ORCHESTRATOR_BLOCK, "");
   return text === item.text ? item : { ...item, text };
+}
+
+const CURATE_TRANSCRIPT_CHARS = 4000;
+
+export function curatePrompt(session: SessionInfo, items: Item[]) {
+  const meta = [
+    `Title: ${session.title || "(none)"}`,
+    `Current name: ${session.name ?? "(none)"}`,
+    `Folder: ${nodePath.basename(session.cwd) || session.cwd}`,
+    `Last message: ${session.lastMessage || "(none)"}`,
+  ].join("\n");
+  const head = renderTranscriptHead(items, CURATE_TRANSCRIPT_CHARS);
+  return [
+    "Name this coding session in at most 6 words, plain text, no quotes or punctuation.",
+    "Reply with ONLY the short name.",
+    meta,
+    ...(head ? [`<transcript_head>\n${head}\n</transcript_head>`] : []),
+  ].join("\n\n");
+}
+
+export function enhancePrompt(draft: string) {
+  return [
+    "Rewrite the following draft into a clearer, more specific prompt for a coding agent.",
+    "Preserve the original intent, language, file paths, identifiers, and constraints.",
+    "Output ONLY the rewritten prompt with no preamble, explanation, or surrounding quotes.",
+    `<draft>\n${draft}\n</draft>`,
+  ].join("\n\n");
 }
