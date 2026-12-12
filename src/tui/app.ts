@@ -17,7 +17,7 @@ import {
   TextRenderable,
 } from "@opentui/core";
 
-import { terminalEnv } from "../shared/env.ts";
+import { editorArgv, terminalEnv } from "../shared/env.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
@@ -370,7 +370,7 @@ export class TuiApp {
   private refreshes = 0;
   private title = "";
   private hostVersion: string | null = null;
-  /** a native CLI has the terminal */
+  /** a native CLI or editor has the terminal */
   private suspended = false;
   /** the program status last reported */
   private status: ProgramStatus;
@@ -1159,6 +1159,16 @@ export class TuiApp {
     await this.select(id);
   }
 
+  private async openEditor(cwd: string) {
+    const argv = editorArgv(cwd, process.env);
+    try {
+      const code = await this.suspendFor({ argv, cwd, env: {}, clearPrefixes: [] });
+      return code === 0 ? "" : `editor exited with code ${code}`;
+    } catch (error) {
+      return `could not start editor: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
   private async openBeside() {
     const id = this.state.selected;
     if (!id) {
@@ -1170,7 +1180,7 @@ export class TuiApp {
     await this.terminal.beside(id);
   }
 
-  /** Hand the terminal to a native CLI until it exits; the CLI may have set its own title, so pan's is set again. */
+  /** Restore pan's title after the child exits, even if the child set its own. */
   private async suspendFor(command: TerminalCommand) {
     this.suspended = true;
     this.emit({ type: "suspend", active: true });
@@ -1181,7 +1191,7 @@ export class TuiApp {
         env: terminalEnv(command, process.env),
         stdio: ["inherit", "inherit", "inherit"],
       });
-      await proc.exited;
+      return await proc.exited;
     } finally {
       await this.renderer.resume();
       this.suspended = false;
@@ -1284,7 +1294,9 @@ export class TuiApp {
   }
 
   private async applyResult(result: CommandResult) {
-    this.state.notice = result.notice ?? "";
+    this.state.notice = result.editorDir
+      ? await this.openEditor(result.editorDir)
+      : (result.notice ?? "");
     if (result.output !== undefined) {
       this.state.output = result.output;
     }

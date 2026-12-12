@@ -101,6 +101,9 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `/img PROMPT`: generates an image into `img.dir` via `img.provider` (`openrouter` or `agy`'s `image-generator` subagent).
 - `/cd [DIR]`: sets the folder new sessions start in (`/new`, `/ask`, `/chestrator`), relative to the current one; `~`
   works, and no `DIR` means home. The info line's `folder@branch` follows it.
+- `/editor` opens the selected session's folder, including its Git worktree when it has one. With no selection or
+  if that folder is missing, it opens the TUI's current folder (set by `/cd`). Pan uses `$VISUAL`, then `$EDITOR`,
+  then `vi`. The TUI resumes when you quit a terminal editor or as soon as a GUI launcher returns.
 - `/rename [NAME]`: sets the selected session's name (shown in the list instead of its latest message); omit `NAME` to clear it.
 - `/filter` (`ctrl+f`): combines terms (`/filter` alone clears the list's filter):
   - Profile or provider (`codex`, `work,agy`): keeps matching sessions.

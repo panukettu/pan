@@ -4,7 +4,7 @@ import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
 import { configPath, filledConfigFile, loadConfig, saveFilter } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
-import { maskedProfile, terminalEnv } from "../shared/env.ts";
+import { editorArgv, maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
 import { isImgProvider, isPermissionMode, isProvider, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
@@ -701,8 +701,7 @@ async function writeFilledConfig() {
 }
 
 async function openInEditor(path: string) {
-  const editor = process.env["VISUAL"]?.trim() || process.env["EDITOR"]?.trim() || "vi";
-  const proc = Bun.spawn(["/bin/sh", "-c", `${editor} "$1"`, "sh", path], {
+  const proc = Bun.spawn(editorArgv(path, process.env), {
     stdio: ["inherit", "inherit", "inherit"],
   });
   return proc.exited;

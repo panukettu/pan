@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import nodePath from "node:path";
 
 import { getLinkId, RGBA, type CapturedFrame } from "@opentui/core";
@@ -1201,6 +1201,74 @@ describe("composer and list pane", () => {
     await r.t.mockInput.typeText("q");
     await r.until((f) => composerRow(f).includes("helloq"), "the typed text");
     expect(r.t.renderer.isDestroyed).toBe(false);
+  });
+});
+
+async function editorRig(options: RigOptions = {}) {
+  const r = await rig(120, options);
+  spyOn(r.t.renderer, "suspend").mockResolvedValue(undefined);
+  spyOn(r.t.renderer, "resume").mockResolvedValue(undefined);
+  r.t.mockInput.pressTab();
+  return r;
+}
+
+async function submitEditor(r: Rig, visual: string) {
+  process.env["VISUAL"] = visual;
+  await r.t.mockInput.typeText("/editor");
+  r.t.mockInput.pressEnter();
+}
+
+async function expectEditorTarget(kind: string) {
+  const spy = new Spy();
+  const r = await editorRig({ wrap: spy.wrap });
+  const cwd = nodePath.join(r.home, "work tree $HOME");
+  if (kind === "present") {
+    mkdirSync(cwd);
+  }
+  if (kind === "a file") {
+    await Bun.write(cwd, "");
+  }
+  spy.emit({ type: "session", session: { ...(await seededSession(r)), cwd } });
+  const args = Bun.file(nodePath.join(r.home, "args"));
+  await submitEditor(r, `printf '%s\\n' flag > "${args.name}"`);
+  await r.until(() => args.size > 0, "editor arguments");
+  expect(await args.text()).toBe(`flag\n${kind === "present" ? cwd : r.home}\n`);
+}
+
+describe("/editor", () => {
+  const visual = process.env["VISUAL"];
+
+  afterEach(() => {
+    if (visual === undefined) {
+      delete process.env["VISUAL"];
+    } else {
+      process.env["VISUAL"] = visual;
+    }
+  });
+
+  test.each(["present", "missing", "a file"])(
+    "opens the right folder when the worktree path is %s",
+    expectEditorTarget,
+  );
+
+  test("shows the exit code and accepts input again after an editor failure", async () => {
+    const r = await editorRig();
+    await submitEditor(r, "/bin/sh -c 'exit 7'");
+    await r.until((f) => f.includes("editor exited with code 7"), "editor failure");
+    await r.t.mockInput.typeText("/ver");
+    r.t.mockInput.pressTab();
+    expect(composerRow(await r.frame())).toContain("/version");
+  });
+
+  test("without a selection, reports a launch failure if the /cd folder is missing", async () => {
+    const r = await editorRig({ filter: "agy", ready: (f) => f.includes("no sessions match") });
+    await r.t.mockInput.typeText("/cd missing");
+    r.t.mockInput.pressEnter();
+    await submitEditor(r, "true");
+    await r.until(
+      (f) => f.includes("could not start editor") && f.includes("ENOENT"),
+      "editor launch failure",
+    );
   });
 });
 
