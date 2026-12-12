@@ -80,10 +80,10 @@ Plain `pan` opens the host TUI (OpenTUI).
 - Composer.
 - The status line starts with the selected session’s permission mode, the default for new sessions if none is selected, or the launch permissions in panchestrator mode. It also shows sleep prevention, connection warnings, `⚑ N waiting`, the selected session’s `[model@effort]` with context fill, and key hints for the current focus.
 - `composerStyle` in the config picks another layout for the above (default `"classic"`). The others show the same things arranged differently: the target's profile, model with context fill (`model@effort 46%`), and permission mode as text or chips; notices and alerts go before the key hints.
-  - `docked`: one full-width panel with the mascot inside. A divider separates the model, permission mode, and folder from the draft, and the key hints sit in the bottom border.
+  - `docked`: one full-width panel with the mascot inside. `folder@branch` and the state sit in the top border; a divider separates the model, permission mode, profile, and name from the draft; the key hints sit in the bottom border.
   - `docked-chips`: the panel with chips and the name in the top border, and `folder@branch` and the key hints in the bottom border.
-  - `docked-tinted`: the panel without the divider, with the draft on a tinted block.
-  - `docked-borders`: the panel with the model, permission mode, and `folder@branch` in its bottom border, and the key hints under it.
+  - `docked-tinted`: the `docked` panel without the divider, with the draft on a tinted block.
+  - `docked-borders`: the panel with `folder@branch` in its top border, the model, permission mode, profile, and name in its bottom border, and the key hints under it.
   - `chips-border`: chips and the name in the box's top border, with `folder@branch` and the key hints under it.
   - `chips-toolbar`: the name above the box, the chips and folder in a toolbar inside it, and the key hints in its bottom border.
   - `chips-soft`: tinted chips and the name above the box, with `folder@branch` and the key hints in its bottom border.

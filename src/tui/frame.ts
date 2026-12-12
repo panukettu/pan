@@ -17,7 +17,6 @@ import {
   alertSegments,
   borderLine,
   hintSegments,
-  led,
   modelLabel,
   plainLine,
   profileSegment,
@@ -32,8 +31,6 @@ import { TONE, type Tone, chunk, levelTone, pill } from "./theme.ts";
 
 /** What a line around the composer shows. */
 type LineKind =
-  /** the target's profile and name; its state at the right */
-  | "session"
   /** profile, model and permission chips, then the target's name; its state at the right */
   | "chips"
   /** the same with tinted chips */
@@ -44,10 +41,10 @@ type LineKind =
   | "keys"
   /** where new sessions start; alerts, the notice and the key hints at the right */
   | "where-keys"
-  /** the model and permission mode; where new sessions start at the right */
-  | "model-where"
-  /** the model, permission mode and where new sessions start */
-  | "meta"
+  /** where new sessions start; the target's state at the right */
+  | "where"
+  /** the model and permission mode, then the target's profile and name */
+  | "model-session"
   /** the chips; where new sessions start at the right */
   | "toolbar"
   | "plain";
@@ -84,9 +81,9 @@ export const FRAMES: Record<Exclude<ComposerStyle, "classic">, FrameSpec> = {
   docked: {
     ...DOCKED,
     rule: true,
-    top: "session",
+    top: "where",
     bottom: "keys",
-    extra: [DIVIDER, "meta"],
+    extra: [DIVIDER, "model-session"],
     input: 1,
     padTop: 0,
   },
@@ -102,16 +99,16 @@ export const FRAMES: Record<Exclude<ComposerStyle, "classic">, FrameSpec> = {
   "docked-tinted": {
     ...DOCKED,
     tint: true,
-    top: "session",
+    top: "where",
     bottom: "keys",
-    extra: ["meta"],
+    extra: ["model-session"],
     input: 1,
     padTop: 0,
   },
   "docked-borders": {
     ...DOCKED,
-    top: "session",
-    bottom: "model-where",
+    top: "where",
+    bottom: "model-session",
     extra: [],
     status: "keys",
     input: 1,
@@ -234,18 +231,17 @@ function headed(look: Look, { state, width, now }: LineInput): Segment[] {
 }
 
 const LINES: Record<LineKind, (input: LineInput) => Segment[]> = {
-  session: ({ state, width, now }) => [
-    profileSegment(state),
-    { ...targetSegment(state, width), glue: DOT },
-    ...stateSegments(state, now),
-  ],
   chips: (input) => headed("solid", input),
   soft: (input) => headed("soft", input),
   title: ({ state, width, now }) => [targetSegment(state, width), ...stateSegments(state, now)],
   keys: ({ state, width }) => keySegments(state, width),
   "where-keys": ({ state, width }) => [...whereSegments(state), ...keySegments(state, width)],
-  "model-where": ({ state }) => [...modelSegments(state), ...rightOf(whereSegments(state))],
-  meta: ({ state }) => [...modelSegments(state), ...led(whereSegments(state), DOT)],
+  where: ({ state, now }) => [...whereSegments(state), ...stateSegments(state, now)],
+  "model-session": ({ state, width }) => [
+    ...modelSegments(state),
+    { ...profileSegment(state), glue: DOT },
+    { ...targetSegment(state, width), glue: DOT },
+  ],
   toolbar: ({ state }) => [...chipSegments(state, "solid"), ...rightOf(whereSegments(state))],
   plain: () => [],
 };

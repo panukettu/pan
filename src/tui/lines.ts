@@ -222,7 +222,7 @@ function infoStatus(state: TuiState, now: number) {
 export const DOT = " · ";
 
 /** The segments, the first joined to the one before by `glue`. */
-export function led(segments: Segment[], glue: string): Segment[] {
+function led(segments: Segment[], glue: string): Segment[] {
   return segments.map((s, i) => (i === 0 ? { ...s, glue } : s));
 }
 
