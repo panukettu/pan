@@ -1,8 +1,24 @@
-import type { ImgProvider, PermissionMode, ProviderId, StartAgent } from "../types.ts";
+import type {
+  ComposerStyle,
+  ImgProvider,
+  PermissionMode,
+  ProviderId,
+  StartAgent,
+} from "../types.ts";
 
 const PROVIDERS: readonly ProviderId[] = ["claude", "codex", "agy"];
 const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
 const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
+export const COMPOSER_STYLES: readonly ComposerStyle[] = [
+  "classic",
+  "docked",
+  "docked-chips",
+  "docked-tinted",
+  "docked-borders",
+  "chips-border",
+  "chips-toolbar",
+  "chips-soft",
+];
 
 export function isProvider(value: string): value is ProviderId {
   return PROVIDERS.some((p) => p === value);
@@ -14,6 +30,10 @@ export function isImgProvider(value: string): value is ImgProvider {
 
 export function isPermissionMode(value: string): value is PermissionMode {
   return PERMISSION_MODES.some((m) => m === value);
+}
+
+export function isComposerStyle(value: unknown): value is ComposerStyle {
+  return COMPOSER_STYLES.some((s) => s === value);
 }
 
 /** The mode after `mode`, around: ask, auto, full, ask. */

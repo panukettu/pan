@@ -3,14 +3,8 @@ import { homedir } from "node:os";
 import nodePath from "node:path";
 
 import { isEnvRef } from "../shared/env.ts";
-import {
-  COMPOSER_STYLES,
-  type Config,
-  type ImgConfig,
-  type ImgProvider,
-  type PanchestratorConfig,
-  type Profile,
-} from "../types.ts";
+import { COMPOSER_STYLES, isComposerStyle } from "../shared/modes.ts";
+import type { Config, ImgConfig, ImgProvider, PanchestratorConfig, Profile } from "../types.ts";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
 
@@ -240,12 +234,22 @@ export async function saveFilter(home: string, filter: string | null) {
   await Bun.write(file, jsonText(next));
 }
 
+/** A config file's own `composerStyle`, when it has one, must name a style. */
+function checkComposerStyle(raw: ConfigFile) {
+  const style: unknown = raw.composerStyle;
+  if (style !== undefined && !isComposerStyle(style)) {
+    const styles = COMPOSER_STYLES.join(", ");
+    throw new Error(`composerStyle must be one of ${styles}, got ${JSON.stringify(style)}`);
+  }
+}
+
 /** The config file with every default filled in; built-in and keyed profiles stay out. */
 export async function filledConfigFile() {
   const home = panHome();
   const path = configPath(home);
   const exists = await Bun.file(path).exists();
   const raw = await readConfigFile(home);
+  checkComposerStyle(raw);
   const content = withSchema({
     ...defaults(),
     ...raw,
@@ -256,17 +260,11 @@ export async function filledConfigFile() {
   return { path, exists, content };
 }
 
-function checkComposerStyle(style: string) {
-  if (!COMPOSER_STYLES.some((s) => s === style)) {
-    throw new Error(`composerStyle must be one of ${COMPOSER_STYLES.join(", ")}, got "${style}"`);
-  }
-}
-
 export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
+  checkComposerStyle(raw);
   const { profiles, img, panchestrator, filter, ...rest } = raw;
-  checkComposerStyle(rest.composerStyle ?? DEFAULTS.composerStyle);
   return {
     ...defaults(),
     ...rest,

@@ -463,19 +463,12 @@ function layout(renderer: CliRenderer, spec: FrameSpec | null): Widgets {
   }
   addTo(input.foot, framedStatus);
   renderer.root.add(root);
-  return {
-    ...top,
-    ...log,
-    ...lines,
-    composerRow: input.composerRow,
-    foot: input.foot,
-    composerBox: input.box,
-    glyph: input.glyph,
-    composer: input.composer,
-    info: input.info,
-    frame: input.frame,
-    slot: input.slot,
-  };
+  return { ...top, ...log, ...lines, ...composerWidgets(input) };
+}
+
+function composerWidgets(input: ReturnType<typeof composerPane | typeof framedPane>) {
+  const { composerRow, foot, box, glyph, composer, info, frame, slot } = input;
+  return { composerRow, foot, composerBox: box, glyph, composer, info, frame, slot };
 }
 
 /** The pan terminal UI: one PanClient, rendered with OpenTUI. */
@@ -1783,7 +1776,6 @@ function noticeTitle(notice: string, width: number) {
   return notice ? ` ${clipCells(notice, Math.max(0, width - NOTICE_CHROME - 2))} ` : undefined;
 }
 
-/** A framed style's box `rows.inner` tall, its draft's area `rows.input`, the rule beside a shown mascot. */
 function sizeFrame(
   w: Widgets,
   frame: FrameWidgets,
@@ -1797,7 +1789,6 @@ function sizeFrame(
   frame.rule.content = ruleText(frame.spec, rows.inner);
 }
 
-/** The info line in the composer's top border, the notice in its bottom one, the status line across the terminal. */
 function drawClassicTexts(
   w: Widgets,
   state: TuiState,

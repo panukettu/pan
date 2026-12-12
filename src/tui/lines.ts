@@ -82,10 +82,11 @@ function fitted(segments: Segment[], width: number) {
 function spread(segments: Segment[], width: number): Row {
   const left = joined(segments.filter((s) => !s.right));
   const right = joined(segments.filter((s) => s.right));
-  if (left.length === 0 || right.length === 0) {
-    return [...left, ...right];
+  if (right.length === 0) {
+    return left;
   }
-  const gap = Math.max(GAP.length, width - widthOf(left) - widthOf(right));
+  const room = width - widthOf(left) - widthOf(right);
+  const gap = left.length === 0 ? Math.max(0, room) : Math.max(GAP.length, room);
   return [...left, chunk(" ".repeat(gap)), ...right];
 }
 
@@ -257,8 +258,13 @@ function titled(row: Row): Row {
  * the target's state.
  */
 export function infoBorder(state: TuiState, layout: Layout, frame: Tone, now = Date.now()) {
-  const width = Math.max(0, titleRoom(layout.width, TOP) - GAP.length * 2);
+  const width = titleWidth(layout.width, TOP);
   return borderLine(infoSegments(state, width, now), layout.width, frame, TOP);
+}
+
+/** Cells the segments of a border `width` wide fit in. */
+export function titleWidth(width: number, corners: Corners) {
+  return Math.max(0, titleRoom(width, corners) - GAP.length * 2);
 }
 
 function titleRoom(width: number, corners: Corners) {
@@ -268,8 +274,10 @@ function titleRoom(width: number, corners: Corners) {
 /** A border `width` cells wide in `frame`, the segments as its titles: left ones at its start, right ones at its end. */
 export function borderLine(segments: Segment[], width: number, frame: Tone, corners: Corners) {
   const inner = titleRoom(width, corners);
-  const kept = fitted(segments, Math.max(0, inner - GAP.length * 2));
-  const right = titled(joined(kept.filter((s) => s.right)));
+  const kept = fitted(segments, titleWidth(width, corners));
+  const right = titled(
+    clipRow(joined(kept.filter((s) => s.right)), Math.max(0, inner - TITLE_PAD)),
+  );
   const left = titled(
     clipRow(joined(kept.filter((s) => !s.right)), inner - widthOf(right) - TITLE_PAD),
   );

@@ -5,7 +5,9 @@ import nodePath from "node:path";
 import { getLinkId, RGBA, type CapturedFrame } from "@opentui/core";
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
+import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { TuiApp } from "../src/tui/app.ts";
+import { cells } from "../src/tui/cells.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import { TONE } from "../src/tui/theme.ts";
 import type {
@@ -19,7 +21,6 @@ import type {
   ToolAction,
   ToolItem,
 } from "../src/types.ts";
-import { COMPOSER_STYLES } from "../src/types.ts";
 import { fakePan, tempHome } from "./tui-harness.ts";
 
 const WIDE = "日本語のレビュー 🚀 wide title";
@@ -1783,7 +1784,8 @@ describe("composerStyle", () => {
       const foot = linesOf(frame).slice(-10).join("\n");
       expect(foot).toContain("日本語");
       expect(foot).toContain("enter send");
-      expect(linesOf(frame).at(-1)).toMatch(/╯ *$|enter send/u);
+      // the last row's border or key hints reach the right edge
+      expect(cells((linesOf(frame).at(-1) ?? "").trimEnd())).toBeGreaterThanOrEqual(119);
     });
   }
 });

@@ -119,11 +119,15 @@ export interface FootShape {
   status: number;
 }
 
-/** Classic: the info line, the box's bottom border and the spacing; beside a mascot the spacer above goes. */
+/**
+ * Classic: the info line, the box's bottom border and the spacing. Beside a mascot the spacer above goes, and a
+ * one-row draft gets a spacer under it instead.
+ */
 export function classicShape(rows: number, sideRows: number): FootShape {
   const pad = spacing(rows);
   const fixed = COMPOSER_ROWS - 1 + (sideRows > 0 ? pad : 2 * pad);
-  return { fixed, input: 1, floor: sideRows, status: STATUS_ROWS };
+  const floor = sideRows > 0 ? Math.max(sideRows, COMPOSER_ROWS + 2 * pad) : 0;
+  return { fixed, input: 1, floor, status: STATUS_ROWS };
 }
 
 /** The footer's rows with a draft `lines` rows long. */

@@ -7,6 +7,7 @@ import { PROVIDER_COLOR, bar } from "../src/shared/format.ts";
 import { promptBar } from "../src/tui/bars.ts";
 import { cells, clipCells, clipStart, fit, wrapCells } from "../src/tui/cells.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
+import { FRAMES, footGeometry, frameTexts } from "../src/tui/frame.ts";
 import { parseStatus } from "../src/tui/git.ts";
 import { keyName, optionLetter } from "../src/tui/keys.ts";
 import { fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
@@ -559,6 +560,23 @@ describe("layout", () => {
     expect(cells(line)).toBeLessThanOrEqual(44);
     expect(cells(info(state, layoutFor(20)))).toBeLessThanOrEqual(20);
     expect(cells(plain(statusLine(state, layoutFor(20))))).toBeLessThanOrEqual(20);
+  });
+
+  test("a framed style's borders keep their corners under long alerts and notices; a 1-column terminal draws", () => {
+    const state = stateWith("a", []);
+    state.connection = "reconnecting";
+    state.notice = "failed to start: claude: not installed; agy: no login";
+    const mascot = { width: 21, rows: 7 };
+    for (const spec of Object.values(FRAMES)) {
+      const foot = footGeometry(spec, 80, 30, mascot);
+      const { top, bottom } = frameTexts(spec, state, foot, TONE.faint);
+      expect(cells(plain(bottom))).toBe(foot.width);
+      expect(plain(bottom)).toMatch(/─╯$/u);
+      expect(cells(plain(top))).toBe(foot.width);
+      expect(() =>
+        frameTexts(spec, state, footGeometry(spec, 1, 30, mascot), TONE.faint),
+      ).not.toThrow();
+    }
   });
 
   test("git status: branch, dirt, upstream and how far it is ahead and behind", () => {

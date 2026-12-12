@@ -637,18 +637,15 @@ export interface Worktree {
 }
 
 /** How the TUI lays out its composer; "classic" keeps the info line in the top border and the status line under it. */
-export const COMPOSER_STYLES = [
-  "classic",
-  "docked",
-  "docked-chips",
-  "docked-tinted",
-  "docked-borders",
-  "chips-border",
-  "chips-toolbar",
-  "chips-soft",
-] as const;
-
-export type ComposerStyle = (typeof COMPOSER_STYLES)[number];
+export type ComposerStyle =
+  | "classic"
+  | "docked"
+  | "docked-chips"
+  | "docked-tinted"
+  | "docked-borders"
+  | "chips-border"
+  | "chips-toolbar"
+  | "chips-soft";
 
 export interface PanchestratorConfig {
   profile: string;

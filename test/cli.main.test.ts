@@ -56,6 +56,16 @@ describe("pan CLI", () => {
     expect(JSON.parse((await cli(["config"], home)).stdout)).toEqual(saved);
   });
 
+  test("`config` fails on a composerStyle that names no style, null too", async () => {
+    for (const composerStyle of ["dokked", null]) {
+      const home = tempHome();
+      await Bun.write(path.join(home, "config.json"), JSON.stringify({ composerStyle }));
+      const shown = await cli(["config"], home);
+      expect(shown.code).not.toBe(0);
+      expect(shown.stderr).toContain("composerStyle must be one of classic, docked,");
+    }
+  });
+
   test("the TUI's saved default filter lands in the config file, which names its schema; the schema knows every key", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");

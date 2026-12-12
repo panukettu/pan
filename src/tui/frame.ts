@@ -8,6 +8,7 @@ import { clipCells } from "./cells.ts";
 import { BORDER, type FootShape, classicShape } from "./layout.ts";
 import {
   BOTTOM,
+  type Corners,
   DOT,
   GAP,
   PERM_TONE,
@@ -23,6 +24,7 @@ import {
   stateSegments,
   targetSegment,
   targetSession,
+  titleWidth,
   whereSegments,
 } from "./lines.ts";
 import { shownPermissions, type TuiState } from "./state.ts";
@@ -48,7 +50,6 @@ type LineKind =
   | "meta"
   /** the chips; where new sessions start at the right */
   | "toolbar"
-  /** nothing */
   | "plain";
 
 /** a rule across the text column, joining the rule beside the mascot */
@@ -151,8 +152,8 @@ export function frameOf(style: ComposerStyle): FrameSpec | null {
 
 type Look = "solid" | "soft";
 
-/** On a narrow line the permission chip goes first, then the model's. */
-const CHIP_RANK = { model: 1, perm: 3 } as const;
+/** On a narrow line the model's chip goes; the permission mode stays, it shows nowhere else. */
+const MODEL_RANK = 1;
 
 function chipChunk(text: string, color: RGBA, look: Look): TextChunk {
   const padded = ` ${text} `;
@@ -162,12 +163,19 @@ function chipChunk(text: string, color: RGBA, look: Look): TextChunk {
   return bg(color)(TONE.night.fg(bold(padded)));
 }
 
+/** A model chip before its context use is known: cream on the solid pill's track, or a soft chip in cream. */
+function unfilledChip(label: string, look: Look) {
+  return look === "solid"
+    ? TONE.faint.bg(TONE.cream.fg(` ${label} `))
+    : chipChunk(label, TONE.cream.color, look);
+}
+
 /** `model@effort 46%`, filled with the context use; solid like the status line's pill, soft in the level's color. */
 function modelChip(session: SessionInfo, look: Look): TextChunk[] {
   const label = modelLabel(session);
   const percent = contextPercent(session.context);
   if (percent === null) {
-    return label ? [chipChunk(label, TONE.faint.color, look)] : [];
+    return label ? [unfilledChip(label, look)] : [];
   }
   const text = ` ${label || "context"} ${Math.round(percent)}% `;
   return look === "solid"
@@ -182,8 +190,8 @@ function chipSegments(state: TuiState, look: Look): Segment[] {
   const color = session ? RGBA.fromHex(PROVIDER_COLOR[session.provider]) : null;
   return [
     { chunks: session && color ? [chipChunk(session.profile, color, look)] : [], rank: 0 },
-    { chunks: session ? modelChip(session, look) : [], rank: CHIP_RANK.model, glue: " " },
-    { chunks: [chipChunk(mode, PERM_TONE[mode].color, look)], rank: CHIP_RANK.perm, glue: " " },
+    { chunks: session ? modelChip(session, look) : [], rank: MODEL_RANK, glue: " " },
+    { chunks: [chipChunk(mode, PERM_TONE[mode].color, look)], rank: 0, glue: " " },
   ];
 }
 
@@ -205,8 +213,8 @@ function modelSegments(state: TuiState): Segment[] {
   const mode = shownPermissions(state);
   const session = state.focus === "orchestrate" ? undefined : targetSession(state);
   return [
-    { chunks: session ? modelChip(session, "solid") : [], rank: CHIP_RANK.model },
-    { chunks: [PERM_TONE[mode].fg(mode)], rank: CHIP_RANK.perm, glue: GAP },
+    { chunks: session ? modelChip(session, "solid") : [], rank: MODEL_RANK },
+    { chunks: [PERM_TONE[mode].fg(mode)], rank: 0, glue: GAP },
   ];
 }
 
@@ -291,7 +299,8 @@ export function footGeometry(
   if (!spec) {
     const own = width - side.width;
     const shape = classicShape(rows, side.rows);
-    return { shape, width: own, inset: 0, rule: 0, content: own, text: own - CLASSIC_CHROME };
+    const text = Math.max(0, own - CLASSIC_CHROME);
+    return { shape, width: own, inset: 0, rule: 0, content: own, text };
   }
   return framedGeometry(spec, width, side);
 }
@@ -301,8 +310,8 @@ function framedGeometry(spec: FrameSpec, width: number, side: SideSlot): FootGeo
   const mascot = spec.docked && side.width > 0;
   const inset = mascot ? 1 : 0;
   const rule = mascot && spec.rule ? 1 : 0;
-  const content = own - BORDER - inset - (spec.docked ? side.width : 0) - rule;
-  const text = content - GLYPH - (spec.tint ? 2 * TINT_PAD : 0);
+  const content = Math.max(0, own - BORDER - inset - (spec.docked ? side.width : 0) - rule);
+  const text = Math.max(0, content - GLYPH - (spec.tint ? 2 * TINT_PAD : 0));
   return { shape: frameShape(spec, side), width: own, inset, rule, content, text };
 }
 
@@ -312,7 +321,22 @@ export function frameRows(spec: FrameSpec, lines: number, side: SideSlot) {
   const tint = spec.tint ? 2 * TINT_PAD : 0;
   const content = spec.padTop + tint + input + spec.extra.length;
   const inner = spec.docked ? Math.max(content, side.rows) : content;
-  return { inner, input: input + tint, pad: spec.tint ? TINT_PAD : 0 };
+  return { inner, input: input + tint };
+}
+
+/** A border `input.width` wide in `frame`, the segments fitted to the room between its corners. */
+function borderText(kind: LineKind, corners: Corners, input: LineInput, frame: Tone) {
+  const { state, width, now } = input;
+  return borderLine(
+    segmentsOf(kind, state, titleWidth(width, corners), now),
+    width,
+    frame,
+    corners,
+  );
+}
+
+function lineText(kind: LineKind | null, state: TuiState, width: number, now: number) {
+  return new StyledText(kind ? padded(kind, state, width, now) : []);
 }
 
 /** The texts around and inside the frame, `frame` its border's tone. */
@@ -324,16 +348,15 @@ export function frameTexts(
   now = Date.now(),
 ) {
   const { width, content } = geometry;
-  const line = (kind: LineKind | null) =>
-    new StyledText(kind ? padded(kind, state, width, now) : []);
   const extra = spec.extra.map((kind) =>
     kind === DIVIDER ? [TONE.faint.fg("─".repeat(content))] : padded(kind, state, content, now),
   );
+  const input = { state, width, now };
   return {
-    header: line(spec.header),
-    top: borderLine(segmentsOf(spec.top, state, width, now), width, frame, TOP),
-    bottom: borderLine(segmentsOf(spec.bottom, state, width, now), width, frame, BOTTOM),
-    status: line(spec.status),
+    header: lineText(spec.header, state, width, now),
+    top: borderText(spec.top, TOP, input, frame),
+    bottom: borderText(spec.bottom, BOTTOM, input, frame),
+    status: lineText(spec.status, state, width, now),
     extra: new StyledText(extra.flatMap((row, i) => (i > 0 ? [chunk("\n"), ...row] : row))),
   };
 }
