@@ -141,7 +141,7 @@ export interface TuiState {
 
 type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator">;
 export type TuiInit = TuiStart &
-  Pick<Config, "listRefreshMs" | "composerStyle"> & {
+  Pick<Config, "listRefreshMs" | "composerStyle" | "panLocation"> & {
     /** records the filter the TUI starts with; null drops it */
     saveFilter: (filter: string | null) => Promise<void>;
   };

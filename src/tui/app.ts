@@ -22,7 +22,14 @@ import { editorArgv, terminalEnv } from "../shared/env.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
-import type { PanClient, PanEvent, PendingPrompt, SessionInfo, TerminalCommand } from "../types.ts";
+import type {
+  PanClient,
+  PanEvent,
+  PanLocation,
+  PendingPrompt,
+  SessionInfo,
+  TerminalCommand,
+} from "../types.ts";
 import { clipboardImage, pastedImages } from "./attach.ts";
 import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
@@ -144,6 +151,8 @@ interface Widgets {
   frame: FrameWidgets | null;
   /** where the mascot goes: beside the composer, or inside a docked frame */
   slot: BoxRenderable;
+  /** the slot's end the mascot takes */
+  pan: PanLocation;
 }
 
 /** The lines above and under a framed style's border, the rule beside its mascot, the rows under its draft. */
@@ -387,7 +396,8 @@ function addTo(parent: BoxRenderable, child: Renderable | null) {
 }
 
 /** The box's sides around the (docked) mascot, the rule beside it and the draft's column. */
-function frameBox(ctx: RenderContext, spec: FrameSpec) {
+/** The mascot docks at the `pan` end, the rule between it and the draft's column. */
+function frameBox(ctx: RenderContext, spec: FrameSpec, pan: PanLocation) {
   const box = new BoxRenderable(ctx, {
     ...PANEL,
     id: "composer-box",
@@ -405,15 +415,17 @@ function frameBox(ctx: RenderContext, spec: FrameSpec) {
     wrapMode: "none",
   });
   const draft = draftColumn(ctx, spec);
-  for (const child of [spec.rule ? rule : null, draft.column]) {
+  const shown = spec.rule ? rule : null;
+  const order = pan === "left" ? [shown, draft.column] : [draft.column, shown];
+  for (const child of order) {
     addTo(box, child);
   }
   return { box, rule, draft };
 }
 
 /** A framed style: its lines drawn as text around its box. */
-function framedPane(ctx: RenderContext, spec: FrameSpec) {
-  const { box, rule, draft } = frameBox(ctx, spec);
+function framedPane(ctx: RenderContext, spec: FrameSpec, pan: PanLocation) {
+  const { box, rule, draft } = frameBox(ctx, spec, pan);
   const header = oneLine(ctx, "header");
   const info = oneLine(ctx, "info");
   const bottom = oneLine(ctx, "bottom");
@@ -436,7 +448,7 @@ function linePanes(ctx: RenderContext) {
   };
 }
 
-function layout(renderer: CliRenderer, spec: FrameSpec | null): Widgets {
+function layout(renderer: CliRenderer, spec: FrameSpec | null, pan: PanLocation): Widgets {
   const ctx = contextOf(renderer);
   const root = new BoxRenderable(ctx, {
     id: "root",
@@ -448,7 +460,7 @@ function layout(renderer: CliRenderer, spec: FrameSpec | null): Widgets {
   });
   const top = topPane(ctx);
   const log = transcriptPane(ctx);
-  const input = spec ? framedPane(ctx, spec) : composerPane(ctx);
+  const input = spec ? framedPane(ctx, spec, pan) : composerPane(ctx);
   const lines = linePanes(ctx);
   // a framed style's status line sits under its frame, beside the mascot
   const framedStatus = spec?.status ? lines.status : null;
@@ -463,7 +475,7 @@ function layout(renderer: CliRenderer, spec: FrameSpec | null): Widgets {
   }
   addTo(input.foot, framedStatus);
   renderer.root.add(root);
-  return { ...top, ...log, ...lines, ...composerWidgets(input) };
+  return { ...top, ...log, ...lines, ...composerWidgets(input), pan };
 }
 
 function composerWidgets(input: ReturnType<typeof composerPane | typeof framedPane>) {
@@ -511,7 +523,7 @@ export class TuiApp {
     this.host = init;
     this.state = initialState(init);
     this.status = programStatus(this.state, "idle");
-    this.w = layout(renderer, frameOf(init.composerStyle));
+    this.w = layout(renderer, frameOf(init.composerStyle), init.panLocation);
     this.w.scroll.verticalScrollBar.onChange = () => this.onScrolled();
     this.w.composer.onContentChange = () => this.onDraft(this.w.composer.plainText, true);
     this.w.listBox.onMouseDown = (event) => this.onListClick(event);
@@ -562,6 +574,7 @@ export class TuiApp {
     this.sideSlot = mountMascot({
       renderer: this.renderer,
       row: this.w.slot,
+      side: this.w.pan,
       state: this.state,
       subscribe: (listener) => this.subscribe(listener),
     });
@@ -1783,10 +1796,11 @@ function sizeFrame(
   rows: ReturnType<typeof frameRows>,
 ) {
   w.composerBox.height = rows.inner;
-  w.composerBox.paddingLeft = foot.inset;
+  w.composerBox.paddingLeft = w.pan === "left" ? foot.inset : 0;
+  w.composerBox.paddingRight = w.pan === "right" ? foot.inset : 0;
   frame.input.height = rows.input;
   frame.rule.visible = foot.rule > 0;
-  frame.rule.content = ruleText(frame.spec, rows.inner);
+  frame.rule.content = ruleText(frame.spec, rows.inner, w.pan);
 }
 
 function drawClassicTexts(

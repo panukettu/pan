@@ -647,6 +647,9 @@ export type ComposerStyle =
   | "chips-toolbar"
   | "chips-soft";
 
+/** The side of the composer the pan mascot sits on. */
+export type PanLocation = "left" | "right";
+
 export interface PanchestratorConfig {
   profile: string;
   model?: string;
@@ -676,4 +679,5 @@ export interface Config {
   /** the TUI's session-list filter at start, as `/filter` takes it */
   filter?: string;
   composerStyle: ComposerStyle;
+  panLocation: PanLocation;
 }

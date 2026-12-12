@@ -1,6 +1,7 @@
 import type {
   ComposerStyle,
   ImgProvider,
+  PanLocation,
   PermissionMode,
   ProviderId,
   StartAgent,
@@ -19,6 +20,7 @@ export const COMPOSER_STYLES: readonly ComposerStyle[] = [
   "chips-toolbar",
   "chips-soft",
 ];
+export const PAN_LOCATIONS: readonly PanLocation[] = ["left", "right"];
 
 export function isProvider(value: string): value is ProviderId {
   return PROVIDERS.some((p) => p === value);
@@ -30,10 +32,6 @@ export function isImgProvider(value: string): value is ImgProvider {
 
 export function isPermissionMode(value: string): value is PermissionMode {
   return PERMISSION_MODES.some((m) => m === value);
-}
-
-export function isComposerStyle(value: unknown): value is ComposerStyle {
-  return COMPOSER_STYLES.some((s) => s === value);
 }
 
 /** The mode after `mode`, around: ask, auto, full, ask. */

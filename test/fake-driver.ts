@@ -268,6 +268,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     askProfile: "codex",
     listRefreshMs: 10_000,
     composerStyle: "classic",
+    panLocation: "left",
     profiles: [
       { id: "claude", provider: "claude" },
       { id: "codex", provider: "codex" },

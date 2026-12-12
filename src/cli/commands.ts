@@ -552,6 +552,7 @@ const tui: Command = {
         home,
         panchestrator,
         composerStyle,
+        panLocation,
         filter = "",
       } = config;
       const save = async (next: string | null) => saveFilter(home, next);
@@ -562,6 +563,7 @@ const tui: Command = {
         filter,
         panchestrator,
         composerStyle,
+        panLocation,
         saveFilter: save,
       };
       await runTui(client, init, SELF);

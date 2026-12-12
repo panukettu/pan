@@ -13,6 +13,7 @@ import { TONE } from "../src/tui/theme.ts";
 import type {
   ComposerStyle,
   Item,
+  PanLocation,
   Listener,
   PanClient,
   PanEvent,
@@ -59,6 +60,7 @@ interface RigOptions {
   /** overrides default-filter persistence; defaults to recording into `rig.saved` */
   saveFilter?: (filter: string | null) => Promise<void>;
   composerStyle?: ComposerStyle;
+  panLocation?: PanLocation;
 }
 
 /** When a held-back detail() takes its snapshot: before or after the events that arrive while it is held. */
@@ -151,6 +153,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     clipboard = async () => null,
     filter = "",
     composerStyle = "classic",
+    panLocation = "left",
     saveFilter = async (next: string | null) => {
       saved.push(next);
     },
@@ -184,6 +187,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       listRefreshMs,
       filter,
       composerStyle,
+      panLocation,
       panchestrator: pan.config.panchestrator,
       saveFilter,
     },
@@ -1772,6 +1776,19 @@ test("composer mascot flashes angry after three failed tools then resumes cookin
   }
   await r.until(() => mascotHasColor(r, ANGRY), "angry flash");
   await r.until(() => mascotHasColor(r, COOKING), "flash ended", 4000);
+});
+
+test("panLocation right: the mascot sits right of the composer, and at the right end of a docked panel", async () => {
+  for (const composerStyle of ["classic", "docked"] as const) {
+    const r = await rig(120, { height: 34, composerStyle, panLocation: "right" });
+    r.t.mockInput.pressEnter();
+    await r.t.mockInput.typeText("draft text");
+    const frame = await r.until((f) => f.includes("› draft text"), "the draft");
+    const lines = linesOf(frame);
+    expect(lines.find((l) => l.includes("› draft text"))).toMatch(/^│› draft text/u);
+    const art = lines.slice(-9).map((l) => l.slice(-MASCOT_SLOT));
+    expect(art.some((l) => /[▀▄█]/u.test(l))).toBe(true);
+  }
 });
 
 describe("composerStyle", () => {

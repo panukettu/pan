@@ -152,7 +152,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - `opt+j` / `opt+k` select the session below / above; `opt+h` / `opt+l` go back / forward through the sessions selected this run (also works in the list).
 - `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
 - `opt+space` marks / unmarks the selected session for a shared message (`space` in the list).
-- At 80 columns by 22 rows or larger, an animated pan mascot sits to the left of the composer (inside its panel in the `docked` styles). It starts `happy`.
+- At 80 columns by 22 rows or larger, an animated pan mascot sits to the left of the composer (inside its panel in the `docked` styles); `"panLocation": "right"` in the config moves it to the right. It starts `happy`.
   - After the first interaction, the mascot shows `inspecting` in the list. In the composer it looks `confused` if a target’s latest reply ends in `?` and `happy` otherwise. After more than 5 idle minutes it switches to `sleeping`.
   - Drafting `/new` shows `happy`. Drafting `/chestrator` or entering panchestrator mode shows `orchestrating`. Pending prompts, `/ask`, and `/consult` show `confused`.
   - Typing or pasting a new `?` flashes `confused` for 3 seconds. Restoring a draft or recalling history skips the flash. Two or more consecutive exclamation marks (`!!`) in the draft show `angry`.

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import nodePath from "node:path";
 
 import { isEnvRef } from "../shared/env.ts";
-import { COMPOSER_STYLES, isComposerStyle } from "../shared/modes.ts";
+import { COMPOSER_STYLES, PAN_LOCATIONS } from "../shared/modes.ts";
 import type { Config, ImgConfig, ImgProvider, PanchestratorConfig, Profile } from "../types.ts";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
@@ -123,6 +123,7 @@ const DEFAULTS = {
   worktree: "none",
   worktreeCleanup: "keep",
   composerStyle: "classic",
+  panLocation: "left",
 } satisfies Omit<Config, "home" | "profiles" | "img" | "panchestrator">;
 
 const IMG_PROVIDER: ImgProvider = "openrouter";
@@ -234,12 +235,19 @@ export async function saveFilter(home: string, filter: string | null) {
   await Bun.write(file, jsonText(next));
 }
 
-/** A config file's own `composerStyle`, when it has one, must name a style. */
-function checkComposerStyle(raw: ConfigFile) {
-  const style: unknown = raw.composerStyle;
-  if (style !== undefined && !isComposerStyle(style)) {
-    const styles = COMPOSER_STYLES.join(", ");
-    throw new Error(`composerStyle must be one of ${styles}, got ${JSON.stringify(style)}`);
+/** Keys whose value is one of a few names. */
+const CHOICES: [keyof ConfigFile, readonly unknown[]][] = [
+  ["composerStyle", COMPOSER_STYLES],
+  ["panLocation", PAN_LOCATIONS],
+];
+
+/** Each of those the config file has must name one of its choices. */
+function checkChoices(raw: ConfigFile) {
+  for (const [key, choices] of CHOICES) {
+    const value: unknown = raw[key];
+    if (value !== undefined && !choices.includes(value)) {
+      throw new Error(`${key} must be one of ${choices.join(", ")}, got ${JSON.stringify(value)}`);
+    }
   }
 }
 
@@ -249,7 +257,7 @@ export async function filledConfigFile() {
   const path = configPath(home);
   const exists = await Bun.file(path).exists();
   const raw = await readConfigFile(home);
-  checkComposerStyle(raw);
+  checkChoices(raw);
   const content = withSchema({
     ...defaults(),
     ...raw,
@@ -263,7 +271,7 @@ export async function filledConfigFile() {
 export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
-  checkComposerStyle(raw);
+  checkChoices(raw);
   const { profiles, img, panchestrator, filter, ...rest } = raw;
   return {
     ...defaults(),

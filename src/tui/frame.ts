@@ -1,7 +1,7 @@
 import { RGBA, StyledText, type TextChunk, bg, bold, fg } from "@opentui/core";
 
 import { PROVIDER_COLOR, contextPercent } from "../shared/format.ts";
-import type { ComposerStyle, SessionInfo } from "../types.ts";
+import type { ComposerStyle, PanLocation, SessionInfo } from "../types.ts";
 import type { SideSlot } from "./app.ts";
 import type { Row } from "./bars.ts";
 import { clipCells } from "./cells.ts";
@@ -358,9 +358,10 @@ export function frameTexts(
 }
 
 /** The rule beside the mascot, `rows` tall: it joins the divider's row. */
-export function ruleText(spec: FrameSpec, rows: number) {
+export function ruleText(spec: FrameSpec, rows: number, pan: PanLocation) {
   const divider = spec.extra.indexOf(DIVIDER);
   const at = divider === -1 ? -1 : rows - spec.extra.length + divider;
-  const text = Array.from({ length: rows }, (_, i) => (i === at ? "├" : "│")).join("\n");
+  const joint = pan === "left" ? "├" : "┤";
+  const text = Array.from({ length: rows }, (_, i) => (i === at ? joint : "│")).join("\n");
   return new StyledText([TONE.faint.fg(text)]);
 }

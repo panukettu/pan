@@ -13,7 +13,7 @@ import {
 } from "@opentui/core";
 
 import { wire } from "../shared/wire.ts";
-import type { PanEvent, SessionInfo } from "../types.ts";
+import type { PanEvent, PanLocation, SessionInfo } from "../types.ts";
 import type { SideSlot, TuiEvent, TuiListener } from "./app.ts";
 import { MASCOT_ART, type MascotMood, type MascotVariant } from "./mascot-art.ts";
 import { isCommand } from "./slash.ts";
@@ -53,6 +53,8 @@ export interface MascotState {
 interface MascotHost {
   renderer: CliRenderer;
   row: BoxRenderable;
+  /** the end of `row` the mascot takes */
+  side: PanLocation;
   state: TuiState;
   subscribe: (listener: TuiListener) => () => void;
 }
@@ -508,6 +510,7 @@ export function handleMascotEvent(
 }
 
 interface MascotView {
+  side: PanLocation;
   state: TuiState;
   mascot: MascotState;
   widget: TextRenderable;
@@ -587,7 +590,8 @@ function onDraw(view: MascotView, event: Extract<TuiEvent, { type: "draw" }>) {
   widget.visible = visible;
   widget.width = visible ? MASCOT_WIDTH : 0;
   widget.height = slot.rows;
-  widget.marginRight = visible ? MASCOT_GAP : 0;
+  widget.marginRight = visible && view.side === "left" ? MASCOT_GAP : 0;
+  widget.marginLeft = visible && view.side === "right" ? MASCOT_GAP : 0;
   view.suspended = event.suspended;
   view.spinning = event.spinning;
   refresh(view);
@@ -642,6 +646,7 @@ export function mountMascot(host: MascotHost): (width: number, height: number) =
     visible: false,
   });
   const view: MascotView = {
+    side: host.side,
     state: host.state,
     mascot: initialMascot(),
     widget,
@@ -649,7 +654,11 @@ export function mountMascot(host: MascotHost): (width: number, height: number) =
     spinning: false,
     deadline: null,
   };
-  host.row.add(widget, 0);
+  if (host.side === "left") {
+    host.row.add(widget, 0);
+  } else {
+    host.row.add(widget);
+  }
   const unsubscribe = host.subscribe((event) => onEvent(view, event));
   host.renderer.once(CliRenderEvents.DESTROY, () => {
     unsubscribe();
