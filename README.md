@@ -141,6 +141,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - `opt+j` / `opt+k` select the session below / above; `opt+h` / `opt+l` go back / forward through the sessions selected this run (also works in the list).
 - `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
 - `opt+space` marks / unmarks the selected session for a shared message (`space` in the list).
+- At 80 columns by 22 rows or larger, an animated pan mascot sits beside the composer. It starts `happy` and looks happy while drafting `/new`, `/chestrator`, or a panchestrator launch. For up to 5 idle minutes it stays `happy` after a statement (a reply that doesn’t end in `?`) and looks `confused` after a question. It starts `sleeping` after more than 5 idle minutes. Pending prompts, `/ask`, and `/consult` also make it `confused`. During a turn it starts `cooking`, looks `confused` after 2 minutes, and gets `angry` after 5 minutes. Three or more failed tool calls in one turn also make it flash `angry` for 3 seconds.
 
 #### Copy
 

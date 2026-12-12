@@ -2,10 +2,11 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
 import nodePath from "node:path";
 
-import { getLinkId } from "@opentui/core";
+import { getLinkId, RGBA, type CapturedFrame } from "@opentui/core";
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
 import { TuiApp } from "../src/tui/app.ts";
+import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import { TONE } from "../src/tui/theme.ts";
 import type {
   Item,
@@ -261,7 +262,7 @@ function linesOf(frame: string) {
 }
 
 function composerRow(frame: string) {
-  return linesOf(frame).at(-3) ?? "";
+  return linesOf(frame).findLast((l) => l.startsWith("│› ") || l.startsWith("│◈ ")) ?? "";
 }
 
 function statusRow(frame: string) {
@@ -461,7 +462,7 @@ describe("keys", () => {
     const x = linesOf(frame)[y]!.indexOf("copy");
     await r.t.mockMouse.drag(x, y, x + 13, y);
     const notice = await r.until((f) => f.includes("copied"), "the copy notice");
-    expect(linesOf(notice).at(-2)).toMatch(/^╰─+.*copied 14 chars.*╯$/u);
+    expect(linesOf(notice).at(-2)).toMatch(/^╰─+.*copied 14 chars.*╯/u);
     expect(linesOf(notice).findLast((l) => l.startsWith("╭─ "))).not.toContain("copied");
     expect(copied).toEqual(["copy this line"]);
     r.t.mockInput.pressKey("c", { meta: true });
@@ -925,7 +926,7 @@ describe("keys", () => {
   });
 
   test("work between messages sums up as runs of similar calls under the latest thought; e shows it all", async () => {
-    const r = await rig(100, { height: 44, items: WORK });
+    const r = await rig(100, { height: 46, items: WORK });
     const collapsed = await r.until((f) => f.includes("Explored"), "the work");
     const rows = collapsed.split("\n").map((row) => row.trim());
     expect(rows).toContain("thinking · Second idea");
@@ -948,7 +949,7 @@ describe("keys", () => {
 /** Rows of the list box, borders included. */
 /** The composer row holds the glyph alone: no draft, no placeholder. */
 function emptyComposer(frame: string) {
-  return /^│› +│$/u.test(composerRow(frame));
+  return /^│› +│/u.test(composerRow(frame));
 }
 
 function listBoxWidth(frame: string) {
@@ -986,18 +987,18 @@ describe("composer and list pane", () => {
     expect(listBoxRows(first)).toBe(5);
     // the usage box above: three sources and its borders
     const usage = 5;
-    // a tall terminal spaces the composer: the empty row above it is counted here, its padded box is 4 rows
-    expect(transcriptRows(first)).toBe(40 - usage - 5 - 4 - 1);
+    // a 7-row mascot row leaves 5 rows below info (info, padTop, draft, padBottom, border) plus status
+    expect(transcriptRows(first)).toBe(40 - usage - 5 - 5 - 1);
     const lines = linesOf(first);
     const border = lines.findLastIndex((l) => l.startsWith("╭─ "));
     expect(lines[border - 1]?.trim()).toBe("");
-    expect(lines[border + 1]).toMatch(/^│ +│$/u);
+    expect(lines[border + 1]).toMatch(/^│ +│/u);
     for (const text of ["one", "two", "three", "four", "five"]) {
       await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text });
     }
     const grown = await r.until((f) => f.includes("sessions (6)"), "six sessions");
     expect(listBoxRows(grown)).toBe(8);
-    expect(transcriptRows(grown)).toBe(40 - usage - 8 - 4 - 1);
+    expect(transcriptRows(grown)).toBe(40 - usage - 8 - 5 - 1);
   });
 
   test("a small terminal keeps the composer and status line; slash hints give way first", async () => {
@@ -1087,7 +1088,7 @@ describe("composer and list pane", () => {
 
   test("↑ / ↓ recall sent lines; the info line names where enter sends, the composer and notice don't repeat it", async () => {
     const r = await rig(100);
-    const first = await r.until((f) => /╭─ codex · .* · 日本語/u.test(f), "the target");
+    const first = await r.until((f) => /╭─ codex · (?:.* · )?日本語/u.test(f), "the target");
     expect(emptyComposer(first)).toBe(true);
     r.t.mockInput.pressTab();
     for (const text of ["first note", "second note"]) {
@@ -1496,4 +1497,131 @@ describe("transcript", () => {
     expect(errored).toContain("retry me");
     expect(errored).toContain(" panchestrator ");
   });
+});
+
+const HAPPY = ["#76b900"];
+const CONFUSED = ["#bd79ff", "#8654d6", "#985ede"];
+const COOKING = ["#ff9826", "#ff7a18", "#ff961e"];
+const ANGRY = ["#ff3127", "#da1c2a", "#d42028"];
+const MASCOT_COLORS = [
+  ...HAPPY,
+  ...CONFUSED,
+  ...COOKING,
+  ...ANGRY,
+  "#43e2c3",
+  "#7480c4",
+  "#848ed6",
+];
+
+function rowHasColor(line: CapturedFrame["lines"][number], colors: RGBA[]) {
+  let remaining = MASCOT_WIDTH;
+  for (const span of line.spans.toReversed()) {
+    if (colors.some((color) => span.fg.equals(color) || span.bg.equals(color))) return true;
+    remaining -= span.width;
+    if (remaining <= 0) break;
+  }
+  return false;
+}
+
+function mascotHasColor(r: Rig, hexes: string[]) {
+  const colors = hexes.map((hex) => RGBA.fromHex(hex));
+  return r.t
+    .captureSpans()
+    .lines.slice(-8, -1)
+    .some((line) => rowHasColor(line, colors));
+}
+
+function composerWidth(frame: string) {
+  const border = linesOf(frame).findLast((line) => line.startsWith("╭─ "));
+  return Bun.stringWidth(border?.match(/^.*?╮/u)?.[0] ?? "");
+}
+
+async function expectVisibleMascot(r: Rig) {
+  const frame = await r.until((f) => composerWidth(f) === 80 - MASCOT_SLOT, "side slot");
+  expect(mascotHasColor(r, HAPPY)).toBe(true);
+  expect(frame).toMatch(/[▀▄█]/u);
+}
+
+test("composer mascot yields the full border below either 80×22 threshold and returns on resize", async () => {
+  const r = await rig(80, { height: 22 });
+  await expectVisibleMascot(r);
+  for (const [width, height] of [
+    [79, 22],
+    [80, 21],
+  ] as const) {
+    r.t.resize(width, height);
+    const frame = await r.until((f) => composerWidth(f) === width, "full composer border");
+    expect(linesOf(frame).slice(-8, -1).join("")).not.toMatch(/[▀▄█▚▞]/u);
+    expect(mascotHasColor(r, MASCOT_COLORS)).toBe(false);
+  }
+  r.t.resize(80, 22);
+  await expectVisibleMascot(r);
+});
+
+async function seededSession(r: Rig) {
+  const [session] = await r.pan.sessions();
+  if (!session) throw new Error("Missing seeded session");
+  return session;
+}
+
+test("composer mascot boots happy on an old session and changes with slash drafts", async () => {
+  const spy = new Spy();
+  const r = await rig(100, { wrap: spy.wrap });
+  spy.emit({
+    type: "session",
+    session: { ...(await seededSession(r)), updatedAt: Date.now() - 600_000 },
+  });
+  expect(await r.frame()).toContain("╭─ codex");
+  expect(mascotHasColor(r, HAPPY)).toBe(true);
+  r.t.mockInput.pressTab();
+  await r.t.mockInput.typeText("/ask why");
+  await r.until(() => mascotHasColor(r, CONFUSED), "confused on /ask");
+  r.t.mockInput.pressKey("a", { meta: true });
+  r.t.mockInput.pressBackspace();
+  await r.t.mockInput.typeText("/new claude");
+  await r.until(() => mascotHasColor(r, HAPPY), "happy on /new");
+});
+
+test("composer mascot cooks on send and distinguishes statements from questions", async () => {
+  const r = await rig(100);
+  r.t.mockInput.pressTab();
+  await r.t.mockInput.typeText("/new claude SLOW work");
+  r.t.mockInput.pressEnter();
+  await r.until(() => mascotHasColor(r, COOKING), "cooking on send");
+  await r.until(
+    (f) => f.includes("claude heard: SLOW work") && mascotHasColor(r, HAPPY),
+    "happy after statement",
+  );
+  await r.t.mockInput.typeText("should we ship?");
+  r.t.mockInput.pressEnter();
+  await r.until(
+    (f) => f.includes("claude heard: should we ship?") && mascotHasColor(r, CONFUSED),
+    "confused after question",
+  );
+});
+
+test("composer mascot shows confusion on a permission request", async () => {
+  const r = await rig(100);
+  r.t.mockInput.pressTab();
+  await r.t.mockInput.typeText("/new claude PERMIT rm");
+  r.t.mockInput.pressEnter();
+  await r.until(
+    (f) => f.includes("⚠ run Bash") && mascotHasColor(r, CONFUSED),
+    "permission prompt",
+  );
+  r.t.mockInput.pressKey("y", { ctrl: true });
+  await r.until((f) => f.includes("(allow)"), "permission answered");
+});
+
+test("composer mascot flashes angry after three failed tools then resumes cooking", async () => {
+  const spy = new Spy();
+  const r = await rig(100, { wrap: spy.wrap });
+  const { id: sessionId } = await seededSession(r);
+  spy.emit({ type: "turn", sessionId, phase: "started", error: null });
+  for (const id of ["1", "2", "3"]) {
+    const item = { ...call(id, "Bash", "run", "make"), status: "failed" } as const;
+    spy.emit({ type: "item", sessionId, item });
+  }
+  await r.until(() => mascotHasColor(r, ANGRY), "angry flash");
+  await r.until(() => mascotHasColor(r, COOKING), "flash ended", 4000);
 });

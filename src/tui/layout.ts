@@ -108,14 +108,14 @@ export function spacing(rows: number) {
   return rows >= SPACED_FROM ? 1 : 0;
 }
 
-/** The composer with one text row and its spacing, and the status line. */
-function foot(rows: number) {
-  return COMPOSER_ROWS + STATUS_ROWS + 2 * spacing(rows);
+/** The composer with one text row and its spacing (or a taller side slot), and the status line. */
+function foot(rows: number, sideRows = 0) {
+  return Math.max(COMPOSER_ROWS + 2 * spacing(rows), sideRows) + STATUS_ROWS;
 }
 
 /** Rows under the top pane besides the prompt bar. */
-function below(rows: number) {
-  return LOG_MIN + foot(rows);
+function below(rows: number, sideRows = 0) {
+  return LOG_MIN + foot(rows, sideRows);
 }
 /** the top pane gives way to the prompt bar down to one list row */
 const PANE_FLOOR = BORDER + 1;
@@ -129,11 +129,11 @@ export function paneHeight(rows: number, content: number) {
  * Rows for the prompt bar on a terminal `rows` tall: `spare` leaves the top pane its `pane` rows, `rows` shrinks it
  * down to one list row, `most` is every row above the composer, for the prompt's header and options.
  */
-export function barRows(rows: number, pane: number) {
+export function barRows(rows: number, pane: number, sideRows = 0) {
   return {
-    rows: Math.max(0, rows - below(rows) - PANE_FLOOR),
-    spare: Math.max(0, rows - below(rows) - pane),
-    most: Math.max(0, rows - foot(rows)),
+    rows: Math.max(0, rows - below(rows, sideRows) - PANE_FLOOR),
+    spare: Math.max(0, rows - below(rows, sideRows) - pane),
+    most: Math.max(0, rows - foot(rows, sideRows)),
   };
 }
 
@@ -142,8 +142,8 @@ export function barRows(rows: number, pane: number) {
  * transcript keeps LOG_MIN rows. With less room the transcript gives way down to one row, then goes while the list
  * keeps a row. The list box under its borders' rows can't be drawn: the caller hides it.
  */
-export function paneFit(rows: number, pane: number, bar: number) {
-  const free = Math.max(0, rows - foot(rows) - bar);
+export function paneFit(rows: number, pane: number, bar: number, sideRows = 0) {
+  const free = Math.max(0, rows - foot(rows, sideRows) - bar);
   if (free >= PANE_FLOOR + LOG_MIN) {
     const top = Math.min(pane, free - LOG_MIN);
     return { top, log: free - top };
@@ -162,7 +162,8 @@ export function draftRows(text: string, inner: number) {
 }
 
 /** The composer's text rows for a draft `lines` rows long: one, more while the transcript keeps LOG_MIN rows. */
-export function composerLines(rows: number, above: number, lines: number) {
-  const spare = rows - above - foot(rows) - LOG_MIN;
+export function composerLines(rows: number, above: number, lines: number, sideRows = 0) {
+  const reserved = Math.max(0, sideRows - COMPOSER_ROWS - spacing(rows));
+  const spare = rows - above - foot(rows, sideRows) - LOG_MIN + reserved;
   return Math.max(1, Math.min(lines, COMPOSER_LINES, 1 + spare));
 }

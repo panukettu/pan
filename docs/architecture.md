@@ -30,9 +30,13 @@
   - `attach.ts`: clipboard images (`osascript`) and dropped paths.
   - `md.ts`: markdown layout as rows.
   - `commands.ts`: composer commands and help.
-  - `layout.ts`: column widths and pane heights.
+  - `layout.ts` computes column widths and pane heights. The optional `sideRows` argument reserves space for a slot beside the composer when the slot is taller than the input.
+  - `mascot-art.ts`: truecolor block-art frames and variants for each mascot mood.
+  - `mascot.ts` mounts a standalone listener on the composer row. `mountMascot` returns the function that sizes the side slot. The listener owns the widget, cached `StyledText` frames, animation and mood timers.
   - `rex.ts`: program status (OSC 7501) and Rex panes.
-  - `app.ts`: widgets, keys, and mouse.
+  - `app.ts` owns the widgets, keys, and mouse. Its `subscribe` and `emit` methods deliver `TuiEvent` notifications for core events, interaction, submission, drawing, animation ticks, suspension and shutdown.
+
+To remove the mascot, delete the `mountMascot` import and call in `app.ts`, then remove the two mascot modules and their tests. The unassigned `sideSlot` defaults to zero width and height, so the composer takes the full row.
 
 ## ToS boundary
 

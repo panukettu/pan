@@ -196,7 +196,7 @@ function infoSegments(state: TuiState, width: number, now: number): Segment[] {
   const unseen = { chunks: [TONE.accent.fg(state.unseen ? NEW_OUTPUT : "")], rank: 0, right: true };
   return [
     { chunks: profileChunks(state), rank: 0 },
-    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder, glue: DOT },
+    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder, chain: GIT, glue: DOT },
     { chunks: git ? gitChunks(git) : [], rank: INFO_RANK.git, chain: GIT, glue: "@" },
     {
       chunks: [TONE.subtle.fg(git && !git.upstream ? "(no upstream)" : "")],
