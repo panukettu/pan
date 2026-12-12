@@ -196,7 +196,7 @@ function infoSegments(state: TuiState, width: number, now: number): Segment[] {
   const unseen = { chunks: [TONE.accent.fg(state.unseen ? NEW_OUTPUT : "")], rank: 0, right: true };
   return [
     { chunks: profileChunks(state), rank: 0 },
-    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder, glue: DOT },
+    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder, chain: GIT, glue: DOT },
     { chunks: git ? gitChunks(git) : [], rank: INFO_RANK.git, chain: GIT, glue: "@" },
     {
       chunks: [TONE.subtle.fg(git && !git.upstream ? "(no upstream)" : "")],
@@ -259,14 +259,6 @@ const KEYS: Record<Mode, string[]> = {
   groups: ["enter write to group", "? help", "space mark group", "G sessions"],
   composer: ["enter send", "esc list", "/ commands", "↑↓ history"],
   orchestrate: ["enter launch", "shift+tab perm", "opt+↑↓ max", "opt+p / esc cancel"],
-};
-
-/** What has the keys, as the chip that opens the status line. */
-const MODE: Record<Mode, { label: string; tone: Tone }> = {
-  sessions: { label: "list", tone: TONE.accent },
-  groups: { label: "groups", tone: TONE.cyan },
-  composer: { label: "write", tone: TONE.green },
-  orchestrate: { label: "panchestrator", tone: TONE.orange },
 };
 
 /** Lower ranks win the room on a narrow line: the session's group, the top hints, the permission mode, the other hints. */
@@ -343,10 +335,8 @@ function amphetamineChunk(state: TuiState) {
 
 function statusSegments(state: TuiState): Segment[] {
   const waiting = waitingIds(state).length;
-  const mode = MODE[modeOf(state)];
   const flag = waiting > 0 ? `⚑ ${waiting} waiting` : "";
   return [
-    { chunks: [mode.tone.bg(TONE.night.fg(bold(` ${mode.label} `)))], rank: 0 },
     { chunks: permChunks(shownPermissions(state)), rank: RANK.perm },
     { chunks: [amphetamineChunk(state)], rank: 0 },
     { chunks: [connectionChunk(state)], rank: 0 },
@@ -355,7 +345,6 @@ function statusSegments(state: TuiState): Segment[] {
   ];
 }
 
-/** What has the keys, who waits, the selected session's model; the key hints at the right end. */
 export function statusLine(state: TuiState, layout: Layout) {
   const hints = KEYS[modeOf(state)].map((h, i): Segment => ({
     chunks: hintChunks(h),

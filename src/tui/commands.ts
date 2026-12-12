@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 
@@ -28,6 +29,7 @@ import {
 export interface CommandResult {
   notice?: string;
   output?: Output;
+  editorDir?: string;
   select?: string;
   /** reveal a session across views/filters and select it */
   reveal?: string;
@@ -253,6 +255,20 @@ const cdCmd: Handler = async (_client, state, arg) => {
   return Promise.resolve({ notice: `cwd ${state.cwd}` });
 };
 
+async function isDirectory(dir: string) {
+  try {
+    const info = await stat(dir);
+    return info.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+const editorCmd: Handler = async (_client, state) => {
+  const selected = state.sessions.find((s) => s.id === state.selected)?.cwd;
+  return { editorDir: selected && (await isDirectory(selected)) ? selected : state.cwd };
+};
+
 const permCmd: Handler = async (client, state, arg) => {
   if (!isPermissionMode(arg)) {
     throw new Error(usage("perm"));
@@ -409,6 +425,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   ask: askCmd,
   img: imgCmd,
   cd: cdCmd,
+  editor: editorCmd,
   perm: permCmd,
   rename: renameCmd,
   filter: filterCmd,

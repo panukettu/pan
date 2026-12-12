@@ -18,6 +18,10 @@ export const COMMANDS = {
   effort: { usage: "LEVEL", about: "the selected session's reasoning effort from its next turn" },
   img: { usage: "PROMPT", about: "generate an image (OpenRouter or agy)" },
   cd: { usage: "DIR", about: "the cwd for new sessions" },
+  editor: {
+    usage: "",
+    about: "open the selected session's folder or the current folder in your editor",
+  },
   perm: {
     usage: "ask|auto|full",
     about: "the selected session's permission mode, and new sessions'",

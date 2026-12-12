@@ -11,6 +11,21 @@ import { parseStatus } from "../src/tui/git.ts";
 import { keyName, optionLetter } from "../src/tui/keys.ts";
 import { fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
 import { infoBorder, statusLine } from "../src/tui/lines.ts";
+import {
+  ANGRY_FLASH_MS,
+  deriveMascotMood,
+  handleMascotEvent,
+  initialMascot,
+  MASCOT_ROWS,
+  MASCOT_WIDTH,
+  mascotStyledText,
+  nextMascotDeadline,
+  SLEEPY_MS,
+  stepMascotFrame,
+  type MascotState,
+  TURN_ANGRY_MS,
+  TURN_CONFUSED_MS,
+} from "../src/tui/mascot.ts";
 import { choiceMatches, completeSlash } from "../src/tui/slash.ts";
 import {
   applyEvent,
@@ -491,7 +506,8 @@ describe("layout", () => {
     expect(line).toContain("[ opus 5.5@high ]");
     expect(line).not.toContain("31%");
     expect(line).toContain("⚑ 2 waiting");
-    expect(line).toMatch(/^ list +ask +⚑ 2 waiting +\[ opus/u);
+    expect(line).toMatch(/^ask +⚑ 2 waiting +\[ opus/u);
+    expect(line).toContain("enter write");
     expect(line).not.toContain("/work");
     state.marked = new Set(["a", "b"]);
     expect(plain(statusLine(state, layoutFor(140)))).not.toContain("opus");
@@ -1028,7 +1044,7 @@ describe("panchestrator TUI and live session status", () => {
     expect(idleChunk?.bg).toBeUndefined();
   });
 
-  test("orchestrate focus paints panchestrator status chip, info border summary, and launch permissions", () => {
+  test("orchestrate focus keeps the label in the info border and launch controls in the status line", () => {
     const state = stateWith("a", []);
     state.panchestrator = {
       profile: "agy",
@@ -1040,9 +1056,255 @@ describe("panchestrator TUI and live session status", () => {
     state.focus = "orchestrate";
     const status = plain(statusLine(state, layoutFor(120)));
     const info = plain(infoBorder(state, layoutFor(120), TONE.orange));
-    expect(status).toContain("panchestrator");
-    expect(status).toContain("auto");
+    expect(status).not.toContain("panchestrator");
+    expect(status).toMatch(/^auto +enter launch/u);
     expect(info).toContain("◈ panchestrator · agy/gemini-pro · max 3");
     expect(info).toContain("opt+p / esc cancel");
   });
+});
+
+const START = 1_000_000;
+
+function engagedMascot(state: TuiState) {
+  const mascot = initialMascot();
+  handleMascotEvent(mascot, state, { type: "interact" }, START);
+  return mascot;
+}
+
+function emitItem(state: TuiState, mascot: MascotState, sessionId: string, item: Item) {
+  const event = { type: "item", sessionId, item } as const;
+  applyEvent(state, event);
+  handleMascotEvent(mascot, state, { type: "pan", event }, item.at);
+}
+
+function failedTool(id: string, at = START): Item {
+  return {
+    id,
+    kind: "tool",
+    name: "Bash",
+    action: "run",
+    summary: id,
+    targets: [],
+    status: "failed",
+    output: "err",
+    at,
+  };
+}
+
+function emitFailures(state: TuiState, mascot: MascotState, id: string, ids: string[], at = START) {
+  for (const tool of ids) {
+    emitItem(state, mascot, id, failedTool(tool, at));
+  }
+}
+
+function timingAt(state: TuiState, mascot: MascotState, now: number) {
+  return [deriveMascotMood(state, mascot, now), nextMascotDeadline(state, mascot, now)];
+}
+
+test("mascot counts distinct failures across a steer and resets on the next turn", () => {
+  const state = stateWith("a", []);
+  const mascot = engagedMascot(state);
+  state.turns.set("a", START);
+  emitFailures(state, mascot, "a", ["1", "2", "1"]);
+  expect(deriveMascotMood(state, mascot, START)).toBe("cooking");
+  emitItem(state, mascot, "a", { kind: "user", id: "u", text: "steer", at: START });
+  emitItem(state, mascot, "a", failedTool("3"));
+  expect(deriveMascotMood(state, mascot, START)).toBe("angry");
+  const next = START + ANGRY_FLASH_MS;
+  const event = { type: "turn", sessionId: "a", phase: "started", error: null } as const;
+  handleMascotEvent(mascot, state, { type: "pan", event }, next);
+  emitItem(state, mascot, "a", failedTool("4", next));
+  expect(deriveMascotMood(state, mascot, next)).toBe("cooking");
+});
+
+test("mascot flashes only for current targets until the last flash expires, even over a prompt", () => {
+  const state = stateWith("a", [prompt("b")]);
+  const mascot = engagedMascot(state);
+  emitFailures(state, mascot, "a", ["1", "2", "3"]);
+  state.marked.add("b");
+  expect(timingAt(state, mascot, START)).toEqual(["confused", null]);
+  emitFailures(state, mascot, "b", ["1", "2", "3"], START + 500);
+  state.marked.add("a");
+  const end = START + 500 + ANGRY_FLASH_MS;
+  expect(nextMascotDeadline(state, mascot, START + 500)).toBe(end);
+  expect(deriveMascotMood(state, mascot, end - 1)).toBe("angry");
+  expect(deriveMascotMood(state, mascot, end)).toBe("confused");
+});
+
+test("mascot keeps prompts visible over drafts, orchestration and a pending send", () => {
+  const state = stateWith("a", [prompt("b")]);
+  const mascot = initialMascot();
+  state.focus = "orchestrate";
+  state.draft = "launch!!";
+  expect(deriveMascotMood(state, mascot)).toBe("confused");
+  handleMascotEvent(mascot, state, { type: "submit", text: "build", focus: state.focus });
+  expect(deriveMascotMood(state, mascot)).toBe("confused");
+  state.prompts = [];
+  expect(deriveMascotMood(state, mascot)).toBe("cooking");
+  handleMascotEvent(mascot, state, { type: "submitted" });
+  expect(deriveMascotMood(state, mascot)).toBe("angry");
+});
+
+test("mascot draft overrides pause the turn clock display", () => {
+  const state = stateWith("a", []);
+  const mascot = engagedMascot(state);
+  state.turns.set("a", START);
+  state.focus = "composer";
+  for (const [draft, mood] of [
+    ["/consult codex", "confused"],
+    ["/new claude", "happy"],
+    ["/chestrator build", "orchestrating"],
+  ] as const) {
+    state.draft = draft;
+    expect(timingAt(state, mascot, START)).toEqual([mood, null]);
+  }
+  state.draft = "build";
+  state.focus = "orchestrate";
+  expect(timingAt(state, mascot, START)).toEqual(["orchestrating", null]);
+});
+
+test("mascot inspects the list after engagement until idle sleep, unless a target is running", () => {
+  const state = stateWith("a", []);
+  const mascot = initialMascot();
+  expect(timingAt(state, mascot, START)).toEqual(["happy", null]);
+  handleMascotEvent(mascot, state, { type: "interact" }, START);
+  const sleep = START + SLEEPY_MS + 1;
+  expect(timingAt(state, mascot, sleep - 1)).toEqual(["inspecting", sleep]);
+  expect(timingAt(state, mascot, sleep)).toEqual(["sleeping", null]);
+  state.turns.set("a", START);
+  expect(timingAt(state, mascot, sleep)).toEqual(["angry", null]);
+});
+
+function typeDraft(state: TuiState, mascot: MascotState, text: string, now: number) {
+  state.draft = text;
+  handleMascotEvent(mascot, state, { type: "draft", typed: true }, now);
+}
+
+test("only consecutive exclamations override a typed question and its deadline", () => {
+  const state = stateWith("a", []);
+  state.focus = "composer";
+  const mascot = engagedMascot(state);
+  typeDraft(state, mascot, "why? ! now!", START);
+  const end = START + 3000;
+  expect(timingAt(state, mascot, START)).toEqual(["confused", end]);
+  typeDraft(state, mascot, "why? !! now!", START + 500);
+  expect(timingAt(state, mascot, START + 500)).toEqual(["angry", null]);
+  typeDraft(state, mascot, "why? !", end - 1);
+  expect(timingAt(state, mascot, end - 1)).toEqual(["confused", end]);
+  expect(timingAt(state, mascot, end)).toEqual(["happy", START + SLEEPY_MS + 1]);
+});
+
+test("mascot skips cooking on a numeric prompt answer", () => {
+  const state = stateWith("a", []);
+  state.focus = "composer";
+  const mascot = initialMascot();
+  handleMascotEvent(mascot, state, { type: "submit", text: "/1", focus: "composer" }, START);
+  expect(deriveMascotMood(state, mascot, START)).toBe("happy");
+  expect(nextMascotDeadline(state, mascot, START)).toBe(START + SLEEPY_MS + 1);
+});
+
+test("mascot sleeps after the latest marked activity and wakes to a marked question", () => {
+  const state = stateWith("a", []);
+  const mascot = engagedMascot(state);
+  state.focus = "composer";
+  state.marked = new Set(["b", "c"]);
+  setTimeline(state, "b", {
+    loaded: true,
+    items: [{ id: "q", kind: "assistant", text: "**Continue?**", at: START }],
+  });
+  const event = { type: "turn", sessionId: "c", phase: "ended", error: null } as const;
+  handleMascotEvent(mascot, state, { type: "pan", event }, START + 500);
+  const end = START + 500 + SLEEPY_MS + 1;
+  expect(nextMascotDeadline(state, mascot, START + 500)).toBe(end);
+  expect(deriveMascotMood(state, mascot, end - 1)).toBe("confused");
+  expect(timingAt(state, mascot, end)).toEqual(["sleeping", null]);
+  handleMascotEvent(mascot, state, { type: "interact" }, end);
+  expect(deriveMascotMood(state, mascot, end)).toBe("confused");
+});
+
+test("mascot uses the interaction clock even without a session", () => {
+  const state = stateWith(null, []);
+  state.sessions = [];
+  state.focus = "composer";
+  const mascot = engagedMascot(state);
+  const end = START + SLEEPY_MS + 1;
+  expect(nextMascotDeadline(state, mascot, START)).toBe(end);
+  expect(deriveMascotMood(state, mascot, end)).toBe("sleeping");
+  handleMascotEvent(mascot, state, { type: "interact" }, end);
+  expect(deriveMascotMood(state, mascot, end)).toBe("happy");
+  expect(nextMascotDeadline(state, mascot, end)).toBe(end + SLEEPY_MS + 1);
+});
+
+test("mascot times the earliest marked turn across both mood boundaries", () => {
+  const state = stateWith("a", []);
+  const mascot = engagedMascot(state);
+  state.marked = new Set(["b", "c"]);
+  state.turns.set("b", START + 500);
+  state.turns.set("c", START);
+  const confused = START + TURN_CONFUSED_MS + 1;
+  const angry = START + TURN_ANGRY_MS + 1;
+  expect(timingAt(state, mascot, confused - 1)).toEqual(["cooking", confused]);
+  expect(timingAt(state, mascot, confused)).toEqual(["confused", angry]);
+  expect(deriveMascotMood(state, mascot, angry - 1)).toBe("confused");
+  expect(timingAt(state, mascot, angry)).toEqual(["angry", null]);
+});
+
+test("mascot recovers the latest timestamped user message on mid-turn attach", () => {
+  const state = stateWith("a", []);
+  const mascot = engagedMascot(state);
+  const now = START + TURN_CONFUSED_MS + 1;
+  state.sessions = [{ ...session("a", "alpha", now), state: "running" }];
+  setTimeline(state, "a", {
+    loaded: true,
+    items: [
+      { id: "old", kind: "user", text: "first", at: 1 },
+      { id: "u", kind: "user", text: "second", at: START },
+      { id: "a", kind: "assistant", text: "working", at: now },
+    ],
+  });
+  expect(deriveMascotMood(state, mascot, now)).toBe("confused");
+  expect(nextMascotDeadline(state, mascot, now)).toBe(START + TURN_ANGRY_MS + 1);
+});
+
+test("mascot holds the first observed start through updates until the session stops", () => {
+  const state = stateWith("a", []);
+  const mascot = engagedMascot(state);
+  state.sessions = [{ ...session("a", "alpha", START), state: "starting" }];
+  expect(nextMascotDeadline(state, mascot, START)).toBe(START + TURN_CONFUSED_MS + 1);
+  const now = START + TURN_ANGRY_MS + 1;
+  state.sessions = [{ ...session("a", "alpha", now), state: "running" }];
+  expect(deriveMascotMood(state, mascot, now)).toBe("angry");
+  state.sessions = [session("a", "alpha", now)];
+  expect(timingAt(state, mascot, now)).toEqual(["inspecting", now + SLEEPY_MS + 1]);
+  state.sessions = [{ ...session("a", "alpha", now), state: "running" }];
+  expect(deriveMascotMood(state, mascot, now)).toBe("cooking");
+});
+
+function checkAnimation(mascot: MascotState) {
+  const frames = new Set<string>();
+  for (let i = 0; i < 6; i += 1) {
+    const styled = mascotStyledText(mascot);
+    frames.add(JSON.stringify(styled.chunks));
+    const rows = plain(styled).split("\n");
+    expect(rows).toHaveLength(MASCOT_ROWS);
+    expect(Math.max(...rows.map((row) => cells(row)))).toBeLessThanOrEqual(MASCOT_WIDTH);
+    stepMascotFrame(mascot);
+  }
+  expect(frames.size).toBeGreaterThan(1);
+}
+
+test("every mascot variant animates within the composer slot", () => {
+  for (const mood of [
+    "happy",
+    "confused",
+    "cooking",
+    "angry",
+    "sleeping",
+    "inspecting",
+    "orchestrating",
+  ] as const) {
+    for (const variant of [0, 1, 2] as const) {
+      checkAnimation({ ...initialMascot(), mood, variant });
+    }
+  }
 });

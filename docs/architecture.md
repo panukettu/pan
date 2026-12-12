@@ -24,16 +24,21 @@
   - `theme.ts`: color palette, model pill, and meters.
   - `view.ts`: styled list, transcript, and usage text.
   - `bars.ts`: prompt bar and terminal title.
-  - `lines.ts`: info line (composer's top border) and status line.
+  - `lines.ts` renders the info line in the composer’s top border and selects status line key hints by focus and list view.
   - `git.ts`: cwd branch state from `git status`.
   - `slash.ts`: slash command table and completion.
   - `filter.ts`: `/filter` matching logic.
   - `attach.ts`: clipboard images (`osascript`) and dropped paths.
   - `md.ts`: markdown layout as rows.
   - `commands.ts`: composer commands and help.
-  - `layout.ts`: column widths and pane heights.
+  - `layout.ts` computes column widths and pane heights. The optional `sideRows` argument reserves space for a slot beside the composer when the slot is taller than the input.
+  - `mascot-art.ts` defines three animated truecolor variants for each of seven moods.
+  - `mascot.ts` mounts a standalone listener that inserts its widget before the composer. `mountMascot` returns the function that sizes the left slot. The listener caches `StyledText` frames, drives animation, and derives the mood and its next deadline together.
   - `rex.ts`: program status (OSC 7501) and Rex panes.
-  - `app.ts`: widgets, keys, and mouse.
+  - `app.ts` owns the widgets, keys, and mouse. Its `subscribe` and `emit` methods deliver `TuiEvent` notifications for core events, interaction, draft changes, submission, drawing, animation ticks, suspension and shutdown. The `draft` event marks typing and paste with `typed: true` and programmatic replacements with `typed: false`.
+  - `TuiApp.suspendFor` hands the terminal to a native CLI or `/editor` until the process exits. The TUI and `pan config --edit` share editor selection and argument handling in `src/shared/env.ts`.
+
+To remove the mascot, delete the `mountMascot` import and call in `app.ts`, then remove the two mascot modules and their tests. The unassigned `sideSlot` defaults to zero width and height, so the composer takes the full row.
 
 ## ToS boundary
 

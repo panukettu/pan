@@ -1,5 +1,10 @@
 import type { Profile, TerminalCommand } from "../types.ts";
 
+export function editorArgv(path: string, env: Record<string, string | undefined>) {
+  const editor = env["VISUAL"]?.trim() || env["EDITOR"]?.trim() || "vi";
+  return ["/bin/sh", "-c", `${editor} "$1"`, "sh", path];
+}
+
 /** The env to spawn a terminal command with: `inherited` minus the cleared names, then the command's own vars. */
 export function terminalEnv(
   command: TerminalCommand,
