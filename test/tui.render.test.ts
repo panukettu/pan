@@ -262,7 +262,8 @@ function linesOf(frame: string) {
 }
 
 function composerRow(frame: string) {
-  return linesOf(frame).findLast((l) => l.startsWith("│› ") || l.startsWith("│◈ ")) ?? "";
+  const row = linesOf(frame).findLast((line) => /│[›◈] /u.test(line));
+  return row?.slice(row.indexOf("│")) ?? "";
 }
 
 function statusRow(frame: string) {
@@ -393,7 +394,7 @@ describe("model and context", () => {
     const session = { ...codex!, model: "claude-opus-5-5", effort: "high", context };
     spy.emit({ type: "session", session });
     const frame = await r.until((f) => f.includes("opus 5.5"), "the model");
-    expect(linesOf(frame).at(-1)).toContain("[ opus 5.5@high ]");
+    expect(statusRow(frame)).toMatch(/^ask +\[ opus 5\.5@high \] +enter write/u);
     expect(linesOf(frame).at(-1)).not.toContain("42%");
     const row = r.t.captureSpans().lines.find((l) => l.spans.some((s) => s.text.includes("日本")))!;
     const filled = row.spans.filter((s) => s.bg.equals(TONE.yellow.color));
@@ -405,19 +406,43 @@ describe("model and context", () => {
   });
 });
 
+function rowOf(frame: string, text: string) {
+  return linesOf(frame).findIndex((line) => line.includes(text));
+}
+
 describe("mouse", () => {
+  test("dragging across the shifted draft copies just the selected text", async () => {
+    const r = await rig(100);
+    const copy = spyOn(r.t.renderer, "copyToClipboardOSC52").mockReturnValue(true);
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("my draft text");
+    const frame = await r.until((f) => composerRow(f).includes("my draft text"), "draft");
+    const y = rowOf(frame, "│› ");
+    const x = MASCOT_SLOT + "│› my ".length;
+    await r.t.mockMouse.drag(x, y, x + 4, y);
+    expect(copy).toHaveBeenCalledWith("draft");
+  });
+
   test("a click on a list row selects it; a click on the composer writes there", async () => {
     const r = await rig(100);
     await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "hello" });
     await r.until((f) => f.includes("sessions (2)"), "two sessions");
-    const row = (f: string, text: string) => linesOf(f).findIndex((l) => l.includes(text));
     const frame = await r.frame();
-    await r.t.mockMouse.click(10, row(frame, "日本"));
+    await r.t.mockMouse.click(10, rowOf(frame, "日本"));
     await r.until((f) => f.includes("╭─ codex · "), "the clicked row selected");
-    await r.t.mockMouse.click(10, row(frame, "claude"));
+    await r.t.mockMouse.click(10, rowOf(frame, "claude"));
     await r.until((f) => f.includes("╭─ claude · "), "the other row selected");
-    await r.t.mockMouse.click(10, linesOf(frame).length - 3);
-    await r.until((f) => linesOf(f).at(-1)!.includes(" write "), "the composer has the keys");
+    await r.t.mockMouse.click(MASCOT_SLOT + 10, rowOf(frame, "│› "));
+    await r.until((f) => statusRow(f).includes("enter send"), "the composer has the keys");
+  });
+
+  test("clicking the shifted info border focuses the draft", async () => {
+    const r = await rig(100);
+    const frame = await r.frame();
+    const y = rowOf(frame, "╭─ codex");
+    await r.t.mockMouse.click(MASCOT_SLOT + 5, y);
+    await r.t.mockInput.typeText("draft");
+    expect(composerRow(await r.frame())).toContain("│› draft");
   });
 });
 
@@ -462,8 +487,8 @@ describe("keys", () => {
     const x = linesOf(frame)[y]!.indexOf("copy");
     await r.t.mockMouse.drag(x, y, x + 13, y);
     const notice = await r.until((f) => f.includes("copied"), "the copy notice");
-    expect(linesOf(notice).at(-2)).toMatch(/^╰─+.*copied 14 chars.*╯/u);
-    expect(linesOf(notice).findLast((l) => l.startsWith("╭─ "))).not.toContain("copied");
+    expect(linesOf(notice).at(-2)).toMatch(/╰─+.*copied 14 chars.*╯$/u);
+    expect(linesOf(notice).findLast((l) => l.includes("╭─ "))).not.toContain("copied");
     expect(copied).toEqual(["copy this line"]);
     r.t.mockInput.pressKey("c", { meta: true });
     await r.frame();
@@ -529,7 +554,7 @@ describe("keys", () => {
     r.t.mockInput.pressKey(" ", { meta: true });
     const one = await r.until((f) => f.includes("1 marked"), "opt+space marks first session");
     expect(composerRow(one)).toContain("› hello ");
-    expect(statusRow(one)).toContain(" write ");
+    expect(statusRow(one)).toContain("enter send");
 
     r.t.mockInput.pressKey("\u00a0");
     const two = await r.until((f) => f.includes("2 marked"), "opt+space (NBSP) marks second");
@@ -540,7 +565,7 @@ describe("keys", () => {
     await r.until((f) => f.includes("1 marked"), "opt+space unmarks second");
     await r.t.mockInput.typeText("!");
     const typed = await r.until((f) => composerRow(f).includes("› hello! "), "no space inserted");
-    expect(statusRow(typed)).toContain(" write ");
+    expect(statusRow(typed)).toContain("enter send");
   });
 
   test("a draft isn't swapped while recalling sent lines' unsent text, reselecting its session, nor while sessions are marked", async () => {
@@ -566,7 +591,7 @@ describe("keys", () => {
       "kept when the top session is reselected",
     );
     r.t.mockInput.pressEscape();
-    await r.until((f) => / list /u.test(statusRow(f)), "the list focused");
+    await r.until((f) => statusRow(f).includes("enter write"), "the list focused");
     r.t.mockInput.pressKey(" ");
     await r.until(
       (f) => f.includes("1 marked") && composerRow(f).includes("unsent!? "),
@@ -721,7 +746,7 @@ describe("keys", () => {
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("heard: open me"), "the third answer");
     r.t.mockInput.pressEscape();
-    await r.until((f) => / list /u.test(statusRow(f)), "the list focused");
+    await r.until((f) => statusRow(f).includes("enter write"), "the list focused");
     r.t.mockInput.pressKey("G");
     await r.until((f) => f.includes("groups ("), "the groups view");
     await r.t.mockInput.typeText("Œ");
@@ -781,21 +806,21 @@ describe("keys", () => {
     await r.until((f) => composerRow(f).includes("for codex "), "codex's draft kept");
   });
 
-  test("shift+tab steps the selected session's permission mode, next to the mode chip; / starts a command, ctrl+f the filter", async () => {
+  test("shift+tab steps the selected session's permission mode at the start of the status line; / starts a command, ctrl+f the filter", async () => {
     const r = await rig(120);
     const id = (await r.pan.sessions())[0]!.id;
     r.t.mockInput.pressTab({ shift: true });
-    await r.until((f) => / list +auto /u.test(statusRow(f)), "the next mode");
+    await r.until((f) => /^auto /u.test(statusRow(f)), "the next mode");
     expect((await r.pan.detail(id)).session.permissions).toBe("auto");
     r.t.mockInput.pressTab({ shift: true });
     r.t.mockInput.pressTab({ shift: true });
-    const asking = await r.until((f) => / list +ask /u.test(statusRow(f)), "the first mode again");
+    const asking = await r.until((f) => /^ask /u.test(statusRow(f)), "the first mode again");
     expect(statusRow(asking)).not.toContain("perm");
     r.t.mockInput.pressKey("/");
     await r.t.mockInput.typeText("perm full");
     await r.until((f) => composerRow(f).includes("│› /perm full"), "the command typed after /");
     r.t.mockInput.pressEnter();
-    await r.until((f) => / write +full /u.test(statusRow(f)), "the command's mode");
+    await r.until((f) => /^full +.*enter send/u.test(statusRow(f)), "the command's mode");
     expect((await r.pan.detail(id)).session.permissions).toBe("full");
     r.t.mockInput.pressKey("f", { ctrl: true });
     await r.until((f) => composerRow(f).includes("│› /filter "), "the filter started");
@@ -811,7 +836,7 @@ describe("keys", () => {
     });
     const initial = await r.frame();
     expect(initial).toContain('sessions (0/1) · filter "agy"');
-    const initialComposerTop = initial.split("\n").findLast((l) => l.startsWith("╭─ "))!;
+    const initialComposerTop = linesOf(initial).findLast((l) => l.includes("╭─ "));
     expect(initialComposerTop).not.toContain('filter "agy"');
     r.t.mockInput.pressKey("f", { ctrl: true });
     await r.until((f) => composerRow(f).includes("│› /filter agy "), "prefilled filter");
@@ -850,7 +875,8 @@ describe("keys", () => {
     });
     await r.until((f) => f.includes("sessions (3)"), "group sessions");
     r.t.mockInput.pressKey("G");
-    await r.until((f) => f.includes("groups (1)"), "groups view");
+    const groups = await r.until((f) => f.includes("groups (1)"), "groups view");
+    expect(statusRow(groups)).toMatch(/^ask +.*enter write to group/u);
     r.t.mockInput.pressKey("u");
     r.t.mockInput.pressKey(" ");
     const marked = await r.until((f) => f.includes("2 marked"), "marked group");
@@ -917,7 +943,7 @@ describe("keys", () => {
 
   test("the configured permission mode reaches sessions started from the TUI", async () => {
     const r = await rig(100, { permissions: "full" });
-    await r.until((f) => / list +full /u.test(statusRow(f)), "the mode in the status line");
+    await r.until((f) => /^full /u.test(statusRow(f)), "the mode in the status line");
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("/new claude hello");
     r.t.mockInput.pressEnter();
@@ -990,9 +1016,9 @@ describe("composer and list pane", () => {
     // a 7-row mascot row leaves 5 rows below info (info, padTop, draft, padBottom, border) plus status
     expect(transcriptRows(first)).toBe(40 - usage - 5 - 5 - 1);
     const lines = linesOf(first);
-    const border = lines.findLastIndex((l) => l.startsWith("╭─ "));
+    const border = lines.findLastIndex((l) => l.includes("╭─ "));
     expect(lines[border - 1]?.trim()).toBe("");
-    expect(lines[border + 1]).toMatch(/^│ +│/u);
+    expect(lines[border + 1]?.slice(MASCOT_SLOT)).toMatch(/^│ +│/u);
     for (const text of ["one", "two", "three", "four", "five"]) {
       await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text });
     }
@@ -1011,7 +1037,7 @@ describe("composer and list pane", () => {
     const frame = await r.until((f) => composerRow(f).includes("│› /"), "the slash");
     const lines = linesOf(frame);
     expect(lines).toHaveLength(15);
-    expect(lines.at(-1)).toContain(" write ");
+    expect(lines.at(-1)).toContain("enter send");
     expect(lines.at(-2)).toMatch(/^╰─+╯$/u);
     expect(frame).toContain("rm -rf build");
     expect(frame).toContain("/1  Allow");
@@ -1442,13 +1468,13 @@ describe("transcript", () => {
 
     // From the composer opt+- toggles too, as meta or as the Finnish layout's `–`, typing nothing.
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes(" write "), "composer focused");
+    await r.until((f) => statusRow(f).includes("enter send"), "composer focused");
     r.t.mockInput.pressKey("-", { meta: true });
     await r.until((f) => f.includes("Subagent Alpha"), "opt+- expands");
     r.t.mockInput.pressKey("–");
     const typed = await r.until((f) => !f.includes("Subagent Alpha"), "opt+- (–) collapses");
     expect(typed).not.toContain("› –");
-    expect(typed).toContain(" write ");
+    expect(typed).toContain("enter send");
   });
 
   test("a host with a different version shows a mismatch notice on connect", async () => {
@@ -1468,14 +1494,14 @@ describe("transcript", () => {
     const r = await rig(120, { wrap: recordingOrchestrate(calls) });
     // Draft something in normal composer first
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes(" write "), "composer focused");
+    await r.until((f) => statusRow(f).includes("enter send"), "composer focused");
     await r.t.mockInput.typeText("session draft");
     await r.until((f) => f.includes("session draft"), "session draft typed");
 
-    // Enter panchestrator mode via macOS π (opt+p): session draft stashed, mode chip switches
     r.t.mockInput.pressKey("π");
     const orchFrame = await r.until((f) => f.includes(" panchestrator "), "panchestrator mode");
     expect(orchFrame).toContain("◈ panchestrator");
+    expect(statusRow(orchFrame)).toMatch(/^ask +enter launch/u);
     expect(orchFrame).not.toContain("session draft");
 
     // shift+tab in orchestrate mode steps launch permissions without touching selected session
@@ -1486,7 +1512,10 @@ describe("transcript", () => {
 
     // esc cancels back to list, restoring session draft and original ask perm
     r.t.mockInput.pressEscape();
-    const back = await r.until((f) => f.includes(" list ") && f.includes("session draft"), "back");
+    const back = await r.until(
+      (f) => statusRow(f).includes("enter write") && f.includes("session draft"),
+      "back",
+    );
     expect(back).toContain("ask");
 
     // Re-enter via opt+p: orchestrateDraft and launch perm preserved, enter launches
@@ -1499,7 +1528,7 @@ describe("transcript", () => {
 
     // Stashed draft on the original session survives launching an orchestrator
     r.t.mockInput.pressEscape();
-    await r.until((f) => f.includes(" list "), "back to list");
+    await r.until((f) => statusRow(f).includes("enter write"), "back to list");
     r.t.mockInput.pressKey("j");
     await r.until((f) => f.includes("session draft"), "original session draft preserved");
   });
@@ -1526,7 +1555,7 @@ describe("transcript", () => {
     await r.until((f) => f.includes("max 3"), "hyper+↑ (ctrl+opt+shift+cmd)");
 
     r.t.mockInput.pressKey("p", { meta: true });
-    await r.until((f) => f.includes(" list "), "opt+p leaves");
+    await r.until((f) => statusRow(f).includes("enter write"), "opt+p leaves");
     r.t.mockInput.pressKey("p", { meta: true });
     await r.until((f) => f.includes(" panchestrator ") && f.includes("max 3"), "max kept");
     await r.t.mockInput.typeText("task");
@@ -1547,7 +1576,7 @@ describe("transcript", () => {
       });
     const r = await rig(120, { wrap });
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes(" write "), "composer focused");
+    await r.until((f) => statusRow(f).includes("enter send"), "composer focused");
     await r.t.mockInput.typeText("keep me");
     await r.until((f) => f.includes("keep me"), "draft typed");
 
@@ -1571,7 +1600,11 @@ const HAPPY = ["#76b900"];
 const CONFUSED = ["#bd79ff", "#8654d6", "#985ede"];
 const COOKING = ["#ff9826", "#ff7a18", "#ff961e"];
 const ANGRY = ["#ff3127", "#da1c2a", "#d42028"];
+const INSPECTING = ["#20cfc8", "#12b294", "#28b491"];
+const ORCHESTRATING = ["#ffda42", "#e8c03a", "#c4cede"];
 const MASCOT_COLORS = [
+  ...INSPECTING,
+  ...ORCHESTRATING,
   ...HAPPY,
   ...CONFUSED,
   ...COOKING,
@@ -1583,7 +1616,7 @@ const MASCOT_COLORS = [
 
 function rowHasColor(line: CapturedFrame["lines"][number], colors: RGBA[]) {
   let remaining = MASCOT_WIDTH;
-  for (const span of line.spans.toReversed()) {
+  for (const span of line.spans) {
     if (colors.some((color) => span.fg.equals(color) || span.bg.equals(color))) return true;
     remaining -= span.width;
     if (remaining <= 0) break;
@@ -1599,14 +1632,17 @@ function mascotHasColor(r: Rig, hexes: string[]) {
     .some((line) => rowHasColor(line, colors));
 }
 
-function composerWidth(frame: string) {
-  const border = linesOf(frame).findLast((line) => line.startsWith("╭─ "));
-  return Bun.stringWidth(border?.match(/^.*?╮/u)?.[0] ?? "");
+function composerStart(frame: string) {
+  const border = linesOf(frame).findLast((line) => line.includes("╭─ "));
+  return border?.indexOf("╭") ?? -1;
 }
 
 async function expectVisibleMascot(r: Rig) {
-  const frame = await r.until((f) => composerWidth(f) === 80 - MASCOT_SLOT, "side slot");
+  const frame = await r.until((f) => composerStart(f) === MASCOT_SLOT, "side slot");
   expect(mascotHasColor(r, HAPPY)).toBe(true);
+  const bottom = linesOf(frame).at(-2);
+  expect(bottom?.indexOf("╰")).toBe(MASCOT_SLOT);
+  expect(bottom?.indexOf("╯")).toBe(79);
   expect(frame).toMatch(/[▀▄█]/u);
 }
 
@@ -1618,7 +1654,10 @@ test("composer mascot yields the full border below either 80×22 threshold and r
     [80, 21],
   ] as const) {
     r.t.resize(width, height);
-    const frame = await r.until((f) => composerWidth(f) === width, "full composer border");
+    const frame = await r.until(
+      (f) => composerStart(f) === 0 && linesOf(f).at(-2)?.indexOf("╯") === width - 1,
+      "full composer border",
+    );
     expect(linesOf(frame).slice(-8, -1).join("")).not.toMatch(/[▀▄█▚▞]/u);
     expect(mascotHasColor(r, MASCOT_COLORS)).toBe(false);
   }
@@ -1648,6 +1687,41 @@ test("composer mascot boots happy on an old session and changes with slash draft
   r.t.mockInput.pressBackspace();
   await r.t.mockInput.typeText("/new claude");
   await r.until(() => mascotHasColor(r, HAPPY), "happy on /new");
+});
+
+test("typed questions flash for three seconds and restoring the draft leaves the mascot calm", async () => {
+  const r = await rig(100);
+  r.t.mockInput.pressTab();
+  await r.t.mockInput.typeText("ready?");
+  await r.until(() => mascotHasColor(r, CONFUSED), "typed question");
+  await r.until(() => mascotHasColor(r, HAPPY), "question flash ended", 4000);
+  r.t.mockInput.pressKey("π");
+  await r.until(() => mascotHasColor(r, ORCHESTRATING), "panchestrator");
+  r.t.mockInput.pressEscape();
+  await r.until(
+    (f) => composerRow(f).includes("ready?") && mascotHasColor(r, INSPECTING),
+    "restored draft without a flash",
+    1000,
+  );
+  r.t.mockInput.pressTab();
+  await r.t.mockInput.typeText("x");
+  await r.until(
+    (f) => composerRow(f).includes("ready?x") && mascotHasColor(r, HAPPY),
+    "unchanged question count",
+    1000,
+  );
+}, 6000);
+
+test("pasted questions flash until overridden by consecutive exclamations", async () => {
+  const r = await rig(100);
+  r.t.mockInput.pressTab();
+  await r.t.mockInput.typeText("!");
+  expect(composerRow(await r.frame())).toContain("│› !");
+  expect(mascotHasColor(r, HAPPY)).toBe(true);
+  await r.t.mockInput.pasteBracketedText(" sure?");
+  await r.until(() => mascotHasColor(r, CONFUSED), "pasted question");
+  await r.t.mockInput.typeText("!!");
+  await r.until(() => mascotHasColor(r, ANGRY), "double exclamation");
 });
 
 test("composer mascot cooks on send and distinguishes statements from questions", async () => {

@@ -506,7 +506,8 @@ describe("layout", () => {
     expect(line).toContain("[ opus 5.5@high ]");
     expect(line).not.toContain("31%");
     expect(line).toContain("⚑ 2 waiting");
-    expect(line).toMatch(/^ list +ask +⚑ 2 waiting +\[ opus/u);
+    expect(line).toMatch(/^ask +⚑ 2 waiting +\[ opus/u);
+    expect(line).toContain("enter write");
     expect(line).not.toContain("/work");
     state.marked = new Set(["a", "b"]);
     expect(plain(statusLine(state, layoutFor(140)))).not.toContain("opus");
@@ -1043,7 +1044,7 @@ describe("panchestrator TUI and live session status", () => {
     expect(idleChunk?.bg).toBeUndefined();
   });
 
-  test("orchestrate focus paints panchestrator status chip, info border summary, and launch permissions", () => {
+  test("orchestrate focus keeps the label in the info border and launch controls in the status line", () => {
     const state = stateWith("a", []);
     state.panchestrator = {
       profile: "agy",
@@ -1055,8 +1056,8 @@ describe("panchestrator TUI and live session status", () => {
     state.focus = "orchestrate";
     const status = plain(statusLine(state, layoutFor(120)));
     const info = plain(infoBorder(state, layoutFor(120), TONE.orange));
-    expect(status).toContain("panchestrator");
-    expect(status).toContain("auto");
+    expect(status).not.toContain("panchestrator");
+    expect(status).toMatch(/^auto +enter launch/u);
     expect(info).toContain("◈ panchestrator · agy/gemini-pro · max 3");
     expect(info).toContain("opt+p / esc cancel");
   });
@@ -1133,30 +1134,69 @@ test("mascot flashes only for current targets until the last flash expires, even
 test("mascot keeps prompts visible over drafts, orchestration and a pending send", () => {
   const state = stateWith("a", [prompt("b")]);
   const mascot = initialMascot();
-  state.draft = "/new claude";
-  expect(deriveMascotMood(state, mascot)).toBe("confused");
   state.focus = "orchestrate";
+  state.draft = "launch!!";
   expect(deriveMascotMood(state, mascot)).toBe("confused");
   handleMascotEvent(mascot, state, { type: "submit", text: "build", focus: state.focus });
   expect(deriveMascotMood(state, mascot)).toBe("confused");
   state.prompts = [];
   expect(deriveMascotMood(state, mascot)).toBe("cooking");
   handleMascotEvent(mascot, state, { type: "submitted" });
-  expect(deriveMascotMood(state, mascot)).toBe("happy");
+  expect(deriveMascotMood(state, mascot)).toBe("angry");
 });
 
 test("mascot draft overrides pause the turn clock display", () => {
   const state = stateWith("a", []);
   const mascot = engagedMascot(state);
   state.turns.set("a", START);
-  state.draft = "/consult codex";
-  expect(timingAt(state, mascot, START)).toEqual(["confused", null]);
-  state.draft = "/chestrator build";
+  state.focus = "composer";
+  for (const [draft, mood] of [
+    ["/consult codex", "confused"],
+    ["/new claude", "happy"],
+    ["/chestrator build", "orchestrating"],
+  ] as const) {
+    state.draft = draft;
+    expect(timingAt(state, mascot, START)).toEqual([mood, null]);
+  }
+  state.draft = "build";
+  state.focus = "orchestrate";
+  expect(timingAt(state, mascot, START)).toEqual(["orchestrating", null]);
+});
+
+test("mascot inspects the list after engagement until idle sleep, unless a target is running", () => {
+  const state = stateWith("a", []);
+  const mascot = initialMascot();
   expect(timingAt(state, mascot, START)).toEqual(["happy", null]);
+  handleMascotEvent(mascot, state, { type: "interact" }, START);
+  const sleep = START + SLEEPY_MS + 1;
+  expect(timingAt(state, mascot, sleep - 1)).toEqual(["inspecting", sleep]);
+  expect(timingAt(state, mascot, sleep)).toEqual(["sleeping", null]);
+  state.turns.set("a", START);
+  expect(timingAt(state, mascot, sleep)).toEqual(["angry", null]);
+});
+
+function typeDraft(state: TuiState, mascot: MascotState, text: string, now: number) {
+  state.draft = text;
+  handleMascotEvent(mascot, state, { type: "draft", typed: true }, now);
+}
+
+test("only consecutive exclamations override a typed question and its deadline", () => {
+  const state = stateWith("a", []);
+  state.focus = "composer";
+  const mascot = engagedMascot(state);
+  typeDraft(state, mascot, "why? ! now!", START);
+  const end = START + 3000;
+  expect(timingAt(state, mascot, START)).toEqual(["confused", end]);
+  typeDraft(state, mascot, "why? !! now!", START + 500);
+  expect(timingAt(state, mascot, START + 500)).toEqual(["angry", null]);
+  typeDraft(state, mascot, "why? !", end - 1);
+  expect(timingAt(state, mascot, end - 1)).toEqual(["confused", end]);
+  expect(timingAt(state, mascot, end)).toEqual(["happy", START + SLEEPY_MS + 1]);
 });
 
 test("mascot skips cooking on a numeric prompt answer", () => {
   const state = stateWith("a", []);
+  state.focus = "composer";
   const mascot = initialMascot();
   handleMascotEvent(mascot, state, { type: "submit", text: "/1", focus: "composer" }, START);
   expect(deriveMascotMood(state, mascot, START)).toBe("happy");
@@ -1166,6 +1206,7 @@ test("mascot skips cooking on a numeric prompt answer", () => {
 test("mascot sleeps after the latest marked activity and wakes to a marked question", () => {
   const state = stateWith("a", []);
   const mascot = engagedMascot(state);
+  state.focus = "composer";
   state.marked = new Set(["b", "c"]);
   setTimeline(state, "b", {
     loaded: true,
@@ -1184,6 +1225,7 @@ test("mascot sleeps after the latest marked activity and wakes to a marked quest
 test("mascot uses the interaction clock even without a session", () => {
   const state = stateWith(null, []);
   state.sessions = [];
+  state.focus = "composer";
   const mascot = engagedMascot(state);
   const end = START + SLEEPY_MS + 1;
   expect(nextMascotDeadline(state, mascot, START)).toBe(end);
@@ -1233,7 +1275,7 @@ test("mascot holds the first observed start through updates until the session st
   state.sessions = [{ ...session("a", "alpha", now), state: "running" }];
   expect(deriveMascotMood(state, mascot, now)).toBe("angry");
   state.sessions = [session("a", "alpha", now)];
-  expect(timingAt(state, mascot, now)).toEqual(["happy", now + SLEEPY_MS + 1]);
+  expect(timingAt(state, mascot, now)).toEqual(["inspecting", now + SLEEPY_MS + 1]);
   state.sessions = [{ ...session("a", "alpha", now), state: "running" }];
   expect(deriveMascotMood(state, mascot, now)).toBe("cooking");
 });
@@ -1252,7 +1294,15 @@ function checkAnimation(mascot: MascotState) {
 }
 
 test("every mascot variant animates within the composer slot", () => {
-  for (const mood of ["happy", "confused", "cooking", "angry", "sleeping"] as const) {
+  for (const mood of [
+    "happy",
+    "confused",
+    "cooking",
+    "angry",
+    "sleeping",
+    "inspecting",
+    "orchestrating",
+  ] as const) {
     for (const variant of [0, 1, 2] as const) {
       checkAnimation({ ...initialMascot(), mood, variant });
     }

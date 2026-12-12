@@ -135,6 +135,7 @@ interface Widgets {
 export type TuiEvent =
   | { type: "pan"; event: PanEvent }
   | { type: "interact" }
+  | { type: "draft"; typed: boolean }
   | { type: "submit"; text: string; focus: Focus }
   | { type: "submitted" }
   | { type: "draw"; width: number; height: number; suspended: boolean; spinning: boolean }
@@ -388,7 +389,7 @@ export class TuiApp {
     this.status = programStatus(this.state, "idle");
     this.w = layout(renderer);
     this.w.scroll.verticalScrollBar.onChange = () => this.onScrolled();
-    this.w.composer.onContentChange = () => this.onDraft();
+    this.w.composer.onContentChange = () => this.onDraft(this.w.composer.plainText, true);
     this.w.listBox.onMouseDown = (event) => this.onListClick(event);
     this.w.composerBox.onMouseDown = () => this.focusComposer();
     this.w.info.onMouseDown = () => this.focusComposer();
@@ -1033,13 +1034,17 @@ export class TuiApp {
 
   /** Replace the composer's text, the cursor at its end. */
   private setDraft(text: string) {
+    this.onDraft(text, false);
     this.w.composer.setText(text);
     this.w.composer.gotoBufferEnd();
-    this.onDraft();
   }
 
-  private onDraft() {
-    this.state.draft = this.w.composer.plainText;
+  private onDraft(text: string, typed: boolean) {
+    if (text === this.state.draft) {
+      return;
+    }
+    this.state.draft = text;
+    this.emit({ type: "draft", typed });
     this.scheduleRedraw();
   }
 

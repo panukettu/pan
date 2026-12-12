@@ -78,11 +78,11 @@ Plain `pan` opens the host TUI (OpenTUI).
 - Info line in the composer's top border (like the `sessions (N)` title, which also shows `shown/total · filter "…"` when filtered): `profile · folder@branch · name` for the target. The profile is in its provider's color and the name or latest message in its own. `folder@branch` is where new sessions start (`repo/worktree` in a worktree), with `●` dirty, `↑`ahead, `↓`behind. With marks, `folder@branch · 3 marked`. At the right end: `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
 - Notices (`copied 14 chars`, errors, `sent to N sessions`) sit at the right of the composer's bottom border.
 - Composer.
-- Status line: focused mode chip (`list` / `groups` / `write` / `panchestrator`), permission mode right after it (`[ write ] auto [opus 5.5 …]` — the selected session's mode, else new sessions' mode, or launch permissions while in `opt+p` panchestrator mode), `⚑ N waiting`, the selection as `[model@effort]` (filled with context use), and key hints.
+- The status line starts with the selected session’s permission mode, the default for new sessions if none is selected, or the launch permissions in panchestrator mode. It also shows sleep prevention, connection warnings, `⚑ N waiting`, the selected session’s `[model@effort]` with context fill, and key hints for the current focus.
 - Focus and navigation:
   - Typing sends to the marked or selected sessions.
   - `→` / `enter` on a row writes to it; `←` in an empty composer (or `esc`) returns to the list; clicking selects a row or the composer.
-  - The focused box takes the color of the status line's mode chip.
+  - A colored border marks the focused box.
   - `/` on the list starts a command; `ctrl+f` opens the filter; `shift+tab` steps `/perm` (`ask` → `auto` → `full`) for the selected session and new sessions. `ctrl+f` and `shift+tab` also work in the composer.
 
 #### Commands
@@ -144,7 +144,11 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - `opt+j` / `opt+k` select the session below / above; `opt+h` / `opt+l` go back / forward through the sessions selected this run (also works in the list).
 - `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
 - `opt+space` marks / unmarks the selected session for a shared message (`space` in the list).
-- At 80 columns by 22 rows or larger, an animated pan mascot sits beside the composer. It starts `happy` and looks happy while drafting `/new`, `/chestrator`, or a panchestrator launch. For up to 5 idle minutes it stays `happy` after a statement (a reply that doesn’t end in `?`) and looks `confused` after a question. It starts `sleeping` after more than 5 idle minutes. Pending prompts, `/ask`, and `/consult` also make it `confused`. During a turn it starts `cooking`, looks `confused` after 2 minutes, and gets `angry` after 5 minutes. Three or more failed tool calls in one turn also make it flash `angry` for 3 seconds.
+- At 80 columns by 22 rows or larger, an animated pan mascot sits to the left of the composer. It starts `happy`.
+  - After the first interaction, the mascot shows `inspecting` in the list. In the composer it looks `confused` if a target’s latest reply ends in `?` and `happy` otherwise. After more than 5 idle minutes it switches to `sleeping`.
+  - Drafting `/new` shows `happy`. Drafting `/chestrator` or entering panchestrator mode shows `orchestrating`. Pending prompts, `/ask`, and `/consult` show `confused`.
+  - Typing or pasting a new `?` flashes `confused` for 3 seconds. Restoring a draft or recalling history skips the flash. Two or more consecutive exclamation marks (`!!`) in the draft show `angry`.
+  - During a turn the mascot starts `cooking`, looks `confused` after 2 minutes, and gets `angry` after 5 minutes. The third failed tool call in a turn and each subsequent failure flash `angry` for 3 seconds.
 
 #### Copy
 
@@ -162,7 +166,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - List pane height equals its rows (max 42% of the screen).
 - The usage panel shrinks below 130 columns; below 100 columns it moves above the sessions with a source's windows side by side, wrapping under its label. Window labels too long for the side panel get their own row.
 - `opt+u` steps through usage views: panel → one-line summary in the sessions box's bottom border → no usage → panel. Without enough rows for the panel, the summary moves to the border automatically.
-- Narrow lines drop parts by priority: the status line keeps the mode chip + bracket; the info line keeps the profile and name.
+- On narrow screens the status line prioritizes alerts, the model bracket, and the first two key hints. The info line prioritizes the profile and name.
 - `q` or `ctrl+c` quits.
 
 ### Dev

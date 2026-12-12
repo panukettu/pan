@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { MASCOT_SLOT } from "../src/tui/mascot.ts";
 import { tempHome } from "./tui-harness.ts";
 import { Screen } from "./vt.ts";
 
@@ -64,6 +65,13 @@ test("PTY: start a session, a background prompt rings, titles and reports to Rex
     const first = await until("日本語のレビュー");
     const row = first.split("\n").find((l) => l.includes("日本語"))!;
     expect(Bun.stringWidth(row.trimEnd())).toBe(COLS);
+    expect(
+      screen
+        .lines()
+        .findLast((line) => line.includes("│› "))
+        ?.indexOf("│"),
+    ).toBe(MASCOT_SLOT);
+    expect(screen.lines().at(-1)).toMatch(/^ask +.*enter write/u);
     await type("j");
     await type("k");
     await type("\t");

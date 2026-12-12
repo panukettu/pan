@@ -31,12 +31,15 @@ export const TURN_CONFUSED_MS = 2 * 60_000;
 export const TURN_ANGRY_MS = 5 * 60_000;
 export const SLEEPY_MS = 5 * 60_000;
 export const ANGRY_FLASH_MS = 3000;
+const CONFUSED_FLASH_MS = 3000;
 const FAILED_TOOLS_ANGRY = 3;
 const AMBIENT_MS = 900;
 
 export interface MascotState {
   engaged: boolean;
   pendingCook: boolean;
+  draftQuestions: number;
+  confusedUntil: number;
   failedTools: Map<string, Set<string>>;
   angryUntil: Map<string, number>;
   observedTurns: Map<string, number>;
@@ -67,7 +70,9 @@ interface SgrBrush {
 }
 
 const CSI = "\x1b[";
-const NEW_OR_ORCH_RE = /^\/(?:new|chestrator)(?:\s|$)/u;
+const NEW_RE = /^\/new(?:\s|$)/u;
+const ORCHESTRATOR_RE = /^\/chestrator(?:\s|$)/u;
+const ANGRY_RE = /!{2,}/u;
 const ASK_OR_CONSULT_RE = /^\/(?:ask|consult)(?:\s|$)/u;
 const TRAILING_WRAP_RE = /["')`\]*_]+$/u;
 const WHITESPACE_RE = /\s+/u;
@@ -82,6 +87,8 @@ export function initialMascot(): MascotState {
   return {
     engaged: false,
     pendingCook: false,
+    draftQuestions: 0,
+    confusedUntil: 0,
     failedTools: new Map(),
     angryUntil: new Map(),
     observedTurns: new Map(),
@@ -201,6 +208,8 @@ const COMPILED: CompiledCache = {
   cooking: compileMood("cooking"),
   angry: compileMood("angry"),
   sleeping: compileMood("sleeping"),
+  inspecting: compileMood("inspecting"),
+  orchestrating: compileMood("orchestrating"),
 };
 
 function isActive(session: SessionInfo) {
@@ -264,14 +273,14 @@ function endsWithQuestion(state: TuiState, session: SessionInfo): boolean {
 }
 
 function composerOverride(state: TuiState): MascotMood | null {
-  if (state.focus === "orchestrate") {
-    return "happy";
-  }
   const draft = state.draft.trimStart();
-  if (NEW_OR_ORCH_RE.test(draft)) {
+  if (ASK_OR_CONSULT_RE.test(draft)) {
+    return "confused";
+  }
+  if (NEW_RE.test(draft)) {
     return "happy";
   }
-  return ASK_OR_CONSULT_RE.test(draft) ? "confused" : null;
+  return state.focus === "orchestrate" || ORCHESTRATOR_RE.test(draft) ? "orchestrating" : null;
 }
 
 interface MoodTiming {
@@ -300,18 +309,29 @@ function idleMood(state: TuiState, mascot: MascotState, now: number): MoodTiming
   if (now - lastAt > SLEEPY_MS) {
     return { mood: "sleeping", deadline: null };
   }
+  const deadline = lastAt + SLEEPY_MS + 1;
+  if (state.focus === "list") {
+    return { mood: "inspecting", deadline };
+  }
   const question = sessions.some((session) => endsWithQuestion(state, session));
-  return { mood: question ? "confused" : "happy", deadline: lastAt + SLEEPY_MS + 1 };
+  return { mood: question ? "confused" : "happy", deadline };
 }
 
-function steadyMood(state: TuiState, mascot: MascotState): MascotMood | null {
+function priorityMood(state: TuiState, mascot: MascotState, now: number): MoodTiming | null {
   if (state.prompts.length > 0) {
-    return "confused";
+    return { mood: "confused", deadline: null };
   }
   if (mascot.pendingCook) {
-    return "cooking";
+    return { mood: "cooking", deadline: null };
   }
-  return composerOverride(state) ?? (mascot.engaged ? null : "happy");
+  if (ANGRY_RE.test(state.draft)) {
+    return { mood: "angry", deadline: null };
+  }
+  if (now < mascot.confusedUntil) {
+    return { mood: "confused", deadline: mascot.confusedUntil };
+  }
+  const mood = composerOverride(state) ?? (mascot.engaged ? null : "happy");
+  return mood ? { mood, deadline: null } : null;
 }
 
 function moodTiming(state: TuiState, mascot: MascotState, now: number): MoodTiming {
@@ -322,9 +342,9 @@ function moodTiming(state: TuiState, mascot: MascotState, now: number): MoodTimi
   if (until > now) {
     return { mood: "angry", deadline: until };
   }
-  const mood = steadyMood(state, mascot);
-  if (mood) {
-    return { mood, deadline: null };
+  const priority = priorityMood(state, mascot, now);
+  if (priority) {
+    return priority;
   }
   const start = activeTurnStart(state, mascot);
   return start === undefined ? idleMood(state, mascot, now) : runningMood(start, now);
@@ -458,6 +478,14 @@ function handlePanEvent(mascot: MascotState, state: TuiState, event: PanEvent, n
   }
 }
 
+function onDraft(mascot: MascotState, text: string, typed: boolean, now: number) {
+  const questions = text.split("?").length - 1;
+  if (typed && questions > mascot.draftQuestions) {
+    mascot.confusedUntil = now + CONFUSED_FLASH_MS;
+  }
+  mascot.draftQuestions = questions;
+}
+
 export function handleMascotEvent(
   mascot: MascotState,
   state: TuiState,
@@ -472,8 +500,8 @@ export function handleMascotEvent(
     mascot.pendingCook = isCookingSubmit(event.text, event.focus);
   } else if (event.type === "submitted") {
     mascot.pendingCook = false;
-  } else if (event.type === "draw") {
-    pruneSessions(mascot, state);
+  } else if (event.type === "draft") {
+    onDraft(mascot, state.draft, event.typed, now);
   } else if (event.type === "pan") {
     handlePanEvent(mascot, state, event.event, now);
   }
@@ -552,13 +580,14 @@ function refresh(view: MascotView) {
 }
 
 function onDraw(view: MascotView, event: Extract<TuiEvent, { type: "draw" }>) {
+  pruneSessions(view.mascot, view.state);
   const { widget } = view;
   const slot = mascotSlot(event.width, event.height);
   const visible = slot.rows > 0;
   widget.visible = visible;
   widget.width = visible ? MASCOT_WIDTH : 0;
   widget.height = slot.rows;
-  widget.marginLeft = visible ? MASCOT_GAP : 0;
+  widget.marginRight = visible ? MASCOT_GAP : 0;
   view.suspended = event.suspended;
   view.spinning = event.spinning;
   refresh(view);
@@ -571,8 +600,8 @@ function onStateEvent(view: MascotView) {
   const { mood, deadline } = moodTiming(view.state, view.mascot, Date.now());
   if (syncMascot(view.mascot, mood)) {
     paint(view);
-    syncDeadline(view, deadline);
   }
+  syncDeadline(view, deadline);
 }
 
 function onSpin(view: MascotView, count: number) {
@@ -620,7 +649,7 @@ export function mountMascot(host: MascotHost): (width: number, height: number) =
     spinning: false,
     deadline: null,
   };
-  host.row.add(widget);
+  host.row.add(widget, 0);
   const unsubscribe = host.subscribe((event) => onEvent(view, event));
   host.renderer.once(CliRenderEvents.DESTROY, () => {
     unsubscribe();
