@@ -5,6 +5,8 @@ const paths = {
   search: "M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0",
   sidebar: "M4 4h16v16H4zM10 4v16",
   folder: "M3 6h7l2 2h9v11H3z",
+  branch:
+    "M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm0 0c0-6 12 0 12-6m0 0a3 3 0 1 0 0-6 3 3 0 1 0 0 6Z",
   send: "M12 20V4m-7 7 7-7 7 7",
   stop: "M6 6h12v12H6z",
   refresh: "M4 10a8 8 0 1 1 1 6M4 4v6h6",

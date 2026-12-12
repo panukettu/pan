@@ -20,6 +20,7 @@ export interface Bridge {
     messages: { openLink: string };
     requests: Requests & {
       folder: { params: string; response: string };
+      branch: { params: string; response: string };
       project: { params: undefined; response: string };
     };
   }>;

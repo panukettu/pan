@@ -229,10 +229,12 @@ function LakeView({ mood, theme }: LakeProps) {
     shore(paint, colors.getPropertyValue("--base").trim());
   }, [theme]);
   return (
-    <div className="lake" aria-hidden="true">
-      <canvas width="384" height="128" ref={canvas} />
-      <div className="stars" />
-      <Mascot mood={mood} />
+    <div className="scene" aria-hidden="true">
+      <div className="lake">
+        <canvas width="384" height="128" ref={canvas} />
+        <div className="stars" />
+        <Mascot mood={mood} />
+      </div>
     </div>
   );
 }

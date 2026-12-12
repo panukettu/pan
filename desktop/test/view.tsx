@@ -10,9 +10,19 @@ if (location.search.includes("offline")) {
   const profiles = client.profiles;
   client.profiles = async () => {
     client.profiles = profiles;
-    throw new Error("offline");
+    throw new Error("pan changed ports");
   };
 }
 createRoot(document.body).render(
-  <App api={client} folder={async () => "/garden"} initialFolder="/studio" />,
+  <App
+    api={client}
+    branch={async (cwd) => (cwd === "/studio" ? "feature/mint" : "")}
+    folder={async () => {
+      await new Promise((resolve) =>
+        globalThis.addEventListener("folder-picked", resolve, { once: true }),
+      );
+      return "/garden";
+    }}
+    initialFolder="/studio"
+  />,
 );

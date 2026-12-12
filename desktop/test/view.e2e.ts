@@ -43,31 +43,22 @@ test("launch, resume after a disconnect and answer a prompt", async () => {
     page.setDefaultTimeout(4000);
     const errors: Error[] = [];
     page.on("pageerror", (error) => errors.push(error));
-    await pan.start({ agents: [{ profile: "claude" }], text: "different folder", cwd: "/studio" });
-    await page.goto(server.url + "?offline&url=ws://127.0.0.1:" + daemon.port + "/ws");
-    await page.getByText("offline", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "new session" }).click();
-    await page.getByRole("button", { name: /pan is offline/ }).click();
-    await page.getByText("connected", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "choose folder" }).click();
-    await page.getByRole("textbox", { name: "message" }).fill("plant some mint");
-    await page.keyboard.press("Enter");
-    await page.getByText("codex heard: plant some mint").waitFor();
-    await page.getByRole("textbox", { name: "message" }).fill("a draft");
-    await page.keyboard.press("Control+n");
-    expect(await page.getByRole("textbox", { name: "message" }).inputValue()).toBe("a draft");
+    const older = await pan.start({
+      agents: [{ profile: "claude" }],
+      text: "different folder",
+      cwd: "/studio",
+    });
+    await launch(page, server.url);
     await restart(page);
     await page.keyboard.press("Meta+n");
-    await page.getByRole("searchbox").fill("garden");
+    await history(page, older.sessions[0]!.id);
     await page.getByRole("complementary").getByText("title codex").click();
     await page.getByText("codex heard: plant some mint").waitFor();
     expect(await page.getByRole("textbox", { name: "message" }).inputValue()).toBe("a draft");
-    await page.getByRole("textbox", { name: "message" }).fill("PERMIT");
-    await page.keyboard.press("Enter");
-    await page.getByRole("button", { name: "Deny" }).click();
-    await page.getByText("codex heard: PERMIT (deny)").waitFor();
+    await permission(page);
     expect(await page.getByText("codex heard: plant some mint").count()).toBe(1);
     await links(page);
+    await longDraft(page);
     await failedSend(page);
     await checkTheme(page);
     expect(errors).toEqual([]);
@@ -76,6 +67,61 @@ test("launch, resume after a disconnect and answer a prompt", async () => {
     await server.stop(true);
   }
 }, 25_000);
+
+async function launch(page: Page, url: URL) {
+  await page.goto(url + "?offline&url=ws://127.0.0.1:" + daemon.port + "/ws");
+  await page.getByText("offline", { exact: true }).waitFor();
+  expect(await page.getByRole("button", { name: /pan is offline/ }).innerText()).toContain(
+    "pan changed ports",
+  );
+  await page.getByRole("button", { name: "new session" }).click();
+  await page.getByRole("button", { name: /pan is offline/ }).click();
+  await page.getByText("connected", { exact: true }).waitFor();
+  await checkLayout(page);
+  await pickFolder(page);
+  await page.getByText("feature/mint").waitFor({ state: "hidden" });
+  await page.getByRole("textbox", { name: "message" }).fill("plant some mint");
+  await page.keyboard.press("Enter");
+  await page.getByText("codex heard: plant some mint").waitFor();
+  await page.getByRole("textbox", { name: "message" }).fill("a draft");
+  await page.keyboard.press("Control+n");
+  expect(await page.getByRole("textbox", { name: "message" }).inputValue()).toBe("a draft");
+}
+
+async function pickFolder(page: Page) {
+  const picker = page.getByRole("button", { name: "choose folder" });
+  await picker.click();
+  expect(await picker.isDisabled()).toBe(true);
+  await page.evaluate(() => dispatchEvent(new Event("folder-picked")));
+}
+
+async function history(page: Page, id: string) {
+  const search = page.getByRole("searchbox");
+  await search.fill("garden");
+  await page.keyboard.press("Meta+b");
+  await page.keyboard.press("Meta+b");
+  expect(await search.inputValue()).toBe("garden");
+  await search.clear();
+  await pan.rename({ id, name: "older session" });
+  const nav = page.getByRole("navigation");
+  await nav.getByText("older session").waitFor();
+  expect(await nav.getByRole("button").first().innerText()).toContain("title codex");
+}
+
+async function permission(page: Page) {
+  const input = page.getByRole("textbox", { name: "message" });
+  await input.fill("PERMIT");
+  await input.press("Enter");
+  const deny = page.getByRole("button", { name: "deny", exact: true });
+  await deny.waitFor();
+  await input.fill("next");
+  await input.press("Enter");
+  expect(await input.inputValue()).toBe("next");
+  await input.press("Shift+Enter");
+  expect(await input.inputValue()).toBe("next\n");
+  await deny.click();
+  await page.getByText("codex heard: PERMIT (deny)").waitFor();
+}
 
 async function restart(page: Page) {
   const port = daemon.port!;
@@ -87,12 +133,46 @@ async function restart(page: Page) {
   expect(await page.getByRole("textbox", { name: "message" }).inputValue()).toBe("a draft");
 }
 
+async function checkLayout(page: Page) {
+  const agent = page.getByRole("button", { name: "codex", exact: true });
+  const input = page.getByRole("textbox", { name: "message" });
+  const art = page.locator("canvas");
+  expect((await agent.boundingBox())!.y).toBeLessThan((await art.boundingBox())!.y);
+  await page.getByText("feature/mint").waitFor();
+  const before = (await input.boundingBox())!;
+  expect(before.y).toBeGreaterThan(page.viewportSize()!.height - 70);
+  await input.fill("a long first line\nmore\nlast");
+  const after = (await input.boundingBox())!;
+  expect(after.y).toBeLessThan(before.y);
+  expect(after.height).toBeGreaterThan(before.height);
+  await page.setViewportSize({ width: 1152, height: 320 });
+  const scene = (await art.boundingBox())!;
+  const mascot = (await page.locator(".lake .pan").boundingBox())!;
+  expect(mascot.y + mascot.height).toBeGreaterThan(scene.y + 0.75 * scene.height);
+  await page.setViewportSize({ width: 1152, height: 768 });
+  await input.clear();
+}
+
 async function links(page: Page) {
   const input = page.getByRole("textbox", { name: "message" });
   await input.fill("[help](https://example.org) [x](file:/a)");
   await input.press("Enter");
   await page.getByRole("button", { name: "help", exact: true }).waitFor();
   expect(await page.getByRole("button", { name: "x", exact: true }).count()).toBe(0);
+}
+
+async function longDraft(page: Page) {
+  const input = page.getByRole("textbox", { name: "message" });
+  await input.fill("a long message\n".repeat(36) + "last line");
+  await input.press("Enter");
+  await page.getByText(/codex heard: a long message/).waitFor();
+  await page.getByText("idle", { exact: true }).waitFor();
+  await input.fill("a long draft\n".repeat(10));
+  await page.waitForFunction(() => {
+    const status = document.querySelector(".messages footer")!;
+    const pane = document.querySelector(".scroll")!;
+    return status.getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom;
+  });
 }
 
 async function failedSend(page: Page) {

@@ -20,7 +20,12 @@ const rpc = Electroview.defineRPC<Bridge>({
 });
 export const view = new Electroview({ rpc });
 
+document.addEventListener("dragover", (event) => event.preventDefault());
+document.addEventListener("drop", (event) => event.preventDefault());
 document.addEventListener("click", (event) => {
+  if (event.detail && globalThis.getSelection()?.toString()) {
+    return;
+  }
   if (event.target instanceof HTMLButtonElement && event.target.dataset["url"]) {
     rpc.send.openLink(event.target.dataset["url"]);
   }
@@ -50,14 +55,18 @@ try {
   root.render(
     <App
       api={api}
+      branch={async (cwd) => rpc.request.branch(cwd)}
       initialFolder={initialFolder}
       folder={async (path) => rpc.request.folder(path, { maxRequestTime: Infinity })}
     />,
   );
 } catch {
   root.render(
-    <button className="error" type="button" onClick={() => location.reload()}>
-      retry startup
-    </button>,
+    <>
+      <header />
+      <button className="error" type="button" onClick={() => location.reload()}>
+        retry startup
+      </button>
+    </>,
   );
 }

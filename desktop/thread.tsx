@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useCallback, useRef } from "react";
 
 import type { Item, MdBlock, MdSpan, PendingPrompt, SessionDetail } from "../src/client/client.ts";
 import { parseMarkdown } from "../src/shared/markdown.ts";
@@ -96,26 +96,53 @@ interface ThreadProps {
   mood: Mood;
   desk: Workspace;
 }
+function pinPosition(pane: HTMLElement) {
+  const remaining = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+  return remaining < 48 ? pane.scrollTop : null;
+}
+
+function useScroll() {
+  const pinned = useRef<number | null>(0);
+  const ref = useCallback((pane: HTMLDivElement | null) => {
+    if (!pane?.firstElementChild) {
+      return undefined;
+    }
+    const observer = new ResizeObserver(() => {
+      if (pinned.current !== null) {
+        pane.scrollTop = pane.scrollHeight;
+        pinned.current = pane.scrollTop;
+      }
+    });
+    observer.observe(pane);
+    observer.observe(pane.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+  return {
+    ref,
+    onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.target instanceof Element && event.target.closest("summary")) {
+        const pane = event.currentTarget;
+        pinned.current = null;
+        requestAnimationFrame(() => {
+          pinned.current = pinPosition(pane);
+        });
+      }
+    },
+    onScroll: (event: React.UIEvent<HTMLDivElement>) => {
+      const pane = event.currentTarget;
+      if (pane.scrollTop !== pinned.current) {
+        pinned.current = pinPosition(pane);
+      }
+    },
+  };
+}
+
 export function Thread({ detail, mood, desk }: ThreadProps) {
   const { session, items, prompts } = detail;
-  const scroll = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
-  useLayoutEffect(() => {
-    const pane = scroll.current;
-    if (pane && pinned.current) {
-      pane.scrollTop = pane.scrollHeight;
-    }
-  }, [items, prompts]);
+  const scroll = useScroll();
   return (
     <>
-      <div
-        className="scroll"
-        ref={scroll}
-        onScroll={(event) => {
-          const pane = event.currentTarget;
-          pinned.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 48;
-        }}
-      >
+      <div className="scroll" {...scroll}>
         <div className="messages">
           {items.map((item) => (
             <Message item={item} key={item.id} profile={session.profile} />
@@ -156,7 +183,7 @@ function Prompt({ prompt, desk }: PromptProps) {
             })
           }
         >
-          {option.label}
+          {prompt.kind === "permission" ? option.label.toLowerCase() : option.label}
         </button>
       ))}
     </section>

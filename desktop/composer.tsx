@@ -1,14 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 
 import type { PermissionMode, Profile, SessionInfo } from "../src/client/client.ts";
 import { tildify } from "../src/shared/format.ts";
 import type { Workspace } from "./desk.ts";
 import { Icon, Mark } from "./icons.tsx";
 
-interface ComposerProps {
-  desk: Workspace;
+export interface Project {
+  branch: (cwd: string) => Promise<string>;
   initialFolder: string;
   folder: (path: string) => Promise<string>;
+}
+
+interface PaneProps extends Project {
+  desk: Workspace;
+  children: ReactNode;
 }
 
 interface AgentsProps {
@@ -40,41 +45,13 @@ function Agents({ profiles, selected, onChange }: AgentsProps) {
   );
 }
 
-interface ContextProps {
-  session?: SessionInfo;
-  cwd: string;
-  onFolder: () => void;
+interface ModeProps {
   permissions: PermissionMode;
   onPermissions: (mode: PermissionMode) => void;
 }
-
 const modes: PermissionMode[] = ["ask", "auto", "full"];
 
-function Context({ session, cwd, onFolder, permissions, onPermissions }: ContextProps) {
-  if (session) {
-    return (
-      <footer className="context">
-        <Icon name="folder" size={16} />
-        <span className="trim" title={session.cwd}>
-          {tildify(session.cwd)}
-        </span>
-        <span className="permissions">{session.permissions}</span>
-      </footer>
-    );
-  }
-  return (
-    <footer className="context">
-      <button type="button" aria-label="choose folder" onClick={onFolder} title={cwd}>
-        <Icon name="folder" />
-        <span className="trim">{tildify(cwd)}</span>
-        <Icon name="down" size={14} />
-      </button>
-      <Mode permissions={permissions} onPermissions={onPermissions} />
-    </footer>
-  );
-}
-
-function Mode({ permissions, onPermissions }: Pick<ContextProps, "permissions" | "onPermissions">) {
+function Mode({ permissions, onPermissions }: ModeProps) {
   return (
     <label className="mode">
       <Icon name="shield" size={16} />
@@ -98,7 +75,7 @@ function Mode({ permissions, onPermissions }: Pick<ContextProps, "permissions" |
   );
 }
 
-async function pickFolder(props: ComposerProps, cwd: string, change: (path: string) => void) {
+async function pickFolder(props: PaneProps, cwd: string, change: (path: string) => void) {
   try {
     change(await props.folder(cwd));
   } catch (error) {
@@ -177,19 +154,14 @@ function Input(draft: Draft) {
     <textarea
       key={selected}
       ref={input}
-      rows={2}
+      rows={1}
       placeholder={session ? "reply…" : "what’s cooking?"}
       aria-label="message"
       value={text}
       readOnly={busy}
       onChange={(event) => change(event.target.value)}
       onKeyDown={(event) => {
-        if (
-          event.key === "Enter" &&
-          !draft.running &&
-          !event.shiftKey &&
-          !event.nativeEvent.isComposing
-        ) {
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
           void send(draft);
         }
@@ -198,19 +170,41 @@ function Input(draft: Draft) {
   );
 }
 
-function Controls(draft: Draft) {
-  const { desk, session, running, disabled, active, setAgents } = draft;
-  return (
-    <div className="controls">
-      {session ? (
-        <span className="identity">
-          <Mark provider={session.provider} />
-          <span className="trim">
-            {[session.profile, session.model].filter(Boolean).join(" · ")}
-          </span>
+function Profiles({ desk, session, active, setAgents }: Draft) {
+  if (session) {
+    return (
+      <div className="identity">
+        <Mark provider={session.provider} />
+        <span className="trim">
+          {[session.profile, session.model, session.effort].filter(Boolean).join(" · ")}
         </span>
+      </div>
+    );
+  }
+  return <Agents profiles={desk.snapshot().profiles} selected={active} onChange={setAgents} />;
+}
+
+function readOnly(session?: SessionInfo) {
+  return session?.transcriptOnly || session?.busyElsewhere;
+}
+
+function Command(draft: Draft) {
+  const { desk, session, permissions, setPermissions, running, disabled } = draft;
+  if (readOnly(session)) {
+    return <span className="locked">read only</span>;
+  }
+  return (
+    <div className="command">
+      <span className="chevron" aria-hidden="true">
+        ❯
+      </span>
+      <div className="entry" data-draft={draft.text}>
+        <Input {...draft} />
+      </div>
+      {session ? (
+        session.permissions && <span className="permissions">{session.permissions}</span>
       ) : (
-        <Agents profiles={desk.snapshot().profiles} selected={active} onChange={setAgents} />
+        <Mode permissions={permissions} onPermissions={setPermissions} />
       )}
       <button
         type="button"
@@ -225,37 +219,130 @@ function Controls(draft: Draft) {
   );
 }
 
-export function Composer(props: ComposerProps) {
-  const draft = useDraft(props.desk, props.initialFolder);
-  const { selected, session, cwd, setCwd, permissions, setPermissions } = draft;
-  if (selected && !session) {
-    return null;
-  }
-  if (session?.transcriptOnly || session?.busyElsewhere) {
-    return (
-      <div className="compose">
-        <footer className="context">
-          <span className="trim" title={session.cwd}>
-            {tildify(session.cwd)}
-          </span>
-          read only
-        </footer>
-      </div>
-    );
-  }
+interface LocationProps {
+  cwd: string;
+  onFolder?: () => Promise<void>;
+  branch: string;
+}
+
+function Path({ cwd, onFolder }: Omit<LocationProps, "branch">) {
+  const [picking, choose] = useTransition();
+  const label = (
+    <>
+      <Icon name="folder" size={16} />
+      <span className="trim">
+        <bdi dir="ltr">{tildify(cwd)}</bdi>
+      </span>
+    </>
+  );
+  return onFolder ? (
+    <button
+      className="path"
+      type="button"
+      aria-label="choose folder"
+      disabled={picking}
+      onClick={() => choose(onFolder)}
+      title={cwd}
+    >
+      {label}
+      <Icon name="down" size={14} />
+    </button>
+  ) : (
+    <span className="path" title={cwd}>
+      {label}
+    </span>
+  );
+}
+
+function Location({ cwd, onFolder, branch }: LocationProps) {
   return (
-    <div className="compose">
-      <div className="box">
-        <Input {...draft} />
-        <Controls {...draft} />
-      </div>
-      <Context
-        session={session}
-        cwd={cwd}
-        onFolder={() => void pickFolder(props, cwd, setCwd)}
-        permissions={permissions}
-        onPermissions={setPermissions}
-      />
+    <div className="location">
+      <Path cwd={cwd} onFolder={onFolder} />
+      {branch && (
+        <>
+          <span className="branch" title={branch}>
+            <Icon name="branch" size={15} />
+            <span className="trim">
+              <bdi dir="ltr">{branch}</bdi>
+            </span>
+          </span>
+          <Clock />
+        </>
+      )}
     </div>
+  );
+}
+
+const timeFormat = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium", hour12: false });
+function Clock() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <time>{timeFormat.format(now)}</time>;
+}
+
+function useBranch(branch: Project["branch"], cwd: string, running: boolean) {
+  const [head, setHead] = useState({ cwd: "", name: "" });
+  useEffect(() => {
+    let revision = 0;
+    const update = async () => {
+      if (!cwd) {
+        return;
+      }
+      revision += 1;
+      const request = revision;
+      let name = "";
+      try {
+        name = await branch(cwd);
+      } catch {
+        name = "";
+      }
+      if (request === revision) {
+        setHead({ cwd, name });
+      }
+    };
+    void update();
+    globalThis.addEventListener("focus", update);
+    return () => {
+      revision += 1;
+      globalThis.removeEventListener("focus", update);
+    };
+  }, [branch, cwd, running]);
+  return head.cwd === cwd ? head.name : "";
+}
+
+interface PromptProps {
+  draft: Draft;
+  project: PaneProps;
+}
+
+function Prompt({ draft, project }: PromptProps) {
+  const { session, cwd, setCwd } = draft;
+  const path = session?.cwd ?? cwd;
+  const branch = useBranch(project.branch, path, draft.running);
+  return (
+    <footer className={branch ? "compose git" : "compose"}>
+      <Location
+        cwd={path}
+        branch={branch}
+        onFolder={session ? undefined : async () => pickFolder(project, cwd, setCwd)}
+      />
+      <Command {...draft} />
+    </footer>
+  );
+}
+
+export function SessionPane(props: PaneProps) {
+  const draft = useDraft(props.desk, props.initialFolder);
+  const { selected, session } = draft;
+  const loading = selected && !session;
+  return (
+    <>
+      {!loading && <Profiles {...draft} />}
+      <div className={selected ? "thread" : "home"}>{props.children}</div>
+      {!loading && <Prompt draft={draft} project={props} />}
+    </>
   );
 }

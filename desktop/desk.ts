@@ -22,6 +22,14 @@ interface State {
   responding: boolean;
 }
 
+function message(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function recent(sessions: SessionInfo[]) {
+  return sessions.toSorted((a, b) => b.updatedAt - a.updatedAt).slice(0, 250);
+}
+
 function upsert(items: Item[], next: Item) {
   const index = items.findIndex((item) => item.id === next.id);
   return index === -1 ? [...items, next] : items.with(index, next);
@@ -99,8 +107,7 @@ class Desk {
     }
   }
 
-  report = (error: unknown) =>
-    this.patch({ error: error instanceof Error ? error.message : String(error) });
+  report = (error: unknown) => this.patch({ error: message(error) });
   dismiss = () => this.patch({ error: "" });
 
   connect = async () => {
@@ -112,8 +119,8 @@ class Desk {
         void this.select(this.state.selected);
       }
       await this.refresh();
-    } catch {
-      this.patch({ connection: "offline" });
+    } catch (error) {
+      this.patch({ connection: "offline", error: message(error) });
     }
   };
 
@@ -143,7 +150,7 @@ class Desk {
     const changes = this.state.sessions.filter((session) => !before.includes(session));
     const ids = new Set(changes.map((session) => session.id));
     this.patch({
-      sessions: [...changes, ...sessions.filter((session) => !ids.has(session.id))].slice(0, 250),
+      sessions: recent([...changes, ...sessions.filter((session) => !ids.has(session.id))]),
     });
   }
 
@@ -182,7 +189,9 @@ class Desk {
     this.patch({ connection: "connected" });
     if (event.resync) {
       void this.refresh();
-      void this.select(this.state.selected);
+      if (this.state.selected) {
+        void this.select(this.state.selected);
+      }
     }
   }
   receive = (event: PanEvent) => {
@@ -195,10 +204,10 @@ class Desk {
     if (event.type === "session" && !event.session.ephemeral) {
       this.patch({
         detail: next,
-        sessions: [
+        sessions: recent([
           event.session,
           ...sessions.filter((session) => session.id !== event.session.id),
-        ].slice(0, 250),
+        ]),
       });
     } else if (next !== detail) {
       this.patch({ detail: next });

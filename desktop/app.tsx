@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import type { SessionState } from "../src/client/client.ts";
 import type { DesktopApi } from "./bridge.ts";
-import { Composer } from "./composer.tsx";
+import { SessionPane, type Project } from "./composer.tsx";
 import { title, useDesk, type Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
 import { Lake } from "./lake.tsx";
@@ -10,10 +10,8 @@ import type { Mood } from "./mascot.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { Thread } from "./thread.tsx";
 
-interface AppProps {
+interface AppProps extends Project {
   api: DesktopApi;
-  folder: (path: string) => Promise<string>;
-  initialFolder: string;
 }
 
 const moods: Record<SessionState, Mood> = {
@@ -144,38 +142,35 @@ function Problem({ desk }: Pick<ContentProps, "desk">) {
       type="button"
       onClick={offline ? () => void desk.connect() : desk.dismiss}
     >
-      {offline ? "pan is offline · run pan serve" : error}
+      {offline ? `pan is offline · ${error || "retry"}` : error}
       <Icon name={offline ? "refresh" : "close"} />
     </button>
   );
 }
 
-export function App({ api, folder, initialFolder }: AppProps) {
+export function App({ api, ...project }: AppProps) {
   const { desk, state } = useDesk(api);
   const { selected, sessions } = state;
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "overload");
   const { visible, overlay, handleSelect, toggle } = useSidebar(desk);
   return (
     <div className={visible ? "workspace" : "workspace wide"}>
-      {visible && (
-        <Sidebar
-          desk={desk}
-          sessions={sessions}
-          selected={selected}
-          theme={theme}
-          onTheme={setTheme}
-          onSelect={handleSelect}
-        />
-      )}
+      <Sidebar
+        desk={desk}
+        sessions={sessions}
+        selected={selected}
+        theme={theme}
+        onTheme={setTheme}
+        onSelect={handleSelect}
+      />
       {overlay && (
         <button className="backdrop" aria-label="close sidebar" type="button" onClick={toggle} />
       )}
       <main inert={overlay}>
         <Bar desk={desk} onToggle={toggle} />
-        <div className={selected ? "thread" : "home"}>
+        <SessionPane desk={desk} {...project}>
           <Content desk={desk} theme={theme} />
-          <Composer desk={desk} initialFolder={initialFolder} folder={folder} />
-        </div>
+        </SessionPane>
       </main>
     </div>
   );

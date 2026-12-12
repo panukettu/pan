@@ -17,7 +17,14 @@ function current() {
 }
 
 async function daemon() {
-  return wire<DaemonInfo>(await Bun.file(path.join(home, "daemon.json")).json());
+  try {
+    return wire<DaemonInfo>(await Bun.file(path.join(home, "daemon.json")).json());
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      throw new Error("run pan serve", { cause: error });
+    }
+    throw new Error("cannot read daemon.json", { cause: error });
+  }
 }
 
 async function token(port: number) {
@@ -30,7 +37,10 @@ async function token(port: number) {
 
 let opening: Promise<Profile[]> | undefined;
 async function profiles() {
-  opening ??= openClient();
+  if (opening) {
+    return opening;
+  }
+  opening = openClient();
   try {
     return await opening;
   } finally {
@@ -39,11 +49,12 @@ async function profiles() {
 }
 
 async function openClient() {
+  client?.close();
+  client = null;
   const { port } = await daemon();
   const connected = await connect(`ws://127.0.0.1:${port}/ws`, { token: async () => token(port) });
   try {
     const available = await connected.profiles();
-    client?.close();
     connected.subscribe((event) => rpc.send.event(event));
     client = connected;
     return available;
@@ -63,6 +74,28 @@ async function folder(startingFolder: string) {
   return paths[0] || startingFolder;
 }
 
+async function git(cwd: string, ...args: string[]) {
+  const child = Bun.spawn(["git", "-C", cwd, ...args], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const output = await new Response(child.stdout).text();
+  return (await child.exited) === 0 ? output.trim() : undefined;
+}
+
+async function branch(cwd: string) {
+  try {
+    const name = await git(cwd, "branch", "--show-current");
+    if (name === "") {
+      return (await git(cwd, "rev-parse", "--short", "HEAD")) ?? "";
+    }
+    return name ?? "";
+  } catch {
+    return "";
+  }
+}
+
 const rpc = BrowserView.defineRPC<Bridge>({
   handlers: {
     messages: {
@@ -75,6 +108,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
     requests: {
       profiles,
       folder,
+      branch,
       project: () => process.env["PAN_PROJECT"] ?? homedir(),
       sessions: async (query) => current().sessions(query),
       detail: async (id) => current().detail(id),
@@ -118,11 +152,13 @@ ApplicationMenu.setApplicationMenu([
   },
 ]);
 
+const url = "views://desk/index.html";
 export const window = new BrowserWindow({
   title: "pan",
   titleBarStyle: "hiddenInset",
   frame: { width: 1180, height: 780 },
-  url: "views://desk/index.html",
+  url,
   rpc,
 });
+window.webview.setNavigationRules(["^*", url]);
 window.on("close", () => client?.close());
