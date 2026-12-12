@@ -214,7 +214,11 @@ function onMessage(message: Json) {
 }
 
 if (argv.includes("/usage")) {
-  console.log("Current session: 24% used · resets 3pm (Asia/Tokyo)");
+  console.log("Current session: 24% used · 46m of 5h · resets 3pm (Asia/Tokyo)");
+  console.log(
+    "Current week (all models): 10% used · day 7 of 7 · resets Dec 13 at 5pm (Asia/Tokyo)",
+  );
+  console.log("Current week (Fable): 8% used · resets Dec 13 at 5pm (Asia/Tokyo)");
   process.exit(0);
 }
 
