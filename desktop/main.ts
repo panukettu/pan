@@ -6,8 +6,11 @@ import { ApplicationMenu, BrowserView, BrowserWindow, Utils } from "electrobun/m
 import { connect, type DaemonInfo, type PanClient, type Profile } from "../src/client/client.ts";
 import { wire } from "../src/shared/wire.ts";
 import { type Bridge, webLink } from "./bridge.ts";
+import { keyStore } from "./keyfile.ts";
+import { isCommand } from "./keys.ts";
 
 const home = process.env["PAN_HOME"] ?? path.join(homedir(), ".pan");
+const keys = keyStore(home);
 let client: PanClient | null = null;
 function current() {
   if (!client) {
@@ -107,6 +110,8 @@ const rpc = BrowserView.defineRPC<Bridge>({
     },
     requests: {
       profiles,
+      readKeys: keys.read,
+      saveKeys: keys.save,
       folder,
       branch,
       project: () => process.env["PAN_PROJECT"] ?? homedir(),
@@ -124,6 +129,9 @@ ApplicationMenu.setApplicationMenu([
   {
     label: "pan",
     submenu: [
+      { label: "settings…", action: "settings.open" },
+      { label: "keybindings…", action: "settings.keybindings" },
+      { type: "separator" },
       { label: "hide pan", role: "hide", accelerator: "Cmd+H" },
       { label: "hide others", role: "hideOthers", accelerator: "Alt+Cmd+H" },
       { label: "show all", role: "showAll" },
@@ -142,6 +150,15 @@ ApplicationMenu.setApplicationMenu([
     ],
   },
   {
+    label: "view",
+    submenu: [
+      { label: "command palette…", action: "palette.commands" },
+      { label: "switch session…", action: "session.switch" },
+      { label: "toggle sidebar", action: "view.toggleSidebar" },
+      { label: "choose theme…", action: "settings.theme" },
+    ],
+  },
+  {
     label: "window",
     submenu: [
       { label: "close", role: "close", accelerator: "Cmd+W" },
@@ -151,6 +168,13 @@ ApplicationMenu.setApplicationMenu([
     ],
   },
 ]);
+
+ApplicationMenu.on("application-menu-clicked", (event) => {
+  const { action } = wire<{ data: { action: string } }>(event).data;
+  if (isCommand(action)) {
+    rpc.send.command(action);
+  }
+});
 
 const url = "views://desk/index.html";
 export const window = new BrowserWindow({

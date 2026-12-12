@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 
 import type { SessionState } from "../src/client/client.ts";
 import type { DesktopApi } from "./bridge.ts";
 import { SessionPane, type Project } from "./composer.tsx";
+import { useControls, type Controls } from "./controls.ts";
 import { title, useDesk, type Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
+import type { KeyStore } from "./keys.ts";
 import { Lake } from "./lake.tsx";
 import type { Mood } from "./mascot.tsx";
+import { Panels } from "./panels.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { Thread } from "./thread.tsx";
 
 interface AppProps extends Project {
   api: DesktopApi;
+  keys: KeyStore;
 }
 
 const moods: Record<SessionState, Mood> = {
@@ -22,69 +26,6 @@ const moods: Record<SessionState, Mood> = {
   running: "cooking",
   idle: "happy",
 };
-
-const narrow = matchMedia("(max-width:760px)");
-function watchWidth(notify: () => void) {
-  narrow.addEventListener("change", notify);
-  return () => narrow.removeEventListener("change", notify);
-}
-function useSidebar(desk: Workspace) {
-  const compact = useSyncExternalStore(watchWidth, () => narrow.matches);
-  const [visible, setVisible] = useState(() => !narrow.matches);
-  const handleSelect = useCallback(
-    (id: string) => {
-      if (narrow.matches) {
-        setVisible(false);
-      }
-      void desk.select(id);
-      if (!id) {
-        document.querySelector("textarea")?.focus();
-      }
-    },
-    [desk],
-  );
-  useKeys(handleSelect, setVisible);
-  return {
-    visible,
-    overlay: compact && visible,
-    handleSelect,
-    toggle: () => setVisible((value) => !value),
-  };
-}
-
-function command(event: KeyboardEvent) {
-  return event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-}
-
-function useKeys(
-  handleSelect: (id: string) => void,
-  setVisible: React.Dispatch<React.SetStateAction<boolean>>,
-) {
-  useEffect(() => {
-    const keys = (event: KeyboardEvent) => {
-      if (document.querySelector("dialog[open]")) {
-        return;
-      }
-      if (event.key === "Escape" && narrow.matches) {
-        setVisible(false);
-        return;
-      }
-      if (!command(event)) {
-        return;
-      }
-      if (event.key.toLowerCase() === "n") {
-        handleSelect("");
-      } else if (event.key.toLowerCase() === "b") {
-        setVisible((value) => !value);
-      } else {
-        return;
-      }
-      event.preventDefault();
-    };
-    globalThis.addEventListener("keydown", keys);
-    return () => globalThis.removeEventListener("keydown", keys);
-  }, [handleSelect, setVisible]);
-}
 
 interface BarProps {
   desk: Workspace;
@@ -107,8 +48,9 @@ function Bar({ desk, onToggle }: BarProps) {
 interface ContentProps {
   desk: Workspace;
   theme: string;
+  controls: Controls;
 }
-function Content({ desk, theme }: ContentProps) {
+function Content({ desk, theme, controls }: ContentProps) {
   const { selected, detail, connection } = desk.snapshot();
   const mood = connection === "connected" ? "happy" : "sleeping";
   return (
@@ -116,6 +58,15 @@ function Content({ desk, theme }: ContentProps) {
       {!selected && <Lake theme={theme} mood={mood} />}
       {detail && (
         <Thread key={selected} detail={detail} desk={desk} mood={moods[detail.session.state]} />
+      )}
+      {controls.warning && (
+        <button
+          className="error"
+          type="button"
+          onClick={() => controls.run("settings.keybindings")}
+        >
+          {controls.warning}
+        </button>
       )}
       <Problem desk={desk} />
     </>
@@ -148,20 +99,23 @@ function Problem({ desk }: Pick<ContentProps, "desk">) {
   );
 }
 
-export function App({ api, ...project }: AppProps) {
+export function App({ api, keys, ...project }: AppProps) {
   const { desk, state } = useDesk(api);
   const { selected, sessions } = state;
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "overload");
-  const { visible, overlay, handleSelect, toggle } = useSidebar(desk);
+  const controls = useControls(desk, keys);
+  const { visible, overlay, select, run } = controls;
+  const panels = { controls, sessions, theme, onTheme: setTheme };
+  const toggle = () => run("view.toggleSidebar");
   return (
     <div className={visible ? "workspace" : "workspace wide"}>
       <Sidebar
-        desk={desk}
+        run={run}
+        bindings={controls.bindings}
         sessions={sessions}
         selected={selected}
         theme={theme}
-        onTheme={setTheme}
-        onSelect={handleSelect}
+        onSelect={select}
       />
       {overlay && (
         <button className="backdrop" aria-label="close sidebar" type="button" onClick={toggle} />
@@ -169,9 +123,10 @@ export function App({ api, ...project }: AppProps) {
       <main inert={overlay}>
         <Bar desk={desk} onToggle={toggle} />
         <SessionPane desk={desk} {...project}>
-          <Content desk={desk} theme={theme} />
+          <Content desk={desk} theme={theme} controls={controls} />
         </SessionPane>
       </main>
+      {controls.panel && <Panels {...panels} panel={controls.panel} />}
     </div>
   );
 }

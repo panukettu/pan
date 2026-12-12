@@ -4,12 +4,14 @@ import { createRoot } from "react-dom/client";
 import type { Listener } from "../src/client/client.ts";
 import { App } from "./app.tsx";
 import type { Bridge, DesktopApi } from "./bridge.ts";
+import type { KeyStore } from "./keys.ts";
 
 const listeners = new Set<Listener>();
 const rpc = Electroview.defineRPC<Bridge>({
   maxRequestTime: 120_000,
   handlers: {
     messages: {
+      command: (detail) => globalThis.dispatchEvent(new CustomEvent("pan-command", { detail })),
       event: (event) => {
         for (const listener of listeners) {
           listener(event);
@@ -45,6 +47,11 @@ const api: DesktopApi = {
   },
 };
 
+const keys: KeyStore = {
+  read: async () => rpc.request.readKeys(),
+  save: async (request) => rpc.request.saveKeys(request),
+};
+
 const container = document.querySelector("#root");
 if (!container) {
   throw new Error("missing root element");
@@ -55,6 +62,7 @@ try {
   root.render(
     <App
       api={api}
+      keys={keys}
       branch={async (cwd) => rpc.request.branch(cwd)}
       initialFolder={initialFolder}
       folder={async (path) => rpc.request.folder(path, { maxRequestTime: Infinity })}

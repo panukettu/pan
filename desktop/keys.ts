@@ -1,0 +1,138 @@
+import defaults from "./default-keybindings.json";
+
+export type Command = keyof typeof defaults;
+export type Bindings = typeof defaults;
+export const labels: Record<Command, string> = {
+  "session.new": "new session",
+  "session.switch": "switch session",
+  "session.refresh": "refresh sessions",
+  "view.toggleSidebar": "toggle sidebar",
+  "view.focusPrompt": "focus prompt",
+  "settings.open": "open settings",
+  "settings.theme": "choose theme",
+  "settings.keybindings": "edit keybindings.json",
+  "palette.commands": "command palette",
+};
+
+export const defaultText = `${JSON.stringify(defaults, null, 2)}\n`;
+export function isCommand(id: string): id is Command {
+  return Object.hasOwn(defaults, id);
+}
+export const commands = Object.keys(defaults).filter(isCommand);
+
+const modifiers = ["ctrl", "opt", "cmd", "shift"];
+const reserved = new Set([
+  "cmd+q",
+  "cmd+w",
+  "cmd+m",
+  "cmd+h",
+  "opt+cmd+h",
+  "ctrl+cmd+f",
+  "cmd+c",
+  "cmd+v",
+  "cmd+a",
+  "cmd+x",
+  "cmd+z",
+  "cmd+shift+z",
+  "cmd+s",
+]);
+
+function normalize(value: string) {
+  const tokens = value
+    .toLowerCase()
+    .split("+")
+    .map((part) => part.trim());
+  const key = tokens.pop() ?? "";
+  const parts = tokens.map((part) => (part === "alt" ? "opt" : part));
+  const ordered = modifiers.filter((part) => parts.includes(part));
+  if (ordered.length !== parts.length) {
+    throw new Error("invalid modifier");
+  }
+  validateKey(ordered, key);
+  return [...ordered, key].join("+");
+}
+
+function validateKey(ordered: string[], key: string) {
+  if (/^f(?:[1-9]|1[0-9])$/u.test(key)) {
+    return;
+  }
+  if (!ordered.some((part) => part !== "shift")) {
+    throw new Error("missing cmd, ctrl or opt");
+  }
+  if (!/^(?:[^\s+]|enter|space|tab|backspace|delete|arrow(?:left|right|up|down))$/u.test(key)) {
+    throw new Error("invalid key");
+  }
+}
+
+export function parseBindings(text: string): Bindings {
+  const data: unknown = JSON.parse(text);
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("expected a JSON object");
+  }
+  const map = { ...defaults };
+  for (const [id, value] of Object.entries(data)) {
+    if (!isCommand(id)) {
+      throw new Error(`unknown command · ${id}`);
+    }
+    if (typeof value !== "string") {
+      throw new Error(`${id} needs a shortcut string`);
+    }
+    map[id] = value.trim();
+  }
+  normalizeMap(map);
+  return map;
+}
+
+function normalizeMap(map: Bindings) {
+  const used = new Map<string, Command>();
+  for (const id of commands.filter((command) => map[command])) {
+    const key = normalize(map[id]);
+    if (reserved.has(key)) {
+      throw new Error(`${map[id]} is reserved`);
+    }
+    if (used.has(key)) {
+      throw new Error(`${map[id]} conflicts with ${used.get(key)}`);
+    }
+    used.set(key, id);
+    map[id] = key;
+  }
+}
+
+export function shortcut(event: KeyboardEvent, bindings: Bindings) {
+  const { ctrlKey, altKey, metaKey, shiftKey, code } = event;
+  let key = event.key.toLowerCase();
+  if (key === " ") {
+    key = "space";
+  }
+  if (altKey && /^(?:Key[A-Z]|Digit\d)$/u.test(code)) {
+    key = code.slice(-1).toLowerCase();
+  }
+  const stroke = [ctrlKey && "ctrl", altKey && "opt", metaKey && "cmd", shiftKey && "shift", key]
+    .filter(Boolean)
+    .join("+");
+  return commands.find((id) => bindings[id] === stroke);
+}
+
+export function hint(value: string) {
+  if (!value) {
+    return "";
+  }
+  return value
+    .replace("ctrl+", "⌃")
+    .replace("opt+", "⌥")
+    .replace("cmd+", "⌘")
+    .replace("shift+", "⇧");
+}
+
+export interface KeyFile {
+  path: string;
+  text: string;
+}
+export interface SaveKeys {
+  previous: string;
+  text: string;
+}
+export interface KeyStore {
+  read: () => Promise<KeyFile>;
+  save: (request: SaveKeys) => Promise<KeyFile>;
+}

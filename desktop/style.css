@@ -202,10 +202,12 @@ header button {
   background: var(--tint);
   color: var(--mint);
   font-weight: 600;
-  height: 39px;
+  width: auto;
+  height: 29px;
+  gap: 4px;
+  font-size: 15px;
   flex: none;
-  padding: 0 12px;
-  margin: 6px 0;
+  padding: 0 10px 0 7px;
 }
 .new:hover:not(:disabled) {
   background: color-mix(in srgb, var(--mint) 17%, var(--side));
@@ -215,10 +217,16 @@ kbd {
   font: 14px var(--font);
   opacity: 0.82;
 }
-.search {
-  padding: 9px 13px;
+.filter {
+  display: flex;
+  align-items: center;
   color: var(--dim);
-  margin-bottom: 6px;
+  margin-bottom: 8px;
+}
+.search {
+  min-width: 0;
+  padding: 9px 10px;
+  flex: 1;
 }
 .search:focus-within {
   color: var(--mint);
@@ -311,17 +319,23 @@ section:first-child h2 {
 .status.error {
   background: #ff837e;
 }
-.theme {
+.utilities {
   border-top: 1px solid var(--line);
   height: 56px;
   flex: none;
-  border-radius: 0;
-  justify-content: start;
-  padding: 0 12px;
-  font-size: 15px;
+  gap: 2px;
+  color: var(--dim);
 }
-.theme svg {
-  margin-left: auto;
+.utilities button,
+.filter button {
+  height: 32px;
+  width: 32px;
+}
+.theme {
+  flex: 1;
+  justify-content: start;
+  padding: 0 10px;
+  font-size: 15px;
 }
 .swatch {
   width: 28px;
@@ -603,7 +617,7 @@ button.error {
   flex: 1;
 }
 .entry::after,
-textarea {
+.entry textarea {
   grid-area: 1 / 1;
   min-width: 0;
   min-height: 38px;
@@ -620,7 +634,7 @@ textarea {
   visibility: hidden;
   overflow: hidden;
 }
-textarea {
+.entry textarea {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -676,6 +690,7 @@ textarea::placeholder {
   padding-bottom: 10px;
 }
 .messages {
+  font-size: var(--message-size, 16px);
   margin: auto;
   user-select: text;
   -webkit-user-select: text;
@@ -788,6 +803,190 @@ dialog {
   border: 1px solid var(--line);
   border-radius: 16px;
   padding: 0 18px 18px;
+}
+dialog[open] {
+  box-shadow: 0 20px 70px #0008;
+}
+.no-clock .location time,
+.still .blink {
+  display: none;
+}
+.still * {
+  animation: none !important;
+  transition: none !important;
+}
+.quick {
+  margin: min(14vh, 100px) auto auto;
+  padding: 0;
+  width: 540px;
+  max-height: 78dvh;
+  overflow: hidden;
+}
+.quick label {
+  padding: 0 18px;
+  height: 53px;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--mint);
+}
+.quick label span,
+.editor .trim {
+  font:
+    13px caption,
+    var(--font);
+  color: var(--dim);
+}
+.quick input {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  caret-color: var(--mint);
+  font-size: 17px;
+}
+#matches {
+  padding: 6px;
+  max-height: min(350px, calc(78dvh - 60px));
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#matches button {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  justify-content: start;
+  font-size: 15px;
+  text-transform: lowercase;
+  gap: 12px;
+}
+#matches small {
+  margin-left: auto;
+  max-width: 42%;
+}
+#matches kbd,
+.caret,
+#matches p {
+  color: var(--dim);
+}
+#matches p {
+  padding: 6px 12px;
+}
+#matches [aria-selected="true"] {
+  background: var(--tint);
+  color: var(--mint);
+}
+#matches button[aria-selected="false"]:hover {
+  color: inherit;
+  background: none;
+}
+#matches [aria-selected="true"] :is(kbd, .caret) {
+  color: inherit;
+}
+.settings {
+  width: min(440px, calc(100vw - 72px));
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  background: var(--side);
+  padding: 4px;
+  border-radius: 10px;
+}
+.tabs button,
+.editor button {
+  height: 32px;
+  font-size: 15px;
+  padding: 0 12px;
+  color: var(--dim);
+}
+.tabs button {
+  flex: 1;
+}
+.tabs [aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--mint);
+}
+.preferences {
+  margin-top: 12px;
+}
+.preferences label {
+  justify-content: space-between;
+  height: 54px;
+  font-size: 15px;
+}
+.preferences label + label {
+  border-top: 1px solid var(--line);
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.preferences select {
+  color: var(--ink);
+  padding: 6px;
+  border-radius: 5px;
+  background: var(--hover);
+}
+.preferences input {
+  appearance: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 12px;
+  background: var(--line);
+  padding: 4px;
+  cursor: pointer;
+}
+.preferences input::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.preferences input:checked {
+  background: var(--mint);
+}
+.preferences input:checked::before {
+  background: var(--side);
+  transform: translateX(14px);
+}
+.preferences input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.editor .trim {
+  margin: 16px 0 8px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.editor textarea {
+  display: block;
+  background: var(--side);
+  width: 100%;
+  height: min(300px, 44vh);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.55;
+  caret-color: var(--mint);
+  resize: none;
+}
+.editor textarea:focus {
+  border-color: color-mix(in srgb, var(--mint) 45%, transparent);
+}
+.editor footer {
+  justify-content: space-between;
+  margin-top: 14px;
+}
+.editor button:last-child {
+  color: var(--mint);
+  background: var(--tint);
+}
+.editor p {
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 dialog::backdrop {
   background: #0009;

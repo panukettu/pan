@@ -1,0 +1,11 @@
+{
+  "session.new": "Cmd+N",
+  "session.switch": "Cmd+P",
+  "session.refresh": "Cmd+R",
+  "view.toggleSidebar": "Cmd+B",
+  "view.focusPrompt": "Cmd+L",
+  "settings.open": "Cmd+,",
+  "settings.theme": "Opt+Cmd+T",
+  "settings.keybindings": "",
+  "palette.commands": "Cmd+Shift+P"
+}

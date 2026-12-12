@@ -1,6 +1,8 @@
 import type { ProviderId } from "../src/client/client.ts";
 
 const paths = {
+  commands: "M5 6l6 6-6 6m8 0h7",
+  settings: "M3 7h3m5 0h10M3 17h10m5 0h3M6 4.5h5v5H6zM13 14.5h5v5h-5z",
   plus: "M12 5v14M5 12h14",
   search: "M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0",
   sidebar: "M4 4h16v16H4zM10 4v16",

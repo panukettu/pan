@@ -1,6 +1,7 @@
 import type { RPCSchema } from "electrobun";
 
 import type { PanClient, PanEvent } from "../src/client/client.ts";
+import type { Command, KeyFile, SaveKeys } from "./keys.ts";
 
 type Actions = Pick<
   PanClient,
@@ -19,12 +20,14 @@ export interface Bridge {
   bun: RPCSchema<{
     messages: { openLink: string };
     requests: Requests & {
+      readKeys: { params: undefined; response: KeyFile };
+      saveKeys: { params: SaveKeys; response: KeyFile };
       folder: { params: string; response: string };
       branch: { params: string; response: string };
       project: { params: undefined; response: string };
     };
   }>;
-  webview: RPCSchema<{ messages: { event: PanEvent } }>;
+  webview: RPCSchema<{ messages: { event: PanEvent; command: Command } }>;
 }
 
 export function webLink(url: string) {

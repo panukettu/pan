@@ -173,7 +173,22 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 On macOS, install Hutch and Erisevka Term locally. From this checkout, run `bun install` and `bun install --cwd desktop` once. With the Pan daemon running (`bun run serve` in another terminal if needed), launch with `bun run desktop`. The client uses `PAN_HOME` when set. Closing the window leaves the daemon and sessions running.
 
-Select one or more profiles below the title. Choose a folder and permission mode at the bottom, type at the prompt, then press Enter. Shift+Enter inserts a newline. In a Git checkout the prompt shows the branch alongside the folder, or the short commit ID for a detached HEAD. Cmd+N opens the new session composer and Cmd+B toggles history. Search covers the 250 most recent sessions. The palette at the bottom of the sidebar switches between the 25 Overload color schemes.
+Select one or more profiles below the title. Choose a folder and permission mode at the bottom, type at the prompt, then press Enter. Shift+Enter inserts a newline. In a Git checkout the prompt shows the branch alongside the folder, or the short commit ID for a detached HEAD. The sidebar searches the 250 most recent sessions. Its footer opens the theme picker, command palette and settings.
+
+| Shortcut      | Desktop action                                                                          |
+| ------------- | --------------------------------------------------------------------------------------- |
+| `Cmd+,`       | Open settings for theme, message size, the Git prompt clock, animations and keybindings |
+| `Cmd+Shift+P` | Search commands and see active shortcuts                                                |
+| `Cmd+P`       | Switch sessions. Type `>` to search commands instead                                    |
+| `Cmd+N`       | New session                                                                             |
+| `Cmd+B`       | Toggle history                                                                          |
+| `Cmd+R`       | Refresh sessions                                                                        |
+| `Cmd+L`       | Focus the prompt                                                                        |
+| `Opt+Cmd+T`   | Choose an Overload theme                                                                |
+
+Use the arrow keys and Enter in the palette. Escape closes it. Appearance changes apply immediately and persist in the desktop app.
+
+Pan creates `$PAN_HOME/desktop/keybindings.json` (normally `~/.pan/desktop/keybindings.json`) on first launch. Edit it in settings and save with `Cmd+S`, or edit it externally and return to Pan to reload it. Missing entries use [the defaults](desktop/default-keybindings.json). For example, `{"session.new":"Cmd+J","session.refresh":""}` remaps new session and disables the refresh shortcut. Each binding takes one keystroke. Invalid or conflicting entries keep the last valid shortcuts active.
 
 For a local development build, run `bun run --cwd desktop build`. This prepares the Electrobun 2 SDK for desktop linting and type checks. Run `bun check` inside `desktop/` to check the app. From the repository root, run `bun test ./desktop/test/view.e2e.ts` with Google Chrome installed for the offline UI test.
 
