@@ -1,0 +1,63 @@
+import { Electroview } from "electrobun/view";
+import { createRoot } from "react-dom/client";
+
+import type { Listener } from "../src/client/client.ts";
+import { App } from "./app.tsx";
+import type { Bridge, DesktopApi } from "./bridge.ts";
+
+const listeners = new Set<Listener>();
+const rpc = Electroview.defineRPC<Bridge>({
+  maxRequestTime: 120_000,
+  handlers: {
+    messages: {
+      event: (event) => {
+        for (const listener of listeners) {
+          listener(event);
+        }
+      },
+    },
+  },
+});
+export const view = new Electroview({ rpc });
+
+document.addEventListener("click", (event) => {
+  if (event.target instanceof HTMLButtonElement && event.target.dataset["url"]) {
+    rpc.send.openLink(event.target.dataset["url"]);
+  }
+});
+
+const api: DesktopApi = {
+  profiles: async () => rpc.request.profiles(),
+  sessions: async (query) => rpc.request.sessions(query),
+  detail: async (id) => rpc.request.detail(id),
+  start: async (request) => rpc.request.start(request),
+  send: async (request) => rpc.request.send(request),
+  answer: async (request) => rpc.request.answer(request),
+  interrupt: async (id) => rpc.request.interrupt(id),
+  subscribe(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+};
+
+const container = document.querySelector("#root");
+if (!container) {
+  throw new Error("missing root element");
+}
+const root = createRoot(container);
+try {
+  const initialFolder = await rpc.request.project(undefined, { maxRequestTime: 5000 });
+  root.render(
+    <App
+      api={api}
+      initialFolder={initialFolder}
+      folder={async (path) => rpc.request.folder(path, { maxRequestTime: Infinity })}
+    />,
+  );
+} catch {
+  root.render(
+    <button className="error" type="button" onClick={() => location.reload()}>
+      retry startup
+    </button>,
+  );
+}

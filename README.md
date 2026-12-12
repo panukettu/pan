@@ -161,6 +161,14 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - Narrow lines drop parts by priority: the status line keeps the mode chip + bracket; the info line keeps the profile and name.
 - `q` or `ctrl+c` quits.
 
+### desktop draft
+
+On macOS, install Hutch and Erisevka Term locally. From this checkout, run `bun install` and `bun install --cwd desktop` once. With the Pan daemon running (`bun run serve` in another terminal if needed), launch with `bun run desktop`. The client uses `PAN_HOME` when set. Closing the window leaves the daemon and sessions running.
+
+Select one or more profiles, choose a folder and permission mode, then press Enter. Shift+Enter inserts a newline. Cmd+N opens the new session composer and Cmd+B toggles history. Search covers the 250 most recent sessions. The palette at the bottom of the sidebar switches between the 25 Overload color schemes.
+
+For a local development build, run `bun run --cwd desktop build`. This prepares the Electrobun 2 SDK for desktop linting and type checks. Run `bun check` inside `desktop/` to check the app. From the repository root, run `bun test ./desktop/test/view.e2e.ts` with Google Chrome installed for the offline UI test.
+
 ### Dev
 
 ```sh

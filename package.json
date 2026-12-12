@@ -12,6 +12,7 @@
     "./client": "./src/client/client.ts"
   },
   "scripts": {
+    "desktop": "PAN_PROJECT=\"$PWD\" bun run --cwd desktop start",
     "pan": "bun src/cli/cli.ts",
     "serve": "bun src/cli/cli.ts serve",
     "build": "bun build --compile --minify --target=bun-darwin-arm64 src/cli/cli.ts --outfile dist/pan-darwin-arm64",

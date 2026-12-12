@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import { type DummyRuleMap, type OxlintConfig, defineConfig } from "oxlint";
 
 /** A relative specifier however spelled: `../x`, `./../x`, `../../src/x`. */
@@ -50,6 +52,10 @@ export default defineConfig({
     "container/runner/**",
     "dist/**",
     "build/**",
+    "desktop/.hutch/**",
+    "desktop/build/**",
+    "desktop/test/**",
+    ...(existsSync("desktop/.hutch/devkit") ? [] : ["desktop/**"]),
     ".next/**",
     "node_modules/**",
   ],
@@ -562,7 +568,7 @@ export default defineConfig({
       rules: forbid(CLIENT_LAYERS, CLIENT_RULE, [RUNTIME]),
     },
     {
-      files: ["src/mcp/**", "src/tui/**", "src/web/**", "src/desktop/**"],
+      files: ["src/mcp/**", "src/tui/**", "src/web/**", "src/desktop/**", "desktop/*.{ts,tsx}"],
       rules: forbid(CLIENT_LAYERS, CLIENT_RULE),
     },
   ],

@@ -1,0 +1,17 @@
+import type { ElectrobunConfig } from "electrobun";
+
+export default {
+  app: { name: "pan", identifier: "dev.pk.pan", version: "0.1.0" },
+  build: {
+    mainProcess: "bun",
+    bun: { entrypoint: "main.ts" },
+    views: {
+      desk: {
+        entrypoint: "view.tsx",
+        define: { "process.env.NODE_ENV": JSON.stringify("production") },
+      },
+    },
+    copy: { "index.html": "views/desk/index.html", "style.css": "views/desk/style.css" },
+    mac: { bundleCEF: false },
+  },
+} satisfies ElectrobunConfig;

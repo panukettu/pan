@@ -1,0 +1,50 @@
+import type { ProviderId } from "../src/client/client.ts";
+
+const paths = {
+  plus: "M12 5v14M5 12h14",
+  search: "M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0",
+  sidebar: "M4 4h16v16H4zM10 4v16",
+  folder: "M3 6h7l2 2h9v11H3z",
+  send: "M12 20V4m-7 7 7-7 7 7",
+  stop: "M6 6h12v12H6z",
+  refresh: "M4 10a8 8 0 1 1 1 6M4 4v6h6",
+  close: "M6 6l12 12M6 18 18 6",
+  shield: "M12 3 4 6v6q0 5 8 9 8-4 8-9V6zM9 12l2 2 4-4",
+  down: "M7 10l5 5 5-5",
+  codex: "M4 5l7 7-7 7m9-1h7",
+  claude: "M12 3v18M3 12h18M6 6l12 12M6 18 18 6",
+  agy: "M3 18q3-1 6-10c1-3 5-3 6 0q3 9 6 10",
+};
+
+interface IconProps {
+  name: keyof typeof paths;
+  size?: number;
+}
+export function Icon({ name, size = 18 }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+
+interface MarkProps {
+  provider: ProviderId;
+}
+export function Mark({ provider }: MarkProps) {
+  return (
+    <span className={provider}>
+      <Icon name={provider} />
+    </span>
+  );
+}
