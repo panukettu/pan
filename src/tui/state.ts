@@ -2,6 +2,7 @@ import type {
   AmphetamineState,
   AskResult,
   Config,
+  ConfigPatch,
   ConnectionState,
   Group,
   Item,
@@ -16,6 +17,7 @@ import type {
   UsageReport,
 } from "../types.ts";
 import { groupMatches, knownSources, parseFilter, sessionMatches } from "./filter.ts";
+import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
 
 export interface Timeline {
@@ -108,6 +110,8 @@ export interface TuiState {
   notice: string;
   /** shown instead of the transcript; cleared on selection change, esc, ? and sending */
   output: Output | null;
+  /** the `/settings` panel, shown in the transcript's place while open */
+  settings: SettingsPanel | null;
   /** the composer's text */
   draft: string;
   /** /ask answers above the composer, oldest first */
@@ -142,8 +146,8 @@ export interface TuiState {
 type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator">;
 export type TuiInit = TuiStart &
   Pick<Config, "listRefreshMs" | "composerStyle" | "panLocation"> & {
-    /** records the filter the TUI starts with; null drops it */
-    saveFilter: (filter: string | null) => Promise<void>;
+    /** writes keys to the config file: the filter the TUI starts with (null drops it), `/settings`' values */
+    saveConfig: (patch: ConfigPatch) => Promise<void>;
   };
 
 function initialCollections() {
@@ -180,6 +184,7 @@ export function initialState({ cwd, permissions, filter, panchestrator }: TuiSta
     permissions,
     notice: "",
     output: null,
+    settings: null,
     draft: "",
     answers: [],
     images: [],

@@ -444,7 +444,7 @@ describe("layout", () => {
   });
 
   test("usage labels in panel, rows, and bottom border use each provider's color (codex is teal)", () => {
-    expect(PROVIDER_COLOR.codex).toBe("#1abc9c");
+    expect(PROVIDER_COLOR.codex).toBe("#2fc4cc");
     const providers = new Map([
       ["zai", "claude" as const],
       ["codex", "codex" as const],

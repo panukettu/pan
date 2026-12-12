@@ -2,7 +2,7 @@ import { userInfo } from "node:os";
 import nodePath from "node:path";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
-import { configPath, filledConfigFile, loadConfig, saveFilter } from "../core/config.ts";
+import { configPath, filledConfigFile, loadConfig, saveConfig } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
 import { editorArgv, maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
@@ -11,6 +11,7 @@ import { VERSION } from "../shared/version.ts";
 import type {
   Group,
   Config,
+  ConfigPatch,
   OrchestrateRequest,
   PanClient,
   PermissionMode,
@@ -555,7 +556,7 @@ const tui: Command = {
         panLocation,
         filter = "",
       } = config;
-      const save = async (next: string | null) => saveFilter(home, next);
+      const save = async (patch: ConfigPatch) => saveConfig(home, patch);
       const init = {
         cwd: process.cwd(),
         permissions,
@@ -564,7 +565,7 @@ const tui: Command = {
         panchestrator,
         composerStyle,
         panLocation,
-        saveFilter: save,
+        saveConfig: save,
       };
       await runTui(client, init, SELF);
     } finally {

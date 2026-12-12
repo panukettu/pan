@@ -451,6 +451,8 @@ export interface PanApi {
   pending: () => Promise<PendingPrompt[]>;
   terminal: (id: string) => Promise<TerminalCommand>;
   amphetamine: (active?: boolean) => Promise<AmphetamineState>;
+  /** the host's worktree settings, the given ones changed first (for this run; the config file is the caller's) */
+  settings: (patch?: Partial<HostSettings>) => Promise<HostSettings>;
   version: () => Promise<string>;
 }
 
@@ -681,3 +683,15 @@ export interface Config {
   composerStyle: ComposerStyle;
   panLocation: PanLocation;
 }
+
+/** The config values the TUI's `/settings` shows and changes. */
+export type Settings = Pick<
+  Config,
+  "composerStyle" | "panLocation" | "worktree" | "worktreeCleanup"
+>;
+
+/** Those the host applies: new sessions' worktree mode, and what `release` does with a worktree. */
+export type HostSettings = Pick<Settings, "worktree" | "worktreeCleanup">;
+
+/** Keys the TUI writes to the config file; null removes the key (the default filter, say). */
+export type ConfigPatch = Partial<Settings> & { filter?: string | null };

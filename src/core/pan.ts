@@ -21,6 +21,7 @@ import type {
   Group,
   Handle,
   HandoffRequest,
+  HostSettings,
   ImgRequest,
   ImgResult,
   Input,
@@ -48,7 +49,7 @@ import type {
   WorktreeMode,
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
-import { claudeDir, claudeDirs, profileEnv, scrubbedPrefixes } from "./config.ts";
+import { checkChoices, claudeDir, claudeDirs, profileEnv, scrubbedPrefixes } from "./config.ts";
 import {
   type AgyImageTarget,
   IMG_TIMEOUT_MS,
@@ -865,6 +866,16 @@ export class Pan implements PanClient {
   // oxlint-disable-next-line class-methods-use-this -- PanApi method; the version is this process's
   async version() {
     return Promise.resolve(VERSION);
+  }
+
+  /** Only the two keys are read from `patch`: it may come over the wire. */
+  async settings(patch: Partial<HostSettings> = {}) {
+    const { worktree = this.config.worktree, worktreeCleanup = this.config.worktreeCleanup } =
+      patch;
+    checkChoices({ worktree, worktreeCleanup });
+    this.config.worktree = worktree;
+    this.config.worktreeCleanup = worktreeCleanup;
+    return Promise.resolve({ worktree, worktreeCleanup });
   }
 
   async pending() {

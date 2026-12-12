@@ -26,6 +26,7 @@ const METHOD_SET = {
   pending: true,
   terminal: true,
   amphetamine: true,
+  settings: true,
   version: true,
 } satisfies Record<PanMethod, true>;
 

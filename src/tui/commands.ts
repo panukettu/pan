@@ -8,6 +8,7 @@ import { VERSION } from "../shared/version.ts";
 import type {
   AmphetamineState,
   AskRequest,
+  HostSettings,
   PanClient,
   PermissionMode,
   SessionInfo,
@@ -35,6 +36,8 @@ export interface CommandResult {
   reveal?: string;
   /** the filter the TUI starts with from now on; null: none */
   defaultFilter?: string | null;
+  /** open the `/settings` panel: the host's settings, the TUI adds its own */
+  settings?: HostSettings;
 }
 
 type Handler = (client: PanClient, state: TuiState, arg: string) => Promise<CommandResult>;
@@ -351,6 +354,8 @@ const filterCmd: Handler = async (_client, state, arg) => {
 
 const helpCmd: Handler = async () => Promise.resolve({ output: { text: HELP } });
 
+const settingsCmd: Handler = async (client) => ({ settings: await client.settings() });
+
 const versionCmd: Handler = async (client) => ({
   notice: `pan ${VERSION} · host ${await client.version()}`,
 });
@@ -430,6 +435,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   rename: renameCmd,
   filter: filterCmd,
   amphetamine: amphetamineCmd,
+  settings: settingsCmd,
   version: versionCmd,
   help: helpCmd,
   answer: answerCmd,

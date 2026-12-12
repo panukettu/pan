@@ -5,6 +5,8 @@ import type {
   PermissionMode,
   ProviderId,
   StartAgent,
+  WorktreeCleanup,
+  WorktreeMode,
 } from "../types.ts";
 
 const PROVIDERS: readonly ProviderId[] = ["claude", "codex", "agy"];
@@ -21,6 +23,8 @@ export const COMPOSER_STYLES: readonly ComposerStyle[] = [
   "chips-soft",
 ];
 export const PAN_LOCATIONS: readonly PanLocation[] = ["left", "right"];
+export const WORKTREE_MODES: readonly WorktreeMode[] = ["none", "worktree"];
+export const WORKTREE_CLEANUPS: readonly WorktreeCleanup[] = ["keep", "delete"];
 
 export function isProvider(value: string): value is ProviderId {
   return PROVIDERS.some((p) => p === value);

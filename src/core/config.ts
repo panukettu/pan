@@ -3,8 +3,20 @@ import { homedir } from "node:os";
 import nodePath from "node:path";
 
 import { isEnvRef } from "../shared/env.ts";
-import { COMPOSER_STYLES, PAN_LOCATIONS } from "../shared/modes.ts";
-import type { Config, ImgConfig, ImgProvider, PanchestratorConfig, Profile } from "../types.ts";
+import {
+  COMPOSER_STYLES,
+  PAN_LOCATIONS,
+  WORKTREE_CLEANUPS,
+  WORKTREE_MODES,
+} from "../shared/modes.ts";
+import type {
+  Config,
+  ConfigPatch,
+  ImgConfig,
+  ImgProvider,
+  PanchestratorConfig,
+  Profile,
+} from "../types.ts";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
 
@@ -222,27 +234,28 @@ function withSchema<T extends Json>(config: T) {
   return { $schema: SCHEMA_URL, ...config };
 }
 
-/** Sets (null: removes) the TUI's default filter in the config file, keeping the rest of it as it is. */
-export async function saveFilter(home: string, filter: string | null) {
+/** Sets the patch's keys in the config file (null removes one), keeping the rest of it as it is. */
+export async function saveConfig(home: string, patch: ConfigPatch) {
   const file = Bun.file(configPath(home));
   const exists = await file.exists();
-  if (!exists && filter === null) {
+  if (!exists && Object.values(patch).every((value) => value === null)) {
     return;
   }
   const raw: Json = exists ? await file.json() : {};
-  const { filter: _old, ...rest } = raw;
-  const next = withSchema({ ...rest, ...(filter === null ? {} : { filter }) });
-  await Bun.write(file, jsonText(next));
+  const next = Object.entries({ ...raw, ...patch }).filter(([, value]) => value !== null);
+  await Bun.write(file, jsonText(withSchema(Object.fromEntries(next))));
 }
 
 /** Keys whose value is one of a few names. */
 const CHOICES: [keyof ConfigFile, readonly unknown[]][] = [
   ["composerStyle", COMPOSER_STYLES],
   ["panLocation", PAN_LOCATIONS],
+  ["worktree", WORKTREE_MODES],
+  ["worktreeCleanup", WORKTREE_CLEANUPS],
 ];
 
-/** Each of those the config file has must name one of its choices. */
-function checkChoices(raw: ConfigFile) {
+/** Each of those the config (or a change to it) has must name one of its choices. */
+export function checkChoices(raw: ConfigFile) {
   for (const [key, choices] of CHOICES) {
     const value: unknown = raw[key];
     if (value !== undefined && !choices.includes(value)) {

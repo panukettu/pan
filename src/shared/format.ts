@@ -85,7 +85,7 @@ export function contextPercent(context: ContextUse | null) {
 
 export const PROVIDER_COLOR: Record<ProviderId, Hex> = {
   claude: "#d97757",
-  codex: "#1abc9c",
+  codex: "#2fc4cc",
   agy: "#9ece6a",
 };
 

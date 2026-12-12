@@ -126,6 +126,7 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `/perm ask|auto|full`: sets the selected session's permission mode (running or not; kept on resume) and the mode new sessions start in.
 - `/NAME ARGS`: runs one of the selected session's own commands or skills (claude slash commands, codex skills + `/compact`, agy commands) as a turn; suggested after `pan`'s own. `//NAME` sends it even when `pan` has a command of that name or the session doesn't list it.
 - `/amphetamine [on|off]`: toggles keeping macOS awake via `caffeinate -dimsu`, and blocks lid-closed sleep via `pmset -a disablesleep 1/0` when a passwordless sudoers rule is configured. Sleep restores automatically on toggle-off or daemon exit/crash. Shows `⚡ awake` / `⚡ awake+lid` in the status line (CLI: `pan amphetamine [on|off|status]`).
+- `/settings`: a panel in the transcript's place for `composerStyle`, `panLocation`, `worktree` and `worktreeCleanup`: ↑↓ picks, ←→ changes, esc closes. A change applies at once (the composer re-lays out; the host takes the worktree ones) and is saved to `config.json`.
 - `/version`: shows TUI and host version.
 
 #### Prompts

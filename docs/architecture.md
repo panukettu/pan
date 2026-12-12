@@ -27,6 +27,7 @@
   - `frame.ts`: the non-classic `composerStyle` layouts. Each `FrameSpec` says where the mascot sits (beside or docked inside the frame) and what the header, top border, rows under the draft, bottom border and status line show. `footGeometry` gives the footer's cells and its `FootShape`.
   - `git.ts`: cwd branch state from `git status`.
   - `slash.ts`: slash command table and completion.
+  - `settings.ts`: the `/settings` panel: its rows, value stepping and text. A style or side change rebuilds the composer area in place (`relayout`, the mascot re-docked); worktree changes go to the host's `settings`.
   - `filter.ts`: `/filter` matching logic.
   - `attach.ts`: clipboard images (`osascript`) and dropped paths.
   - `md.ts`: markdown layout as rows.

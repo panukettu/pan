@@ -11,6 +11,7 @@ import { cells } from "../src/tui/cells.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import { TONE } from "../src/tui/theme.ts";
 import type {
+  ConfigPatch,
   ComposerStyle,
   Item,
   PanLocation,
@@ -42,6 +43,8 @@ interface Rig {
   title: () => string;
   /** the default filters /filter saved, in order (null: cleared) */
   saved: (string | null)[];
+  /** every config patch the TUI saved, in order */
+  patches: ConfigPatch[];
 }
 
 interface RigOptions {
@@ -57,8 +60,8 @@ interface RigOptions {
   clipboard?: () => Promise<string | null>;
   /** the default filter the TUI starts with */
   filter?: string;
-  /** overrides default-filter persistence; defaults to recording into `rig.saved` */
-  saveFilter?: (filter: string | null) => Promise<void>;
+  /** overrides config persistence; defaults to recording into `rig.saved` and `rig.patches` */
+  saveConfig?: (patch: ConfigPatch) => Promise<void>;
   composerStyle?: ComposerStyle;
   panLocation?: PanLocation;
 }
@@ -154,11 +157,13 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     filter = "",
     composerStyle = "classic",
     panLocation = "left",
-    saveFilter = async (next: string | null) => {
-      saved.push(next);
+    saveConfig = async (patch: ConfigPatch) => {
+      patches.push(patch);
+      if (patch.filter !== undefined) saved.push(patch.filter);
     },
   } = options;
   const saved: (string | null)[] = [];
+  const patches: ConfigPatch[] = [];
   const home = tempHome();
   const { pan, world } = fakePan(home, [
     { provider: "codex", session: { title: WIDE, updatedAt: Date.now() - 60_000 }, items },
@@ -189,7 +194,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       composerStyle,
       panLocation,
       panchestrator: pan.config.panchestrator,
-      saveFilter,
+      saveConfig,
     },
     terminal,
   );
@@ -217,6 +222,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     frame,
     until,
     saved,
+    patches,
     bells: () => bells,
     title: () => title,
   };
@@ -863,7 +869,7 @@ describe("keys", () => {
     const r = await rig(120, {
       filter: "agy",
       ready: (f) => f.includes('no sessions match "agy"'),
-      saveFilter: async () => {
+      saveConfig: async () => {
         throw new Error("disk full");
       },
     });
@@ -1776,6 +1782,27 @@ test("composer mascot flashes angry after three failed tools then resumes cookin
   }
   await r.until(() => mascotHasColor(r, ANGRY), "angry flash");
   await r.until(() => mascotHasColor(r, COOKING), "flash ended", 4000);
+});
+
+test("/settings changes the composer's style live, the host's worktree mode, and saves each change", async () => {
+  const r = await rig(120, { height: 34 });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("› composerStyle") && f.includes("worktreeCleanup"), "the panel");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => f.includes("‹ docked ›") && f.includes("├"), "the docked composer");
+  r.t.mockInput.pressArrow("down");
+  r.t.mockInput.pressArrow("down");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => f.includes("‹ worktree ›"), "worktree picked");
+  expect(r.pan.config.worktree).toBe("worktree");
+  expect(r.patches).toEqual([{ composerStyle: "docked" }, { worktree: "worktree" }]);
+  r.t.mockInput.pressEscape();
+  await r.until((f) => !f.includes("worktreeCleanup"), "the panel closed");
+  r.t.mockInput.pressEnter();
+  await r.t.mockInput.typeText("after");
+  await r.until((f) => f.includes("› after"), "the new composer takes typing");
 });
 
 test("panLocation right: the mascot sits right of the composer, and at the right end of a docked panel", async () => {

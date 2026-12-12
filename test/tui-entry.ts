@@ -1,8 +1,9 @@
 /** Runs the real TUI in-process on a fake core; used by the PTY test. Env: PAN_HOME (a scratch dir). */
 import path from "node:path";
 
-import { saveFilter } from "../src/core/config.ts";
+import { saveConfig } from "../src/core/config.ts";
 import { runTui } from "../src/tui/app.ts";
+import type { ConfigPatch } from "../src/types.ts";
 import { fakePan } from "./tui-harness.ts";
 
 const home = process.env["PAN_HOME"];
@@ -32,7 +33,7 @@ const init = {
   panLocation: pan.config.panLocation,
   filter: "",
   panchestrator: pan.config.panchestrator,
-  saveFilter: async (filter: string | null) => saveFilter(home, filter),
+  saveConfig: async (patch: ConfigPatch) => saveConfig(home, patch),
 };
 await runTui(pan, init, PAN_CLI);
 await pan.dispose();

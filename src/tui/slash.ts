@@ -36,6 +36,10 @@ export const COMMANDS = {
     usage: "[on|off]",
     about: "keep Mac awake (toggle; lid-closed too with sudoers pmset rule)",
   },
+  settings: {
+    usage: "",
+    about: "inspect and change composerStyle, panLocation, worktree and worktreeCleanup",
+  },
   version: { usage: "", about: "this TUI's version and the host's" },
   help: { usage: "", about: "all keys and commands" },
 } as const;

@@ -30,6 +30,7 @@ import { type Row, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart, fit, splitCells, wrapWords } from "./cells.ts";
 import type { Columns, Layout } from "./layout.ts";
 import { TAB, markdownRows } from "./md.ts";
+import { settingsText } from "./settings.ts";
 import { HELP_KEYS } from "./slash.ts";
 import {
   type ChildSummary,
@@ -594,6 +595,7 @@ export function transcriptKey(state: TuiState, width: number): unknown[] {
   const provider = selectedSession(state)?.provider;
   return [
     state.output,
+    state.settings,
     width,
     id,
     provider,
@@ -621,11 +623,15 @@ function outputText({ text }: Output) {
   return new StyledText(trimEnd(text.split(NL).flatMap(helpLine)));
 }
 
-/** The selected session's transcript, `width` cells wide, or the output shown instead. */
+/** The selected session's transcript, `width` cells wide, or the panel or output shown instead. */
 export function transcript(state: TuiState, width: number) {
-  if (state.output !== null) {
-    return outputText(state.output);
+  if (state.settings !== null) {
+    return settingsText(state.settings);
   }
+  return state.output === null ? sessionTranscript(state, width) : outputText(state.output);
+}
+
+function sessionTranscript(state: TuiState, width: number) {
   const id = state.selected ?? "";
   const timeline = state.timelines.get(id);
   if (!timeline) {

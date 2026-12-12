@@ -635,7 +635,15 @@ function onEvent(view: MascotView, event: TuiEvent) {
   }
 }
 
-export function mountMascot(host: MascotHost): (width: number, height: number) => SideSlot {
+/** Moves the mascot to `row`'s `side` end. */
+function dock(view: MascotView, row: BoxRenderable, side: PanLocation) {
+  view.widget.parent?.remove(view.widget);
+  view.side = side;
+  row.add(view.widget, side === "left" ? 0 : undefined);
+}
+
+/** The mascot's slot size for a terminal size, and `dock`, which moves it to another row or end. */
+export function mountMascot(host: MascotHost) {
   const widget = new TextRenderable(wire<RenderContext>(host.renderer), {
     id: "mascot",
     content: "",
@@ -654,15 +662,14 @@ export function mountMascot(host: MascotHost): (width: number, height: number) =
     spinning: false,
     deadline: null,
   };
-  if (host.side === "left") {
-    host.row.add(widget, 0);
-  } else {
-    host.row.add(widget);
-  }
+  dock(view, host.row, host.side);
   const unsubscribe = host.subscribe((event) => onEvent(view, event));
   host.renderer.once(CliRenderEvents.DESTROY, () => {
     unsubscribe();
     stopTimers(view);
   });
-  return mascotSlot;
+  return {
+    slot: mascotSlot,
+    dock: (row: BoxRenderable, side: PanLocation) => dock(view, row, side),
+  };
 }

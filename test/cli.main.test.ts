@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { saveFilter } from "../src/core/config.ts";
+import { saveConfig } from "../src/core/config.ts";
 import { tempHome } from "./fake-driver.ts";
 
 const CLI = path.join(import.meta.dir, "..", "src", "cli", "cli.ts");
@@ -69,9 +69,9 @@ describe("pan CLI", () => {
   test("the TUI's saved default filter lands in the config file, which names its schema; the schema knows every key", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");
-    await saveFilter(home, null);
+    await saveConfig(home, { filter: null });
     expect(existsSync(file)).toBe(false);
-    await saveFilter(home, "agy 12h");
+    await saveConfig(home, { filter: "agy 12h" });
     const config = JSON.parse((await cli(["config"], home)).stdout);
     expect(config).toMatchObject({ filter: "agy 12h" });
     const schema = await Bun.file(SCHEMA).json();
@@ -81,7 +81,7 @@ describe("pan CLI", () => {
       $schema: schema.$id,
       filter: "agy 12h",
     });
-    await saveFilter(home, null);
+    await saveConfig(home, { filter: null });
     expect(JSON.parse((await cli(["config"], home)).stdout)).not.toHaveProperty("filter");
   });
 
