@@ -174,6 +174,8 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 #### Output / thinking
 
+- `t` in the list, `ctrl+o` from either pane, or `/timeline` opens a compact timeline of the selected session. Each row previews a message, thought, tool call, or notice. Runs of more than six calls show the first and last two with a count of hidden calls and failures.
+- Use `↑↓` or `k`/`j` to move and `enter` to reveal hidden calls or toggle the selected step's details. `pgup`/`pgdn` page through the list or an open step. `home` goes to the first step and `end` follows new steps. `esc` returns to the transcript with your draft intact.
 - `f` in the list or `ctrl+t` from either pane finds literal text in the displayed transcript, ignoring case. `enter` or `↑` goes to the next older match, `↓` or `shift+enter` goes newer, and `esc` closes search at the match. `end` in the list returns to live output. Expand with `e` before searching for hidden tool output.
 - Work between messages collapses to the latest thought and one row per run of similar calls (`✓ Explored 3 files, 1 search  a.ts · b.ts · TODO`, `✓ Ran 2 commands  make · ls`, `✓ Edited 1 file  plan.md`). A failed call shows its input and first + last lines. `e` expands / collapses every call and thought for the selected session.
 - Groups: `G` toggles group view (`space` marks a group for input; `enter` marks and opens the composer). In the sessions view, `g` marks the selected session's group.

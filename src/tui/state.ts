@@ -28,6 +28,7 @@ import type {
 import type { Search } from "./search.ts";
 import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
+import type { TimelinePanel } from "./timeline.ts";
 
 export interface Timeline {
   items: Item[];
@@ -146,6 +147,7 @@ export interface TuiState {
   usageView: UsageView;
   history: History;
   search: Search | null;
+  timelinePanel: TimelinePanel | null;
   trail: Trail;
   focus: Focus;
   /** animation frame, counted up while a session runs a turn */
@@ -220,6 +222,7 @@ export function initialState({ cwd, permissions, filter, panchestrator }: TuiSta
     usageView: "panel",
     history: { lines: [], at: 0, draft: "" },
     search: null,
+    timelinePanel: null,
     trail: { ids: [], at: -1 },
     focus: "list",
     spin: 0,

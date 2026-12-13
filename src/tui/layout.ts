@@ -164,16 +164,12 @@ export function barRows(rows: number, pane: number, shape: FootShape) {
  * transcript keeps LOG_MIN rows. With less room the transcript gives way down to one row, then goes while the list
  * keeps a row. The list box under its borders' rows can't be drawn: the caller hides it.
  */
-export function paneFit(rows: number, pane: number, bar: number, shape: FootShape) {
-  const free = Math.max(0, rows - foot(shape) - bar);
-  if (free >= PANE_FLOOR + LOG_MIN) {
-    const top = Math.min(pane, free - LOG_MIN);
-    return { top, log: free - top };
-  }
-  if (free > PANE_FLOOR) {
-    return { top: PANE_FLOOR, log: free - PANE_FLOOR };
-  }
-  return free >= PANE_FLOOR ? { top: free, log: 0 } : { top: 0, log: free };
+export function paneFit(rows: number, pane: number, bar: number, shape: FootShape, draft: number) {
+  const free = rows - foot(shape) - bar;
+  const top = free < PANE_FLOOR ? 0 : Math.max(PANE_FLOOR, Math.min(pane, free - LOG_MIN));
+  const lines = composerLines(rows, top + bar, draft, shape);
+  const log = Math.max(0, rows - foot(shape, lines) - bar - top);
+  return { top, log, lines };
 }
 
 /** Rows `text` takes in a composer `inner` cells wide that wraps by cell. */
@@ -187,7 +183,7 @@ export function draftRows(text: string, inner: number) {
  * The composer's text rows for a draft `lines` rows long: one, more while the transcript keeps LOG_MIN rows; rows the
  * mascot already holds open cost none.
  */
-export function composerLines(rows: number, above: number, lines: number, shape: FootShape) {
+function composerLines(rows: number, above: number, lines: number, shape: FootShape) {
   const spare = Math.max(0, rows - above - foot(shape) - LOG_MIN);
   let shown = 1;
   while (shown < Math.min(lines, COMPOSER_LINES) && foot(shape, shown + 1) - foot(shape) <= spare) {

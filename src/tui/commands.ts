@@ -32,6 +32,7 @@ export interface CommandResult {
   output?: Output;
   editorDir?: string;
   clipboard?: string;
+  timeline?: boolean;
   select?: string;
   /** reveal a session across views/filters and select it */
   reveal?: string;
@@ -66,6 +67,7 @@ const LIST_HELP: HelpRow[] = [
   ["-  opt+-", "expand / collapse a session's sub-agents (opt+-: composer too)"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
   ["f  ctrl+t", "find in transcript (ctrl+t in composer too), enter / ↑ older, ↓ newer, esc close"],
+  ["t  ctrl+o", "timeline (ctrl+o in composer too), ↑↓ move, enter unfold, esc close"],
   ["y", "copy the latest assistant reply as Markdown"],
   ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],
@@ -479,6 +481,10 @@ const HANDLERS: Record<CommandName, Handler> = {
   version: versionCmd,
   help: helpCmd,
   answer: answerCmd,
+  timeline: async (_, state, arg) => {
+    selectedOrThrow(state);
+    return Promise.resolve(arg ? { notice: usage("timeline") } : { timeline: true });
+  },
   copy: async (_, state, arg) => Promise.resolve(copyReply(state, arg)),
   model: settingCmd("model"),
   effort: settingCmd("effort"),

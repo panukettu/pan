@@ -270,7 +270,8 @@ export function promptBar(state: TuiState, room: BarRoom) {
   const enhance = enhanceBlock(state, room.width);
   const prompt = enhance.length > 0 ? [] : promptBlock(state, room.width, rows);
   const active = enhance.length > 0 ? enhance : prompt;
-  const slash = state.focus === "composer" ? slashRows(state, room.width) : [];
+  const slash =
+    state.focus === "composer" && !state.timelinePanel ? slashRows(state, room.width) : [];
   const hints = slash.slice(0, Math.max(0, room.spare - active.length - foot.length));
   // An answer waits until dismissed, so it takes the rows the hints leave.
   const block = active.length > 0 ? active : answerBlock(state, room.width, rows - hints.length);

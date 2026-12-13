@@ -540,6 +540,142 @@ const WORK: Item[] = [
   { id: "a1", kind: "assistant", text: "done", at: 1 },
 ];
 
+describe("compact timeline", () => {
+  test("t shows individual steps, unfolds a run and inspects just one call", async () => {
+    const r = await rig(92, { height: 40, items: WORK });
+    const input = r.t.mockInput;
+    input.pressKey("t");
+    const compact = await r.frame();
+    expect(compact).toContain("Timeline  10/10");
+    expect(compact).toMatch(/you +tidy up/u);
+    expect(compact).toContain("first idea");
+    expect(compact).toMatch(/✓ Read +\/src\/a.ts/u);
+    expect(compact).toContain("3 more calls · 1 failed");
+    expect(compact).not.toMatch(/make|err-5|file-5/u);
+    input.pressKey("k");
+    input.pressArrow("up");
+    input.pressArrow("up");
+    input.pressEnter();
+    const calls = await r.frame();
+    expect(calls).toContain("Timeline  7/12");
+    expect(calls).toMatch(/✗ Bash +cd \/work && make/u);
+    expect(calls).not.toContain("err-5");
+    input.pressEnter();
+    const expanded = await r.frame();
+    expect(expanded).toContain("err-5");
+    expect(expanded).not.toContain("file-5");
+    input.pressEnter();
+    expect(await r.frame()).not.toContain("err-5");
+    input.pressEscape();
+    const back = await r.until((f) => f.includes("Explored"), "restored transcript");
+    expect(back).not.toMatch(/Timeline|first idea/u);
+  });
+
+  test("a growing tool run keeps the inspected call visible, including its live result", async () => {
+    const spy = new Spy();
+    const tools = Array.from({ length: 6 }, (_, i) =>
+      call(String(i), "Read", "read", `src/${i}.ts`),
+    );
+    const r = await rig(70, { wrap: spy.wrap, items: tools });
+    const input = r.t.mockInput;
+    input.pressKey("t");
+    const start = await r.frame();
+    await r.t.mockMouse.scroll(4, rowOf(start, "src/5.ts"), "up");
+    expect(await r.frame()).toContain("Timeline  5/6");
+    input.pressEnter();
+    const [session] = await r.pan.sessions();
+    const sessionId = session!.id;
+    spy.emit({ type: "item", sessionId, item: { ...tools[4]!, output: "fresh content" } });
+    spy.emit({ type: "item", sessionId, item: call("6", "Read", "read", "src/6.ts") });
+    const more = await r.frame();
+    expect(more).toContain("Timeline  5/7");
+    expect(more).toContain("fresh content");
+    input.pressKey("HOME");
+    expect(await r.frame()).toContain("Timeline  1/7");
+  });
+
+  test("unfolding a long tool name shows the full call and plain terminal output", async () => {
+    const tool = call("long", "very_long_tool_name", "run", "check");
+    const r = await rig(48, { items: [{ ...tool, output: "\u001b[33mcolored\u001b[0m output" }] });
+    r.t.mockInput.pressKey("t");
+    r.t.mockInput.pressEnter();
+    const frame = await r.frame();
+    expect(frame).toContain("very_long_tool_name");
+    expect(frame).toContain("colored output");
+  });
+
+  test("an empty timeline follows the first nonblank message", async () => {
+    const spy = new Spy();
+    const r = await rig(60, { wrap: spy.wrap, items: [assistant("")] });
+    const input = r.t.mockInput;
+    input.pressKey("t");
+    input.pressEnter();
+    expect(await r.frame()).toContain("Timeline  empty");
+    const [session] = await r.pan.sessions();
+    spy.emit({ type: "delta", sessionId: session!.id, itemId: "a1", text: "hello\nworld" });
+    const first = await r.frame();
+    expect(first).toContain("Timeline  1/1");
+    expect(first).toContain("hello");
+    expect(first).not.toContain("world");
+  });
+
+  test("/timeline pages through long details and returns to the composer", async () => {
+    const r = await rig(68, { items: [assistant("# Result\n\n" + numbered("line", 42))] });
+    const input = r.t.mockInput;
+    input.pressTab();
+    await input.typeText("/timeline");
+    input.pressEnter();
+    const compact = await r.frame();
+    expect(compact).toContain("Timeline  1/1");
+    expect(compact).toMatch(/assistant +Result/u);
+    expect(compact).not.toContain("line-42");
+    input.pressEnter();
+    expect(await r.frame()).toContain("line-1");
+    r.t.resize(41, 24);
+    await r.frame();
+    for (let i = 0; i < 10; i++) input.pressKey("\u001B[6~");
+    expect(await r.frame()).toContain("line-42");
+    input.pressEscape();
+    await r.until((f) => !f.includes("Timeline"), "closed timeline");
+    await input.typeText("continue");
+    expect(composerRow(await r.frame())).toContain("continue");
+  });
+
+  test("ctrl+o keeps draft and transcript position while following or inspecting live steps", async () => {
+    const spy = new Spy();
+    const r = await rig(90, { wrap: spy.wrap, items: [assistant(numbered("line", 80))] });
+    const input = r.t.mockInput;
+    input.pressKey("\u001B[5~");
+    await r.until((f) => !f.includes("line-80"), "scrolled up");
+    input.pressTab();
+    await input.typeText("unsent");
+    const before = await r.frame();
+    input.pressKey("o", { ctrl: true });
+    expect(await r.frame()).toContain("Timeline  1/1");
+    const [session] = await r.pan.sessions();
+    const sessionId = session!.id;
+    spy.emit({ type: "item", sessionId, item: call("t", "Read", "read", "pan.ts") });
+    expect(await r.frame()).toContain("Timeline  2/2");
+    input.pressArrow("up");
+    spy.emit({
+      type: "item",
+      sessionId,
+      item: { id: "n", kind: "notice", level: "error", text: "oops", at: 0 },
+    });
+    const pinned = await r.frame();
+    expect(pinned).toContain("Timeline  1/3");
+    expect(pinned).toContain("oops");
+    input.pressKey("END");
+    expect(await r.frame()).toContain("Timeline  3/3");
+    input.pressKey("o", { ctrl: true });
+    await r.frame();
+    await input.typeText("!");
+    const back = await r.frame();
+    expect(composerRow(back)).toContain("unsent!");
+    expect(back.match(/line-\d+/u)?.[0]).toBe(before.match(/line-\d+/u)?.[0]);
+  });
+});
+
 function numbered(prefix: string, count: number) {
   return Array.from({ length: count }, (_, i) => `${prefix}-${i + 1}`).join("\n");
 }
