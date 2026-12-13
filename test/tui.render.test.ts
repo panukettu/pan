@@ -809,6 +809,21 @@ describe("compact timeline", () => {
     expect(composerRow(await r.frame())).toContain("continue");
   });
 
+  test("opt+k at the first session keeps the inspected step and transcript position", async () => {
+    const r = await rig(90, { items: [assistant(numbered("line", 80))] });
+    const input = r.t.mockInput;
+    input.pressKey("\u001B[5~");
+    const before = await r.until((f) => !f.includes("line-80"), "scrolled up");
+    input.pressKey("t");
+    input.pressEnter();
+    expect(await r.frame()).toContain("line-2");
+    input.pressKey("k", { meta: true });
+    expect(await r.frame()).toContain("line-2");
+    input.pressKey("t");
+    const back = await r.frame();
+    expect(back.match(/line-\d+/u)?.[0]).toBe(before.match(/line-\d+/u)?.[0]);
+  });
+
   test("ctrl+o keeps draft and transcript position while following or inspecting live steps", async () => {
     const spy = new Spy();
     const r = await rig(90, { wrap: spy.wrap, items: [assistant(numbered("line", 80))] });

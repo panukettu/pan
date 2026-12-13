@@ -125,7 +125,8 @@ import {
   usageRows,
 } from "./view.ts";
 
-type Actions = Record<string, () => unknown>;
+type Action = () => unknown;
+type Actions = Record<string, Action>;
 
 /** What the TUI tells the terminal besides the renderer's frames. */
 export interface Terminal {
@@ -877,7 +878,7 @@ export class TuiApp {
     const sessions = visibleSessions(this.state);
     const index = sessions.findIndex((s) => s.id === this.state.selected);
     const next = sessions[Math.max(0, Math.min(sessions.length - 1, index + delta))];
-    if (next) {
+    if (next && next.id !== this.state.selected) {
       this.guard(this.select(next.id));
     }
   }
@@ -1062,25 +1063,34 @@ export class TuiApp {
     await this.apply(answerPrompt(this.client, this.state, (options) => quickOption(options, key)));
   }
 
-  /** Global keys first (they work while the composer has focus), then focus-specific ones. */
   private async onKey(key: KeyEvent) {
     this.emit({ type: "interact" });
     if (this.state.search) {
       return this.onSearchKey(key, this.state.search);
     }
-    const action = this.globalAction(key);
-    if (!action) {
-      return this.onPlainKey(key);
+    const option = optionLetter(key) ?? "";
+    const shared = this.sessionAction(key, option);
+    if (!shared && this.state.timelinePanel) {
+      return this.onTimelineKey(key, this.state.timelinePanel);
     }
-    key.preventDefault();
-    await action();
-    return this.scheduleRedraw();
+    const action = shared ?? this.globalAction(key, option);
+    return action ? this.runKeyAction(key, action) : this.onPlainKey(key);
   }
 
-  private globalAction(key: KeyEvent) {
-    if (this.state.timelinePanel) {
-      return this.sessionShortcuts[optionLetter(key) ?? ""];
+  private async runKeyAction(key: KeyEvent, action: Action) {
+    key.preventDefault();
+    await action();
+    this.scheduleRedraw();
+  }
+
+  private sessionAction(key: KeyEvent, option: string) {
+    if (option === "t" || (key.ctrl && key.name === "o")) {
+      return () => this.toggleTimeline();
     }
+    return this.sessionNavigation[option];
+  }
+
+  private globalAction(key: KeyEvent, option: string) {
     const step = this.maxAgentStep(key);
     if (step) {
       return step;
@@ -1091,7 +1101,7 @@ export class TuiApp {
     if (key.shift && key.name === "tab") {
       return async () => this.cyclePermissions();
     }
-    return this.optionActions[optionLetter(key) ?? ""];
+    return this.optionActions[option];
   }
 
   /** In orchestrate mode only; a ctrl+opt+shift+cmd hyper key carries meta. */
@@ -1110,7 +1120,6 @@ export class TuiApp {
     f: () => this.startFilter(),
     r: () => this.openSearch("history"),
     t: () => this.openSearch("find"),
-    o: () => this.openTimeline(),
     v: async () => this.pasteImage(),
   };
 
@@ -1158,17 +1167,15 @@ export class TuiApp {
     down: () => stepMaxAgents(this.state, -1),
   };
 
-  private readonly sessionShortcuts: Actions = {
+  private readonly sessionNavigation: Actions = {
     h: () => this.retrace(-1),
     j: () => this.move(1),
     k: () => this.move(-1),
     l: () => this.retrace(1),
-    t: () => (this.state.timelinePanel ? this.setFocus(this.state.focus) : this.openTimeline()),
   };
 
   /** In the list and the composer alike. */
   private readonly optionActions: Actions = {
-    ...this.sessionShortcuts,
     a: () => this.w.composer.selectAll(),
     c: () => this.copySelected(),
     d: async () => this.toggleArchive(),
@@ -1289,9 +1296,6 @@ export class TuiApp {
   }
 
   private async onPlainKey(key: KeyEvent) {
-    if (this.state.timelinePanel) {
-      return this.onTimelineKey(key, this.state.timelinePanel);
-    }
     if (this.state.settings) {
       return this.onSettingsKey(key, this.state.settings);
     }
@@ -1415,7 +1419,7 @@ export class TuiApp {
       "-": async () => this.toggleChildren(),
       e: () => this.toggleToolOutput(),
       f: () => this.openSearch("find"),
-      t: () => this.openTimeline(),
+      t: () => this.toggleTimeline(),
       y: async () => this.apply(runComposer(this.client, this.state, "/copy")),
       g: () => this.markGroup(),
       G: () => this.setView(this.state.view === "groups" ? "sessions" : "groups"),
@@ -1467,19 +1471,15 @@ export class TuiApp {
   private async onListKey(key: KeyEvent) {
     const actions = { ...this.listActions(), ...this.viewActions() };
     const action = actions[keyName(key)];
-    if (!action) {
-      return;
+    if (action) {
+      await this.runKeyAction(key, action);
     }
-    key.preventDefault();
-    try {
-      await action();
-    } catch (error) {
-      this.state.notice = error instanceof Error ? error.message : String(error);
-    }
-    this.scheduleRedraw();
   }
 
-  private openTimeline() {
+  private toggleTimeline() {
+    if (this.state.timelinePanel) {
+      return this.setFocus(this.state.focus);
+    }
     if (this.state.settings || !this.state.selected) {
       return;
     }
@@ -1492,8 +1492,8 @@ export class TuiApp {
   private onTimelineKey(key: KeyEvent, panel: TimelinePanel) {
     key.preventDefault();
     const name = keyName(key);
-    if (key.ctrl ? ["o", "c"].includes(key.name) : ["escape", "q", "t"].includes(name)) {
-      return this.setFocus(this.state.focus);
+    if (key.ctrl ? key.name === "c" : ["escape", "q", "t"].includes(name)) {
+      return this.toggleTimeline();
     }
     if (key.ctrl || key.meta) {
       return;
@@ -1784,7 +1784,7 @@ export class TuiApp {
       this.state.output = result.output;
     }
     if (result.timeline) {
-      this.openTimeline();
+      this.toggleTimeline();
     }
     if (result.settings) {
       this.openSettings(result.settings);
