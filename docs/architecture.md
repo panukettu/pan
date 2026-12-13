@@ -23,7 +23,7 @@
   - `theme.ts`: color palette, model pill, and meters.
   - `view.ts`: styled list, transcript, and usage text.
   - `timeline.ts` renders a compact view of the selected session's loaded items. It folds long runs of calls, tracks the selected step by item ID during live updates, and pages through one expanded step. The transcript keeps its own scroll position.
-  - `search.ts` searches the rendered transcript or the TUI's in-memory input history. The search field has its own focus and leaves the composer draft in place. `/copy` reads the original assistant text from the selected timeline.
+  - `search.ts` searches the rendered transcript or the TUI's in-memory input history. The search field has its own focus and leaves the composer draft in place. Transcript search reuses matches in an unchanged prefix and pauses automatic scrolling while a match is selected. `/copy` reads the original assistant text from the selected timeline.
   - `bars.ts`: prompt bar (including enhanced-prompt review panel) and terminal title.
   - `lines.ts` renders the info line in the composer’s top border and selects status line key hints by focus and list view. Its segment groups (target, state, `folder@branch`, alerts, hints) and its border and plain line renderers serve `frame.ts` too.
   - `frame.ts`: the non-classic `composerStyle` layouts. Each `FrameSpec` says where the mascot sits (beside or docked inside the frame) and what the header, top border, rows under the draft, bottom border and status line show. `footGeometry` gives the footer's cells and its `FootShape`.

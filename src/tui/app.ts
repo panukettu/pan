@@ -547,6 +547,7 @@ export class TuiApp {
   private drawn: unknown[] = [];
   /** the output drawn last, to scroll when it opens or closes */
   private drawnOutput: Output | null = null;
+  private pendingOutput: string | null = null;
 
   constructor(client: PanClient, renderer: CliRenderer, init: TuiInit, terminal: Terminal) {
     this.client = client;
@@ -1058,7 +1059,7 @@ export class TuiApp {
     if (this.state.search) {
       return this.onSearchKey(key, this.state.search);
     }
-    if (this.state.timelinePanel && !(key.ctrl && key.name === "c")) {
+    if (this.state.timelinePanel) {
       return this.onTimelineKey(key, this.state.timelinePanel);
     }
     const action = this.globalAction(key);
@@ -1474,7 +1475,7 @@ export class TuiApp {
   private onTimelineKey(key: KeyEvent, panel: TimelinePanel) {
     key.preventDefault();
     const name = keyName(key);
-    if (key.ctrl ? key.name === "o" : ["escape", "q", "t"].includes(name)) {
+    if (key.ctrl ? ["o", "c"].includes(key.name) : ["escape", "q", "t"].includes(name)) {
       return this.setFocus(this.state.focus);
     }
     if (key.ctrl || key.meta) {
@@ -1507,7 +1508,7 @@ export class TuiApp {
     bar.visible = true;
     label.content = ` ${mode} › `;
     input.value = "";
-    this.state.search = new Search(mode, this.w.log.content);
+    this.state.search = new Search(mode, this.w.log.content, this.transcriptLoaded());
     this.updateSearch();
     input.focus();
   }
@@ -1564,7 +1565,7 @@ export class TuiApp {
 
   private closeSearch() {
     if (this.state.search) {
-      this.state.search.close(this.w.log);
+      this.state.search.close(this.w.log, this.w.scroll);
       this.state.search = null;
       this.w.search.input.blur();
       this.w.search.bar.visible = false;
@@ -1977,13 +1978,23 @@ export class TuiApp {
     return { pane, rows };
   }
 
+  private drawSearchBar(search: Search, width: number) {
+    const preview = search.mode === "history";
+    this.w.prompt.height = preview ? 1 : 0;
+    if (preview) {
+      this.w.prompt.content = search.preview(this.state.history.lines, width);
+    }
+    return preview ? 2 : 1;
+  }
+
   /** The prompt bar under a top pane `pane` tall, and the composer's placeholder; returns the bar's rows. */
   private drawBar(layout: Layout, pane: number, foot: FootGeometry) {
+    if (this.state.timelinePanel) {
+      this.w.prompt.height = 0;
+      return 0;
+    }
     if (this.state.search) {
-      const { search, history } = this.state;
-      this.w.prompt.content = search.preview(history.lines, layout.width);
-      this.w.prompt.height = search.mode === "history" ? 1 : 0;
-      return search.mode === "history" ? 2 : 1;
+      return this.drawSearchBar(this.state.search, layout.width);
     }
     const room = { width: layout.width, ...barRows(this.renderer.height, pane, foot.shape) };
     const bar = promptBar(this.state, room);
@@ -2008,13 +2019,20 @@ export class TuiApp {
     this.w.composerBox.height = BORDER - TOP_BORDER + pad + padBottom + lines;
   }
 
-  /** The transcript box, hidden when `rows` can't hold its borders. */
+  private inspectingTranscript() {
+    return this.state.timelinePanel !== null || this.state.search?.mode === "find";
+  }
+
+  private transcriptLoaded() {
+    return this.state.timelines.get(this.state.selected ?? "")?.loaded === true;
+  }
+
   private drawTranscript(width: number, rows: number) {
     const { timelinePanel } = this.state;
     this.w.scroll.visible = rows > 0 && !timelinePanel;
     this.w.timeline.visible = rows > 0 && timelinePanel !== null;
     const key = transcriptKey(this.state, width);
-    key.push(timelinePanel ? rows : 0);
+    key.push(this.inspectingTranscript() ? rows : 0);
     if (sameKey(key, this.drawn)) {
       return;
     }
@@ -2028,12 +2046,25 @@ export class TuiApp {
   private drawLog(width: number) {
     const content = transcript(this.state, width);
     if (this.state.search?.mode === "find") {
-      this.state.search.refresh(content);
+      this.state.search.refresh(content, this.transcriptLoaded());
       this.showMatch(this.state.search);
     } else {
       this.w.log.content = content;
       this.scrollForOutput();
     }
+    if (this.pendingOutput) {
+      this.checkOutput(this.pendingOutput);
+      this.pendingOutput = null;
+    }
+  }
+
+  private checkOutput(id: string) {
+    this.w.scroll.afterLayout(() => {
+      if (this.state.selected === id && !this.atBottom()) {
+        this.state.unseen = true;
+        this.scheduleRedraw();
+      }
+    });
   }
 
   private drawTimeline(width?: number, height?: number) {
@@ -2132,16 +2163,15 @@ export class TuiApp {
     return bar.scrollPosition >= bar.scrollSize - bar.viewportSize - 1;
   }
 
-  /**
-   * Read before the event lands, while the position reflects the transcript as drawn. A user message opens a turn:
-   * the view follows it.
-   */
+  /** Find can hold the old bottom in place. Check for new rows after the next layout. */
   private noteOutput(event: PanEvent) {
     const output = event.type === "item" || event.type === "delta";
     if (!output || event.sessionId !== this.state.selected) {
       return;
     }
-    if (event.type === "item" && event.item.kind === "user" && !this.state.timelinePanel) {
+    if (this.inspectingTranscript()) {
+      this.pendingOutput = event.sessionId;
+    } else if (event.type === "item" && event.item.kind === "user") {
       this.toBottom();
     } else if (!this.atBottom()) {
       this.state.unseen = true;

@@ -133,12 +133,22 @@ export class TimelinePanel {
     const follow = !this.expanded && this.at >= this.rows.length - 1;
     const pinned = follow || current?.kind === "more" ? undefined : current?.id;
     this.rows = steps(items, this.open, pinned);
-    const index = follow ? -1 : this.rows.findIndex((row) => row.id === current?.id);
+    const index = follow ? -1 : this.restoreIndex(current);
     if (index < 0) {
       this.move(Infinity);
     } else {
       this.at = index;
     }
+  }
+
+  /** Replayed text can get a fresh ID when the host re-reads provider history. */
+  private restoreIndex(current: Step | undefined) {
+    const index = this.rows.findIndex((row) => row.id === current?.id);
+    if (index !== -1 || !current || !("text" in current)) {
+      return index;
+    }
+    const row = this.rows[this.at];
+    return row?.kind === current.kind && row.text === current.text ? this.at : -1;
   }
 
   move(delta: number) {

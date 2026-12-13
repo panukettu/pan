@@ -48,12 +48,26 @@ interface Match {
   length: number;
 }
 
-function matches(text: string, query: string): Match[] {
+function flattened(content: StyledText) {
+  return content.chunks
+    .map((part) => part.text)
+    .join("")
+    .replaceAll("\n", " ");
+}
+
+function matches(text: string, query: string, hits: Match[] = []) {
   if (!query) {
     return [];
   }
   const pattern = new RegExp(RegExp.escape(query), "giu");
-  return Array.from(text.matchAll(pattern), (m) => ({ offset: m.index, length: m[0].length }));
+  const last = hits.at(-1);
+  if (last) {
+    pattern.lastIndex = last.offset + last.length;
+  }
+  for (const match of text.matchAll(pattern)) {
+    hits.push({ offset: match.index, length: match[0].length });
+  }
+  return hits;
 }
 
 function historyMatches(lines: string[], query: string) {
@@ -114,14 +128,14 @@ export class Search {
   private query = "";
   private text = "";
   private content: StyledText;
-  private centered: { column: number; width: number } | null = null;
+  private centered: { column: number; width: number; height: number } | null = null;
   readonly mode: SearchMode;
 
-  constructor(mode: SearchMode, content: StyledText) {
+  constructor(mode: SearchMode, content: StyledText, loaded: boolean) {
     this.mode = mode;
     this.content = content;
-    if (mode === "find") {
-      this.refresh(content);
+    if (mode === "find" && loaded) {
+      this.text = flattened(content);
     }
   }
 
@@ -132,19 +146,36 @@ export class Search {
     this.at = this.hits.length - 1;
   }
 
-  refresh(content: StyledText) {
+  refresh(content: StyledText, loaded: boolean) {
     this.content = content;
-    this.text = content.chunks
-      .map((part) => part.text)
-      .join("")
-      .replaceAll("\n", " ");
-    this.hits = matches(this.text, this.query);
+    const text = loaded ? flattened(content) : "";
+    this.reindex(text);
+    this.text = text;
     if (!this.hits.length) {
+      this.at = loaded ? -1 : this.at;
       this.centered = null;
       return;
     }
     const last = this.hits.length - 1;
     this.at = this.at === -1 ? last : Math.min(this.at, last);
+  }
+
+  private reindex(text: string) {
+    const prior = this.hits.at(-1);
+    const prefix = prior ? this.text.slice(0, prior.offset + prior.length) : "";
+    if (text.startsWith(prefix)) {
+      this.hits = matches(text, this.query, this.hits);
+      return;
+    }
+    const hit = this.hits[this.at];
+    const count = this.hits.length;
+    this.hits = matches(text, this.query);
+    if (hit && text.endsWith(this.text.slice(hit.offset))) {
+      const shifted = this.at + this.hits.length - count;
+      if (this.hits[shifted]?.offset === hit.offset + text.length - this.text.length) {
+        this.at = shifted;
+      }
+    }
   }
 
   step(delta: number) {
@@ -173,21 +204,26 @@ export class Search {
   draw(log: TextRenderable, scroll: ScrollBoxRenderable) {
     const hit = this.hits[this.at];
     const shown = hit ? highlighted(this.content, hit) : this.content;
+    scroll.stickyScroll = !hit;
     log.content = shown;
     if (hit) {
       const column = columnAt(this.text, hit.offset);
       scroll.afterLayout(() => {
-        const moved = this.centered?.column !== column || this.centered.width !== log.width;
+        const moved =
+          this.centered?.column !== column ||
+          this.centered.width !== log.width ||
+          this.centered.height !== scroll.height;
         if (log.content === shown && moved) {
           center(log, scroll, column);
-          this.centered = { column, width: log.width };
+          this.centered = { column, width: log.width, height: scroll.height };
         }
       });
     }
   }
 
-  close(log: TextRenderable) {
+  close(log: TextRenderable, scroll: ScrollBoxRenderable) {
     if (this.mode === "find") {
+      scroll.stickyScroll = true;
       log.content = this.content;
     }
   }

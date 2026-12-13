@@ -356,12 +356,94 @@ describe("keyboard transcript and history tools", () => {
     expect(cleared).toContain("line-80");
   });
 
+  test("find keeps the match visible when only the terminal height shrinks", async () => {
+    const r = await rig(110, { height: 56, items: [assistant(numbered("line", 110))] });
+    const input = r.t.mockInput;
+    input.pressKey("f");
+    await input.typeText("LINE-52");
+    await r.until((f) => f.includes("1/1") && f.includes("line-52"), "centered match");
+    r.t.resize(110, 18);
+    expect(await r.frame()).toContain("line-52");
+  });
+
+  test("another client starting a turn leaves an active find result in view", async () => {
+    const spy = new Spy();
+    const r = await rig(90, { wrap: spy.wrap, items: [assistant(numbered("line", 110))] });
+    const [session] = await r.pan.sessions();
+    const input = r.t.mockInput;
+    input.pressKey("f");
+    await input.typeText("LINE-35");
+    await r.until((f) => f.includes("1/1") && f.includes("line-35"), "match");
+    spy.emit({
+      type: "item",
+      sessionId: session!.id,
+      item: { id: "u", at: 1, kind: "user", text: "new turn" },
+    });
+    expect(await r.frame()).toContain("line-35");
+  });
+
+  test("find holds a bottom match as a reply streams and resumes live output after End", async () => {
+    const spy = new Spy();
+    const r = await rig(90, { wrap: spy.wrap, items: [assistant(numbered("line", 60))] });
+    const [session] = await r.pan.sessions();
+    const input = r.t.mockInput;
+    input.pressKey("f");
+    await input.typeText("LINE-60");
+    await r.until((f) => f.includes("1/1") && f.includes("line-60"), "bottom hit");
+    const delta = { type: "delta", sessionId: session!.id, itemId: "a1" } as const;
+    spy.emit({ ...delta, text: "\n" + numbered("more", 35) + "\nline-6" });
+    expect(await r.frame()).toContain("line-60");
+    await r.until((f) => f.includes("↓ new output"), "output below the match", 500);
+    spy.emit({ ...delta, text: "0" });
+    const second = await r.frame();
+    expect(second).toContain("2/2");
+    expect(second).not.toContain("more-35");
+    input.pressKey("c", { ctrl: true });
+    input.pressKey("END");
+    await r.until((f) => f.includes("more-35"), "resumed");
+    spy.emit({ ...delta, text: "\nlatest" });
+    expect(await r.frame()).toContain("latest");
+  });
+
+  test("find selects the newest result after all previous matches disappear", async () => {
+    const spy = new Spy();
+    const thought: Item = { kind: "reasoning", id: "thought", text: "marker", at: 1 };
+    const r = await rig(90, { wrap: spy.wrap, items: [thought] });
+    const [session] = await r.pan.sessions();
+    const sessionId = session!.id;
+    r.t.mockInput.pressKey("f");
+    await r.t.mockInput.typeText("marker");
+    expect(await r.frame()).toContain("1/1");
+    spy.emit({ type: "item", sessionId, item: { ...thought, id: "next", text: "thinking" } });
+    expect(await r.frame()).toContain("0/0");
+    spy.emit({ type: "item", sessionId, item: assistant("marker one, marker two") });
+    expect(await r.frame()).toContain("1/2");
+  });
+
+  test("find tracks the same result when a tool update removes an earlier match", async () => {
+    const spy = new Spy();
+    const tool = { ...call("t", "Read", "read", "a.ts"), output: "marker in progress" };
+    const text = `marker selected\n${numbered("line", 60)}\nmarker latest`;
+    const r = await rig(90, { wrap: spy.wrap, items: [tool, assistant(text)] });
+    const input = r.t.mockInput;
+    input.pressKey("e");
+    input.pressKey("f");
+    await input.typeText("marker");
+    input.pressEnter();
+    await r.until((f) => f.includes("2/3") && f.includes("marker selected"), "middle match");
+    const [session] = await r.pan.sessions();
+    spy.emit({ type: "item", sessionId: session!.id, item: { ...tool, output: "done" } });
+    const changed = await r.frame();
+    expect(changed).toContain("2/2");
+    expect(changed).toContain("marker selected");
+  });
+
   test("streaming does not undo scrolling to read around a search match", async () => {
     const spy = new Spy();
     const r = await rig(100, { wrap: spy.wrap, items: [assistant(numbered("line", 90))] });
     const input = r.t.mockInput;
     input.pressKey("f");
-    await input.typeText("line-44");
+    await input.typeText("LINE-44");
     const centered = await r.until((f) => f.includes("1/1") && f.includes("line-44"), "match");
     const row = rowOf(centered, "line-44");
     await r.t.mockMouse.scroll(4, row, "down");
@@ -379,6 +461,7 @@ describe("keyboard transcript and history tools", () => {
     input.pressKey("?");
     await r.until((f) => f.includes("closes this"), "help");
     input.pressKey("f");
+    expect(statusRow(await r.frame())).toContain("enter older");
     input.pressKey("z");
     input.pressEnter();
     expect(await r.frame()).toContain("2/2");
@@ -569,6 +652,51 @@ describe("compact timeline", () => {
     input.pressEscape();
     const back = await r.until((f) => f.includes("Explored"), "restored transcript");
     expect(back).not.toMatch(/Timeline|first idea/u);
+  });
+
+  test("the timeline keeps permission requests pending without advertising inactive keys", async () => {
+    const r = await rig(100);
+    const input = r.t.mockInput;
+    input.pressKey("t");
+    const [session] = await r.pan.sessions();
+    await r.pan.send({ ids: [session!.id], text: "PERMIT example" });
+    const waiting = await r.until((f) => f.includes("1 waiting"), "permission alert");
+    expect(waiting).not.toContain("Allow ctrl+y");
+    input.pressKey("y", { ctrl: true });
+    input.pressEscape();
+    await r.until((f) => f.includes("Allow ctrl+y"), "permission request");
+    expect(await r.pan.pending()).toHaveLength(1);
+  });
+
+  test("resync with regenerated message IDs keeps the same expanded step", async () => {
+    const spy = new Spy();
+    const items: Item[] = [
+      assistant("summary\nfirst detail"),
+      { id: "b", kind: "user", text: "next", at: 2 },
+    ];
+    const r = await rig(90, { wrap: spy.wrap, items });
+    const input = r.t.mockInput;
+    input.pressKey("t");
+    input.pressArrow("up");
+    input.pressEnter();
+    expect(await r.frame()).toContain("first detail");
+    items[0] = { ...items[0]!, id: "regenerated" };
+    spy.emit({ type: "connection", state: "open", resync: true });
+    const reloaded = await r.until((f) => f.includes("reconnected"), "full resync");
+    expect(reloaded).toContain("Timeline  1/2");
+    expect(reloaded).toContain("first detail");
+  });
+
+  test("ctrl+c closes the timeline and resumes the draft", async () => {
+    const r = await rig(90);
+    const input = r.t.mockInput;
+    input.pressTab();
+    await input.typeText("draft");
+    input.pressKey("o", { ctrl: true });
+    expect(await r.frame()).toContain("Timeline");
+    input.pressKey("c", { ctrl: true });
+    await input.typeText("!");
+    expect(composerRow(await r.frame())).toContain("draft!");
   });
 
   test("a growing tool run keeps the inspected call visible, including its live result", async () => {
