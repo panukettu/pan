@@ -188,8 +188,8 @@ function parseAnsiLine(line: string): TextChunk[] {
 }
 
 function compileFrame(lines: readonly string[]): StyledText {
-  const padTop = Math.max(0, MASCOT_ROWS - lines.length);
-  const padded = [...Array<string>(padTop).fill(""), ...lines];
+  const padTop = Math.max(0, MASCOT_ROWS - 1 - lines.length);
+  const padded = [...Array<string>(padTop).fill(""), ...lines, ""];
   const chunks = padded.flatMap((line, i) => {
     const parsed = parseAnsiLine(line);
     return i === 0 ? parsed : [chunk("\n"), ...parsed];

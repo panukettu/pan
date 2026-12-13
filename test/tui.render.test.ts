@@ -1033,7 +1033,7 @@ describe("composer and list pane", () => {
     expect(transcriptRows(first)).toBe(40 - usage - 5 - 5 - 1);
     const lines = linesOf(first);
     const border = lines.findLastIndex((l) => l.includes("╭─ "));
-    expect(lines[border - 1]?.trim()).toBe("");
+    expect(lines[border - 1]?.slice(MASCOT_SLOT).trim()).toBe("");
     expect(lines[border + 1]?.slice(MASCOT_SLOT)).toMatch(/^│ +│/u);
     for (const text of ["one", "two", "three", "four", "five"]) {
       await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text });
@@ -1657,6 +1657,7 @@ async function expectVisibleMascot(r: Rig) {
   const frame = await r.until((f) => composerStart(f) === MASCOT_SLOT, "side slot");
   expect(mascotHasColor(r, HAPPY)).toBe(true);
   const bottom = linesOf(frame).at(-2);
+  expect(bottom?.slice(0, MASCOT_SLOT).trim()).toBe("");
   expect(bottom?.indexOf("╰")).toBe(MASCOT_SLOT);
   expect(bottom?.indexOf("╯")).toBe(79);
   expect(frame).toMatch(/[▀▄█]/u);
