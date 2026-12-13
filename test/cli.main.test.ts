@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync } from "node:fs";
 import path from "node:path";
 
 import { saveConfig } from "../src/core/config.ts";
@@ -32,6 +32,53 @@ async function cli(args: string[], home = tempHome(), env: Record<string, string
 }
 
 describe("pan CLI", () => {
+  test("discover requires a running host and never launches one", async () => {
+    const run = await cli(["discover"]);
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("no pan host is running");
+    expect(existsSync(path.join(run.home, "launch.db"))).toBe(false);
+    expect(existsSync(path.join(run.home, "daemon.json"))).toBe(false);
+  });
+
+  test("--host requires an alias and is exclusive to the TUI", async () => {
+    for (const args of [["--host"], ["--host="], ["tui", "--host"]]) {
+      const run = await cli(args);
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("missing host alias\nusage: pan tui [--host ALIAS]");
+    }
+    for (const args of [
+      ["ls", "--host", "x"],
+      ["--host", "x", "ls"],
+      ["--host=x", "ls"],
+      ["version", "--host=x"],
+    ]) {
+      const run = await cli(args);
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("--host is only supported with the TUI");
+      expect(existsSync(path.join(run.home, "launch.db"))).toBe(false);
+    }
+  });
+
+  test("both TUI entry points fail on unknown SSH aliases without a local launch", async () => {
+    const home = tempHome();
+    const ssh = path.join(home, "ssh");
+    await Bun.write(
+      ssh,
+      '#!/bin/sh\necho "Could not resolve hostname unknown-alias" >&2\nexit 255\n',
+    );
+    chmodSync(ssh, 0o700);
+    for (const prefix of [[], ["tui"]]) {
+      for (const flag of [["--host", "unknown-alias"], ["--host=unknown-alias"]]) {
+        const run = await cli([...prefix, ...flag], home, { PATH: home });
+        expect(run.code).toBe(1);
+        expect(run.stderr).toMatch(/unknown-alias: .*resolve/iu);
+        expect(existsSync(path.join(home, "launch.db"))).toBe(false);
+        expect(existsSync(path.join(home, "daemon.json"))).toBe(false);
+      }
+    }
+  });
+
   test("`config` prints the defaults without writing; `--write` saves them, keeping the file's own values", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");

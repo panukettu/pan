@@ -5,6 +5,7 @@ import nodePath from "node:path";
 import type { Subprocess } from "bun";
 
 import { connect, PermanentConnectError } from "../client/client.ts";
+import { parseFrame } from "../shared/methods.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type { Config, DaemonInfo, PanApi, PanClient } from "../types.ts";
@@ -71,6 +72,21 @@ export async function liveDaemon(home: string) {
 
 export async function healthy(config: Config) {
   return (await liveDaemon(config.home)) !== null;
+}
+
+export async function daemonVersion({ port, token }: DaemonInfo) {
+  const response = await fetch(`http://127.0.0.1:${port}/rpc/version`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: "[]",
+    redirect: "error",
+    signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+  });
+  const version = parseFrame(await response.text())?.["result"];
+  if (!response.ok || typeof version !== "string" || !version.trim()) {
+    throw new Error("could not read the running pan host's version");
+  }
+  return version;
 }
 
 function alive(pid: number) {
