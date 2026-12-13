@@ -5,6 +5,7 @@ import nodePath from "node:path";
 import type { Subprocess } from "bun";
 
 import { connect, PermanentConnectError } from "../client/client.ts";
+import { headlessEnv } from "../shared/env.ts";
 import { parseFrame } from "../shared/methods.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
@@ -123,7 +124,7 @@ function spawnDaemon(config: Config) {
   const log = openSync(logPath(config.home), "a");
   const proc = Bun.spawn([process.execPath, ...SELF_ARGS, "serve"], {
     stdio: ["ignore", log, log],
-    env: { ...process.env, PAN_HOME: config.home, PAN_PORT: String(config.port) },
+    env: headlessEnv(process.env, { PAN_HOME: config.home, PAN_PORT: String(config.port) }),
     detached: true,
   });
   closeSync(log);

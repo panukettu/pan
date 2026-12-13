@@ -37,7 +37,7 @@
   - `mascot.ts` mounts a standalone listener that inserts its widget before the composer, or inside the frame in a docked style. `mountMascot` returns the function that sizes the left slot. The listener caches `StyledText` frames, drives animation, and derives the mood and its next deadline together.
   - `rex.ts`: program status (OSC 7501) and Rex panes.
   - `app.ts` owns the widgets, keys, and mouse. Its `subscribe` and `emit` methods deliver `TuiEvent` notifications for core events, interaction, draft changes, submission, drawing, animation ticks, suspension and shutdown. The `draft` event marks typing and paste with `typed: true` and programmatic replacements with `typed: false`.
-  - `TuiApp.suspendFor` hands the terminal to a native CLI or `/editor` until the process exits. The TUI and `pan config --edit` share editor selection and argument handling in `src/shared/env.ts`.
+  - `TuiApp.suspendFor` hands the terminal to a native CLI or `/editor` until the process exits. The TUI and `pan config --edit` share editor selection and argument handling in `src/shared/env.ts`. Interactive spawns keep Rex's `REX_*` vars; headless ones (daemon, agent processes, host shell commands) drop them via `headlessEnv`.
 
 To remove the mascot, delete the `mountMascot` import and call in `app.ts`, then remove the two mascot modules and their tests. The unassigned `sideSlot` defaults to zero width and height, so the composer takes the full row.
 

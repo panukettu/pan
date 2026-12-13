@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import type { Subprocess } from "bun";
 
 import { EscapeFilter } from "../shared/ansi.ts";
+import { headlessEnv } from "../shared/env.ts";
 import type { ShellRequest, ShellResult } from "../types.ts";
 
 const CAPTURE_BYTES = 256 * 1024;
@@ -27,6 +28,7 @@ async function validate({ command, cwd }: ShellRequest) {
 function spawn({ command, cwd }: ShellRequest) {
   return Bun.spawn([process.env["SHELL"] || "/bin/sh", "-c", command], {
     cwd,
+    env: headlessEnv(process.env),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
