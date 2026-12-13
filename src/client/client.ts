@@ -427,3 +427,7 @@ export async function connect(
     close: () => close(conn),
   };
 }
+
+export function wsUrl(port: number) {
+  return `ws://127.0.0.1:${port}/ws`;
+}

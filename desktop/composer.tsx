@@ -1,348 +1,447 @@
-import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type { PermissionMode, Profile, SessionInfo } from "../src/client/client.ts";
-import { tildify } from "../src/shared/format.ts";
+import { useAction } from "./actions.ts";
+import { EMPTY, useStore } from "./composer-draft.ts";
+import { Attachments, Glyph, HistorySearch, Review, Suggestions } from "./composer-extras.tsx";
+import { useGit } from "./composer-git.ts";
+import { Location } from "./composer-location.tsx";
+import {
+  action,
+  applyPermissions,
+  attachFiles,
+  readOnly,
+  canSend,
+  drop,
+  enhance,
+  isCommand,
+  keyDown,
+  paste,
+  running,
+  submit,
+} from "./composer-logic.ts";
+import { SUGGESTIONS_ID, suggest } from "./composer-slash.ts";
+import { Agents, Mode, Recipients, SessionTune } from "./composer-tune.tsx";
+import type {
+  Composer,
+  Edit,
+  Enhance,
+  Highlight,
+  Offer,
+  Project,
+  Recall,
+  Store,
+} from "./composer-types.ts";
 import type { Workspace } from "./desk.ts";
-import { Icon, Mark } from "./icons.tsx";
+import { Icon } from "./icons.tsx";
 
-export interface Project {
-  branch: (cwd: string) => Promise<string>;
-  initialFolder: string;
-  folder: (path: string) => Promise<string>;
-}
+export type { Project } from "./composer-types.ts";
 
 interface PaneProps extends Project {
   desk: Workspace;
   children: ReactNode;
 }
 
-interface AgentsProps {
-  profiles: Profile[];
-  selected: string[];
-  onChange: (ids: string[]) => void;
+const ACCEPT = "image/png,image/jpeg,image/gif,image/webp";
+const NOTICE_MS = 2600;
+const NO_RECALL: Recall = { index: -1, stash: "" };
+
+function useNotice() {
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const timer = notice ? setTimeout(() => setNotice(""), NOTICE_MS) : undefined;
+    return () => clearTimeout(timer);
+  }, [notice]);
+  return [notice, setNotice] as const;
 }
 
-function Agents({ profiles, selected, onChange }: AgentsProps) {
-  return (
-    <div className="agents">
-      {profiles.map(({ id, provider }) => {
-        const active = selected.includes(id);
-        return (
-          <button
-            type="button"
-            key={id}
-            aria-pressed={active}
-            onClick={() =>
-              onChange(active ? selected.filter((profile) => profile !== id) : [...selected, id])
-            }
-          >
-            <Mark provider={provider} />
-            {id}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-interface ModeProps {
-  permissions: PermissionMode;
-  onPermissions: (mode: PermissionMode) => void;
-}
-const modes: PermissionMode[] = ["ask", "auto", "full"];
-
-function Mode({ permissions, onPermissions }: ModeProps) {
-  return (
-    <label className="mode">
-      <Icon name="shield" size={16} />
-      {permissions}
-      <Icon name="down" size={14} />
-      <select
-        aria-label="permissions"
-        value={permissions}
-        onChange={(event) => {
-          const mode = modes.find((value) => value === event.target.value);
-          if (mode) {
-            onPermissions(mode);
-          }
-        }}
-      >
-        {modes.map((mode) => (
-          <option key={mode}>{mode}</option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-async function pickFolder(props: PaneProps, cwd: string, change: (path: string) => void) {
-  try {
-    change(await props.folder(cwd));
-  } catch (error) {
-    props.desk.report(error);
-  }
-}
-
-function defaults(profiles: Profile[]) {
-  const active = profiles.find((profile) => profile.id === "codex") ?? profiles[0];
-  return active ? [active.id] : [];
-}
-
-function canSubmit(desk: Workspace, active: string[], text: string) {
-  const { busy, connection, selected } = desk.snapshot();
-  return (
-    !busy &&
-    connection === "connected" &&
-    Boolean(selected || active.length) &&
-    Boolean(text.trim())
-  );
-}
-
-function useDraft(desk: Workspace, initialFolder: string) {
-  const { selected, profiles, detail, busy } = desk.snapshot();
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [cwd, setCwd] = useState(initialFolder);
-  const [permissions, setPermissions] = useState<PermissionMode>("ask");
-  const [agents, setAgents] = useState<string[] | null>(null);
-  const active = agents ?? defaults(profiles);
-  const text = drafts[selected] ?? "";
-  const session = detail?.session;
-  const running = ["running", "waiting", "starting"].includes(session?.state ?? "idle");
-  const disabled = !canSubmit(desk, active, text);
+function usePanels() {
+  const [recall, setRecall] = useState(NO_RECALL);
+  const [searching, setSearching] = useState(false);
+  const [review, setReview] = useState<Enhance | null>(null);
+  const [tuning, setTuning] = useState("");
+  const [highlight, setHighlight] = useState<Highlight>({ text: "", index: 0 });
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
   return {
-    desk,
-    selected,
-    session,
-    busy,
-    running,
-    disabled,
-    text,
-    cwd,
-    setCwd,
-    permissions,
-    setPermissions,
-    active,
-    setAgents,
-    change: (value: string) => setDrafts((previous) => ({ ...previous, [selected]: value })),
+    recall,
+    setRecall,
+    searching,
+    setSearching,
+    review,
+    setReview,
+    tuning,
+    setTuning,
+    highlight,
+    setHighlight,
+    dismissed,
+    setDismissed,
+    sending,
+    setSending,
   };
 }
 
-type Draft = ReturnType<typeof useDraft>;
-
-async function send({ running, disabled, cwd, permissions, text, active, desk, change }: Draft) {
-  if (disabled || running) {
-    return;
-  }
-  const sent = await desk.submit({
-    cwd,
-    text,
-    permissions,
-    agents: active.map((profile) => ({ profile })),
-  });
-  if (sent) {
-    change("");
-  }
+function offerOf(desk: Workspace): Offer {
+  const { detail, profiles } = desk.snapshot();
+  return {
+    commands: detail?.commands ?? [],
+    models: detail?.models ?? [],
+    model: detail?.session.model ?? null,
+    profiles: profiles.map((profile) => profile.id),
+  };
 }
 
-function Input(draft: Draft) {
-  const { selected, text, busy, session, change } = draft;
-  const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    input.current?.focus();
-  }, [selected, session?.id]);
+function available(desk: Workspace, store: Store) {
+  const { profiles } = desk.snapshot();
+  if (store.agents) {
+    const chosen = store.agents.filter((agent) => profiles.some((p) => p.id === agent.profile));
+    if (chosen.length || !store.agents.length) {
+      return chosen;
+    }
+  }
+  const active = profiles.find((profile) => profile.id === "codex") ?? profiles[0];
+  return active ? [{ profile: active.id }] : [];
+}
+
+function launch(desk: Workspace, project: Project, store: Store) {
+  const { cwd, host } = desk.snapshot();
+  return {
+    permissions: store.chosen ?? host?.permissions ?? "ask",
+    agents: available(desk, store),
+    cwd: cwd || project.initialFolder,
+  };
+}
+
+function useComposer(desk: Workspace, project: Project, store: Store): Composer {
+  const panels = usePanels();
+  const [notice, notify] = useNotice();
+  const refs = { model: useRef(null), file: useRef(null), input: useRef(null) };
+  const key = desk.snapshot().selected;
+  const entry = store.drafts[key] ?? EMPTY;
+  const edit: Edit = (change, at = key) => store.edit(at, change);
+  const rows = panels.dismissed === entry.text ? [] : suggest(entry.text, offerOf(desk));
+  const held = panels.highlight.text === entry.text ? panels.highlight.index : 0;
+  return {
+    ...panels,
+    ...launch(desk, project, store),
+    desk,
+    project,
+    store,
+    key,
+    entry,
+    edit,
+    rows,
+    notice,
+    notify,
+    refs,
+    active: Math.max(0, Math.min(held, rows.length - 1)),
+    dismiss: panels.setDismissed,
+    setText: (text) => edit((current) => ({ ...current, text })),
+  };
+}
+
+function placeholder(c: Composer) {
+  const { marked, detail } = c.desk.snapshot();
+  if (marked.length) {
+    return `message ${marked.length} marked…`;
+  }
+  if (readOnly(c)) {
+    return "/command";
+  }
+  return detail ? "reply…" : "what’s cooking?";
+}
+
+function Input({ c }: { c: Composer }) {
+  const { entry, refs, rows, active } = c;
+  useEffect(() => refs.input.current?.focus(), [refs.input]);
   return (
     <textarea
-      key={selected}
-      ref={input}
+      ref={refs.input}
       rows={1}
-      placeholder={session ? "reply…" : "what’s cooking?"}
+      placeholder={placeholder(c)}
       aria-label="message"
-      value={text}
-      readOnly={busy}
-      onChange={(event) => change(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          void send(draft);
-        }
+      aria-activedescendant={rows.length ? `${SUGGESTIONS_ID}-${active}` : undefined}
+      aria-controls={rows.length ? SUGGESTIONS_ID : undefined}
+      spellCheck={!isCommand(entry.text)}
+      value={entry.text}
+      readOnly={c.desk.snapshot().busy}
+      onChange={(event) => {
+        c.setText(event.target.value);
+        c.setRecall(NO_RECALL);
+        c.setReview(null);
       }}
+      onPaste={(event) => paste(c, event)}
+      onKeyDown={(event) => keyDown(c, event)}
     />
   );
 }
 
-function Profiles({ desk, session, active, setAgents }: Draft) {
-  if (session) {
-    return (
-      <div className="identity">
-        <Mark provider={session.provider} />
-        <span className="trim">
-          {[session.profile, session.model, session.effort].filter(Boolean).join(" · ")}
-        </span>
-      </div>
-    );
-  }
-  return <Agents profiles={desk.snapshot().profiles} selected={active} onChange={setAgents} />;
-}
-
-function readOnly(session?: SessionInfo) {
-  return session?.transcriptOnly || session?.busyElsewhere;
-}
-
-function Command(draft: Draft) {
-  const { desk, session, permissions, setPermissions, running, disabled } = draft;
-  if (readOnly(session)) {
-    return <span className="locked">read only</span>;
-  }
+function Picker({ c }: { c: Composer }) {
+  const { remote } = c.desk.snapshot();
   return (
-    <div className="command">
-      <span className="chevron" aria-hidden="true">
-        ❯
-      </span>
-      <div className="entry" data-draft={draft.text}>
-        <Input {...draft} />
-      </div>
-      {session ? (
-        session.permissions && <span className="permissions">{session.permissions}</span>
-      ) : (
-        <Mode permissions={permissions} onPermissions={setPermissions} />
-      )}
+    <label className="tool" title={remote ? "images need a local host" : "attach image"}>
+      <Glyph name="image" />
+      <input
+        ref={c.refs.file}
+        type="file"
+        accept={ACCEPT}
+        multiple
+        aria-label="attach image"
+        disabled={Boolean(remote)}
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          event.target.value = "";
+          void attachFiles(c, files);
+        }}
+      />
+    </label>
+  );
+}
+
+function Tools({ c }: { c: Composer }) {
+  return (
+    <div className="tools">
+      <Picker c={c} />
       <button
         type="button"
-        className="send"
-        disabled={running ? !desk.canRespond() : disabled}
-        aria-label={running ? "interrupt" : "send"}
-        onClick={() => void (running ? desk.respond() : send(draft))}
+        className="tool"
+        aria-label="enhance prompt"
+        title="enhance prompt"
+        disabled={Boolean(c.review?.pending)}
+        onClick={() => void enhance(c)}
       >
-        <Icon name={running ? "stop" : "send"} size={22} />
+        <Glyph name="spark" />
+      </button>
+      <button
+        type="button"
+        className="tool"
+        aria-label="prompt history"
+        title="prompt history"
+        onClick={() => c.setSearching(true)}
+      >
+        <Glyph name="history" />
       </button>
     </div>
   );
 }
 
-interface LocationProps {
-  cwd: string;
-  onFolder?: () => Promise<void>;
-  branch: string;
-}
-
-function Path({ cwd, onFolder }: Omit<LocationProps, "branch">) {
-  const [picking, choose] = useTransition();
-  const label = (
+function SendButton({ c }: { c: Composer }) {
+  const { desk } = c;
+  return (
     <>
-      <Icon name="folder" size={16} />
-      <span className="trim">
-        <bdi dir="ltr">{tildify(cwd)}</bdi>
-      </span>
+      {running(c) && !readOnly(c) && (
+        <button
+          type="button"
+          className="tool"
+          aria-label="interrupt"
+          title="interrupt"
+          disabled={!desk.canRespond()}
+          onClick={() => void desk.respond()}
+        >
+          <Icon name="stop" size={20} />
+        </button>
+      )}
+      <button
+        type="button"
+        className="send"
+        disabled={!canSend(c)}
+        aria-label="send"
+        onClick={() => void submit(c)}
+      >
+        <Icon name="send" size={22} />
+      </button>
     </>
   );
-  return onFolder ? (
-    <button
-      className="path"
-      type="button"
-      aria-label="choose folder"
-      disabled={picking}
-      onClick={() => choose(onFolder)}
-      title={cwd}
-    >
-      {label}
-      <Icon name="down" size={14} />
-    </button>
-  ) : (
-    <span className="path" title={cwd}>
-      {label}
-    </span>
-  );
 }
 
-function Location({ cwd, onFolder, branch }: LocationProps) {
+function Command({ c }: { c: Composer }) {
+  const session = c.desk.snapshot().detail?.session;
+  const shell = c.entry.text.trimStart().startsWith("!");
   return (
-    <div className="location">
-      <Path cwd={cwd} onFolder={onFolder} />
-      {branch && (
-        <>
-          <span className="branch" title={branch}>
-            <Icon name="branch" size={15} />
-            <span className="trim">
-              <bdi dir="ltr">{branch}</bdi>
-            </span>
-          </span>
-          <Clock />
-        </>
+    <div className="command">
+      <span className="chevron" aria-hidden="true">
+        {shell ? "$" : "❯"}
+      </span>
+      <div className="entry" data-draft={c.entry.text}>
+        <Input c={c} />
+      </div>
+      <Tools c={c} />
+      {readOnly(c) ? (
+        <span className="locked">read only</span>
+      ) : (
+        <Mode
+          value={session?.permissions ?? c.permissions}
+          onChange={(mode) => void applyPermissions(c, mode)}
+        />
       )}
+      <SendButton c={c} />
     </div>
   );
 }
 
-const timeFormat = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium", hour12: false });
-function Clock() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return <time>{timeFormat.format(now)}</time>;
-}
-
-function useBranch(branch: Project["branch"], cwd: string, running: boolean) {
-  const [head, setHead] = useState({ cwd: "", name: "" });
-  useEffect(() => {
-    let revision = 0;
-    const update = async () => {
-      if (!cwd) {
-        return;
-      }
-      revision += 1;
-      const request = revision;
-      let name = "";
-      try {
-        name = await branch(cwd);
-      } catch {
-        name = "";
-      }
-      if (request === revision) {
-        setHead({ cwd, name });
-      }
-    };
-    void update();
-    globalThis.addEventListener("focus", update);
-    return () => {
-      revision += 1;
-      globalThis.removeEventListener("focus", update);
-    };
-  }, [branch, cwd, running]);
-  return head.cwd === cwd ? head.name : "";
-}
-
-interface PromptProps {
-  draft: Draft;
-  project: PaneProps;
-}
-
-function Prompt({ draft, project }: PromptProps) {
-  const { session, cwd, setCwd } = draft;
-  const path = session?.cwd ?? cwd;
-  const branch = useBranch(project.branch, path, draft.running);
+function TrayLine({ c }: { c: Composer }) {
+  const { entry, notice } = c;
+  const { marked } = c.desk.snapshot();
+  if (!entry.images.length && !marked.length && !notice) {
+    return null;
+  }
   return (
-    <footer className={branch ? "compose git" : "compose"}>
-      <Location
-        cwd={path}
-        branch={branch}
-        onFolder={session ? undefined : async () => pickFolder(project, cwd, setCwd)}
-      />
-      <Command {...draft} />
+    <div className="tray-line">
+      {marked.length > 0 && <Recipients desk={c.desk} />}
+      {entry.images.length > 0 && (
+        <Attachments
+          images={entry.images}
+          onRemove={(image) =>
+            c.edit((current) => ({
+              ...current,
+              images: current.images.filter((picture) => picture.path !== image.path),
+            }))
+          }
+        />
+      )}
+      <p className="notice" role="status">
+        {notice}
+      </p>
+    </div>
+  );
+}
+
+function RecallPanel({ c }: { c: Composer }) {
+  const back = () => {
+    c.setSearching(false);
+    c.refs.input.current?.focus();
+  };
+  return (
+    <HistorySearch
+      lines={c.store.lines}
+      onClose={back}
+      onPick={(line) => {
+        c.setText(line);
+        back();
+      }}
+    />
+  );
+}
+
+function Tray({ c }: { c: Composer }) {
+  const { rows, active, review } = c;
+  return (
+    <div className="tray">
+      {rows.length > 0 && (
+        <Suggestions
+          rows={rows}
+          active={active}
+          onPick={(row) => {
+            c.setText(row.value);
+            c.refs.input.current?.focus();
+          }}
+        />
+      )}
+      {c.searching && <RecallPanel c={c} />}
+      {review && (
+        <Review
+          pending={review.pending}
+          onKeep={() => c.setReview(null)}
+          onRestore={() => {
+            c.setText(review.original);
+            c.setReview(null);
+          }}
+        />
+      )}
+      <TrayLine c={c} />
+    </div>
+  );
+}
+
+function within(node: HTMLElement | null, target: EventTarget | null) {
+  return target instanceof Node && Boolean(node?.contains(target));
+}
+
+/** Files dragged over the composer: highlighted, then attached on drop. */
+function useDrop(c: Composer) {
+  const zone = useRef<HTMLElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const onDrop = useEffectEvent((event: DragEvent) => {
+    setDragging(false);
+    drop(c, event);
+  });
+  useEffect(() => {
+    const node = zone.current;
+    const over = (event: DragEvent) =>
+      setDragging(Boolean(event.dataTransfer?.types.includes("Files")));
+    const leave = (event: DragEvent) => setDragging(within(node, event.relatedTarget));
+    node?.addEventListener("dragover", over);
+    node?.addEventListener("dragleave", leave);
+    node?.addEventListener("drop", onDrop);
+    return () => {
+      node?.removeEventListener("dragover", over);
+      node?.removeEventListener("dragleave", leave);
+      node?.removeEventListener("drop", onDrop);
+    };
+  }, []);
+  return { zone, dragging };
+}
+
+function Prompt({ c }: { c: Composer }) {
+  const session = c.desk.snapshot().detail?.session;
+  const path = session?.cwd ?? c.cwd;
+  const git = useGit(c, path, running(c));
+  const { zone, dragging } = useDrop(c);
+  return (
+    <footer
+      ref={zone}
+      className={git ? "compose git" : "compose"}
+      data-drop={dragging || undefined}
+    >
+      <Location c={c} path={path} editable={!session} git={git} />
+      <Command c={c} />
     </footer>
   );
 }
 
-export function SessionPane(props: PaneProps) {
-  const draft = useDraft(props.desk, props.initialFolder);
-  const { selected, session } = draft;
-  const loading = selected && !session;
+function Header({ c }: { c: Composer }) {
+  const { detail } = c.desk.snapshot();
+  if (detail) {
+    return <SessionTune desk={c.desk} detail={detail} modelRef={c.refs.model} />;
+  }
+  return (
+    <Agents
+      desk={c.desk}
+      agents={c.agents}
+      onChange={(agents) => c.store.setAgents(agents)}
+      tuning={c.tuning}
+      onTuning={(profile) => c.setTuning(profile)}
+    />
+  );
+}
+
+interface BodyProps {
+  desk: Workspace;
+  project: Project;
+  store: Store;
+  children: ReactNode;
+}
+
+function Body({ desk, project, store, children }: BodyProps) {
+  const c = useComposer(desk, project, store);
+  useAction((id) => action(c, id));
+  const { selected, detail } = desk.snapshot();
+  const loading = selected && !detail;
   return (
     <>
-      {!loading && <Profiles {...draft} />}
-      <div className={selected ? "thread" : "home"}>{props.children}</div>
-      {!loading && <Prompt draft={draft} project={props} />}
+      {!loading && <Header c={c} />}
+      <div className={selected ? "thread" : "home"}>{children}</div>
+      {!loading && <Tray c={c} />}
+      {!loading && <Prompt c={c} />}
     </>
+  );
+}
+
+/** The thread with its composer: launch choices or the session's settings above, the prompt below. */
+export function SessionPane({ desk, children, ...project }: PaneProps) {
+  const store = useStore();
+  return (
+    <Body key={desk.snapshot().selected} desk={desk} project={project} store={store}>
+      {children}
+    </Body>
   );
 }

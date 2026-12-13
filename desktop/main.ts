@@ -1,15 +1,28 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { ApplicationMenu, BrowserView, BrowserWindow, Utils } from "electrobun/main";
+import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Utils } from "electrobun/main";
 
-import { connect, type DaemonInfo, type PanClient, type Profile } from "../src/client/client.ts";
+import {
+  wsUrl,
+  type HostSettings,
+  type AskRequest,
+  type ShellRequest,
+  connect,
+  type DaemonInfo,
+  type PanClient,
+  type Profile,
+} from "../src/client/client.ts";
+import { saveConfig } from "../src/native/preferences.ts";
+import { connectRemote } from "../src/native/remote.ts";
 import { wire } from "../src/shared/wire.ts";
 import { type Bridge, webLink } from "./bridge.ts";
 import { keyStore } from "./keyfile.ts";
 import { isCommand } from "./keys.ts";
+import { openTarget, saveImage } from "./native.ts";
 
 const home = process.env["PAN_HOME"] ?? path.join(homedir(), ".pan");
+const remote = process.env["PAN_DESKTOP_HOST"] ?? "";
 const keys = keyStore(home);
 let client: PanClient | null = null;
 function current() {
@@ -22,7 +35,7 @@ function current() {
 async function endpoint() {
   try {
     const { port, token } = wire<DaemonInfo>(await Bun.file(path.join(home, "daemon.json")).json());
-    return { url: `ws://127.0.0.1:${port}/ws`, token };
+    return { url: wsUrl(port), token };
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       throw new Error("run pan serve", { cause: error });
@@ -32,7 +45,7 @@ async function endpoint() {
 }
 
 let opening: Promise<Profile[]> | undefined;
-async function profiles() {
+async function connectProfiles() {
   if (opening) {
     return opening;
   }
@@ -47,7 +60,7 @@ async function profiles() {
 async function openClient() {
   client?.close();
   client = null;
-  const connected = await connect(endpoint);
+  const connected = remote ? await connectRemote(remote) : await connect(endpoint);
   try {
     const available = await connected.profiles();
     connected.subscribe((event) => rpc.send.event(event));
@@ -60,6 +73,7 @@ async function openClient() {
 }
 
 async function folder(startingFolder: string) {
+  local();
   const paths = await Utils.openFileDialog({
     startingFolder,
     canChooseFiles: false,
@@ -69,31 +83,69 @@ async function folder(startingFolder: string) {
   return paths[0] || startingFolder;
 }
 
-async function git(cwd: string, ...args: string[]) {
-  const child = Bun.spawn(["git", "-C", cwd, ...args], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const output = await new Response(child.stdout).text();
-  return (await child.exited) === 0 ? output.trim() : undefined;
+function local() {
+  if (remote) {
+    throw new Error("unavailable on a remote host");
+  }
 }
 
-async function branch(cwd: string) {
+async function settings(patch?: Partial<HostSettings>) {
+  if (!patch) {
+    return current().settings();
+  }
+  local();
+  const next = await current().settings(patch);
+  await saveConfig(home, next);
+  return next;
+}
+
+const temporary = new Set<string>();
+const shells = new Set<string>();
+async function shell(request: ShellRequest) {
+  const id = request.id ?? crypto.randomUUID();
+  shells.add(id);
   try {
-    const name = await git(cwd, "branch", "--show-current");
-    if (name === "") {
-      return (await git(cwd, "rev-parse", "--short", "HEAD")) ?? "";
-    }
-    return name ?? "";
-  } catch {
-    return "";
+    return await current().shell({ ...request, id });
+  } finally {
+    shells.delete(id);
+  }
+}
+
+async function ask(request: AskRequest) {
+  const result = await current().ask(request);
+  if (result.id) {
+    temporary.add(result.id);
+  }
+  return result;
+}
+
+async function settle(id: string, keep: boolean) {
+  await (keep ? current().keep(id) : current().discard(id));
+  temporary.delete(id);
+}
+
+async function closeClient() {
+  const connection = client;
+  if (connection) {
+    await Promise.allSettled([
+      ...[...temporary].map(async (id) => connection.discard(id)),
+      ...[...shells].map(async (id) => connection.cancelShell(id)),
+    ]);
+    connection.close();
   }
 }
 
 const rpc = BrowserView.defineRPC<Bridge>({
   handlers: {
     messages: {
+      waiting: () =>
+        Utils.showNotification({
+          title: "pan",
+          body: remote ? `a session on ${remote} needs you` : "a session needs you",
+        }),
+      title: (title) => {
+        window.setTitle(title);
+      },
       openLink: (url) => {
         if (webLink(url)) {
           Utils.openExternal(url);
@@ -101,18 +153,57 @@ const rpc = BrowserView.defineRPC<Bridge>({
       },
     },
     requests: {
-      profiles,
+      connect: connectProfiles,
+      profiles: async () => current().profiles(),
       readKeys: keys.read,
       saveKeys: keys.save,
       folder,
-      branch,
-      project: () => process.env["PAN_PROJECT"] ?? homedir(),
+      saveImage: async (image) => {
+        local();
+        return saveImage(home, image);
+      },
+      copyText: (text) => Utils.clipboardWriteText(text),
+      reveal: (file) => {
+        local();
+        Utils.showItemInFolder(file);
+      },
+      openTarget: async (target) => {
+        local();
+        await openTarget(target, home);
+      },
+      settings,
+      ask,
+      keep: async (id) => settle(id, true),
+      discard: async (id) => settle(id, false),
+      project: () => ({ cwd: remote ? "" : (process.env["PAN_PROJECT"] ?? homedir()), remote }),
       sessions: async (query) => current().sessions(query),
       detail: async (id) => current().detail(id),
       start: async (request) => current().start(request),
       send: async (request) => current().send(request),
       answer: async (request) => current().answer(request),
-      interrupt: async (id) => current().interrupt(id),
+      resolveDir: async (input) => current().resolveDir(input),
+      gitStatus: async (input) => current().gitStatus(input),
+      shell,
+      cancelShell: async (input) => current().cancelShell(input),
+      orchestrate: async (input) => current().orchestrate(input),
+      configure: async (input) => current().configure(input),
+      rename: async (input) => current().rename(input),
+      archive: async (input) => current().archive(input),
+      curate: async (input) => current().curate(input),
+      enhance: async (input) => current().enhance(input),
+      runCommand: async (input) => current().runCommand(input),
+      release: async (input) => current().release(input),
+      handoff: async (input) => current().handoff(input),
+      consult: async (input) => current().consult(input),
+      img: async (input) => current().img(input),
+      usage: async (input) => current().usage(input),
+      amphetamine: async (input) => current().amphetamine(input),
+      hostInfo: async () => current().hostInfo(),
+      groups: async () => current().groups(),
+      pending: async () => current().pending(),
+      pruneWorktrees: async () => current().pruneWorktrees(),
+      version: async () => current().version(),
+      interrupt: async (args) => current().interrupt(...args),
     },
   },
 });
@@ -142,10 +233,29 @@ ApplicationMenu.setApplicationMenu([
     ],
   },
   {
+    label: "session",
+    submenu: [
+      { label: "new session", action: "session.new" },
+      { label: "workflows…", action: "flow.open" },
+      { label: "next request", action: "session.waiting" },
+      { type: "separator" },
+      { label: "prompt history…", action: "prompt.history" },
+      { label: "attach image…", action: "prompt.attach" },
+      { label: "enhance prompt", action: "prompt.enhance" },
+      { label: "change model…", action: "prompt.model" },
+      { type: "separator" },
+      { label: "find in transcript…", action: "thread.find" },
+      { label: "timeline", action: "thread.timeline" },
+      { label: "copy last reply", action: "thread.copy" },
+    ],
+  },
+  {
     label: "view",
     submenu: [
       { label: "command palette…", action: "palette.commands" },
       { label: "switch session…", action: "session.switch" },
+      { label: "usage…", action: "view.usage" },
+      { label: "host settings…", action: "host.settings" },
       { label: "toggle sidebar", action: "view.toggleSidebar" },
       { label: "choose theme…", action: "settings.theme" },
     ],
@@ -177,4 +287,25 @@ export const window = new BrowserWindow({
   rpc,
 });
 window.webview.setNavigationRules(["^*", url]);
-window.on("close", () => client?.close());
+let closing = false;
+async function quit() {
+  await Promise.race([closeClient(), Bun.sleep(2000)]);
+  temporary.clear();
+  shells.clear();
+  Utils.quit();
+}
+Electrobun.events.on(
+  "before-quit",
+  (event: ReturnType<typeof Electrobun.events.events.app.beforeQuit>) => {
+    if (temporary.size || shells.size) {
+      event.response = { allow: false };
+      if (!closing) {
+        closing = true;
+        void quit();
+      }
+    } else {
+      client?.close();
+    }
+  },
+);
+window.on("close", () => Utils.quit());

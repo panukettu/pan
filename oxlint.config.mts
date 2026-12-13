@@ -544,7 +544,7 @@ export default defineConfig({
     {
       files: ["src/shared/**", "src/types.ts"],
       rules: forbid(
-        ["core", "providers", "server", "client", "mcp", "cli", ...UI],
+        ["core", "providers", "server", "client", "mcp", "cli", "native", ...UI],
         "shared code is pure: it imports only types and other shared modules",
         [RUNTIME],
       ),
@@ -552,20 +552,31 @@ export default defineConfig({
     {
       files: ["src/core/**", "src/providers/**"],
       rules: forbid(
-        ["server", "client", "mcp", "cli", ...UI],
+        ["server", "client", "mcp", "cli", "native", ...UI],
         "the core imports no transport, client or UI code",
       ),
     },
     {
       files: ["src/server/**"],
       rules: forbid(
-        ["client", "mcp", "cli", ...UI],
+        ["client", "mcp", "cli", "native", ...UI],
         "the server only exposes the core; it imports no client or UI",
       ),
     },
     {
       files: ["src/client/**"],
-      rules: forbid(CLIENT_LAYERS, CLIENT_RULE, [RUNTIME]),
+      rules: forbid([...CLIENT_LAYERS, "native"], CLIENT_RULE, [RUNTIME]),
+    },
+    {
+      files: ["src/native/**"],
+      rules: forbid(CLIENT_LAYERS, CLIENT_RULE),
+    },
+    {
+      files: ["src/native/preferences.ts"],
+      rules: forbid(
+        [...CLIENT_LAYERS, "client", "native"],
+        "local preferences are independent of transport",
+      ),
     },
     {
       files: ["src/mcp/**", "src/tui/**", "src/web/**", "src/desktop/**", "desktop/*.{ts,tsx}"],

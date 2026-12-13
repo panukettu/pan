@@ -11,7 +11,14 @@ export default {
         define: { "process.env.NODE_ENV": JSON.stringify("production") },
       },
     },
-    copy: { "index.html": "views/desk/index.html", "style.css": "views/desk/style.css" },
+    copy: {
+      "sidebar.css": "views/desk/sidebar.css",
+      "composer.css": "views/desk/composer.css",
+      "thread.css": "views/desk/thread.css",
+      "workflows.css": "views/desk/workflows.css",
+      "index.html": "views/desk/index.html",
+      "style.css": "views/desk/style.css",
+    },
     mac: { bundleCEF: false },
   },
 } satisfies ElectrobunConfig;

@@ -1,6 +1,7 @@
 import type { ProviderId } from "../src/client/client.ts";
 
 const paths = {
+  flows: "M6 4h5v5H6zM14 15h5v5h-5zM6 15h4v5H6zM8 9v6M9 12h7v3",
   commands: "M5 6l6 6-6 6m8 0h7",
   settings: "M3 7h3m5 0h10M3 17h10m5 0h3M6 4.5h5v5H6zM13 14.5h5v5h-5z",
   plus: "M12 5v14M5 12h14",

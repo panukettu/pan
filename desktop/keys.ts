@@ -11,6 +11,48 @@ export const labels: Record<Command, string> = {
   "settings.open": "open settings",
   "settings.theme": "choose theme",
   "settings.keybindings": "edit keybindings.json",
+  "session.next": "next session",
+  "session.previous": "previous session",
+  "session.back": "go back",
+  "session.forward": "go forward",
+  "session.mark": "mark session",
+  "session.archive": "archive or restore",
+  "session.rename": "rename session",
+  "session.category": "move to category",
+  "session.curate": "curate sessions",
+  "session.waiting": "next waiting request",
+  "session.release": "release session",
+  "session.stop": "interrupt session",
+  "session.stopAll": "interrupt session and workers",
+  "session.terminal": "open in native cli",
+  "session.rex": "open in rex",
+  "session.editor": "open folder in editor",
+  "view.filter": "filter sessions",
+  "view.groups": "session groups",
+  "view.archive": "archived sessions",
+  "view.categories": "categories",
+  "view.usage": "usage",
+  "prompt.history": "prompt history",
+  "prompt.enhance": "enhance prompt",
+  "prompt.attach": "attach image",
+  "prompt.model": "change model and effort",
+  "prompt.permissions": "change permissions",
+  "thread.find": "find in transcript",
+  "thread.timeline": "timeline",
+  "thread.expand": "expand or collapse steps",
+  "thread.copy": "copy last reply",
+  "prompt.accept": "accept request",
+  "prompt.deny": "deny request",
+  "flow.open": "workflows",
+  "flow.ask": "ask agents",
+  "flow.consult": "consult peers",
+  "flow.handoff": "handoff",
+  "flow.img": "generate image",
+  "flow.chestrator": "panchestrator",
+  "flow.shell": "run shell command",
+  "host.awake": "toggle keep awake",
+  "host.prune": "prune merged worktrees",
+  "host.settings": "host settings and version",
   "palette.commands": "command palette",
 };
 
@@ -98,19 +140,32 @@ function normalizeMap(map: Bindings) {
   }
 }
 
-export function shortcut(event: KeyboardEvent, bindings: Bindings) {
-  const { ctrlKey, altKey, metaKey, shiftKey, code } = event;
-  let key = event.key.toLowerCase();
-  if (key === " ") {
-    key = "space";
+function shortcutKey(event: KeyboardEvent) {
+  const { code, key, altKey } = event;
+  if (code === "Space" || key === " ") {
+    return "space";
   }
   if (altKey && /^(?:Key[A-Z]|Digit\d)$/u.test(code)) {
-    key = code.slice(-1).toLowerCase();
+    return code.slice(-1).toLowerCase();
   }
+  return key.toLowerCase();
+}
+
+export function shortcut(event: KeyboardEvent, bindings: Bindings) {
+  const { ctrlKey, altKey, metaKey, shiftKey } = event;
+  const key = shortcutKey(event);
   const stroke = [ctrlKey && "ctrl", altKey && "opt", metaKey && "cmd", shiftKey && "shift", key]
     .filter(Boolean)
     .join("+");
-  return commands.find((id) => bindings[id] === stroke);
+  return commands.find((id) => bindings[id] === stroke) ?? bracketShortcut(event, bindings);
+}
+
+function bracketShortcut(event: KeyboardEvent, bindings: Bindings) {
+  const { key, altKey, metaKey, shiftKey, ctrlKey } = event;
+  if (altKey && metaKey && !ctrlKey && !shiftKey && ["[", "]"].includes(key)) {
+    return commands.find((id) => bindings[id] === `cmd+${key}`);
+  }
+  return undefined;
 }
 
 export function hint(value: string) {

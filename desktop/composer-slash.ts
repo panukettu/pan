@@ -1,0 +1,259 @@
+import type { PermissionMode, SessionModel } from "../src/client/client.ts";
+import { isPermissionMode } from "../src/shared/modes.ts";
+import { runSlash } from "./actions.ts";
+import type { Offer, Outcome, Route, Suggestion } from "./composer-types.ts";
+import type { Workspace } from "./desk.ts";
+import { runWorkflow } from "./workflows.tsx";
+
+export const SUGGESTIONS_ID = "composer-suggestions";
+
+/** pan's composer commands as the desktop offers them: what each takes and does. */
+export const COMMANDS = {
+  new: { usage: "p1,p2/model@effort text", about: "start sessions in the folder with one prompt" },
+  ask: { usage: "[p1,p2] question", about: "read-only answers from agents" },
+  consult: { usage: "p1,p2 question", about: "peer opinions, sent back to the session" },
+  handoff: { usage: "profile text", about: "continue this session's task in another agent" },
+  chestrator: { usage: "prompt", about: "launch a panchestrator session in the folder" },
+  img: { usage: "prompt", about: "generate an image" },
+  model: { usage: "name", about: "the session's model from its next turn" },
+  effort: { usage: "level", about: "the session's reasoning effort from its next turn" },
+  perm: { usage: "ask|auto|full", about: "the session's permission mode, and new sessions'" },
+  cd: { usage: "dir", about: "the folder new sessions start in" },
+  answer: { usage: "text", about: "answer the session's question in your own words" },
+  copy: { usage: "[n]", about: "copy a reply as markdown, counting from the latest" },
+  timeline: { usage: "", about: "browse the session one step per row" },
+  rename: { usage: "[name]", about: "the session's name in the list; alone clears it" },
+  category: { usage: "name|--clear", about: "put marked sessions or the selection in a category" },
+  curate: { usage: "filter|all", about: "name matching sessions with the handyman model" },
+  filter: { usage: "[text|profile|2d|n]…", about: "filter the session list" },
+  editor: { usage: "", about: "open the folder in your editor" },
+  amphetamine: { usage: "[on|off]", about: "keep the host awake" },
+  settings: { usage: "", about: "appearance, keys and host settings" },
+  archive: { usage: "", about: "archive or restore sessions and descendants" },
+  usage: { usage: "", about: "show provider usage" },
+  help: { usage: "", about: "search commands and shortcuts" },
+  release: { usage: "", about: "release the selected session" },
+  prune: { usage: "", about: "prune merged worktrees" },
+  version: { usage: "", about: "desktop and host version" },
+} as const;
+
+type Name = keyof typeof COMMANDS;
+const NAMES = Object.keys(COMMANDS).filter((name): name is Name => Object.hasOwn(COMMANDS, name));
+const WORKFLOWS = new Set(["ask", "consult", "handoff", "img", "chestrator"]);
+
+const TYPING = /^\/(?<own>\/?)(?<head>[\w:.-]*)$/u;
+const ARGUMENT = /^\/(?<name>model|effort|perm|amphetamine) +(?<arg>\S*)$/u;
+const PROFILE = /^\/(?<name>new|ask|consult|handoff) +(?<list>(?:[\w.@/-]+,)*)(?<arg>[\w.-]*)$/u;
+const PERM_ABOUT: Record<PermissionMode, string> = {
+  ask: "ask before edits and commands",
+  auto: "allow edits, ask on commands",
+  full: "allow everything without asking",
+};
+
+/** The efforts of the model the session runs; while that is unknown, every model's. */
+export function effortsOf(models: SessionModel[], model: string | null) {
+  const running = models.find((m) => m.name === model || m.id === model);
+  return running ? running.efforts : [...new Set(models.flatMap((m) => m.efforts))];
+}
+
+function argumentChoices(name: string, offer: Offer) {
+  if (name === "perm") {
+    return Object.entries(PERM_ABOUT).map(([value, about]) => ({ value, about }));
+  }
+  if (name === "amphetamine") {
+    return [
+      { value: "on", about: "keep awake" },
+      { value: "off", about: "allow normal sleep" },
+    ];
+  }
+  if (name === "model") {
+    return offer.models.map((m) => ({ value: m.name, about: m.label === m.name ? "" : m.label }));
+  }
+  return effortsOf(offer.models, offer.model).map((value) => ({ value, about: "" }));
+}
+
+function commandRows(draft: string, offer: Offer): Suggestion[] {
+  const typing = TYPING.exec(draft)?.groups;
+  if (!typing) {
+    return [];
+  }
+  const head = typing["head"] ?? "";
+  const sessionOnly = typing["own"] === "/";
+  const prefix = sessionOnly ? "//" : "/";
+  const own = sessionOnly ? [] : NAMES.filter((name) => name.startsWith(head));
+  const theirs = offer.commands.filter(
+    (c) => c.name.startsWith(head) && (sessionOnly || !Object.hasOwn(COMMANDS, c.name)),
+  );
+  return [
+    ...own.map((name) => ({
+      key: `pan:${name}`,
+      label: `/${name}`,
+      hint: COMMANDS[name].usage,
+      about: COMMANDS[name].about,
+      value: `/${name} `,
+      session: false,
+    })),
+    ...theirs.map((c) => ({
+      key: `session:${c.name}`,
+      label: `${prefix}${c.name}`,
+      hint: c.hint,
+      about: c.description,
+      value: `${prefix}${c.name} `,
+      session: true,
+    })),
+  ];
+}
+
+function argumentRows(draft: string, offer: Offer) {
+  const argument = ARGUMENT.exec(draft)?.groups;
+  if (!argument) {
+    return null;
+  }
+  const name = argument["name"] ?? "";
+  const typed = argument["arg"] ?? "";
+  const choices = argumentChoices(name, offer);
+  if (choices.some((c) => c.value === typed)) {
+    return [];
+  }
+  return choices
+    .filter((c) => c.value.startsWith(typed))
+    .map((c) => ({
+      key: `${name}:${c.value}`,
+      label: c.value,
+      hint: "",
+      about: c.about,
+      value: `/${name} ${c.value} `,
+      session: false,
+    }));
+}
+
+function profileRows(draft: string, offer: Offer) {
+  const profile = PROFILE.exec(draft)?.groups;
+  if (!profile) {
+    return null;
+  }
+  const typed = profile["arg"] ?? "";
+  const head = `/${profile["name"] ?? ""} ${profile["list"] ?? ""}`;
+  if (offer.profiles.includes(typed)) {
+    return [];
+  }
+  return offer.profiles
+    .filter((id) => id.startsWith(typed))
+    .map((id) => ({
+      key: `profile:${id}`,
+      label: id,
+      hint: "",
+      about: "profile",
+      value: `${head}${id}`,
+      session: false,
+    }));
+}
+
+/** Suggestions for the draft: argument values, profile names, else command names. */
+export function suggest(draft: string, offer: Offer): Suggestion[] {
+  return argumentRows(draft, offer) ?? profileRows(draft, offer) ?? commandRows(draft, offer);
+}
+
+function commonPrefix(values: string[]) {
+  const [first = ""] = values;
+  let { length } = first;
+  while (!values.every((value) => value.startsWith(first.slice(0, length)))) {
+    length -= 1;
+  }
+  return first.slice(0, length);
+}
+
+/** The draft after tab: the unique suggestion, else the suggestions' common prefix. */
+export function complete(draft: string, rows: Suggestion[]) {
+  if (rows.length === 1) {
+    return rows[0]?.value ?? draft;
+  }
+  const prefix = commonPrefix(rows.map((row) => row.value));
+  return prefix.length > draft.length ? prefix : draft;
+}
+
+/** A highlighted suggestion that would change the draft. */
+export function partial(draft: string, row: Suggestion | undefined) {
+  return row !== undefined && row.value.trimEnd() !== draft.trimEnd();
+}
+
+function split(text: string) {
+  const match = /^\/(?<head>\/?[^\s/]*)\s*(?<rest>[\s\S]*)$/u.exec(text.trim());
+  return { head: match?.groups?.["head"] ?? "", rest: (match?.groups?.["rest"] ?? "").trim() };
+}
+
+function target(desk: Workspace) {
+  const { detail } = desk.snapshot();
+  if (!detail) {
+    throw new Error("select a session first");
+  }
+  return detail;
+}
+
+async function setting(desk: Workspace, name: "model" | "effort", value: string) {
+  const { session } = target(desk);
+  await desk.api.configure({ id: session.id, [name]: value });
+  return { done: true, notice: `${name} ${value}` };
+}
+
+async function perm(route: Route, arg: string) {
+  if (!isPermissionMode(arg)) {
+    throw new Error(`usage · /perm ${COMMANDS.perm.usage}`);
+  }
+  route.setPermissions(arg);
+  const { detail } = route.desk.snapshot();
+  if (detail) {
+    await route.desk.api.configure({ id: detail.session.id, permissions: arg });
+  }
+  return { done: true, notice: `permissions ${arg}` };
+}
+
+async function cd({ desk, cwd }: Route, arg: string) {
+  const next = await desk.api.resolveDir({ path: arg || "~", base: cwd });
+  desk.setCwd(next);
+  return { done: true, notice: `folder ${next}` };
+}
+
+async function sessionCommand(desk: Workspace, name: string, args: string, forced: boolean) {
+  const { session, commands } = target(desk);
+  if (!name || (!forced && commands.length && !commands.some((c) => c.name === name))) {
+    throw new Error(`unknown command /${name} · //${name} sends it to the session`);
+  }
+  await desk.api.runCommand({ id: session.id, name, args });
+  return { done: true, notice: `/${name}` };
+}
+
+async function own(route: Route, head: string, rest: string): Promise<Outcome | null> {
+  const { desk } = route;
+  if (head === "model" || head === "effort") {
+    if (rest) {
+      return setting(desk, head, rest);
+    }
+    route.pickModel();
+    return { done: true };
+  }
+  if (head === "perm") {
+    return perm(route, rest);
+  }
+  return head === "cd" ? cd(route, rest) : null;
+}
+
+async function fallback(state: Route, head: string, rest: string): Promise<Outcome> {
+  const handled = await runSlash(state.desk, state.request);
+  if (handled !== null) {
+    return { done: handled };
+  }
+  return sessionCommand(state.desk, head, rest, false);
+}
+
+/** Runs a `!shell` line or a slash command: pan's own, a workflow, the app's, else the session's. */
+export async function route(state: Route): Promise<Outcome> {
+  const { head, rest } = split(state.request.text);
+  if (state.request.text.trimStart().startsWith("!") || WORKFLOWS.has(head)) {
+    return { done: await runWorkflow(state.desk, state.request, state.restore) };
+  }
+  if (head.startsWith("/")) {
+    return sessionCommand(state.desk, head.slice(1), rest, true);
+  }
+  return (await own(state, head, rest)) ?? fallback(state, head, rest);
+}

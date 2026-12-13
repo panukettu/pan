@@ -1069,3 +1069,117 @@ dialog header {
     opacity: 0;
   }
 }
+.desk-tools,
+.host-versions,
+.quota {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.desk-tools {
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+  gap: 4px;
+  min-width: 0;
+}
+.desk-tools button,
+.more summary {
+  width: auto;
+  padding: 0 8px;
+  font-size: 14px;
+}
+.desk-tools .waiting {
+  color: var(--path);
+  background: var(--hover);
+}
+.more {
+  position: relative;
+  overflow: visible;
+  padding: 0;
+  background: transparent;
+  white-space: normal;
+}
+.more summary {
+  list-style: none;
+  line-height: 30px;
+  border-radius: 6px;
+  overflow: visible;
+}
+.more summary::-webkit-details-marker {
+  display: none;
+}
+.more > div {
+  position: absolute;
+  right: 0;
+  top: 34px;
+  background: var(--side);
+  border: 1px solid var(--line);
+  padding: 6px;
+  min-width: 220px;
+  border-radius: 12px;
+  box-shadow: 0 12px 30px #0005;
+  z-index: 20;
+  max-height: 72vh;
+  overflow: auto;
+}
+.more button {
+  width: 100%;
+  justify-content: start;
+  color: var(--ink);
+}
+.host-versions {
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: 14px;
+}
+.preferences input:disabled {
+  opacity: 0.55;
+}
+.quotas {
+  padding: 0 20px 20px;
+  overflow: auto;
+}
+.quotas section {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.quotas strong {
+  font-family: caption, var(--font);
+}
+.quotas button {
+  padding: 6px 10px;
+  color: var(--mint);
+  margin-left: auto;
+  font-size: 14px;
+}
+.quota {
+  font-size: 14px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.quota small {
+  flex-basis: 100%;
+}
+.quota meter {
+  flex: 1;
+  min-width: 50px;
+}
+.quota meter::-webkit-meter-optimum-value {
+  background: var(--mint);
+}
+@media (max-width: 940px) {
+  .desk-tools button span {
+    display: none;
+  }
+}
+@media (max-width: 580px) {
+  .bar {
+    gap: 4px;
+  }
+  .bar > span {
+    font-size: 0;
+  }
+  .desk-tools {
+    gap: 0;
+  }
+}

@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
+import { jsonText, withSchema } from "../shared/config.ts";
 import { isEnvRef } from "../shared/env.ts";
 import {
   COMPOSER_STYLES,
@@ -11,7 +12,6 @@ import {
 } from "../shared/modes.ts";
 import type {
   Config,
-  ConfigPatch,
   HandymanConfig,
   ImgConfig,
   InstructionsConfig,
@@ -224,10 +224,6 @@ function withDefaults(file: Json, seen: Json, current: Json): Json {
   return next;
 }
 
-function jsonText(value: unknown) {
-  return `${JSON.stringify(value, null, 2)}\n`;
-}
-
 /** Records the current defaults; when they changed since the last record, the file gets them (see `withDefaults`). */
 async function syncDefaults(home: string, raw: Json) {
   const seenFile = Bun.file(nodePath.join(home, "defaults.json"));
@@ -249,26 +245,6 @@ async function readConfigFile(home: string): Promise<ConfigFile> {
     return {};
   }
   return syncDefaults(home, await file.json());
-}
-
-/** The published schema of `config.json`; editors fetch it from the repository. */
-export const SCHEMA_URL =
-  "https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json";
-
-function withSchema<T extends Json>(config: T) {
-  return { $schema: SCHEMA_URL, ...config };
-}
-
-/** Sets the patch's keys in the config file (null removes one), keeping the rest of it as it is. */
-export async function saveConfig(home: string, patch: ConfigPatch) {
-  const file = Bun.file(configPath(home));
-  const exists = await file.exists();
-  if (!exists && Object.values(patch).every((value) => value === null)) {
-    return;
-  }
-  const raw: Json = exists ? await file.json() : {};
-  const next = Object.entries({ ...raw, ...patch }).filter(([, value]) => value !== null);
-  await Bun.write(file, jsonText(withSchema(Object.fromEntries(next))));
 }
 
 /** Keys whose value is one of a few names. */

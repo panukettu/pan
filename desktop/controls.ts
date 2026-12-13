@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 
+import { dispatch, useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
 import {
   defaultText,
@@ -19,6 +20,8 @@ import {
 } from "./keys.ts";
 
 export type Panel =
+  | "view.usage"
+  | "host.settings"
   | "settings.open"
   | "settings.keybindings"
   | "settings.theme"
@@ -68,9 +71,17 @@ function useFile(keys: KeyStore) {
   return { file, bindings, save, warning };
 }
 
+function ignoreKey(event: KeyboardEvent) {
+  return event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]");
+}
+
+function historyShortcut(id?: Command) {
+  return id === "prompt.history" && document.activeElement?.matches(".recall input");
+}
+
 function useKeys(run: Run, bindings: ReturnType<typeof parseBindings>, hide: () => void) {
   const press = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) {
+    if (ignoreKey(event)) {
       return;
     }
     if (event.key === "Escape" && narrow.matches) {
@@ -78,7 +89,7 @@ function useKeys(run: Run, bindings: ReturnType<typeof parseBindings>, hide: () 
       return;
     }
     const id = shortcut(event, bindings);
-    if (id) {
+    if (id && !historyShortcut(id)) {
       event.preventDefault();
       if (!event.repeat) {
         run(id);
@@ -129,6 +140,7 @@ export function useControls(desk: Workspace, keys: KeyStore) {
     [desk],
   );
   const run = useRun({ desk, select, setPanel, setVisible });
+  usePanelActions(setPanel, setVisible);
   useKeys(run, shortcuts.bindings, () => setVisible(false));
   return {
     visible,
@@ -147,6 +159,18 @@ interface Actions {
   setPanel: (panel: Panel | null) => void;
   setVisible: React.Dispatch<React.SetStateAction<boolean>>;
 }
+function isPanel(id: Command): id is Panel {
+  return [
+    "settings.open",
+    "settings.keybindings",
+    "settings.theme",
+    "session.switch",
+    "palette.commands",
+    "view.usage",
+    "host.settings",
+  ].includes(id);
+}
+
 function useRun({ desk, select, setPanel, setVisible }: Actions): Run {
   return useCallback(
     (id: Command) => {
@@ -168,7 +192,7 @@ function useRun({ desk, select, setPanel, setVisible }: Actions): Run {
           return focusPrompt();
         }
         default: {
-          setPanel(id);
+          dispatch(id);
         }
       }
     },
@@ -177,3 +201,20 @@ function useRun({ desk, select, setPanel, setVisible }: Actions): Run {
 }
 
 export type Controls = ReturnType<typeof useControls>;
+
+function usePanelActions(setPanel: Actions["setPanel"], setVisible: Actions["setVisible"]) {
+  useAction((id) => {
+    if (isPanel(id)) {
+      setPanel(id);
+    }
+    if (["view.filter", "view.categories", "view.groups", "view.archive"].includes(id)) {
+      setVisible(true);
+    }
+    if (
+      narrow.matches &&
+      ["session.back", "session.forward", "session.waiting", "flow.open"].includes(id)
+    ) {
+      setVisible(false);
+    }
+  });
+}

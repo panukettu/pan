@@ -1,0 +1,277 @@
+import { expect, test } from "bun:test";
+
+import type { Page } from "playwright-core";
+
+import type { Pan } from "../../src/core/pan.ts";
+import type { Item, ToolItem } from "../../src/types.ts";
+import { withDesk } from "./harness.ts";
+
+const reply = "# report\n\nfound **mint** here\n\n```ts\nconst count = 8\n```";
+
+function call(index: number): ToolItem {
+  const name = `src/file-${index}.ts`;
+  return {
+    id: name,
+    at: Date.now(),
+    kind: "tool",
+    name: "Read",
+    action: "read",
+    targets: [name],
+    summary: name,
+    status: index === 4 ? "failed" : "done",
+    output:
+      index === 4 ? "start\n1\n2\n3\nsecret detail\n5\n6\n7\nend of failure" : `output ${index}`,
+  };
+}
+
+async function openThread(page: Page, pan: Pan) {
+  const at = Date.now();
+  const items: Item[] = [
+    { id: "u", kind: "user", text: "mint here\n" + "line\n".repeat(75), at },
+    { id: "r1", kind: "reasoning", text: "earlier thought", at },
+    { id: "r2", kind: "reasoning", text: "final thought", at },
+    ...Array.from({ length: 8 }, (_, index) => call(index)),
+    { id: "a", kind: "assistant", text: reply, at },
+  ];
+  const detail = pan.detail.bind(pan);
+  pan.detail = async (id) => {
+    const data = await detail(id);
+    return data.session.profile === "codex" ? { ...data, items } : data;
+  };
+  const message = page.getByRole("textbox", { name: "message" });
+  await message.fill("FAST");
+  await message.press("Enter");
+  await page.getByText("final thought", { exact: false }).waitFor();
+  await message.fill("draft");
+  return message;
+}
+
+test("find in rendered text, leave at the match and jump back to streamed output", async () => {
+  await withDesk(async (page, pan) => {
+    const message = await openThread(page, pan);
+    await page.getByRole("heading", { name: "report" }).waitFor();
+    await message.press("Meta+f");
+    const find = page.getByRole("searchbox", { name: "find in transcript" });
+    await find.fill("MINT here");
+    await page.getByText("1/2", { exact: true }).waitFor();
+    await find.press("Enter");
+    await page.getByText("2/2", { exact: true }).waitFor();
+    await find.press("Shift+Enter");
+    await page.getByText("1/2", { exact: true }).waitFor();
+    await find.press("ArrowUp");
+    await find.press("Escape");
+    const jump = page.getByRole("button", { name: "jump to latest" });
+    await jump.waitFor();
+    const [session] = await pan.sessions();
+    await pan.send({ ids: [session!.id], text: "new output" });
+    await jump.getByText("new output").waitFor();
+    await jump.click();
+    await jump.waitFor({ state: "hidden" });
+    expect(await message.inputValue()).toBe("draft");
+  });
+}, 15000);
+
+test("folded work, hidden failures, timeline navigation and details", async () => {
+  await withDesk(async (page, pan) => {
+    const message = await openThread(page, pan);
+    await page.getByText("explored 8 files").waitFor();
+    await page.getByText(/end of failure/).waitFor();
+    expect(await page.getByText(/secret detail/).isVisible()).toBe(false);
+    await message.press("Meta+e");
+    await page.getByText("earlier thought").waitFor();
+    await page.getByText(/secret detail/).waitFor();
+    await message.press("Meta+e");
+    await message.press("Alt+t");
+    const timeline = page.getByRole("region", { name: "timeline" });
+    const selected = timeline.locator('[aria-current="true"]');
+    await timeline.getByText("4 more calls").waitFor();
+    await timeline.getByText("1 failed").waitFor();
+    await page.keyboard.press("Home");
+    expect(await selected.innerText()).toContain("mint here");
+    await page.keyboard.press("End");
+    for (const key of ["k", "ArrowUp", "k", "Enter", "j", "j", "Enter"]) {
+      await page.keyboard.press(key);
+    }
+    expect(await selected.innerText()).toContain("file-4.ts");
+    await timeline.getByText(/secret detail/).waitFor();
+    await page.keyboard.press("Escape");
+    await timeline.waitFor({ state: "hidden" });
+    expect(await message.inputValue()).toBe("draft");
+  });
+}, 15000);
+
+test("request shortcuts answer the selected prompt and leave the draft alone", async () => {
+  await withDesk(async (page) => {
+    const message = page.getByRole("textbox", { name: "message" });
+    for (const [key, option] of [
+      ["Control+y", "allow"],
+      ["Control+n", "deny"],
+    ] as const) {
+      await message.fill("PERMIT " + option);
+      await message.press("Enter");
+      await page.getByRole("button", { name: option, exact: true }).waitFor();
+      await message.fill("later");
+      await message.press(key);
+      await page.getByText(`codex heard: PERMIT ${option} (${option})`).waitFor();
+      expect(await message.inputValue()).toBe("later");
+    }
+  });
+}, 15000);
+
+test("copy original Markdown, a code fence body and a numbered reply", async () => {
+  await withDesk(async (page, pan) => {
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        value: async (value: string) => {
+          document.body.dataset["clipboard"] = value;
+        },
+      });
+    });
+    const message = await openThread(page, pan);
+    await page.getByText("report", { exact: true }).dblclick();
+    await page.waitForFunction(() => document.body.dataset["clipboard"] === "report");
+    await page.getByRole("button", { name: "copy code" }).click();
+    await page.waitForFunction(() => document.body.dataset["clipboard"] === "const count = 8");
+    await message.fill("latest **reply**");
+    await message.press("Enter");
+    await page.getByRole("article").getByText("codex heard: latest reply").waitFor();
+    await page.getByText("idle", { exact: true }).waitFor();
+    await message.press("Meta+Shift+c");
+    await page.waitForFunction(
+      () => document.body.dataset["clipboard"] === "codex heard: latest **reply**",
+    );
+    await message.fill("/copy 2");
+    await message.press("Enter");
+    await page.waitForFunction((text) => document.body.dataset["clipboard"] === text, reply);
+  });
+}, 15000);
+
+test("the timeline pages through a long step, pins it during updates and End follows", async () => {
+  await withDesk(async (page, pan) => {
+    const message = await openThread(page, pan);
+    await message.press("Alt+t");
+    const timeline = page.getByRole("region", { name: "timeline" });
+    const selected = timeline.locator('[aria-current="true"]');
+    await timeline.waitFor();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("PageDown");
+    const body = timeline.getByText(/^mint here\s+line/);
+    const top = (await body.boundingBox())!.y;
+    await page.keyboard.press("PageUp");
+    expect((await body.boundingBox())!.y).toBeGreaterThan(top);
+    const [session] = await pan.sessions();
+    await pan.send({ ids: [session!.id], text: "FAST one" });
+    await timeline.getByText("codex heard: FAST one").waitFor();
+    expect(await selected.innerText()).toContain("mint here");
+    await page.keyboard.press("End");
+    await pan.send({ ids: [session!.id], text: "FAST two" });
+    await selected.getByText("codex heard: FAST two").waitFor();
+    await page.keyboard.press("Control+c");
+    await timeline.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => !document.querySelector('[aria-label="jump to latest"]'));
+  });
+}, 15000);
+
+test("search only includes disclosed output and doesn't answer a hidden permission", async () => {
+  await withDesk(async (page, pan) => {
+    const message = await openThread(page, pan);
+    await message.press("Meta+f");
+    const find = page.getByRole("searchbox", { name: "find in transcript" });
+    await find.fill("secret detail");
+    await page.getByText("0/0", { exact: true }).waitFor();
+    await find.press("Meta+e");
+    await page.getByText("1/1", { exact: true }).waitFor();
+    const [session] = await pan.sessions();
+    await pan.send({ ids: [session!.id], text: "PERMIT" });
+    await page.getByRole("button", { name: "1 waiting" }).waitFor();
+    await find.press("Control+y");
+    await find.press("Escape");
+    await page.getByRole("button", { name: "deny", exact: true }).click();
+    await page.getByText("codex heard: PERMIT (deny)").waitFor();
+    await page.getByRole("button", { name: "jump to latest" }).click();
+    await page.getByRole("button", { name: "jump to latest" }).waitFor({ state: "hidden" });
+    await message.fill("long\n".repeat(12));
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".messages footer")!.getBoundingClientRect().bottom <=
+        document.querySelector(".scroll")!.getBoundingClientRect().bottom,
+    );
+    expect(await page.getByRole("button", { name: "jump to latest" }).isVisible()).toBe(false);
+  });
+}, 15000);
+
+test("returning from find keeps a question draft and sends a free-text answer", async () => {
+  await withDesk(async (page, pan) => {
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      const session = await detail(id);
+      return {
+        ...session,
+        prompts: session.prompts.map((prompt) => ({
+          ...prompt,
+          kind: "question" as const,
+          title: "Which folder?",
+          detail: "",
+          options: [],
+        })),
+      };
+    };
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
+    await page.getByRole("button", { name: "1 waiting" }).click();
+    const answer = page.getByRole("textbox", { name: "answer" });
+    await answer.fill("garden");
+    await page
+      .locator(".messages footer")
+      .getByText(/^[1-9]\d*s$/u)
+      .waitFor();
+    await answer.press("Meta+f");
+    await page.getByRole("searchbox", { name: "find in transcript" }).press("Escape");
+    expect(await answer.inputValue()).toBe("garden");
+    await answer.press("Enter");
+    await page.getByText("claude heard: PERMIT (text)").waitFor();
+  });
+}, 15000);
+
+test("timeline follows the session selection and expansion stays with its session", async () => {
+  await withDesk(async (page, pan) => {
+    const message = await openThread(page, pan);
+    await message.press("Meta+e");
+    await message.press("Alt+t");
+    const timeline = page.getByRole("region", { name: "timeline" });
+    await timeline.waitFor();
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "FAST next" });
+    await page.getByRole("navigation").getByText("title claude").click();
+    await timeline.locator('[aria-current="true"]').getByText("claude heard: FAST next").waitFor();
+    await page.keyboard.press("Meta+[");
+    await timeline.locator('[aria-current="true"]').getByText("report").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByText("earlier thought").waitFor();
+    expect(await message.inputValue()).toBe("draft");
+  });
+}, 15000);
+
+test("the sidebar overlay can't approve an obscured request and timeline commands can't answer it", async () => {
+  await withDesk(async (page, pan) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("PERMIT");
+    await input.press("Enter");
+    const deny = page.getByRole("button", { name: "deny", exact: true });
+    await deny.waitFor();
+    await page.setViewportSize({ width: 540, height: 640 });
+    await page.locator("main[inert]").waitFor();
+    await page.keyboard.press("Control+y");
+    await page.keyboard.press("Escape");
+    await page.locator("main:not([inert])").waitFor();
+    await page.keyboard.press("Alt+t");
+    await page.locator(".thread-prompts[hidden]").waitFor({ state: "attached" });
+    expect(await pan.pending()).toHaveLength(1);
+    await input.fill("/1");
+    await input.press("Enter");
+    await page.getByText("show the request before answering").waitFor();
+    expect(await pan.pending()).toHaveLength(1);
+    await page.keyboard.press("Control+g");
+    await deny.click();
+    await page.getByText("codex heard: PERMIT (deny)").waitFor();
+  });
+}, 15000);

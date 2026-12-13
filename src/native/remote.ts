@@ -1,10 +1,9 @@
 import type { Subprocess } from "bun";
 
-import { connect, PermanentConnectError } from "../client/client.ts";
+import { wsUrl, connect, PermanentConnectError } from "../client/client.ts";
 import { parseFrame } from "../shared/methods.ts";
 import { VERSION } from "../shared/version.ts";
 import type { Endpoint, PanApi, PanClient } from "../types.ts";
-import { wsUrl } from "./daemon.ts";
 
 export interface RemoteOps {
   ssh: string;

@@ -1,0 +1,182 @@
+import { expect, test } from "bun:test";
+
+import type { Page } from "playwright-core";
+
+import type { Pan } from "../../src/core/pan.ts";
+import { withDesk } from "./harness.ts";
+
+async function seed(pan: Pan) {
+  const {
+    sessions: [parent],
+  } = await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "parent task" });
+  const {
+    sessions: [child],
+  } = await pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: "/studio",
+    text: "child task",
+    parentId: parent!.id,
+  });
+  await pan.rename({ id: parent!.id, name: "root work" });
+  await pan.rename({ id: child!.id, name: "sub work" });
+  const {
+    sessions: [solo],
+  } = await pan.start({ agents: [{ profile: "agy" }], cwd: "/garden", text: "solo task" });
+  await pan.rename({ id: solo!.id, name: "solo work" });
+  return { parent: parent!, child: child!, solo: solo! };
+}
+
+function list(page: Page) {
+  return page.getByRole("navigation", { name: "sessions" });
+}
+
+function row(page: Page, name: string) {
+  return list(page).getByRole("button", { name: new RegExp(`^${name}`) });
+}
+
+function marks(page: Page) {
+  return page.getByRole("toolbar", { name: "marked sessions" });
+}
+
+async function heading(page: Page, text: string) {
+  await page.getByRole("heading", { level: 1, name: text }).waitFor();
+}
+
+test("children collapse, navigation, marks and archive with descendants", async () => {
+  await withDesk(async (page, pan) => {
+    const { parent, child } = await seed(pan);
+    await row(page, "root work").waitFor();
+    expect(await row(page, "sub work").count()).toBe(0);
+    await list(page).getByRole("button", { name: "show 1 sub-session" }).click();
+    await row(page, "sub work").waitFor();
+    const names = (await list(page).locator(".row > .name").allInnerTexts()).map((n) => n.trim());
+    expect(names.toSorted()).toEqual(["root work", "solo work", "sub work"]);
+    await row(page, names[0]!).click();
+    await heading(page, names[0]!);
+    await page.keyboard.press("Alt+j");
+    await heading(page, names[1]!);
+    await page.keyboard.press("Alt+j");
+    await heading(page, names[2]!);
+    await page.keyboard.press("Alt+k");
+    await heading(page, names[1]!);
+    await row(page, "root work").click();
+    await heading(page, "root work");
+    await page.keyboard.press("Alt+Space");
+    await marks(page).getByText("1 marked").waitFor();
+    await page.keyboard.press("Alt+d");
+    await page.getByRole("status").getByText("archived 2").waitFor();
+    expect(await row(page, "root work").count()).toBe(0);
+    expect(await marks(page).count()).toBe(0);
+    const archived = await pan.sessions();
+    expect(
+      archived
+        .filter((s) => s.archived)
+        .map((s) => s.id)
+        .toSorted(),
+    ).toEqual([parent.id, child.id].toSorted());
+    await page.getByRole("button", { name: "archived", exact: true }).click();
+    await row(page, "root work").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "restore" }).click();
+    await page.getByRole("status").getByText("restored 2").waitFor();
+    await page.getByRole("button", { name: "sessions", exact: true }).click();
+    await row(page, "root work").waitFor();
+  });
+}, 20_000);
+
+test("rename, categories per host and curate filing", async () => {
+  await withDesk(async (page, pan) => {
+    const { solo } = await seed(pan);
+    await row(page, "solo work").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "rename" }).click();
+    const rename = page.getByRole("dialog", { name: "rename session" });
+    await rename.getByRole("textbox").fill("garden notes");
+    await rename.getByRole("textbox").press("Enter");
+    await row(page, "garden notes").waitFor();
+    expect((await pan.sessions()).find((s) => s.id === solo.id)?.name).toBe("garden notes");
+
+    await row(page, "garden notes").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "category" }).click();
+    const category = page.getByRole("dialog", { name: "move to category" });
+    await category.getByRole("textbox").fill("garden");
+    await category.getByRole("textbox").press("Enter");
+    await page.getByRole("button", { name: "categories", exact: true }).click();
+    const folder = list(page).getByRole("button", { name: /^garden · 1/ });
+    await folder.waitFor();
+    expect(await row(page, "garden notes").count()).toBe(0);
+    await folder.click();
+    await row(page, "garden notes").waitFor();
+
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await list(page)
+      .getByRole("button", { name: /^garden · 1/ })
+      .waitFor();
+    expect(
+      await page.evaluate(() =>
+        Object.keys(localStorage).some((key) => key.startsWith("pan.sidebar.")),
+      ),
+    ).toBe(true);
+
+    await page.getByRole("button", { name: "categories", exact: true }).click();
+    await row(page, "root work").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "curate" }).click();
+    await row(page, "claude heard").waitFor({ timeout: 8000 });
+  });
+}, 25_000);
+
+test("filter syntax, saved default, groups and group marks", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    await pan.start({
+      agents: [{ profile: "codex" }, { profile: "agy" }],
+      cwd: "/studio",
+      text: "pair task",
+      title: "pair",
+    });
+    const search = page.getByRole("searchbox");
+    await row(page, "solo work").waitFor();
+    await search.fill("agy");
+    await row(page, "solo work").waitFor();
+    expect(await row(page, "root work").count()).toBe(0);
+    await page.getByText(/^2\/4 /).waitFor();
+    await page.getByRole("button", { name: "save as default" }).click();
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    expect(await page.getByRole("searchbox").inputValue()).toBe("agy");
+    await page.getByRole("button", { name: "clear default" }).click();
+    await page.getByRole("searchbox").fill("");
+    await row(page, "root work").waitFor();
+
+    await page.getByRole("button", { name: "groups", exact: true }).click();
+    const group = list(page).getByRole("button", { name: /^pair · 2/ });
+    await group.click();
+    await marks(page).getByText("2 marked").waitFor();
+    await group.click();
+    expect(await marks(page).count()).toBe(0);
+  });
+}, 20_000);
+
+test("expanding another category leaves session actions on the active thread", async () => {
+  await withDesk(async (page, pan) => {
+    const { solo } = await seed(pan);
+    await row(page, "solo work").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "category" }).click();
+    const field = page.getByRole("dialog", { name: "move to category" }).getByRole("textbox");
+    await field.fill("garden");
+    await field.press("Enter");
+    await page.getByRole("button", { name: "categories", exact: true }).click();
+    await row(page, "root work").click();
+    await heading(page, "root work");
+    await list(page)
+      .getByRole("button", { name: /^garden · 1/ })
+      .click();
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.fill("/rename mint");
+    await message.press("Enter");
+    await heading(page, "mint");
+    await page.getByLabel("more actions").click();
+    await page.getByRole("button", { name: "archive or restore" }).click();
+    await row(page, "mint").waitFor({ state: "hidden" });
+    expect((await pan.detail(solo.id)).session.archived).toBe(false);
+  });
+}, 15000);

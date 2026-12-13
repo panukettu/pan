@@ -1,0 +1,156 @@
+import { useEffect, useRef, useState, useTransition } from "react";
+
+import type { GitInfo } from "../src/client/client.ts";
+import { homed } from "../src/shared/format.ts";
+import type { Composer } from "./composer-types.ts";
+import { Icon } from "./icons.tsx";
+
+const timeFormat = new Intl.DateTimeFormat("en-GB", { timeStyle: "medium", hour12: false });
+function Clock() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <time>{timeFormat.format(now)}</time>;
+}
+
+function gitMarks(info: GitInfo) {
+  const marks = [
+    info.dirty && "●",
+    info.ahead && `↑${info.ahead}`,
+    info.behind && `↓${info.behind}`,
+  ];
+  const about = [
+    info.branch,
+    info.dirty && "uncommitted changes",
+    info.ahead && `${info.ahead} ahead`,
+    info.behind && `${info.behind} behind`,
+  ];
+  return { marks: marks.filter(Boolean).join(" "), about: about.filter(Boolean).join(" · ") };
+}
+
+function Branch({ info }: { info: GitInfo }) {
+  const { marks, about } = gitMarks(info);
+  return (
+    <span className="branch" title={about}>
+      <Icon name="branch" size={15} />
+      <span className="trim">
+        <bdi dir="ltr">{info.branch}</bdi>
+      </span>
+      {marks && <span className="git-marks">{marks}</span>}
+    </span>
+  );
+}
+
+async function resolve(c: Composer, value: string, onDone: () => void) {
+  try {
+    c.desk.setCwd(await c.desk.api.resolveDir({ path: value || "~", base: c.cwd }));
+  } catch (error) {
+    c.desk.report(error);
+  } finally {
+    onDone();
+  }
+}
+
+interface TypedProps {
+  c: Composer;
+  onDone: () => void;
+}
+
+/** A remote host has no native picker: the folder is typed and resolved there. */
+function TypedFolder({ c, onDone }: TypedProps) {
+  const [value, setValue] = useState(c.cwd);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => field.current?.select(), []);
+  return (
+    <input
+      ref={field}
+      className="folder-input"
+      aria-label="folder"
+      spellCheck={false}
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={onDone}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          void resolve(c, value, onDone);
+        } else if (event.key === "Escape") {
+          onDone();
+        }
+      }}
+    />
+  );
+}
+
+function FolderLabel({ c, path }: { c: Composer; path: string }) {
+  const { host, remote } = c.desk.snapshot();
+  const shown = homed(path, host && remote ? { alias: remote, ...host } : null);
+  return (
+    <>
+      <Icon name="folder" size={16} />
+      {remote && <span className="host">{remote}</span>}
+      <span className="trim">
+        <bdi dir="ltr">{shown}</bdi>
+      </span>
+    </>
+  );
+}
+
+function FolderButton({ c, path }: { c: Composer; path: string }) {
+  const [picking, choose] = useTransition();
+  const [typing, setTyping] = useState(false);
+  const { remote } = c.desk.snapshot();
+  if (typing) {
+    return <TypedFolder c={c} onDone={() => setTyping(false)} />;
+  }
+  const pick = async () => {
+    try {
+      c.desk.setCwd(await c.project.folder(c.cwd));
+    } catch (error) {
+      c.desk.report(error);
+    }
+  };
+  return (
+    <button
+      className="path"
+      type="button"
+      aria-label="choose folder"
+      disabled={picking}
+      onClick={() => (remote ? setTyping(true) : choose(pick))}
+      title={`${path} · /cd dir`}
+    >
+      <FolderLabel c={c} path={path} />
+      <Icon name="down" size={14} />
+    </button>
+  );
+}
+
+interface LocationProps {
+  c: Composer;
+  path: string;
+  editable: boolean;
+  git: GitInfo | null;
+}
+
+/** Where the target works: folder (pickable for new sessions), branch with dirty/ahead/behind, clock. */
+export function Location({ c, path, editable, git }: LocationProps) {
+  return (
+    <div className="location">
+      {editable ? (
+        <FolderButton c={c} path={path} />
+      ) : (
+        <span className="path" title={path}>
+          <FolderLabel c={c} path={path} />
+        </span>
+      )}
+      {git && (
+        <>
+          <Branch info={git} />
+          <Clock />
+        </>
+      )}
+    </div>
+  );
+}

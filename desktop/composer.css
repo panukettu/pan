@@ -1,0 +1,413 @@
+/* composer: launch chips, session tuning, tray panels and prompt tools */
+
+.agent {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  flex: none;
+}
+.agents .agent.on > button[aria-pressed="true"] {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.agents .tune-toggle {
+  margin-left: -1px;
+  padding: 0 7px;
+  gap: 0;
+  font-size: 13px;
+  color: var(--dim);
+  background: var(--tint);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  border-left-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.agents .tune-toggle:hover,
+.agents .tune-toggle[aria-expanded="true"] {
+  color: var(--mint);
+}
+.tune {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  left: 0;
+  display: grid;
+  gap: 6px;
+  min-width: 230px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--side);
+  box-shadow: 0 14px 40px #0009;
+}
+.tune-field {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: 8px;
+  font:
+    13px/1.4 caption,
+    var(--font);
+  color: var(--dim);
+}
+.tune-field input,
+.folder-input {
+  min-width: 0;
+  padding: 3px 0;
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+.tune-field input:focus,
+.folder-input:focus {
+  border-bottom-color: var(--mint);
+}
+.tune-field input::placeholder {
+  color: var(--dim);
+  opacity: 0.6;
+}
+
+/* session identity: model and effort read as text until hovered */
+.identity .profile {
+  color: var(--text);
+}
+.pick {
+  position: relative;
+  gap: 4px;
+  padding: 2px 6px;
+  margin: 0 -2px;
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+.pick::after {
+  content: "▾";
+  font-size: 10px;
+  color: var(--dim);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.pick:hover,
+.pick:focus-within {
+  background: var(--hover);
+  color: var(--mint);
+}
+.pick:hover::after,
+.pick:focus-within::after {
+  opacity: 1;
+}
+.pick:has(:focus-visible) {
+  outline: 2px solid var(--mint);
+}
+.pick select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.context {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  min-width: 46px;
+  height: 18px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font:
+    12px/1 caption,
+    var(--font);
+  color: var(--dim);
+  flex: none;
+}
+.context .fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--mint) 22%, transparent);
+}
+.context.mid .fill {
+  background: color-mix(in srgb, var(--path) 30%, transparent);
+}
+.context.high {
+  color: var(--path);
+  border-color: color-mix(in srgb, var(--path) 50%, transparent);
+}
+.context.high .fill {
+  background: color-mix(in srgb, var(--path) 45%, transparent);
+}
+.context .value {
+  position: relative;
+  margin: auto;
+}
+
+/* tray: panels between the thread and the prompt */
+.tray {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 var(--gutter);
+  font:
+    13px/1.4 caption,
+    var(--font);
+  color: var(--dim);
+}
+.suggestions,
+.recall {
+  position: absolute;
+  z-index: 4;
+  bottom: 4px;
+  left: var(--gutter);
+  right: var(--gutter);
+  max-width: 720px;
+  max-height: min(40vh, 320px);
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--side);
+  box-shadow: 0 -10px 40px #0008;
+}
+.suggestions [role="option"],
+.recall [role="option"] {
+  display: flex;
+  width: 100%;
+  margin: 0;
+  padding: 4px 8px;
+  gap: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  border-radius: 6px;
+  color: var(--ink);
+}
+.suggestions [aria-selected="true"],
+.recall [aria-selected="true"],
+.suggestions [role="option"]:hover,
+.recall [role="option"]:hover {
+  background: var(--tint);
+  color: var(--text);
+}
+.suggestions .name {
+  flex: none;
+  color: var(--mint);
+  font: 14px var(--font);
+}
+.suggestions .usage {
+  flex: none;
+  color: var(--dim);
+  font: 13px var(--font);
+}
+.suggestions .about {
+  flex: 1;
+  color: var(--dim);
+}
+.suggestions .tag {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 11px;
+}
+.recall {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.recall input {
+  padding: 4px 8px 6px;
+  color: var(--text);
+  font: 14px var(--font);
+  border-bottom: 1px solid var(--line);
+}
+.recall .empty {
+  padding: 4px 8px;
+}
+.review {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--mint);
+}
+.review .title {
+  margin-right: auto;
+}
+.review[aria-busy="true"] .title {
+  animation: composer-pulse 1.2s ease-in-out infinite;
+}
+.review button {
+  margin: 0;
+  padding: 2px 8px;
+  color: var(--ink);
+}
+.review button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.review kbd {
+  margin-left: 4px;
+  font-size: 12px;
+}
+.tray-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 26px;
+}
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.attachments li,
+.recipients {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+}
+.attachments img {
+  width: 18px;
+  height: 18px;
+  object-fit: cover;
+  border-radius: 3px;
+}
+.attachments button,
+.recipients button {
+  margin: 0;
+  padding: 3px;
+  color: var(--dim);
+}
+.attachments button:hover,
+.recipients .clear:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.recipients {
+  position: relative;
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.recipients .marked {
+  color: var(--mint);
+  font: inherit;
+}
+.recipients ul {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% + 6px);
+  left: 0;
+  min-width: 220px;
+  max-width: 360px;
+  margin: 0;
+  padding: 6px 10px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--side);
+}
+.notice {
+  margin-left: auto;
+  color: var(--dim);
+}
+
+/* prompt row: tools at rest are quiet, brighter on hover or focus */
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  height: 38px;
+  opacity: 0.45;
+  transition: opacity 0.12s;
+}
+.command:hover .tools,
+.command:focus-within .tools {
+  opacity: 1;
+}
+.tool {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.tool:hover:not(:disabled),
+.tool:focus-within {
+  color: var(--mint);
+  background: var(--hover);
+}
+.tool:has(:focus-visible),
+.tool:focus-visible {
+  outline: 2px solid var(--mint);
+}
+.tool:has(:disabled),
+.tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.tool input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: inherit;
+}
+.mode-full {
+  color: var(--path);
+}
+.git-marks {
+  flex: none;
+  color: var(--path);
+  font-size: 12px;
+}
+.path .host {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--tint);
+  color: var(--mint);
+  font-size: 12px;
+}
+.compose[data-drop] {
+  outline: 1px dashed var(--mint);
+  outline-offset: -6px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+@keyframes composer-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (max-width: 580px) {
+  .tools {
+    opacity: 1;
+  }
+  .context {
+    min-width: 38px;
+  }
+}

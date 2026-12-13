@@ -1,0 +1,261 @@
+import { expect, test } from "bun:test";
+
+import type { DriverSink } from "../../src/types.ts";
+import { fakeDrivers } from "../../test/fake-driver.ts";
+import { withDesk } from "./harness.ts";
+
+test("jump to a waiting session, answer and return to the draft", async () => {
+  await withDesk(async (page, pan) => {
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("still thinking");
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
+    await page.getByRole("button", { name: "1 waiting" }).click();
+    await page.getByRole("button", { name: "deny", exact: true }).click();
+    await page.getByText("claude heard: PERMIT (deny)").waitFor();
+    await page.keyboard.press("Meta+[");
+    await page.getByText("new session", { exact: true }).first().waitFor();
+    expect(await message.inputValue()).toBe("still thinking");
+    await page.keyboard.press("Meta+]");
+    await page.getByText("claude heard: PERMIT (deny)").waitFor();
+  });
+}, 15000);
+
+test("host settings change how the daemon starts worktrees", async () => {
+  await withDesk(async (page, pan) => {
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    await page.getByLabel("new worktrees").click();
+    await page.getByLabel("clean up merged worktrees").click();
+    await page.getByLabel("clean up merged worktrees").waitFor();
+    await page.waitForFunction(() =>
+      document.querySelector("input[aria-label='clean up merged worktrees']:enabled:checked"),
+    );
+    expect(await pan.settings()).toEqual({ worktree: "worktree", worktreeCleanup: "delete" });
+  });
+}, 15000);
+
+test("remote settings are read only, usage is available without leaving the draft", async () => {
+  await withDesk(async (page) => {
+    await page.goto(page.url() + "&remote=studio-box");
+    await page.getByText("⇄ studio-box").waitFor();
+    await page.getByText("connected", { exact: true }).waitFor();
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("across the wire");
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    expect(await page.getByLabel("new worktrees").isDisabled()).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Alt+u");
+    const modal = page.getByRole("dialog", { name: "usage" });
+    await modal.getByText("42%").first().waitFor();
+    await modal.getByRole("button", { name: "refresh usage" }).click();
+    await page.keyboard.press("Escape");
+    expect(await message.inputValue()).toBe("across the wire");
+  });
+}, 15000);
+
+test("launch from the current thread, mark both sessions and send one follow-up to each", async () => {
+  await withDesk(async (page, pan) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST original");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST original").waitFor();
+    await input.fill("/new claude/fake-opus@high FAST parallel");
+    await input.press("Enter");
+    await page.getByText("claude heard: FAST parallel").waitFor();
+    await page.keyboard.press("Alt+Space");
+    await page.keyboard.press("Meta+[");
+    await page.getByText("codex heard: FAST original").waitFor();
+    await page.keyboard.press("Alt+Space");
+    await input.fill("FAST both");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST both").waitFor();
+    const sessions = await pan.sessions();
+    expect(sessions).toHaveLength(2);
+    for (const session of sessions) {
+      const detail = await pan.detail(session.id);
+      expect(
+        detail.items.filter((item) => item.kind === "user" && item.text === "FAST both"),
+      ).toHaveLength(1);
+    }
+  });
+}, 15000);
+
+test("a shell command is never stored in persistent browser history", async () => {
+  await withDesk(async (page, pan) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    pan.shell = async (request) => ({
+      ...request,
+      stdout: "done",
+      stderr: "",
+      exitCode: 0,
+      signal: null,
+      truncated: false,
+      cancelled: false,
+    });
+    await input.fill("!echo private-ingredient");
+    await input.press("Enter");
+    await page.getByText("done", { exact: true }).first().waitFor();
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+      "private-ingredient",
+    );
+  });
+}, 15000);
+
+test("a dropped acknowledgement preserves the warning and draft across resync without resending", async () => {
+  await withDesk(async (page, pan, restart) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST initial");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST initial").waitFor();
+    const send = pan.send.bind(pan);
+    let deliveries = 0;
+    pan.send = async (request) => {
+      deliveries++;
+      await send(request);
+      await restart();
+    };
+    await input.fill("FAST uncertain");
+    await input.press("Enter");
+    await page.getByText("reconnecting", { exact: true }).waitFor();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.getByText("codex heard: FAST uncertain").waitFor();
+    expect(await input.inputValue()).toBe("FAST uncertain");
+    expect(await page.getByText(/delivery unknown/iu).count()).toBe(1);
+    expect(deliveries).toBe(1);
+  });
+}, 15000);
+
+test("waiting requests change the window title and mascot until answered", async () => {
+  await withDesk(async (page, pan) => {
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("notify when waiting").check();
+    await page.keyboard.press("Escape");
+    const {
+      sessions: [session],
+    } = await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
+    await page.waitForFunction(() => document.title === "pan · 1 waiting");
+    await page.locator(".lake .confused").waitFor();
+    const [prompt] = await pan.pending();
+    await pan.answer({ sessionId: session!.id, promptId: prompt!.id, optionId: "deny" });
+    await page.waitForFunction(() => document.title === "pan");
+    await page.locator(".lake .happy").waitFor();
+  });
+}, 15000);
+
+test("an answer from another client beats a slow transcript snapshot", async () => {
+  await withDesk(async (page, pan) => {
+    const {
+      sessions: [session],
+    } = await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
+    await page.getByRole("button", { name: "1 waiting" }).waitFor();
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      const snapshot = await detail(id);
+      const prompt = snapshot.prompts[0];
+      if (prompt) {
+        await pan.answer({ sessionId: session!.id, promptId: prompt.id, optionId: "deny" });
+        await Bun.sleep(100);
+      }
+      return snapshot;
+    };
+    await page.getByRole("button", { name: "1 waiting" }).click();
+    await page.getByText("claude heard: PERMIT (deny)").waitFor();
+    expect(await page.getByRole("button", { name: "deny", exact: true }).count()).toBe(0);
+  });
+}, 15000);
+
+test("a host restart replaces the launch choices without losing the new session draft", async () => {
+  await withDesk(async (page, pan, restart) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await page.getByRole("button", { name: "claude", exact: true }).click();
+    await input.fill("after restart");
+    const profiles = await pan.profiles();
+    pan.profiles = async () => profiles.filter((profile) => profile.id === "agy");
+    await restart();
+    await page.getByText("reconnecting", { exact: true }).waitFor();
+    await page.getByText("connected", { exact: true }).waitFor();
+    expect(await page.getByRole("button", { name: "claude", exact: true }).count()).toBe(0);
+    expect(await input.inputValue()).toBe("after restart");
+    await input.press("Enter");
+    await page.getByText("agy heard: after restart").waitFor();
+    expect((await pan.sessions()).map((s) => s.profile)).toEqual(["agy"]);
+  });
+}, 15000);
+
+test("a dropped shell reply restores the command without running it twice", async () => {
+  await withDesk(async (page, pan, restart) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    let count = 0;
+    pan.shell = async () => {
+      count++;
+      await restart();
+      throw new Error("offline");
+    };
+    await input.fill("!echo mint");
+    await input.press("Enter");
+    await page.getByText(/delivery unknown/iu).waitFor();
+    await page.getByText("connected", { exact: true }).waitFor();
+    expect(await input.inputValue()).toBe("!echo mint");
+    expect(count).toBe(1);
+  });
+}, 15000);
+
+test("opening a streaming reply shows the host snapshot and subsequent text exactly once", async () => {
+  const { drivers } = fakeDrivers();
+  const open = drivers.codex.open;
+  let emit: DriverSink;
+  drivers.codex.open = async (opts, sink) => {
+    emit = sink;
+    return open(opts, sink);
+  };
+  await withDesk(async (page, pan) => {
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST mint" });
+    const itemId = "stream";
+    emit({ type: "item", item: { kind: "assistant", text: "one", id: itemId, at: Date.now() } });
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      emit({ type: "delta", itemId, text: " two" });
+      return detail(id);
+    };
+    await page.getByRole("navigation").getByText("title codex").click();
+    const line = page.getByText(/^one two/);
+    await line.waitFor();
+    expect(await line.innerText()).toBe("one two");
+    emit({ type: "delta", itemId, text: " three" });
+    await page.getByText("one two three", { exact: true }).waitFor();
+  }, drivers);
+}, 15000);
+
+test("Mac option-space marks and a Finnish command-bracket returns to the new draft", async () => {
+  await withDesk(async (page) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST mint");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST mint").waitFor();
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "\u00a0", code: "Space", altKey: true }),
+      ),
+    );
+    await page.getByRole("toolbar", { name: "marked sessions" }).waitFor();
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "[", code: "Digit8", altKey: true, metaKey: true }),
+      ),
+    );
+    await page.getByRole("heading", { name: "new session" }).waitFor();
+    expect(await page.getByRole("toolbar", { name: "marked sessions" }).count()).toBe(0);
+  });
+}, 15000);
+
+test("pruning reports the outcome as a status and leaves the draft available", async () => {
+  await withDesk(async (page, pan) => {
+    pan.pruneWorktrees = async () => ({ removed: ["garden"], kept: 2 });
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("/prune");
+    await input.press("Enter");
+    await page.getByRole("status").filter({ hasText: "removed 1 · kept 2" }).waitFor();
+    expect(await input.inputValue()).toBe("");
+  });
+}, 15000);

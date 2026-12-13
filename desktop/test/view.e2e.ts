@@ -6,6 +6,7 @@ import { Pan } from "../../src/core/pan.ts";
 import { serve } from "../../src/server/server.ts";
 import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
 import { keyStore } from "../keyfile.ts";
+import { serveView } from "./harness.ts";
 
 const pan = new Pan({ config: testConfig(tempHome()), drivers: fakeDrivers().drivers });
 const keys = keyStore(tempHome());
@@ -15,40 +16,8 @@ afterAll(async () => {
   await pan.dispose();
 });
 
-async function serveView() {
-  const bundle = await Bun.build({
-    entrypoints: [import.meta.dir + "/view.tsx"],
-    target: "browser",
-  });
-  if (!bundle.success) throw new AggregateError(bundle.logs);
-  return Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    routes: {
-      "/keys": {
-        GET: async () => Response.json(await keys.read()),
-        POST: async (request) => {
-          try {
-            return Response.json(await keys.save(await request.json()));
-          } catch (error) {
-            return new Response(String(error), { status: 400 });
-          }
-        },
-      },
-      "/": new Response(
-        '<link rel="stylesheet" href="/style.css"><body><script type="module" src="/view.js"></script>',
-        { headers: { "content-type": "text/html" } },
-      ),
-      "/style.css": new Response(Bun.file(import.meta.dir + "/../style.css")),
-      "/view.js": new Response(bundle.outputs[0], {
-        headers: { "content-type": "text/javascript" },
-      }),
-    },
-  });
-}
-
 test("launch, resume after a disconnect and answer a prompt", async () => {
-  const server = await serveView();
+  const server = await serveView(keys);
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const page = await browser.newPage({ viewport: { width: 1152, height: 768 } });

@@ -119,7 +119,7 @@ Plain `pan` opens the host TUI (OpenTUI).
   then `vi`. The TUI resumes when you quit a terminal editor or as soon as a GUI launcher returns.
 - `/rename [NAME]`: sets the selected session's name (shown in the list instead of its latest message); omit `NAME` to clear it.
 - `/curate FILTER|all`: asks the `handyman` model for a short name for each matching (non-archived) session using the same syntax as `/filter` (`all` targets every unarchived session) and applies it via `rename`; `instructions.curator` in `config.json` sets the naming instructions. In the TUI the curator also files uncategorized sessions: into an existing category when one fits, else into a new one when more than 3 curated sessions propose the same name. `opt+0` (`≈`) curates the marked sessions, the selected category's, or the selected session. CLI: `pan curate FILTER|all` (names only).
-- `/category NAME|--clear`: puts the marked sessions (else the selected category's or session) in category `NAME`; `--clear` takes them out, which deletes a category once empty. `/rename NAME` on a selected category renames it (an existing name merges them). `c` in the sessions list toggles the categorized view: categories first, collapsed with a count (`-` / `opt+-` opens one), their sessions under them, uncategorized sessions after. Selecting a category lists its sessions; enter writes to all of them, space marks them. Categories and the view are TUI-only, kept in `~/.pan/tui.json`.
+- `/category NAME|--clear`: puts the marked sessions (else the selected category's or session) in category `NAME`; `--clear` takes them out, which deletes a category once empty. `/rename NAME` on a selected category renames it (an existing name merges them). `c` in the sessions list toggles the categorized view: categories first, collapsed with a count (`-` / `opt+-` opens one), their sessions under them, uncategorized sessions after. Selecting a category lists its sessions; enter writes to all of them, space marks them. The TUI keeps its categories and view in `~/.pan/tui.json`.
 - `/filter` (`ctrl+f`): combines terms (`/filter` alone clears the list's filter):
   - Profile or provider (`codex`, `work,agy`): keeps matching sessions.
   - Age (`m`, `h`, `d`, `w`): keeps sessions active within it, including its last unit (`12h`: under 13 hours; `2d`: under 3 days).
@@ -195,28 +195,41 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - On narrow screens the status line prioritizes alerts, the model bracket, and the first two key hints. The info line prioritizes the profile and name.
 - `q` in the list or `ctrl+c` outside search and the timeline quits.
 
-### desktop draft
+### desktop
 
-On macOS, install Hutch and Erisevka Term locally. From this checkout, run `bun install` and `bun install --cwd desktop` once. With the Pan daemon running (`bun run serve` in another terminal if needed), launch with `bun run desktop`. The client uses `PAN_HOME` when set. Closing the window leaves the daemon and sessions running.
+On macOS, install Hutch and Erisevka Term locally. Run `bun install` and `bun install --cwd desktop` once. With the Pan daemon running (`bun run serve` in another terminal if needed), launch with `bun run desktop`. The client uses `PAN_HOME` when set. Closing the window leaves the daemon and sessions running.
 
-Select one or more profiles below the title. Choose a folder and permission mode at the bottom, type at the prompt, then press Enter. Shift+Enter inserts a newline. In a Git checkout the prompt shows the branch alongside the folder, or the short commit ID for a detached HEAD. The sidebar searches the 250 most recent sessions. Its footer opens the theme picker, command palette and settings.
+- **start** — choose one or more profiles under the title. Open a selected profile’s menu to set a model or effort for its first turn. Choose the folder and permissions at the prompt. Enter sends, including follow-ups while an agent is working. If an approval or question is waiting, answer it before sending the next message. Shift+Enter adds a line. The Git prompt shows the branch or detached commit, dirty state and upstream counts.
+- **organize** — expand children, switch between sessions, groups and the archive, or right-click a row to rename, file, curate or archive it. Archiving includes descendants. Mark several sessions or a group to send one message to all of them. The filter accepts the [TUI syntax](#commands), including `codex 2d "phrase" 10`. Desktop categories and saved filters stay in the app on this Mac, separately for each host. Names, groups and archive changes are shared with the host.
+- **compose** — type `/` to discover Pan commands and the selected agent’s skills. Tab completes a suggestion. Use `//name` for a provider command that shares a name with Pan. Paste, drop or pick images locally. The app saves imported images under `$PAN_HOME/desktop/attachments`. Each session has a draft. Prompt history lasts until the window closes.
+- **workflows** — open the chooser for ask, consult, handoff, panchestrator, image generation and shell commands. Ask replies can be kept, opened as sessions or discarded. Consult delivers peer answers to the source session. A line starting with `!` runs on the connected host in the prompt’s folder. The output panel streams progress and supports cancellation and expansion. If the connection drops before a reply, check the result before resending. Pan restores the command if the draft is still empty.
+- **follow** — click the waiting count to jump to a request. Enable “notify when waiting” in settings for background alerts. Search the transcript, open a timeline step or copy the original Markdown. The title bar’s more menu includes usage, host settings and actions for the current session, including launching in Terminal or Rex locally.
+- **host** — local worktree defaults persist in Pan’s config. Keep-awake controls affect the daemon. To connect over SSH, launch with `PAN_DESKTOP_HOST=home-macbook bun run desktop` using an [SSH alias](#remote-host). The desktop starts in the remote home directory. Use `/cd` to change it. Worktree settings are read-only there. Local attachments, opening the native CLI or editor and revealing generated files in Finder require a local host.
 
-| Shortcut      | Desktop action                                                                          |
-| ------------- | --------------------------------------------------------------------------------------- |
-| `Cmd+,`       | Open settings for theme, message size, the Git prompt clock, animations and keybindings |
-| `Cmd+Shift+P` | Search commands and see active shortcuts                                                |
-| `Cmd+P`       | Switch sessions. Type `>` to search commands instead                                    |
-| `Cmd+N`       | New session                                                                             |
-| `Cmd+B`       | Toggle history                                                                          |
-| `Cmd+R`       | Refresh sessions                                                                        |
-| `Cmd+L`       | Focus the prompt                                                                        |
-| `Opt+Cmd+T`   | Choose an Overload theme                                                                |
+| shortcut                        | action                                                 |
+| ------------------------------- | ------------------------------------------------------ |
+| `Cmd+,`                         | settings, host and keybindings                         |
+| `Cmd+Shift+P`                   | search actions and see active shortcuts                |
+| `Cmd+P`                         | switch sessions, or type `>` to search actions         |
+| `Cmd+N` / `Cmd+B` / `Cmd+R`     | new session, toggle sidebar, refresh                   |
+| `Cmd+L` / `Cmd+Shift+F`         | focus prompt or filter sessions                        |
+| `Cmd+[` / `Cmd+]`               | back or forward                                        |
+| `Opt+J` / `Opt+K`               | next or previous session                               |
+| `Opt+Space` / `Opt+D` / `Opt+0` | mark, archive or restore, curate                       |
+| `Cmd+K` / `Opt+Cmd+P`           | workflows or panchestrator                             |
+| `Cmd+Shift+J` / `Cmd+.`         | run a shell command or interrupt a session             |
+| `Ctrl+R` / `Opt+Shift+E`        | prompt history or enhance draft                        |
+| `Cmd+Shift+A` / `Opt+P`         | attach an image or cycle permissions                   |
+| `Ctrl+G` / `Ctrl+Y` / `Ctrl+N`  | next waiting request, accept or deny                   |
+| `Cmd+F` / `Opt+T` / `Cmd+E`     | find in transcript, timeline, expand or collapse steps |
+| `Cmd+Shift+C`                   | copy last reply                                        |
+| `Opt+U` / `Opt+Cmd+T`           | usage or Overload themes                               |
 
 Use the arrow keys and Enter in the palette. Escape closes it. Appearance changes apply immediately and persist in the desktop app.
 
 Pan creates `$PAN_HOME/desktop/keybindings.json` (normally `~/.pan/desktop/keybindings.json`) on first launch. Edit it in settings and save with `Cmd+S`, or edit it externally and return to Pan to reload it. Missing entries use [the defaults](desktop/default-keybindings.json). For example, `{"session.new":"Cmd+J","session.refresh":""}` remaps new session and disables the refresh shortcut. Each binding takes one keystroke. Invalid or conflicting entries keep the last valid shortcuts active.
 
-For a local development build, run `bun run --cwd desktop build`. This prepares the Electrobun 2 SDK for desktop linting and type checks. Run `bun check` inside `desktop/` to check the app. From the repository root, run `bun test ./desktop/test/view.e2e.ts` with Google Chrome installed for the offline UI test.
+For a local development build, run `bun run --cwd desktop build`. This prepares the Electrobun 2 SDK for desktop linting and type checks. Run `bun check` inside `desktop/` to check the app. From the repository root, run `bun test ./desktop/test/{view,workspace,composer,sidebar,thread,workflows}.e2e.ts` with Google Chrome installed for the offline UI tests.
 
 ### Remote host
 

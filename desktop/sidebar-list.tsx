@@ -1,0 +1,407 @@
+import type { Group, SessionInfo } from "../src/client/client.ts";
+import { ago, tildify } from "../src/shared/format.ts";
+import { title } from "./desk.ts";
+import { Mark } from "./icons.tsx";
+import { hint } from "./keys.ts";
+import type { MenuItem } from "./sidebar-dialogs.tsx";
+import { percent, type CategoryBlock, type TreeRow } from "./sidebar-model.ts";
+import {
+  archive,
+  askCategory,
+  askRename,
+  copyId,
+  curate,
+  file,
+  folderKey,
+  message,
+  targetsOf,
+  toggleMarks,
+  type Ctx,
+} from "./sidebar-ops.ts";
+
+interface CtxProps {
+  ctx: Ctx;
+}
+
+type Indicator = "waiting" | "running" | "error" | "elsewhere" | "live" | "";
+
+const described: Record<Indicator, string> = {
+  waiting: "waiting for you",
+  running: "running",
+  error: "error",
+  elsewhere: "open in its cli",
+  live: "live",
+  "": "not attached",
+};
+
+function indicator(session: SessionInfo, waiting: Set<string>): Indicator {
+  if (waiting.has(session.id) || session.state === "waiting") {
+    return "waiting";
+  }
+  if (session.state === "running" || session.state === "starting") {
+    return "running";
+  }
+  if (session.state === "error") {
+    return "error";
+  }
+  if (session.busyElsewhere) {
+    return "elsewhere";
+  }
+  return session.attached ? "live" : "";
+}
+
+function tooltip(session: SessionInfo) {
+  const fill = percent(session);
+  const effort = session.effort ? `@${session.effort}` : "";
+  const engine = session.model
+    ? `${session.model}${effort}${fill === null ? "" : ` ${fill}%`}`
+    : "";
+  return [title(session), tildify(session.cwd), engine, session.status, session.id]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function subline(session: SessionInfo, kind: Indicator) {
+  if ((kind === "running" || kind === "waiting") && session.status) {
+    return session.status;
+  }
+  return `${session.profile} · ${session.cwd.split("/").at(-1) || "/"}`;
+}
+
+function openMenu(ctx: Ctx, event: React.MouseEvent, label: string, items: MenuItem[]) {
+  event.preventDefault();
+  const rect = event.currentTarget.getBoundingClientRect();
+  const pointer = event.clientX || event.clientY;
+  ctx.setMenu({
+    x: pointer ? event.clientX : rect.left,
+    y: pointer ? event.clientY : rect.bottom,
+    label,
+    items,
+  });
+}
+
+function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
+  const { session, descendants, open } = row;
+  const ids = targetsOf(ctx, session.id);
+  const many = ids.length > 1 ? ` ${ids.length}` : "";
+  const keys = ctx.bindings;
+  const archived = ctx.view === "archived";
+  const marked = ctx.snap.marked.includes(session.id);
+  return [
+    {
+      label: marked ? "unmark" : "mark",
+      hint: hint(keys["session.mark"]),
+      run: () => toggleMarks(ctx, [session.id]),
+    },
+    { label: "rename", run: () => askRename(ctx, { id: session.id }) },
+    ...(archived
+      ? []
+      : [
+          { label: `category${many}`, run: () => askCategory(ctx, ids) },
+          {
+            label: `curate${many}`,
+            hint: hint(keys["session.curate"]),
+            run: () => void curate(ctx, { filter: "", ids }),
+          },
+        ]),
+    ...(descendants.length
+      ? [{ label: `${open ? "hide" : "show"} sub-sessions`, run: () => ctx.toggle(session.id) }]
+      : []),
+    { label: "copy id", run: () => void copyId(ctx, session.id) },
+    {
+      label: `${archived ? "restore" : "archive"}${many}`,
+      hint: hint(keys["session.archive"]),
+      danger: !archived,
+      run: () => void archive(ctx, ids),
+    },
+  ];
+}
+
+function categoryItems(ctx: Ctx, block: CategoryBlock): MenuItem[] {
+  const ids = block.members.map((s) => s.id);
+  const all = ids.every((id) => ctx.snap.marked.includes(id));
+  return [
+    { label: "message all", run: () => message(ctx, ids) },
+    { label: all ? "unmark all" : "mark all", run: () => toggleMarks(ctx, ids) },
+    { label: "rename", run: () => askRename(ctx, { category: block.name }) },
+    { label: "curate", run: () => void curate(ctx, { filter: "", ids }) },
+    { label: "uncategorize", run: () => file(ctx, ids, null) },
+    { label: "archive", danger: true, run: () => void archive(ctx, ids) },
+  ];
+}
+
+interface MoreProps extends CtxProps {
+  label: string;
+  items: () => MenuItem[];
+}
+
+function More({ ctx, label, items }: MoreProps) {
+  return (
+    <button
+      type="button"
+      className="actions"
+      aria-haspopup="menu"
+      aria-label={`actions · ${label}`}
+      tabIndex={-1}
+      onClick={(event) => openMenu(ctx, event, label, items())}
+    >
+      ⋯
+    </button>
+  );
+}
+
+function Fold({ ctx, row }: CtxProps & { row: TreeRow }) {
+  const { session, descendants, open } = row;
+  const n = descendants.length;
+  const busy = descendants.map((d) => indicator(d, ctx.derived.waiting));
+  const tone = (["waiting", "running"] as const).find((kind) => busy.includes(kind)) ?? "";
+  return (
+    <button
+      type="button"
+      className={`fold ${open ? "" : tone}`}
+      aria-expanded={open}
+      aria-label={`${open ? "hide" : "show"} ${n} sub-session${n === 1 ? "" : "s"}`}
+      onClick={() => ctx.toggle(session.id)}
+    >
+      {open ? "−" : `+${n}`}
+    </button>
+  );
+}
+
+function Row({ ctx, row }: CtxProps & { row: TreeRow }) {
+  const { session } = row;
+  const { id, provider, updatedAt } = session;
+  const marked = ctx.snap.marked.includes(id);
+  const kind = indicator(session, ctx.derived.waiting);
+  const working = kind === "running" || kind === "waiting";
+  return (
+    <button
+      type="button"
+      className={working ? "row working" : "row"}
+      data-id={id}
+      data-marked={marked || undefined}
+      aria-current={ctx.snap.selected === id}
+      title={tooltip(session)}
+      onClick={() => ctx.onSelect(id)}
+      onKeyDown={(event) => listKeys(ctx, event)}
+      onContextMenu={(event) => openMenu(ctx, event, title(session), sessionItems(ctx, row))}
+    >
+      {marked ? (
+        <span className="check" aria-hidden="true">
+          ✓
+        </span>
+      ) : (
+        <Mark provider={provider} />
+      )}
+      <span className="trim name">{`${session.orchestrator ? "◈ " : ""}${title(session)}`}</span>
+      <time>{ago(updatedAt, ctx.now)}</time>
+      <small className="trim">{subline(session, kind)}</small>
+      <span className={`status ${kind}`} title={described[kind]} />
+      {marked && <span className="sr"> · marked</span>}
+    </button>
+  );
+}
+
+interface ItemProps extends CtxProps {
+  row: TreeRow;
+  indent?: number;
+}
+
+function Item({ ctx, row, indent = 0 }: ItemProps) {
+  const depth = row.depth + indent;
+  return (
+    <div className="item" style={{ paddingLeft: depth * 14 }}>
+      {depth > 0 && <span className="guide" style={{ left: depth * 14 - 6 }} />}
+      <Row ctx={ctx} row={row} />
+      {row.descendants.length > 0 && <Fold ctx={ctx} row={row} />}
+      <More ctx={ctx} label={title(row.session)} items={() => sessionItems(ctx, row)} />
+    </div>
+  );
+}
+
+function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
+  const key = folderKey(block.name);
+  const open = ctx.open.has(key);
+  const n = block.members.length;
+  const marked = block.members.every((s) => ctx.snap.marked.includes(s.id));
+  const items = () => categoryItems(ctx, block);
+  return (
+    <section className="category">
+      <div className="item">
+        <button
+          type="button"
+          className="folder"
+          data-category={block.name}
+          aria-expanded={open}
+          aria-label={`${block.name} · ${n} session${n === 1 ? "" : "s"}${marked ? " · marked" : ""}`}
+          onClick={() => ctx.toggle(key)}
+          onKeyDown={(event) => listKeys(ctx, event)}
+          onContextMenu={(event) => openMenu(ctx, event, block.name, items())}
+        >
+          <span className="glyph" aria-hidden="true">
+            {caret(marked, open)}
+          </span>
+          <span className="trim">{block.name}</span>
+          <small>{n}</small>
+        </button>
+        <More ctx={ctx} label={block.name} items={items} />
+      </div>
+      {open &&
+        block.rows.map((row) => <Item key={row.session.id} ctx={ctx} row={row} indent={1} />)}
+    </section>
+  );
+}
+
+function caret(marked: boolean, open: boolean) {
+  if (marked) {
+    return "✓";
+  }
+  return open ? "▾" : "▸";
+}
+
+function members(ctx: Ctx, group: Group): TreeRow[] {
+  return group.sessionIds.flatMap((id) => {
+    const session = ctx.derived.byId.get(id);
+    return session && !session.archived
+      ? [{ session, depth: 0, descendants: [], open: false }]
+      : [];
+  });
+}
+
+function GroupBlock({ ctx, group }: CtxProps & { group: Group }) {
+  const rows = members(ctx, group);
+  const ids = rows.map((r) => r.session.id);
+  const marked = ids.every((id) => ctx.snap.marked.includes(id));
+  const name = group.title || "group";
+  return (
+    <section className="group">
+      <div className="item">
+        <button
+          type="button"
+          className="folder"
+          aria-pressed={marked}
+          aria-label={`${name} · ${ids.length} sessions`}
+          title="click marks the group · double-click messages it"
+          onClick={() => toggleMarks(ctx, ids)}
+          onDoubleClick={() => message(ctx, ids)}
+          onKeyDown={(event) => listKeys(ctx, event)}
+        >
+          <span className="glyph" aria-hidden="true">
+            {marked ? "✓" : "◇"}
+          </span>
+          <span className="trim">{name}</span>
+          <time>{ago(group.createdAt, ctx.now)}</time>
+        </button>
+      </div>
+      {rows.map((row) => (
+        <Item key={row.session.id} ctx={ctx} row={row} indent={1} />
+      ))}
+    </section>
+  );
+}
+
+function empty({ view, filter }: Ctx) {
+  if (filter.trim()) {
+    return "no matches";
+  }
+  return { sessions: "no sessions", groups: "no groups yet", archived: "nothing archived" }[view];
+}
+
+function Tree({ ctx }: CtxProps) {
+  const { list, sections } = ctx.derived;
+  return (
+    <>
+      {list.categories.map((block) => (
+        <Category key={block.name} ctx={ctx} block={block} />
+      ))}
+      {sections.map(({ key, rows }) => (
+        <section key={key}>
+          <h2>{key}</h2>
+          {rows.map((row) => (
+            <Item key={row.session.id} ctx={ctx} row={row} />
+          ))}
+        </section>
+      ))}
+    </>
+  );
+}
+
+/** Arrows move focus; →/← open and close sub-sessions or a category; space marks. */
+function listKeys(ctx: Ctx, event: React.KeyboardEvent<HTMLButtonElement>) {
+  const current = event.currentTarget;
+  const rows = [
+    ...(current.closest("nav")?.querySelectorAll<HTMLButtonElement>(".row, .folder") ?? []),
+  ];
+  const at = rows.indexOf(current);
+  if (event.altKey || event.metaKey || event.ctrlKey) {
+    return;
+  }
+  const move = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+  if (move !== undefined) {
+    event.preventDefault();
+    rows[Math.max(0, Math.min(rows.length - 1, move))]?.focus();
+    return;
+  }
+  rowKey(ctx, event, current);
+}
+
+function rowKey(ctx: Ctx, event: React.KeyboardEvent, current: HTMLButtonElement) {
+  const { id, category } = current.dataset;
+  const key = id ?? (category === undefined ? "" : folderKey(category));
+  if (event.key === " " && id) {
+    event.preventDefault();
+    toggleMarks(ctx, [id]);
+  } else if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && key) {
+    event.preventDefault();
+    ctx.toggle(key, event.key === "ArrowRight");
+  }
+}
+
+export function List({ ctx }: CtxProps) {
+  const { view, derived } = ctx;
+  const nothing = view === "groups" ? !derived.groups.length : !derived.list.shown;
+  return (
+    <nav aria-label="sessions">
+      {view === "groups" ? (
+        derived.groups.map((group) => <GroupBlock key={group.id} ctx={ctx} group={group} />)
+      ) : (
+        <Tree ctx={ctx} />
+      )}
+      {nothing && <h2>{empty(ctx)}</h2>}
+    </nav>
+  );
+}
+
+export function Marks({ ctx }: CtxProps) {
+  const { marked } = ctx.snap;
+  if (!marked.length) {
+    return null;
+  }
+  const archived = ctx.view === "archived";
+  return (
+    <div className="marks" role="toolbar" aria-label="marked sessions">
+      <span>{marked.length} marked</span>
+      {!archived && (
+        <button type="button" onClick={() => askCategory(ctx, marked)}>
+          category
+        </button>
+      )}
+      {!archived && (
+        <button type="button" onClick={() => void curate(ctx, { filter: "", ids: marked })}>
+          curate
+        </button>
+      )}
+      <button type="button" onClick={() => void archive(ctx, marked)}>
+        {archived ? "restore" : "archive"}
+      </button>
+      <button
+        type="button"
+        aria-label="clear marks"
+        title="clear marks"
+        onClick={() => ctx.desk.mark([])}
+      >
+        ×
+      </button>
+    </div>
+  );
+}

@@ -25,6 +25,14 @@ const REJECTED: Probe[] = [
   ["src/shared/runtime.ts", "bun:sqlite"],
   ["src/client/native.ts", "node:os"],
   ["src/client/runtime.ts", "bun"],
+  ["src/client/ssh.ts", "../native/remote"],
+  ["src/shared/config.ts", "../native/preferences"],
+  ["src/native/rogue.ts", "../core/pan"],
+  ["src/native/cli.ts", "../cli/commands"],
+  ["src/native/preferences.ts", "../client/client"],
+  ["src/core/config.ts", "../native/preferences"],
+  ["src/server/remote.ts", "../native/remote"],
+  ["src/core/remote.ts", "../native/remote"],
 ];
 
 /** Allowed: node:/bun: are refused only in the browser-safe layers. */
@@ -32,6 +40,8 @@ const ALLOWED: Probe[] = [
   ["src/tui/native.ts", "node:path"],
   ["src/core/runtime.ts", "bun:sqlite"],
   ["src/core/shared.ts", "../shared/text"],
+
+  ["src/native/remote.ts", "../client/client"],
 ];
 
 interface Diagnostic {

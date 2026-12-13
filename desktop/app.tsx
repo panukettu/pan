@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 import type { SessionState } from "../src/client/client.ts";
 import type { DesktopApi } from "./bridge.ts";
@@ -12,9 +12,12 @@ import type { Mood } from "./mascot.tsx";
 import { Panels } from "./panels.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { Thread } from "./thread.tsx";
+import { Toolbar } from "./toolbar.tsx";
+import { Workflows } from "./workflows.tsx";
 
 interface AppProps extends Project {
   api: DesktopApi;
+  remote?: string;
   keys: KeyStore;
 }
 
@@ -41,6 +44,7 @@ function Bar({ desk, onToggle }: BarProps) {
       </button>
       <h1 className="trim">{selected ? heading : "new session"}</h1>
       <span className={connection}>{connection}</span>
+      <Toolbar desk={desk} />
     </header>
   );
 }
@@ -51,8 +55,8 @@ interface ContentProps {
   controls: Controls;
 }
 function Content({ desk, theme, controls }: ContentProps) {
-  const { selected, detail, connection } = desk.snapshot();
-  const mood = connection === "connected" ? "happy" : "sleeping";
+  const { selected, detail } = desk.snapshot();
+  const mood = lakeMood(desk);
   return (
     <>
       {!selected && <Lake theme={theme} mood={mood} />}
@@ -77,12 +81,7 @@ function Problem({ desk }: Pick<ContentProps, "desk">) {
   const { connection, error } = desk.snapshot();
   const offline = connection === "offline";
   if (connection === "reconnecting") {
-    return (
-      <button className="error" type="button" onClick={() => void desk.connect()}>
-        retry connection
-        <Icon name="refresh" />
-      </button>
-    );
+    return null;
   }
   if (!offline && !error) {
     return null;
@@ -99,29 +98,43 @@ function Problem({ desk }: Pick<ContentProps, "desk">) {
   );
 }
 
-export function App({ api, keys, ...project }: AppProps) {
-  const { desk, state } = useDesk(api);
-  const { selected, sessions } = state;
+function sidebarProps({ desk, theme, controls }: ContentProps) {
+  const state = desk.snapshot();
+  const { sessions, selected, remote } = state;
+  return {
+    desk,
+    run: controls.run,
+    bindings: controls.bindings,
+    sessions,
+    selected,
+    remote,
+    pending: state.pending,
+    marked: state.marked,
+    groups: state.groups,
+    theme,
+    onSelect: controls.select,
+  };
+}
+
+export function App({ api, keys, remote = "", ...project }: AppProps) {
+  const { desk, state } = useDesk(api, project.initialFolder, remote);
+  useWindowTitle(remote, state.pending.length);
+  const { sessions } = state;
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "overload");
   const controls = useControls(desk, keys);
-  const { visible, overlay, select, run } = controls;
-  const panels = { controls, sessions, theme, onTheme: setTheme };
+  const { visible, overlay, run } = controls;
+  const sidebar = sidebarProps({ desk, theme, controls });
+  const panels = { desk, controls, sessions, theme, onTheme: setTheme };
   const toggle = () => run("view.toggleSidebar");
   return (
     <div className={visible ? "workspace" : "workspace wide"}>
-      <Sidebar
-        run={run}
-        bindings={controls.bindings}
-        sessions={sessions}
-        selected={selected}
-        theme={theme}
-        onSelect={select}
-      />
+      <Sidebar {...sidebar} />
       {overlay && (
         <button className="backdrop" aria-label="close sidebar" type="button" onClick={toggle} />
       )}
       <main inert={overlay}>
         <Bar desk={desk} onToggle={toggle} />
+        <Workflows desk={desk} />
         <SessionPane desk={desk} {...project}>
           <Content desk={desk} theme={theme} controls={controls} />
         </SessionPane>
@@ -129,4 +142,24 @@ export function App({ api, keys, ...project }: AppProps) {
       {controls.panel && <Panels {...panels} panel={controls.panel} />}
     </div>
   );
+}
+
+function useWindowTitle(remote: string, waiting: number) {
+  useEffect(() => {
+    document.title = ["pan", remote, waiting && `${waiting} waiting`].filter(Boolean).join(" · ");
+  }, [remote, waiting]);
+}
+
+function lakeMood(desk: Workspace): Mood {
+  const { pending, connection, sessions } = desk.snapshot();
+  if (connection !== "connected") {
+    return "sleeping";
+  }
+  if (pending.length) {
+    return "confused";
+  }
+  if (sessions.some((s) => s.state === "running" || s.state === "starting")) {
+    return "cooking";
+  }
+  return "happy";
 }

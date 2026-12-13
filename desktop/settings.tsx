@@ -3,9 +3,13 @@ import { useState } from "react";
 import { tildify } from "../src/shared/format.ts";
 import { applyTheme, themes } from "./colors.ts";
 import type { Controls } from "./controls.ts";
+import type { Workspace } from "./desk.ts";
+import { Host } from "./host.tsx";
 import { defaultText, type KeyFile } from "./keys.ts";
 
 interface SettingsProps {
+  desk: Workspace;
+  panel: string;
   controls: Controls;
   edit: boolean;
   theme: string;
@@ -15,6 +19,7 @@ interface SettingsProps {
 interface Preferences {
   clock: boolean;
   motion: boolean;
+  notify: boolean;
   size: number;
 }
 function apply(prefs: Preferences) {
@@ -26,6 +31,7 @@ function apply(prefs: Preferences) {
 function preferences() {
   return {
     clock: localStorage.getItem("clock") !== "false",
+    notify: localStorage.getItem("notify") === "true",
     motion: localStorage.getItem("motion") !== "false",
     size: Number(localStorage.getItem("size")) || 16,
   };
@@ -87,6 +93,14 @@ function Appearance({ theme, onTheme }: SettingsProps) {
           type="checkbox"
           checked={prefs.motion}
           onChange={(event) => update({ motion: event.target.checked })}
+        />
+      </label>
+      <label>
+        notify when waiting
+        <input
+          type="checkbox"
+          checked={prefs.notify}
+          onChange={(event) => update({ notify: event.target.checked })}
         />
       </label>
     </section>
@@ -191,19 +205,19 @@ function SaveBar({ busy, save, reset }: BarProps) {
 }
 
 export function Settings(props: SettingsProps) {
-  const [edit, setEdit] = useState(props.edit);
+  const [tab, setTab] = useState(initialTab(props));
+  const edit = tab === "keybindings";
   const [draft, setDraft] = useState<KeyFile | null>(null);
   const original = draft ?? props.controls.file;
   const [text, setText] = useState<string | null>(null);
   return (
     <div className="settings">
       <div className="tabs">
-        <button type="button" aria-pressed={!edit} onClick={() => setEdit(false)}>
-          appearance
-        </button>
-        <button type="button" aria-pressed={edit} onClick={() => setEdit(true)}>
-          keybindings
-        </button>
+        {["appearance", "host", "keybindings"].map((name) => (
+          <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
+            {name}
+          </button>
+        ))}
       </div>
       {edit ? (
         <Editor
@@ -216,8 +230,22 @@ export function Settings(props: SettingsProps) {
           controls={props.controls}
         />
       ) : (
-        <Appearance {...props} />
+        <PreferencesTab {...props} tab={tab} />
       )}
     </div>
   );
+}
+
+function initialTab(props: SettingsProps) {
+  if (props.edit) {
+    return "keybindings";
+  }
+  return props.panel === "host.settings" ? "host" : "appearance";
+}
+
+function PreferencesTab(props: SettingsProps & { tab: string }) {
+  if (props.tab === "host") {
+    return <Host desk={props.desk} />;
+  }
+  return <Appearance {...props} />;
 }

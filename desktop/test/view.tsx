@@ -17,18 +17,31 @@ const client = await connect({
   url: new URLSearchParams(location.search).get("url")!,
   token: "desktop-test",
 });
-if (location.search.includes("offline")) {
-  const profiles = client.profiles;
-  client.profiles = async () => {
-    client.profiles = profiles;
+async function connectProfiles() {
+  if (location.search.includes("offline") && !sessionStorage.getItem("testedOffline")) {
+    sessionStorage.setItem("testedOffline", "yes");
     throw new Error("run pan serve");
-  };
+  }
+  return client.profiles();
 }
+
 createRoot(document.body).render(
   <App
-    api={client}
+    api={{
+      ...client,
+      connect: connectProfiles,
+      saveImage: async ({ name }) => "/tmp/" + name,
+      copyText: async (text) => navigator.clipboard.writeText(text),
+      reveal: async () => {},
+      openTarget: async () => {},
+    }}
+    remote={new URLSearchParams(location.search).get("remote") ?? ""}
     keys={keys}
-    branch={async (cwd) => (cwd === "/studio" ? "feature/mint" : "")}
+    branch={async (cwd) =>
+      cwd === "/studio"
+        ? { branch: "feature/mint", dirty: false, ahead: 0, behind: 0, upstream: false }
+        : null
+    }
     folder={async () => {
       await new Promise((resolve) =>
         globalThis.addEventListener("folder-picked", resolve, { once: true }),
