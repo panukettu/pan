@@ -1,5 +1,7 @@
 import type { Subprocess } from "bun";
 
+import { headlessEnv } from "../shared/env.ts";
+
 export interface LineProcOptions {
   argv: string[];
   cwd: string;
@@ -65,7 +67,7 @@ async function collectTail(stream: ReadableStream<Uint8Array>) {
 export function spawnLines(opts: LineProcOptions): LineProc {
   const proc = Bun.spawn(opts.argv, {
     cwd: opts.cwd,
-    env: { ...process.env, ...opts.env },
+    env: headlessEnv(process.env, opts.env),
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -109,7 +111,7 @@ export interface RunResult {
 export async function run(argv: string[], opts: RunOptions = {}): Promise<RunResult> {
   const proc = Bun.spawn(argv, {
     cwd: opts.cwd ?? process.cwd(),
-    env: { ...process.env, ...opts.env },
+    env: headlessEnv(process.env, opts.env),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

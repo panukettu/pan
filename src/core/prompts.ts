@@ -131,7 +131,24 @@ export function stripOrchestratorItem(item: Item): Item {
 
 const CURATE_TRANSCRIPT_CHARS = 4000;
 
-export function curatePrompt(session: SessionInfo, items: Item[]) {
+export interface CurateSpec {
+  session: SessionInfo;
+  items: Item[];
+  /** `instructions.curator` */
+  instructions: string;
+  /** the categories to choose from; null asks for no category */
+  categories: string[] | null;
+}
+
+function categoryAsk(categories: string[]) {
+  const known = categories.length > 0 ? categories.join(", ") : "(none yet)";
+  return [
+    `Then, on its own last line, write "category: <name>" for the category this session fits. Existing categories: ${known}.`,
+    "Prefer an existing category; only when none fits, propose a short new one (1-3 words).",
+  ].join(" ");
+}
+
+export function curatePrompt({ session, items, instructions, categories }: CurateSpec) {
   const meta = [
     `Title: ${session.title || "(none)"}`,
     `Current name: ${session.name ?? "(none)"}`,
@@ -140,8 +157,8 @@ export function curatePrompt(session: SessionInfo, items: Item[]) {
   ].join("\n");
   const head = renderTranscriptHead(items, CURATE_TRANSCRIPT_CHARS);
   return [
-    "Name this coding session in at most 6 words, plain text, no quotes or punctuation.",
-    "Reply with ONLY the short name.",
+    instructions,
+    ...(categories ? [categoryAsk(categories)] : []),
     meta,
     ...(head ? [`<transcript_head>\n${head}\n</transcript_head>`] : []),
   ].join("\n\n");

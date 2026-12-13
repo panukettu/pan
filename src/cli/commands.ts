@@ -8,6 +8,7 @@ import { editorArgv, maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
 import { isImgProvider, isPermissionMode, isProvider, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
+import type { TuiInit, TuiStore } from "../tui/state.ts";
 import type {
   Group,
   Config,
@@ -20,7 +21,17 @@ import type {
   StartRequest,
   StartResult,
 } from "../types.ts";
-import { type EnsureHostOptions, ensureHost, healthy, killHost, SELF, wsUrl } from "./daemon.ts";
+import {
+  type EnsureHostOptions,
+  daemonVersion,
+  ensureHost,
+  healthy,
+  killHost,
+  liveDaemon,
+  NO_HOST,
+  SELF,
+  wsUrl,
+} from "./daemon.ts";
 import type { Host } from "./host.ts";
 import {
   answerText,
@@ -33,6 +44,7 @@ import {
   transcriptLines,
   usageLines,
 } from "./output.ts";
+import { connectRemote } from "./remote.ts";
 import { COLOR, follow, out, startWatch, watch } from "./watch.ts";
 
 type CommandGroup = "sessions" | "multi-agent" | "one-shot" | "info" | "internal";
@@ -539,12 +551,94 @@ const serveCmd: Command = {
   },
 };
 
+const discover: Command = {
+  group: "internal",
+  args: "",
+  about: "print the running host's port, version and token as JSON",
+  run: async (_argv, config) => {
+    const info = await liveDaemon(config.home);
+    if (!info) {
+      throw new Error(NO_HOST);
+    }
+    const version = await daemonVersion(info);
+    out(JSON.stringify({ port: info.port, version, token: info.token }));
+  },
+};
+
+function laptopPatch({ composerStyle, panLocation, filter }: ConfigPatch): ConfigPatch {
+  return {
+    ...(composerStyle === undefined ? {} : { composerStyle }),
+    ...(panLocation === undefined ? {} : { panLocation }),
+    ...(filter === undefined ? {} : { filter }),
+  };
+}
+
+async function remoteHostInfo(client: PanClient, alias: string) {
+  try {
+    return await client.hostInfo();
+  } catch {
+    throw new Error(`${alias}: could not read remote pan host information`);
+  }
+}
+
+async function remoteTui(host: string, config: Config) {
+  const { runTui } = await import("../tui/app.ts");
+  const client = await connectRemote(host);
+  try {
+    const { homeDir, username, permissions, panchestrator } = await remoteHostInfo(client, host);
+    const { listRefreshMs, filter = "", composerStyle, panLocation, home } = config;
+    const init: TuiInit = {
+      remote: { alias: host, homeDir, username },
+      cwd: homeDir,
+      permissions,
+      panchestrator,
+      listRefreshMs,
+      filter,
+      composerStyle,
+      panLocation,
+      saveConfig: async (patch) => saveConfig(home, laptopPatch(patch)),
+      store: { categorized: false, categories: {} },
+      saveStore: async () => Promise.resolve(),
+    };
+    await runTui(client, init, SELF);
+  } finally {
+    client.close();
+  }
+}
+
+function hostFlag(arg: string) {
+  return arg === "--host" || arg.startsWith("--host=");
+}
+
+const TUI_ONLY = "--host is only supported with the TUI";
+
+function tuiHost(argv: string[]) {
+  if (!argv.some(hostFlag)) {
+    return undefined;
+  }
+  const [flag = "", value] = argv;
+  const separate = flag === "--host";
+  const alias = separate ? value : flag.slice("--host=".length);
+  if (!alias) {
+    throw new UsageError("missing host alias");
+  }
+  if (!hostFlag(flag) || argv.length > (separate ? 2 : 1)) {
+    throw new UsageError(TUI_ONLY);
+  }
+  return alias;
+}
+
 const tui: Command = {
   group: "sessions",
-  args: "",
+  args: "[--host ALIAS]",
   about: "the terminal UI (the default)",
-  run: async (_argv, config) => {
+  run: async (argv, config) => {
+    const host = tuiHost(argv);
+    if (host) {
+      return remoteTui(host, config);
+    }
     const { runTui } = await import("../tui/app.ts");
+    const { loadTuiStore, saveTuiStore } = await import("../tui/persist.ts");
     const client = await ensureHost(config);
     try {
       const {
@@ -566,6 +660,8 @@ const tui: Command = {
         composerStyle,
         panLocation,
         saveConfig: save,
+        store: await loadTuiStore(home),
+        saveStore: async (store: TuiStore) => saveTuiStore(home, store),
       };
       await runTui(client, init, SELF);
     } finally {
@@ -1048,16 +1144,20 @@ export const COMMANDS: Record<string, Command> = {
   version,
   help,
   serve: serveCmd,
+  discover,
   kill,
 };
 
 const HELP_FLAGS = new Set(["--help", "-h"]);
 const VERSION_FLAGS = new Set(["--version", "-v"]);
 
-/** `--help` or `-h` among a command's options (before a `--`). */
-function wantsHelp(argv: string[]) {
+function beforeSeparator(argv: string[]) {
   const end = argv.indexOf("--");
-  return (end === -1 ? argv : argv.slice(0, end)).some((arg) => HELP_FLAGS.has(arg));
+  return end === -1 ? argv : argv.slice(0, end);
+}
+
+function wantsHelp(argv: string[]) {
+  return beforeSeparator(argv).some((arg) => HELP_FLAGS.has(arg));
 }
 
 function withUsage(error: unknown, name: string, command: Command) {
@@ -1067,8 +1167,19 @@ function withUsage(error: unknown, name: string, command: Command) {
   return new Error(`${error.message}\n${usageLine(name, command)}`, { cause: error });
 }
 
+const FREE_TEXT = new Set(["rename", "run", "answer", "handoff", "consult"]);
+
+function commandArgs(argv: string[]) {
+  const [arg = "tui", ...rest] = hostFlag(argv[0] ?? "") ? ["tui", ...argv] : argv;
+  const options = FREE_TEXT.has(arg) ? rest.slice(0, 1) : beforeSeparator(rest);
+  if (arg !== "tui" && options.some(hostFlag)) {
+    throw new UsageError(TUI_ONLY);
+  }
+  return { arg, rest };
+}
+
 export async function main(argv: string[]) {
-  const [arg = "tui", ...rest] = argv;
+  const { arg, rest } = commandArgs(argv);
   if (HELP_FLAGS.has(arg)) {
     out(helpText());
     return;

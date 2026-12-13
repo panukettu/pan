@@ -4,10 +4,12 @@ import nodePath from "node:path";
 
 import type { Subprocess } from "bun";
 
-import { connect } from "../client/client.ts";
+import { connect, PermanentConnectError } from "../client/client.ts";
+import { headlessEnv } from "../shared/env.ts";
+import { parseFrame } from "../shared/methods.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
-import type { Config, DaemonInfo, PanClient } from "../types.ts";
+import type { Config, DaemonInfo, PanApi, PanClient } from "../types.ts";
 
 const CLI_PATH = nodePath.resolve(import.meta.dir, "cli.ts");
 /** `process.execPath` runs this CLI again: a compiled binary is the CLI itself, bun needs the script. */
@@ -53,7 +55,7 @@ export async function removeDaemonInfo(home: string) {
 }
 
 /** This home's daemon, if `daemon.json` names one whose `/health` answers with the same pid. */
-async function liveDaemon(home: string) {
+export async function liveDaemon(home: string) {
   const info = await readDaemonInfo(home);
   if (!info) {
     return null;
@@ -71,6 +73,21 @@ async function liveDaemon(home: string) {
 
 export async function healthy(config: Config) {
   return (await liveDaemon(config.home)) !== null;
+}
+
+export async function daemonVersion({ port, token }: DaemonInfo) {
+  const response = await fetch(`http://127.0.0.1:${port}/rpc/version`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: "[]",
+    redirect: "error",
+    signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+  });
+  const version = parseFrame(await response.text())?.["result"];
+  if (!response.ok || typeof version !== "string" || !version.trim()) {
+    throw new Error("could not read the running pan host's version");
+  }
+  return version;
 }
 
 function alive(pid: number) {
@@ -107,7 +124,7 @@ function spawnDaemon(config: Config) {
   const log = openSync(logPath(config.home), "a");
   const proc = Bun.spawn([process.execPath, ...SELF_ARGS, "serve"], {
     stdio: ["ignore", log, log],
-    env: { ...process.env, PAN_HOME: config.home, PAN_PORT: String(config.port) },
+    env: headlessEnv(process.env, { PAN_HOME: config.home, PAN_PORT: String(config.port) }),
     detached: true,
   });
   closeSync(log);
@@ -123,8 +140,7 @@ async function logTail(home: string) {
 /** Poll until the daemon answers; one that exits first (e.g. its port is taken) fails now, not at the deadline. */
 async function waitLive(home: string, proc: Subprocess) {
   const deadline = Date.now() + BOOT_WAIT_MS;
-  let info = await liveDaemon(home);
-  while (!info) {
+  while (!(await liveDaemon(home))) {
     if (proc.exitCode !== null) {
       throw new Error(
         `pan host exited (code ${proc.exitCode}) while starting:\n${await logTail(home)}`,
@@ -134,9 +150,7 @@ async function waitLive(home: string, proc: Subprocess) {
       throw new Error(`pan host did not start; see ${logPath(home)}`);
     }
     await Bun.sleep(POLL_MS);
-    info = await liveDaemon(home);
   }
-  return info;
 }
 
 /** An IMMEDIATE transaction on `<home>/launch.db`: one holder per home across processes, the rest queue. */
@@ -152,13 +166,10 @@ export function lockLaunch(home: string) {
 async function launch(config: Config) {
   const lock = lockLaunch(config.home);
   try {
-    const running = await liveDaemon(config.home);
-    if (running) {
-      return running;
+    if (!(await liveDaemon(config.home))) {
+      await waitLive(config.home, spawnDaemon(config));
     }
-    const started = await waitLive(config.home, spawnDaemon(config));
     lock.run("COMMIT");
-    return started;
   } finally {
     lock.close();
   }
@@ -166,29 +177,22 @@ async function launch(config: Config) {
 
 export const NO_HOST = "no pan host is running; session commands start one, or run `pan serve`";
 
-async function currentToken(home: string) {
+async function currentEndpoint(home: string) {
   const info = await readDaemonInfo(home);
   if (!info) {
     throw new Error(NO_HOST);
   }
-  return info.token;
+  return { url: wsUrl(info.port), token: info.token };
 }
 
 export interface EnsureHostOptions {
   checkVersion?: boolean;
 }
 
-async function verifyHostVersion(client: PanClient) {
-  let hostVersion: string;
-  try {
-    hostVersion = await client.version();
-  } catch (error) {
-    client.close();
-    throw error;
-  }
+async function verifyHostVersion(client: PanApi) {
+  const hostVersion = await client.version();
   if (hostVersion !== VERSION) {
-    client.close();
-    throw new Error(
+    throw new PermanentConnectError(
       `pan host is running ${hostVersion}, CLI is ${VERSION}; run \`pan kill\` to restart it`,
     );
   }
@@ -196,16 +200,15 @@ async function verifyHostVersion(client: PanClient) {
 
 /**
  * Connect to this home's pan host, starting it in the background when it isn't running. Every redial re-reads
- * the token from `daemon.json`, so the client reconnects to a restarted host.
+ * the port and token from `daemon.json`, so the client reconnects to a restarted host.
  */
 export async function ensureHost(
   config: Config,
   options: EnsureHostOptions = {},
 ): Promise<PanClient> {
-  const info = (await liveDaemon(config.home)) ?? (await launch(config));
-  const client = await connect(wsUrl(info.port), { token: async () => currentToken(config.home) });
-  if (options.checkVersion !== false) {
-    await verifyHostVersion(client);
+  if (!(await liveDaemon(config.home))) {
+    await launch(config);
   }
-  return client;
+  const checks = options.checkVersion === false ? {} : { verify: verifyHostVersion };
+  return connect(async () => currentEndpoint(config.home), checks);
 }

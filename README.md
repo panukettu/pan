@@ -29,6 +29,7 @@ The MCP server `pan` provides:
 
 ```sh
 pan                                   # TUI
+pan --host home-macbook               # TUI here, host + agents on an SSH alias (also `pan tui --host ALIAS`)
 pan ls                                # list, latest first, short id
 pan new -p claude,codex,agy -w "review src/parser.ts"     # group + watch (1-line/agent)
 pan new -p claude@max,codex/gpt-6.2-astra@high "plan it"  # profile[/model][@effort] per agent
@@ -76,9 +77,10 @@ Plain `pan` opens the host TUI (OpenTUI).
   - Context use: the model's background fills with context usage (purple, yellow from 50%, red from 80%). A Claude transcript has no window size, so `pan` uses the last seen window for the session or its model.
   - Hierarchy and live activity: a session started from another (handoff, Claude sub-agent, panchestrator worker) lists indented under it with depth-aware tree connectors (`├─ `, `└─ `, `│  `); orchestrator sessions carry `◈`. While working (`running` / `waiting`), the title column shows live activity (e.g. `Editing app.ts`, `waiting: Bash`) and unselected working rows get a subtle tint; when idle, it reverts to the name or latest message. A Claude sub-agent goes by its description; its transcript opens like any session's but takes no messages.
   - Archive: `opt+d` (`∂`, list and composer) archives the marked or selected session along with its descendants, hiding them from the sessions and groups views. `A` toggles the archived view (`A` or `esc` returns), where `opt+d` unarchives.
+  - Top border: the `sessions (N)` title at the left (also `shown/total · filter "…"` when filtered), and at the right `folder@branch` of where new sessions start (set by `/cd`).
 - Usage panel.
 - Live transcript (no border).
-- Info line in the composer's top border (like the `sessions (N)` title, which also shows `shown/total · filter "…"` when filtered): `profile · folder@branch · name` for the target. The profile is in its provider's color and the name or latest message in its own. `folder@branch` is where new sessions start (`repo/worktree` in a worktree), with `●` dirty, `↑`ahead, `↓`behind. With marks, `folder@branch · 3 marked`. At the right end: `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
+- Info line in the composer's top border: `profile · folder@branch · name` for the target. The profile is in its provider's color and the name or latest message in its own. `folder@branch` is the selected session's folder (where new sessions start with none selected or in panchestrator mode; `repo/worktree` in a worktree), with `●` dirty, `↑`ahead, `↓`behind. With marks, `folder@branch · 3 marked`. At the right end: `↓ new output · end` while scrolled up, then the target's state (`⠹ running 12s`).
 - Notices (`copied 14 chars`, errors, `sent to N sessions`) sit at the right of the composer's bottom border.
 - Composer.
 - The status line starts with the selected session’s permission mode, the default for new sessions if none is selected, or the launch permissions in panchestrator mode. It also shows sleep prevention, connection warnings, `⚑ N waiting`, the selected session’s `[model@effort]` with context fill, and key hints for the current focus.
@@ -111,12 +113,13 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else `askProfile`, rendered as markdown above the composer while the transcript stays visible. `ctrl+y` dismisses it and deletes its session (also when `pan` quits); `opt+o` (`œ`) continues (lists its session); `opt+shift+o` (`Œ`) opens (lists and selects it). `opt+shift+o` sent as meta is `ESC O`, which terminals use as a key prefix, so type `Œ` or use the kitty protocol.
 - `/img PROMPT`: generates an image into `img.dir` via `img.provider` (`openrouter` or `agy`'s `image-generator` subagent).
 - `/cd [DIR]`: sets the folder new sessions start in (`/new`, `/ask`, `/chestrator`), relative to the current one; `~`
-  works, and no `DIR` means home. The info line's `folder@branch` follows it.
-- `/editor` opens the selected session's folder, including its Git worktree when it has one. With no selection or
-  if that folder is missing, it opens the TUI's current folder (set by `/cd`). Pan uses `$VISUAL`, then `$EDITOR`,
+  works, and no `DIR` means home. The list's top border `folder@branch` follows it.
+- `/editor` opens the composer's folder: the selected session's, including its Git worktree when it has one. With no
+  selection or if that folder is missing, it opens the TUI's current folder (set by `/cd`). Pan uses `$VISUAL`, then `$EDITOR`,
   then `vi`. The TUI resumes when you quit a terminal editor or as soon as a GUI launcher returns.
 - `/rename [NAME]`: sets the selected session's name (shown in the list instead of its latest message); omit `NAME` to clear it.
-- `/curate FILTER|all`: asks the `handyman` model for a short name for each matching (non-archived) session using the same syntax as `/filter` (`all` targets every unarchived session) and applies it via `rename`. CLI: `pan curate FILTER|all`.
+- `/curate FILTER|all`: asks the `handyman` model for a short name for each matching (non-archived) session using the same syntax as `/filter` (`all` targets every unarchived session) and applies it via `rename`; `instructions.curator` in `config.json` sets the naming instructions. In the TUI the curator also files uncategorized sessions: into an existing category when one fits, else into a new one when more than 3 curated sessions propose the same name. `opt+0` (`≈`) curates the marked sessions, the selected category's, or the selected session. CLI: `pan curate FILTER|all` (names only).
+- `/category NAME|--clear`: puts the marked sessions (else the selected category's or session) in category `NAME`; `--clear` takes them out, which deletes a category once empty. `/rename NAME` on a selected category renames it (an existing name merges them). `c` in the sessions list toggles the categorized view: categories first, collapsed with a count (`-` / `opt+-` opens one), their sessions under them, uncategorized sessions after. Selecting a category lists its sessions; enter writes to all of them, space marks them. Categories and the view are TUI-only, kept in `~/.pan/tui.json`.
 - `/filter` (`ctrl+f`): combines terms (`/filter` alone clears the list's filter):
   - Profile or provider (`codex`, `work,agy`): keeps matching sessions.
   - Age (`m`, `h`, `d`, `w`): keeps sessions active within it, including its last unit (`12h`: under 13 hours; `2d`: under 3 days).
@@ -130,7 +133,7 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `/perm ask|auto|full`: sets the selected session's permission mode (running or not; kept on resume) and the mode new sessions start in.
 - `/NAME ARGS`: runs one of the selected session's own commands or skills (claude slash commands, codex skills + `/compact`, agy commands) as a turn; suggested after `pan`'s own. `//NAME` sends it even when `pan` has a command of that name or the session doesn't list it.
 - `/amphetamine [on|off]`: toggles keeping macOS awake via `caffeinate -dimsu`, and blocks lid-closed sleep via `pmset -a disablesleep 1/0` when a passwordless sudoers rule is configured. Sleep restores automatically on toggle-off or daemon exit/crash. Shows `⚡ awake` / `⚡ awake+lid` in the status line (CLI: `pan amphetamine [on|off|status]`).
-- `/settings`: a panel in the transcript's place for `composerStyle`, `panLocation`, `worktree` and `worktreeCleanup`: ↑↓ picks, ←→ changes, esc closes. A change applies at once (the composer re-lays out; the host takes the worktree ones) and is saved to `config.json`.
+- `/settings`: a panel in the transcript's place for `composerStyle`, `panLocation`, `worktree` and `worktreeCleanup`: ↑↓ picks, ←→ changes, esc closes. A change applies at once (the composer re-lays out; the host takes the worktree ones) and is saved to `config.json`. On a remote host only the layout rows change; see [Remote host](#remote-host).
 - `/version`: shows TUI and host version.
 
 #### Prompts
@@ -156,6 +159,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - `opt+a` selects the whole draft (`opt+c` copies it, backspace clears it).
 - `shift+opt+e` (`É`) rewrites the drafted prompt via the `handyman` model and shows an `enhanced prompt` review panel above the composer (`ctrl+y` keeps it, `ctrl+n` restores the original draft; editing or submitting keeps it).
 - `opt+d` (`∂`) archives the marked or selected session (unarchives in the archived view).
+- `!COMMAND` runs a shell command on the host as the host user in the composer's folder (the one in the info line). Its output streams into a panel above the composer (the last 8 rows, `(+N earlier)` above them) while the TUI stays usable; one runs at a time. The panel ends with `exit N`, `signal …`, `cancelled` or `error`. `esc` cancels a running command; `ctrl+y` or `esc` dismisses a finished one; `opt+o` (`œ`) opens its full output in the transcript's place. Output is capped at 256 KiB (`truncated`). Afterwards the branches are read again. Offline, the draft stays; a command never sent (or sent without a reply) gets its draft back.
 - Each session keeps its own unsent draft when switching sessions.
 - `opt+j` / `opt+k` select the session below / above. `opt+h` / `opt+l` go back / forward through the sessions selected this run. These keys work in the composer, list, and timeline.
 - `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
@@ -170,7 +174,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 - `y` in the list or `/copy` in the composer copies the selected session's latest nonempty assistant reply as original Markdown via OSC 52, including text off screen. During streaming it copies the text received so far. `/copy 2` copies the previous reply, and so on. Use `//copy` for a provider's own command.
 - Dragging over text (e.g. the transcript) selects it and copies on release via OSC 52 (some terminals require enabling clipboard writes). `opt+c` copies a selection again.
-- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+t` `†`, `opt+-` `–`, `opt+space` NBSP).
+- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+t` `†`, `opt+-` `–`, `opt+0` `≈`, `opt+space` NBSP).
 
 #### Output / thinking
 
@@ -214,12 +218,27 @@ Pan creates `$PAN_HOME/desktop/keybindings.json` (normally `~/.pan/desktop/keybi
 
 For a local development build, run `bun run --cwd desktop build`. This prepares the Electrobun 2 SDK for desktop linting and type checks. Run `bun check` inside `desktop/` to check the app. From the repository root, run `bun test ./desktop/test/view.e2e.ts` with Google Chrome installed for the offline UI test.
 
+### Remote host
+
+`pan --host ALIAS` (or `pan tui --host ALIAS`, `--host=ALIAS`) runs the TUI here and the host and agents on `ALIAS`, an existing alias of the system `ssh` (batch mode: keys or an agent, no password prompts). Only the TUI accepts `--host` as an option. To include it in a prompt, use `pan new -- document --host`.
+
+- The remote machine needs a running pan host (`pan serve`, or a session command there) of the same pan version, with `pan` in `~/.pan/bin`, `~/.local/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or the login `PATH`.
+- `pan discover` over SSH returns the host's port, version and token; the TUI then talks to it through its own loopback forward (`ControlMaster=no`, `ControlPath=none`, `ControlPersist=no`, so a shared connection can't keep it alive). The token stays in memory. Quitting closes the forward; remote sessions keep running. A failed connection never starts a local host.
+- Folders and Git are the host's: the TUI starts in the remote home, `/cd` resolves there (a missing folder keeps the current one), and `folder@branch` shows the remote branch. `!COMMAND` runs on the host; its panel names the alias (`[ALIAS] $ …`).
+- Settings: `worktree`, `worktreeCleanup`, `permissions` and `panchestrator` come from the host; `/settings` shows them read-only. Only `composerStyle`, `panLocation` and `filter` are saved to this machine's `config.json`. Categories aren't saved.
+- Not supported (each says so): file drops, clipboard images, `o` native CLI, `O` Rex panes, `/editor`.
+- Connection, in the status line (the terminal title names the alias): `⇄ ALIAS · connected`, `⚠ ALIAS · syncing…` while a reconnect reloads, `⚠ ALIAS · reconnecting…`, `✗ ALIAS · disconnected`. Until connected and synced, sends, approvals and other host actions are blocked and the draft stays.
+  - Reconnecting: transient failures retry with backoff (200 ms to 5 s), rediscovering the port and token, so a restarted host is found again; the version is checked, then sessions, prompts and the open transcript reload.
+  - Disconnected: a rejected SSH host key or login, a missing remote pan or another pan version stops retrying and shows the cause; `r` in the list retries. Upgrade pan so both sides match; `pan kill` doesn't help.
+  - A send whose connection drops before the host replies shows `Delivery unknown` (`Not sent` if it never left); the draft stays and nothing is resent automatically.
+
 ### Dev
 
 ```sh
 bun run lint && bun run fmt
 bun test test/core.e2e.test.ts               # offline, fake providers
 bun test test/tui.unit.test.ts test/tui.render.test.ts test/tui.pty.test.ts   # TUI: pure, in-process, PTY
+bun test test/remote.e2e.test.ts             # pan --host over a fake ssh to an in-process host
 PAN_LIVE=1 bun test test/live.e2e.test.ts # real CLIs, tiny prompts
 bun run gen:codex                            # regenerate codex app-server types after a codex upgrade
 ```

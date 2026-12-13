@@ -30,6 +30,7 @@ export function testConfig(home: string): Config {
     img: { provider: "openrouter", model: "x", dir: home },
     panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     handyman: { profile: "claude", model: "haiku" },
+    instructions: { curator: "Name this session." },
     handoffChars: 10_000,
     worktree: "none",
     worktreeCleanup: "keep",

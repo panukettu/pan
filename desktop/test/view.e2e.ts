@@ -94,7 +94,7 @@ async function launch(page: Page, url: URL) {
   await page.goto(url + "?offline&url=ws://127.0.0.1:" + daemon.port + "/ws");
   await page.getByText("offline", { exact: true }).waitFor();
   expect(await page.getByRole("button", { name: /pan is offline/ }).innerText()).toContain(
-    "pan changed ports",
+    "run pan serve",
   );
   await page.getByRole("button", { name: "new session" }).click();
   await page.getByRole("button", { name: /pan is offline/ }).click();

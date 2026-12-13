@@ -216,6 +216,7 @@ export interface AmphetamineState {
 }
 
 export type PanEvent =
+  | { type: "shell"; id: string; chunk: string }
   | { type: "session"; session: SessionInfo }
   | { type: "item"; sessionId: string; item: Item }
   | { type: "delta"; sessionId: string; itemId: string; text: string }
@@ -229,14 +230,10 @@ export type PanEvent =
   | { type: "commands"; sessionId: string; commands: SessionCommand[] }
   /** the models a running session can switch to now, replacing those it offered before */
   | { type: "models"; sessionId: string; models: SessionModel[] }
-  /**
-   * Emitted locally by the remote client when its socket drops, reconnects or is closed. On a reconnect's `open`,
-   * `resync` is true when events were lost (refetch state) and false when the missed ones were replayed.
-   */
-  | { type: "connection"; state: ConnectionState; resync?: boolean };
+  /** On `open`, `resync` means events were lost. On `disconnected`, `reason` explains why retries stopped. */
+  | { type: "connection"; state: ConnectionState; resync?: boolean; reason?: string };
 
-/** open: connected. reconnecting: socket dropped, retrying with backoff. closed: `close()` was called. */
-export type ConnectionState = "open" | "reconnecting" | "closed";
+export type ConnectionState = "open" | "reconnecting" | "disconnected" | "closed";
 
 export interface Input {
   text: string;
@@ -313,12 +310,18 @@ export interface ArchiveRequest {
 }
 
 export interface CurateRequest {
+  /** the sessions, as `/filter` matches them (`all`: every unarchived one); ignored when `ids` is given */
   filter: string;
+  ids?: string[];
+  /** names to choose from; given, the curator also says which category each session fits, or proposes one */
+  categories?: string[];
 }
 
 export interface CurateEntry {
   id: string;
   name: string | null;
+  /** an existing category or a proposed one; null unless the request named categories */
+  category: string | null;
   error: string | null;
 }
 
@@ -448,8 +451,58 @@ export interface SessionDetail {
   models: SessionModel[];
 }
 
+/** A working tree as `git status` reports it. */
+export interface GitInfo {
+  /** the branch, or a short commit id when detached */
+  branch: string;
+  dirty: boolean;
+  upstream: boolean;
+  ahead: number;
+  behind: number;
+}
+
+export interface HostInfo extends HostSettings {
+  homeDir: string;
+  username: string;
+  permissions: PermissionMode;
+  panchestrator: PanchestratorConfig;
+}
+
+export interface ResolveDirRequest {
+  path: string;
+  base?: string;
+}
+
+export interface ShellRequest {
+  id?: string;
+  command: string;
+  cwd: string;
+}
+
+export interface ShellResult {
+  command: string;
+  cwd: string;
+  exitCode: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  cancelled: boolean;
+}
+
+export interface RemoteHost {
+  alias: string;
+  homeDir: string;
+  username: string;
+}
+
 /** The whole surface a UI needs. Implemented in-process by the core and remotely by the client. */
 export interface PanApi {
+  hostInfo: () => Promise<HostInfo>;
+  resolveDir: (req: ResolveDirRequest) => Promise<string>;
+  gitStatus: (cwd: string) => Promise<GitInfo | null>;
+  shell: (req: ShellRequest) => Promise<ShellResult>;
+  cancelShell: (id: string) => Promise<boolean>;
   sessions: (query?: SessionQuery) => Promise<SessionInfo[]>;
   detail: (id: string) => Promise<SessionDetail>;
   start: (req: StartRequest) => Promise<StartResult>;
@@ -491,6 +544,8 @@ export type PanMethod = keyof PanApi;
 export type Listener = (event: PanEvent) => void;
 
 export interface PanClient extends PanApi {
+  disconnect?: (reason?: string) => void;
+  reconnect?: () => void;
   subscribe: (listener: Listener) => () => void;
   close: () => void;
 }
@@ -504,11 +559,19 @@ export interface RpcRequest<M extends PanMethod = PanMethod> {
 /** Which events a remote client receives: every one, none, or those of these session ids plus global ones. */
 export type EventFilter = "all" | "none" | string[];
 
+export interface Endpoint {
+  url: string;
+  token: string;
+  close?: () => void;
+}
+
+export type EndpointResolver = () => Promise<Endpoint>;
+
 export interface ConnectOptions {
-  /** the server's token, or a lookup run before every dial (a restarted host has a new token) */
-  token: string | (() => Promise<string>);
-  /** default "all" */
+  /** Defaults to all events. */
   events?: EventFilter;
+  /** Runs on each new socket before it accepts application calls. */
+  verify?: (api: PanApi) => Promise<void>;
 }
 
 export type McpHandler = (request: Request, sessionToken: string) => Promise<Response>;
@@ -579,7 +642,8 @@ export type DriverEvent =
       type: "meta";
       title?: string;
       model?: string;
-      effort?: string;
+      /** null: the model runs with no effort setting */
+      effort?: string | null;
       context?: ContextUse;
       permissions?: PermissionMode;
     }
@@ -703,6 +767,12 @@ export interface HandymanConfig {
   effort?: string;
 }
 
+/** Prompt text pan's own model runs follow; the context it adds stays out of it. */
+export interface InstructionsConfig {
+  /** how `curate` names a session: its reply's first line (bar a `category:` line) is the name */
+  curator: string;
+}
+
 export interface Config {
   home: string;
   port: number;
@@ -715,6 +785,7 @@ export interface Config {
   img: ImgConfig;
   panchestrator: PanchestratorConfig;
   handyman: HandymanConfig;
+  instructions: InstructionsConfig;
   handoffChars: number;
   worktree: WorktreeMode;
   worktreeCleanup: WorktreeCleanup;

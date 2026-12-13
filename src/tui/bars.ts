@@ -5,7 +5,7 @@ import { StyledText, type TextChunk, bold } from "@opentui/core";
 import { PROVIDER_COLOR } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
 import type { PendingPrompt } from "../types.ts";
-import { cells, clipCells } from "./cells.ts";
+import { cells, clipCells, wrapCells } from "./cells.ts";
 import { wrappedMarkdownRows } from "./md.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
@@ -13,13 +13,15 @@ import {
   sessionLabel,
   type Answer,
   sessionOffer,
+  type ShellRun,
   type TuiState,
   QUICK_KEYS,
   quickOption,
   waitingElsewhere,
   waitingIds,
 } from "./state.ts";
-import { TONE, type Tone, chunk, over, painted } from "./theme.ts";
+import { TONE, type Tone, chunk, clipRow, over, painted } from "./theme.ts";
+import { spinner } from "./view.ts";
 
 /** One terminal row of chunks, no newline. */
 export type Row = TextChunk[];
@@ -43,6 +45,8 @@ const RAIL = "▌ ";
 const LABEL_CELLS = 32;
 const DETAIL_ROWS = 3;
 const ANSWER_ROWS = 8;
+const SHELL_ROWS = 8;
+const SHELL_KEYS = { running: "esc cancel", done: "ctrl+y ok", expand: "   opt+o expand" };
 /** A failed ask may have no saved session to continue. */
 const ANSWER_KEYS = {
   saved: "ctrl+y ok   opt+o continue   opt+shift+o open",
@@ -82,6 +86,11 @@ export function labelChunk(state: TuiState, id: string, max: number) {
   return session ? painted(label, PROVIDER_COLOR[session.provider]) : chunk(label);
 }
 
+/** The remote host's alias, so an approval always names the machine it runs on. */
+function hostChunks(state: TuiState): Row {
+  return state.remote ? [TONE.accent.fg(bold(`[${state.remote.alias}] `))] : [];
+}
+
 /** With sessions marked the info line names no session, so the asker does. */
 function askerRow(state: TuiState, prompt: PendingPrompt, width: number): Row {
   const { mark } = PROMPT_TEXT[prompt.kind];
@@ -89,8 +98,10 @@ function askerRow(state: TuiState, prompt: PendingPrompt, width: number): Row {
   const more = queued > 0 ? `  (+${queued} more)` : "";
   const label = labelChunk(state, prompt.sessionId, LABEL_CELLS);
   const who = state.marked.size > 0 ? [chunk(" · "), label] : [];
-  const room = width - cells(mark + more) - widthOf(who);
+  const host = hostChunks(state);
+  const room = width - cells(mark + more) - widthOf(who) - widthOf(host);
   return [
+    ...host,
     TONE.yellow.fg(bold(mark)),
     bold(TONE.cream.fg(clipCells(prompt.title, room))),
     ...who,
@@ -187,6 +198,103 @@ function answerBlock(state: TuiState, width: number, rows: number): Row[] {
   ].map((row) => [tone.fg(RAIL), ...tinted(row, inner)]);
 }
 
+/** How a `!command` ended, or that it still runs. */
+export function shellStatus(run: ShellRun) {
+  if (run.running) {
+    return "running";
+  }
+  if (run.error) {
+    return "error";
+  }
+  if (run.cancelled) {
+    return "cancelled";
+  }
+  return run.signal ? `signal ${run.signal}` : `exit ${String(run.exitCode)}`;
+}
+
+function shellTone(run: ShellRun) {
+  if (run.running) {
+    return TONE.cyan;
+  }
+  if (run.cancelled) {
+    return TONE.yellow;
+  }
+  return run.exitCode === 0 && !run.error ? TONE.green : TONE.red;
+}
+
+export function shellBody(run: ShellRun) {
+  return [run.output.replace(/\n$/u, ""), run.error].filter(Boolean).join(NL);
+}
+
+/** The whole run as opt+o opens it: the command, its folder, how it ended, then its output. */
+export function shellText(run: ShellRun) {
+  const truncated = run.truncated ? " · truncated" : "";
+  return [`$ ${run.command}`, run.cwd, `${shellStatus(run)}${truncated}`, "", shellBody(run)].join(
+    NL,
+  );
+}
+
+/** `$ command` (a spinner while it runs) and how it ended, the command clipped so all fits `width`. */
+function shellHead(state: TuiState, run: ShellRun, aside: string, width: number): Row {
+  const tone = shellTone(run);
+  const host = hostChunks(state);
+  const mark = run.running ? `${spinner(state.spin)} $ ` : "$ ";
+  const status = `  ${shellStatus(run)}`;
+  const room = width - widthOf(host) - cells(mark + status + aside);
+  return [
+    ...host,
+    tone.fg(bold(mark)),
+    bold(TONE.cream.fg(clipCells(run.command, room))),
+    tone.fg(status),
+    TONE.subtle.fg(aside),
+  ];
+}
+
+function outputRows(text: string, width: number) {
+  if (!text) {
+    return [];
+  }
+  return text
+    .replaceAll("\t", GAP)
+    .split(NL)
+    .flatMap((line) => wrapCells(line, Math.max(1, width)));
+}
+
+function shellKeys(run: ShellRun, hasBody: boolean, inner: number): Row {
+  const expand = hasBody ? SHELL_KEYS.expand : "";
+  const keys = run.running ? SHELL_KEYS.running : SHELL_KEYS.done + expand;
+  return [chunk(INDENT), TONE.subtle.fg(clipCells(keys, Math.max(0, inner - INDENT.length)))];
+}
+
+/**
+ * The last `!command` behind a rail: the command and how it ended, the tail of its output (or its error) in the rows
+ * `rows` leaves, the keys that cancel, dismiss or expand it.
+ */
+function shellBlock(state: TuiState, width: number, rows: number): Row[] {
+  const run = state.shell;
+  if (!run) {
+    return [];
+  }
+  const inner = Math.max(0, width - cells(RAIL));
+  const all = outputRows(shellBody(run), inner - INDENT.length);
+  // the head and the keys take a row each
+  const shown = Math.max(0, Math.min(SHELL_ROWS, rows - 2));
+  const body = all.slice(all.length - shown);
+  const earlier = all.length > body.length ? `  (+${all.length - body.length} earlier)` : "";
+  const aside = earlier + (run.truncated ? "  truncated" : "");
+  return [
+    shellHead(state, run, aside, inner),
+    ...body.map((line) => [chunk(INDENT + line)]),
+    shellKeys(run, all.length > 0, inner),
+  ].map((row) => [shellTone(run).fg(RAIL), ...tinted(clipRow(row, inner), inner)]);
+}
+
+/** A `!command` waits until dismissed, like an /ask answer, and shows before it. */
+function heldBlock(state: TuiState, width: number, rows: number): Row[] {
+  const shell = shellBlock(state, width, rows);
+  return shell.length > 0 ? shell : answerBlock(state, width, rows);
+}
+
 /**
  * While a slash command is typed: the matching commands and their usage, the session's own in their own tone; the
  * typed one also says what it does. While `/model` or `/effort` takes its argument: the values it can take.
@@ -260,8 +368,8 @@ function enhanceBlock(state: TuiState, width: number): Row[] {
 }
 
 /**
- * Above the composer: the enhanced-prompt panel, the selected session's prompt, slash command hints while composing,
- * who else waits.
+ * Above the composer: the enhanced-prompt panel, the selected session's prompt, the last `!command` or /ask answer,
+ * slash command hints while composing, who else waits.
  */
 export function promptBar(state: TuiState, room: BarRoom) {
   // right above the composer: who else waits, then what the next message carries
@@ -272,8 +380,8 @@ export function promptBar(state: TuiState, room: BarRoom) {
   const active = enhance.length > 0 ? enhance : prompt;
   const slash = state.focus === "composer" ? slashRows(state, room.width) : [];
   const hints = slash.slice(0, Math.max(0, room.spare - active.length - foot.length));
-  // An answer waits until dismissed, so it takes the rows the hints leave.
-  const block = active.length > 0 ? active : answerBlock(state, room.width, rows - hints.length);
+  // A shell run or an answer waits until dismissed, so it takes the rows the hints leave.
+  const block = active.length > 0 ? active : heldBlock(state, room.width, rows - hints.length);
   const limit = Math.min(room.most, Math.max(room.rows, block.length + hints.length + foot.length));
   const shown = [...block, ...hints, ...foot].slice(0, limit);
   const chunks = shown.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));
@@ -296,5 +404,6 @@ export function composerPlaceholder(state: TuiState, width: number) {
 
 export function terminalTitle(state: TuiState) {
   const waiting = waitingIds(state).length;
-  return waiting > 0 ? `pan · ${waiting} waiting` : "pan";
+  const parts = ["pan", state.remote?.alias ?? "", waiting > 0 ? `${waiting} waiting` : ""];
+  return parts.filter(Boolean).join(" · ");
 }

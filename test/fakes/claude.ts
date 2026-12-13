@@ -185,8 +185,11 @@ function setMode(requestId: string, next: string) {
 
 function onControl(requestId: string, request: Json) {
   if (request["subtype"] === "initialize") {
-    out({ type: "system", subtype: "init", model, effort });
+    out({ type: "system", subtype: "init", model });
     return settle(requestId, null, { commands: COMMANDS, models: MODELS });
+  }
+  if (request["subtype"] === "get_settings") {
+    return settle(requestId, null, { applied: { model, effort } });
   }
   if (request["subtype"] === "set_permission_mode") {
     return setMode(requestId, request["mode"]);

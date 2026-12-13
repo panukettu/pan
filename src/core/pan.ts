@@ -1,5 +1,5 @@
-import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, stat } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
 import nodePath from "node:path";
 
 import { agyDriver } from "../providers/agy/index.ts";
@@ -28,6 +28,7 @@ import type {
   Group,
   Handle,
   HandoffRequest,
+  HostInfo,
   HostSettings,
   ImgRequest,
   ImgResult,
@@ -44,10 +45,12 @@ import type {
   Profile,
   ProviderId,
   PruneResult,
+  ResolveDirRequest,
   SendRequest,
   SessionDetail,
   SessionInfo,
   SessionQuery,
+  ShellRequest,
   StartRequest,
   StartResult,
   TerminalCommand,
@@ -57,7 +60,15 @@ import type {
   WorktreeMode,
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
-import { checkChoices, claudeDir, claudeDirs, profileEnv, scrubbedPrefixes } from "./config.ts";
+import {
+  checkChoices,
+  claudeDir,
+  claudeDirs,
+  expandHome,
+  profileEnv,
+  scrubbedPrefixes,
+} from "./config.ts";
+import { gitStatus } from "./git.ts";
 import {
   type AgyImageTarget,
   IMG_TIMEOUT_MS,
@@ -93,6 +104,7 @@ import {
   stripOrchestratorItem,
   withFiles,
 } from "./prompts.ts";
+import { Shell } from "./shell.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
 import {
@@ -120,6 +132,23 @@ const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>([
   "models",
 ]);
 const ASK_CANCELLED = "cancelled with the asking turn";
+
+async function resolveDir({ path, base }: ResolveDirRequest) {
+  const resolved = nodePath.resolve(base || homedir(), expandHome(path));
+  let info;
+  try {
+    info = await stat(resolved);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      throw new Error(`no such directory: ${path}`, { cause: error });
+    }
+    throw error;
+  }
+  if (!info.isDirectory()) {
+    throw new Error(`not a directory: ${path}`);
+  }
+  return resolved;
+}
 
 export interface PanOptions {
   config: Config;
@@ -187,13 +216,27 @@ function collectDescendants(roots: string[], sessions: SessionInfo[]) {
   return [...seen];
 }
 
-function cleanCuratedName(raw: string) {
-  const line =
-    raw
-      .split("\n")
-      .map((l) => l.trim())
-      .find(Boolean) ?? "";
-  return line.replace(/^["'`]+|["'`]+$/gu, "").trim();
+const CATEGORY_LINE = /^category:\s*(?<name>.*)$/iu;
+
+function unquoted(text: string) {
+  return text.replace(/^["'`*_]+|["'`*_.]+$/gu, "").trim();
+}
+
+/**
+ * The reply's first line is the name. Asked for a category (`categorized`), its last `category:` line (markdown and
+ * quotes aside) names it and no `category:` line is the name.
+ */
+function parseCurated(raw: string, categorized: boolean) {
+  const lines = raw
+    .split("\n")
+    .map((l) => unquoted(l.trim()))
+    .filter(Boolean);
+  if (!categorized) {
+    return { name: lines[0] ?? "", category: null };
+  }
+  const category = lines.map((l) => CATEGORY_LINE.exec(l)?.groups?.["name"]).findLast(Boolean);
+  const name = lines.find((l) => !CATEGORY_LINE.test(l)) ?? "";
+  return { name, category: category ? unquoted(category) || null : null };
 }
 
 async function mapConcurrent<T, R>(
@@ -506,6 +549,11 @@ async function emitWorktreeNotices(live: LiveSession, tree: Worktree) {
   }
 }
 
+interface ActiveShell {
+  cancel: () => void;
+  done: Promise<unknown>;
+}
+
 /** The core service. Every UI talks to this, in-process or through the server. */
 export class Pan implements PanClient {
   readonly config: Config;
@@ -530,6 +578,7 @@ export class Pan implements PanClient {
   private readonly restoring = new Set<string>();
   private readonly notifier: WorkerNotifier;
   private readonly listeners = new Set<Listener>();
+  private readonly shells = new Map<string, ActiveShell>();
   private readonly board: UsageBoard;
   private readonly modelCatalog: ModelCatalog;
   private readonly awake: Amphetamine;
@@ -773,14 +822,17 @@ export class Pan implements PanClient {
 
   async curate(req: CurateRequest): Promise<CurateResult> {
     const raw = req.filter.trim();
-    if (!raw) {
+    if (!raw && !req.ids) {
       throw new Error("usage: curate <filter|all>");
     }
     const listed = await this.allSessionInfos();
     const all = listed.filter((s) => !s.ephemeral && !s.archived && !s.transcriptOnly);
-    const matched = this.matchCurate(raw, all);
+    const matched = req.ids
+      ? all.filter((s) => req.ids?.includes(s.id))
+      : this.matchCurate(raw, all);
+    const categories = req.categories ?? null;
     const entries = await mapConcurrent(matched, CURATE_CONCURRENCY, async (s) =>
-      this.curateOne(s),
+      this.curateOne(s, categories),
     );
     return { entries };
   }
@@ -807,18 +859,21 @@ export class Pan implements PanClient {
     return parsed.limit === null ? hits : newestTrees(hits, parsed.limit);
   }
 
-  private async curateOne(session: SessionInfo): Promise<CurateEntry> {
+  private async curateOne(session: SessionInfo, categories: string[] | null): Promise<CurateEntry> {
+    const failed = { id: session.id, name: null, category: null };
     try {
       const { items } = await this.detail(session.id);
-      const reply = await this.runHandyman(curatePrompt(session, items), homedir());
-      const name = cleanCuratedName(reply);
+      const instructions = this.config.instructions.curator;
+      const prompt = curatePrompt({ session, items, instructions, categories });
+      const reply = await this.runHandyman(prompt, homedir());
+      const { name, category } = parseCurated(reply, categories !== null);
       if (!name) {
-        return { id: session.id, name: null, error: "empty name from handyman" };
+        return { ...failed, error: "empty name from handyman" };
       }
       await this.rename({ id: session.id, name });
-      return { id: session.id, name, error: null };
+      return { id: session.id, name, category, error: null };
     } catch (error) {
-      return { id: session.id, name: null, error: errorText(error) };
+      return { ...failed, error: errorText(error) };
     }
   }
 
@@ -1050,6 +1105,43 @@ export class Pan implements PanClient {
     return state;
   }
 
+  readonly gitStatus = gitStatus;
+  readonly resolveDir = resolveDir;
+
+  async shell(req: ShellRequest) {
+    this.refuseDisposed();
+    const id = req.id || crypto.randomUUID();
+    if (this.shells.has(id)) {
+      throw new Error(`shell already running: ${id}`);
+    }
+    const shell = new Shell(req, (chunk) => this.emit({ type: "shell", id, chunk }));
+    const done = shell.run();
+    this.shells.set(id, { cancel: () => shell.cancel(), done });
+    try {
+      return await done;
+    } finally {
+      this.shells.delete(id);
+    }
+  }
+
+  async cancelShell(id: string) {
+    const shell = this.shells.get(id);
+    shell?.cancel();
+    return shell !== undefined;
+  }
+
+  async hostInfo(): Promise<HostInfo> {
+    const { permissions, panchestrator, worktree, worktreeCleanup } = this.config;
+    return {
+      homeDir: homedir(),
+      username: userInfo().username,
+      permissions,
+      panchestrator,
+      worktree,
+      worktreeCleanup,
+    };
+  }
+
   // oxlint-disable-next-line class-methods-use-this -- PanApi method; the version is this process's
   async version() {
     return Promise.resolve(VERSION);
@@ -1102,6 +1194,10 @@ export class Pan implements PanClient {
 
   async dispose() {
     this.disposed = true;
+    for (const shell of this.shells.values()) {
+      shell.cancel();
+    }
+    await Promise.allSettled([...this.shells.values()].map(async (shell) => shell.done));
     this.notifier.dispose();
     await Promise.allSettled([this.awake.disable()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));

@@ -4,11 +4,11 @@ import { RGBA, type StyledText } from "@opentui/core";
 
 import { eachLine } from "../src/core/proc.ts";
 import { PROVIDER_COLOR, bar } from "../src/shared/format.ts";
+import { parseStatus } from "../src/shared/git.ts";
 import { promptBar } from "../src/tui/bars.ts";
 import { cells, clipCells, clipStart, fit, wrapCells } from "../src/tui/cells.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
 import { FRAMES, footGeometry, frameTexts } from "../src/tui/frame.ts";
-import { parseStatus } from "../src/tui/git.ts";
 import { keyName, optionLetter } from "../src/tui/keys.ts";
 import { fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
 import { infoBorder, statusLine } from "../src/tui/lines.ts";
@@ -30,8 +30,10 @@ import {
 } from "../src/tui/mascot.ts";
 import { choiceMatches, completeSlash } from "../src/tui/slash.ts";
 import {
+  applyCurated,
   applyEvent,
   initialState,
+  newShell,
   nextWaiting,
   selectedPrompt,
   setSessions,
@@ -115,6 +117,7 @@ const usage: UsageReport = {
 };
 
 const PANCHESTRATOR = { profile: "claude", maxAgents: 4, worktree: "worktree" as const };
+const EMPTY_STORE = { categorized: false, categories: {} };
 
 function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState {
   const state = initialState({
@@ -122,6 +125,7 @@ function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState 
     permissions: "ask",
     filter: "",
     panchestrator: PANCHESTRATOR,
+    store: EMPTY_STORE,
   });
   state.sessions = [session("a", "alpha", 3), session("b", "beta", 2), session("c", "gamma", 1)];
   state.selected = selected;
@@ -143,6 +147,36 @@ const allow = (options: { id: string; kind: string }[]) =>
 function plain(text: StyledText) {
   return text.chunks.map((c) => c.text).join("");
 }
+
+describe("shell panel", () => {
+  test.each([44, 20])("fits every remote row in %i cells even with a long status", (width) => {
+    const state = stateWith("a", []);
+    state.remote = { alias: "home-macbook", homeDir: "/work", username: "remote" };
+    state.shell = {
+      ...newShell("echo 界", state.cwd),
+      running: false,
+      signal: "SIGKILL",
+      output: "界".repeat(300),
+      truncated: true,
+    };
+    const bar = promptBar(state, { ...TALL, width });
+    const rows = plain(bar.content).split("\n");
+    expect(rows[0]).toContain("[home-macbook]");
+    for (const row of rows) expect(cells(row)).toBe(width);
+  });
+
+  test.each([2, 8])("empty commands show only the header and keys with %i rows", (rows) => {
+    const state = stateWith("a", []);
+    const room = { ...TALL, width: 80, rows };
+    for (const running of [true, false]) {
+      state.shell = { ...newShell(running ? "sleep 1" : "true", state.cwd), running, exitCode: 0 };
+      const bar = promptBar(state, room);
+      expect(bar.lines).toBe(2);
+      expect(plain(bar.content)).not.toContain("earlier");
+      expect(plain(bar.content)).not.toContain("expand");
+    }
+  });
+});
 
 describe("answers apply only to the selected session", () => {
   test("a background session's prompt is not answered", async () => {
@@ -552,12 +586,14 @@ describe("layout", () => {
     return plain(infoBorder(state, layout, TONE.faint));
   }
 
-  test("info line: profile · folder@branch state · description in its own color; the target's state at the right end, no notice", () => {
+  test("info line: profile · the session's folder@branch · description in its own color; the target's state at the right end, no notice", () => {
     const id = "claude:f134c41b-a579-4016-83df-135ea118e8de";
     const state = stateWith(id, []);
-    state.sessions.push(session(id, "Streaming parser refactor that goes on and on"));
-    state.cwd = "/work/repo/.claude/worktrees/ui";
-    state.git = { branch: "feat/ui", dirty: true, upstream: true, ahead: 2, behind: 1 };
+    const cwd = "/work/repo/.claude/worktrees/ui";
+    state.sessions.push({ ...session(id, "Streaming parser refactor that goes on and on"), cwd });
+    state.git = { branch: "launch", dirty: false, upstream: true, ahead: 0, behind: 0 };
+    const ui = { branch: "feat/ui", dirty: true, upstream: true, ahead: 2, behind: 1 };
+    state.sessionGit = { cwd, info: ui };
     state.notice = "sent to claude";
     const styled = infoBorder(state, layoutFor(120), TONE.faint);
     const line = plain(styled);
@@ -568,13 +604,28 @@ describe("layout", () => {
     const description = styled.chunks.find((c) => c.text.startsWith("Streaming"));
     expect(description?.fg).toEqual(TONE.cream.color);
     expect(cells(line)).toBeLessThanOrEqual(120);
-    state.git = { branch: "main", dirty: false, upstream: false, ahead: 0, behind: 0 };
+    state.sessionGit = {
+      cwd,
+      info: { ...ui, branch: "main", dirty: false, upstream: false, ahead: 0, behind: 0 },
+    };
     state.marked = new Set(["a", "b", "c"]);
     state.unseen = true;
     const marked = info(state, layoutFor(120));
     expect(marked).toContain("@main  (no upstream) · 3 marked");
     expect(marked).toMatch(/^╭─ \S.*─ ↓ new output · end ─╮$/u);
     expect(cells(marked)).toBe(120);
+  });
+
+  test("the info line's folder: the selected session's, else and while orchestrating the cwd", () => {
+    const state = stateWith(null, []);
+    state.git = { branch: "main", dirty: false, upstream: true, ahead: 0, behind: 0 };
+    expect(info(state, layoutFor(120))).toContain("/work@main");
+    state.selected = "a";
+    const info2 = { ...state.git, branch: "feat" };
+    state.sessionGit = { cwd: "/work/project", info: info2 };
+    expect(info(state, layoutFor(120))).toContain("/work/project@feat");
+    state.focus = "orchestrate";
+    expect(info(state, layoutFor(120))).toContain("/work@main");
   });
 
   test("a narrow info line drops the branch with what is said about it; the profile and description stay", () => {
@@ -874,6 +925,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter,
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     state.sessions = [
       aged("codex-12h", "codex", 12.5),
@@ -905,6 +957,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "1",
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     state.sessions = [
       { ...aged("child", "claude", 0.5), parentId: "root" },
@@ -923,6 +976,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "",
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     state.sessions = [
       aged("codex-12h", "codex", 12.5, "fix --json output"),
@@ -948,6 +1002,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "",
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     const now = Date.now();
     state.sessions = [aged("codex-new", "codex", 2), aged("claude-old", "claude", 5 * 24)];
@@ -978,6 +1033,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "",
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     expect(await runComposer(client, state, "/filter --set-default agy 12h")).toMatchObject({
       defaultFilter: "agy 12h",
@@ -1389,4 +1445,38 @@ test("handyman mood takes priority over idle moods while handymanBusy > 0", () =
   expect(deriveMascotMood(state, mascot, START + SLEEPY_MS + 1000)).toBe("handyman");
   state.handymanBusy = 0;
   expect(deriveMascotMood(state, mascot, START)).toBe("inspecting");
+});
+
+describe("curated categories", () => {
+  function curated(id: string, category: string | null) {
+    return { id, name: id, category, error: null };
+  }
+
+  test("existing categories win, a new one needs more than 3 proposals, placed sessions stay", () => {
+    const state = stateWith(null, []);
+    state.categories = new Map([
+      ["a", "Auth"],
+      ["b", "Auth"],
+    ]);
+    const result = applyCurated(state, [
+      curated("a", "infra"),
+      curated("b", "billing"),
+      curated("c", "auth"),
+      ...["d", "e", "f", "g"].map((id) => curated(id, id === "d" ? "Docs" : "docs")),
+      ...["h", "i", "j"].map((id) => curated(id, "infra")),
+    ]);
+    expect(result).toEqual({ placed: 8, created: ["infra", "Docs"] });
+    expect(Object.fromEntries(state.categories)).toEqual({
+      a: "Auth",
+      b: "Auth",
+      c: "Auth",
+      d: "Docs",
+      e: "Docs",
+      f: "Docs",
+      g: "Docs",
+      h: "infra",
+      i: "infra",
+      j: "infra",
+    });
+  });
 });

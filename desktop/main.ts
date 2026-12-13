@@ -19,23 +19,16 @@ function current() {
   return client;
 }
 
-async function daemon() {
+async function endpoint() {
   try {
-    return wire<DaemonInfo>(await Bun.file(path.join(home, "daemon.json")).json());
+    const { port, token } = wire<DaemonInfo>(await Bun.file(path.join(home, "daemon.json")).json());
+    return { url: `ws://127.0.0.1:${port}/ws`, token };
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       throw new Error("run pan serve", { cause: error });
     }
     throw new Error("cannot read daemon.json", { cause: error });
   }
-}
-
-async function token(port: number) {
-  const info = await daemon();
-  if (port !== info.port) {
-    throw new Error("pan changed ports");
-  }
-  return info.token;
 }
 
 let opening: Promise<Profile[]> | undefined;
@@ -54,8 +47,7 @@ async function profiles() {
 async function openClient() {
   client?.close();
   client = null;
-  const { port } = await daemon();
-  const connected = await connect(`ws://127.0.0.1:${port}/ws`, { token: async () => token(port) });
+  const connected = await connect(endpoint);
   try {
     const available = await connected.profiles();
     connected.subscribe((event) => rpc.send.event(event));

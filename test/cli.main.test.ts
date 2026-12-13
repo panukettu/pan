@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync } from "node:fs";
 import path from "node:path";
 
+import { writeDaemonInfo } from "../src/cli/daemon.ts";
 import { saveConfig } from "../src/core/config.ts";
-import { tempHome } from "./fake-driver.ts";
+import { Pan } from "../src/core/pan.ts";
+import { serve } from "../src/server/server.ts";
+import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const CLI = path.join(import.meta.dir, "..", "src", "cli", "cli.ts");
 const SCHEMA = path.join(import.meta.dir, "..", "schemas", "config.schema.json");
@@ -32,6 +35,75 @@ async function cli(args: string[], home = tempHome(), env: Record<string, string
 }
 
 describe("pan CLI", () => {
+  test("discover requires a running host and never launches one", async () => {
+    const run = await cli(["discover"]);
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("no pan host is running");
+    expect(existsSync(path.join(run.home, "launch.db"))).toBe(false);
+    expect(existsSync(path.join(run.home, "daemon.json"))).toBe(false);
+  });
+
+  test("--host requires an alias and is exclusive to the TUI", async () => {
+    for (const args of [["--host"], ["--host="], ["tui", "--host"]]) {
+      const run = await cli(args);
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("missing host alias\nusage: pan tui [--host ALIAS]");
+    }
+    for (const args of [
+      ["ls", "--host", "x"],
+      ["--host", "x", "ls"],
+      ["--host=x", "ls"],
+      ["version", "--host=x"],
+    ]) {
+      const run = await cli(args);
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("--host is only supported with the TUI");
+      expect(existsSync(path.join(run.home, "launch.db"))).toBe(false);
+    }
+  });
+
+  test("--host is literal after -- and in a session name", async () => {
+    const home = tempHome();
+    const pan = new Pan({ config: testConfig(home), drivers: fakeDrivers().drivers });
+    const token = "cli-text";
+    const server = serve(pan, 0, { token });
+    writeDaemonInfo({ port: server.port ?? 0, pid: process.pid, token, home });
+    try {
+      const start = await cli(["new", "--", "document", "--host"], home);
+      expect(start.code).toBe(0);
+      const id = start.stdout.trim().split("\t")[1]!;
+      expect((await pan.detail(id)).items).toContainEqual(
+        expect.objectContaining({ kind: "user", text: "document --host" }),
+      );
+      const rename = await cli(["rename", id, "test", "--host"], home);
+      expect(rename.code).toBe(0);
+      expect((await pan.detail(id)).session.name).toBe("test --host");
+    } finally {
+      await server.stop(true);
+      await pan.dispose();
+    }
+  });
+
+  test("both TUI entry points fail on unknown SSH aliases without a local launch", async () => {
+    const home = tempHome();
+    const ssh = path.join(home, "ssh");
+    await Bun.write(
+      ssh,
+      '#!/bin/sh\necho "Could not resolve hostname unknown-alias" >&2\nexit 255\n',
+    );
+    chmodSync(ssh, 0o700);
+    for (const prefix of [[], ["tui"]]) {
+      for (const flag of [["--host", "unknown-alias"], ["--host=unknown-alias"]]) {
+        const run = await cli([...prefix, ...flag], home, { PATH: home });
+        expect(run.code).toBe(1);
+        expect(run.stderr).toMatch(/unknown-alias: .*resolve/iu);
+        expect(existsSync(path.join(home, "launch.db"))).toBe(false);
+        expect(existsSync(path.join(home, "daemon.json"))).toBe(false);
+      }
+    }
+  });
+
   test("`config` prints the defaults without writing; `--write` saves them, keeping the file's own values", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");
@@ -85,16 +157,20 @@ describe("pan CLI", () => {
     expect(JSON.parse((await cli(["config"], home)).stdout)).not.toHaveProperty("filter");
   });
 
-  test("when defaults change, the config file gets the changed and missing ones and keeps the rest", async () => {
+  test("when defaults change, the config file gets the changed and missing ones and keeps the rest, a newly tracked key set by hand too", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");
     await Bun.write(file, JSON.stringify({ askProfile: "mine", handoffChars: 1 }));
     expect(JSON.parse((await cli(["config"], home)).stdout)).toMatchObject({ askProfile: "mine" });
     const seen = path.join(home, "defaults.json");
-    await Bun.write(seen, JSON.stringify({ ...(await Bun.file(seen).json()), askProfile: "old" }));
+    const { instructions: _new, ...before } = await Bun.file(seen).json();
+    await Bun.write(seen, JSON.stringify({ ...before, askProfile: "old" }));
+    const configured = await Bun.file(file).json();
+    await Bun.write(file, JSON.stringify({ ...configured, instructions: { curator: "mine" } }));
     expect(JSON.parse((await cli(["config"], home)).stdout)).toMatchObject({
       askProfile: "codex",
       handoffChars: 1,
+      instructions: { curator: "mine" },
     });
     expect(await Bun.file(file).json()).toMatchObject({
       askProfile: "codex",

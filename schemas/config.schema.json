@@ -180,6 +180,19 @@
         }
       }
     },
+    "instructions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Prompt text pan's own model runs follow; pan adds the session's context after it.",
+      "properties": {
+        "curator": {
+          "type": "string",
+          "minLength": 1,
+          "default": "Name this coding session in at most 6 words, plain text, no quotes or punctuation. Reply with ONLY the short name.",
+          "description": "How curate (/curate, opt+0, `pan curate`) names a session. The reply's first line is the name; in the TUI pan also asks for a `category: NAME` line."
+        }
+      }
+    },
     "profiles": {
       "type": "array",
       "default": [],

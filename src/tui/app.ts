@@ -20,10 +20,12 @@ import {
 } from "@opentui/core";
 
 import { editorArgv, terminalEnv } from "../shared/env.ts";
+import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type {
+  HostInfo,
   HostSettings,
   PanClient,
   PanEvent,
@@ -34,9 +36,18 @@ import type {
   TerminalCommand,
 } from "../types.ts";
 import { clipboardImage, pastedImages } from "./attach.ts";
-import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
+import { composerPlaceholder, promptBar, shellBody, shellText, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
-import { answerPrompt, type CommandResult, runComposer, setPermissions } from "./commands.ts";
+import {
+  answerPrompt,
+  type CommandResult,
+  curateTargets,
+  DRAFT_FAILURE,
+  failureNotice,
+  isLocalCommand,
+  runComposer,
+  setPermissions,
+} from "./commands.ts";
 import {
   type FootGeometry,
   type FrameSpec,
@@ -46,7 +57,6 @@ import {
   frameTexts,
   ruleText,
 } from "./frame.ts";
-import { gitInfo } from "./git.ts";
 import { keyName, optionLetter } from "./keys.ts";
 import {
   barRows,
@@ -62,15 +72,22 @@ import {
   spacing,
   usageAbove,
 } from "./layout.ts";
-import { infoBorder, statusLine } from "./lines.ts";
+import { infoBorder, listHeadBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { Search, type SearchMode, searchPane } from "./search.ts";
-import { type SettingsPanel, movedPanel, steppedSetting } from "./settings.ts";
+import { type SettingsPanel, movedPanel, onHostRow, steppedSetting } from "./settings.ts";
 import { completeSlash } from "./slash.ts";
 import {
   applyEvent,
+  blockedNotice,
+  composerCwd,
+  finishShell,
+  newShell,
+  type ShellRun,
   cursorGroup,
+  hostLabel,
+  hostReady,
   type Focus,
   initialState,
   type ListView,
@@ -97,8 +114,6 @@ import {
   expandAncestors,
   toggleChildren,
   toggleGroupMarks,
-  totalGroups,
-  totalSessions,
   type TuiInit,
   type Answer,
   type Timeline,
@@ -110,6 +125,9 @@ import {
   selectedPrompt,
   stepTrail,
   visit,
+  categoryOf,
+  storeOf,
+  toggleCategoryMarks,
 } from "./state.ts";
 import { TONE, type Tone } from "./theme.ts";
 import { TimelinePanel } from "./timeline.ts";
@@ -145,6 +163,7 @@ interface Widgets {
   top: BoxRenderable;
   list: TextRenderable;
   listBox: BoxRenderable;
+  listHead: TextRenderable;
   listFoot: TextRenderable;
   usageBox: BoxRenderable;
   usage: TextRenderable;
@@ -230,32 +249,32 @@ const FOCUS_TONE: Record<ListView | "composer" | "orchestrate", Tone> = {
   orchestrate: TONE.orange,
 };
 
+/** A row of the list's own: its top and bottom borders carry text. */
+function borderRow(ctx: RenderContext, id: string) {
+  return new TextRenderable(ctx, { id, content: "", height: 1, flexShrink: 0, wrapMode: "none" });
+}
+
 function listPane(ctx: RenderContext) {
   const listCol = new BoxRenderable(ctx, { id: "list-col", flexGrow: 1, flexDirection: "column" });
   const listBox = new BoxRenderable(ctx, {
     ...PANEL,
     id: "list-box",
-    title: " sessions ",
-    border: ["top", "left", "right"],
+    border: ["left", "right"],
     flexGrow: 1,
   });
   const list = new TextRenderable(ctx, { id: "list", content: "", wrapMode: "none" });
-  const listFoot = new TextRenderable(ctx, {
-    id: "list-foot",
-    content: "",
-    height: 1,
-    flexShrink: 0,
-    wrapMode: "none",
-  });
+  const listHead = borderRow(ctx, "list-head");
+  const listFoot = borderRow(ctx, "list-foot");
   listBox.add(list);
+  listCol.add(listHead);
   listCol.add(listBox);
   listCol.add(listFoot);
-  return { listCol, list, listBox, listFoot };
+  return { listCol, list, listBox, listHead, listFoot };
 }
 
 function topPane(ctx: RenderContext) {
   const top = new BoxRenderable(ctx, { id: "top", flexDirection: "row", flexShrink: 0 });
-  const { listCol, list, listBox, listFoot } = listPane(ctx);
+  const { listCol, ...listParts } = listPane(ctx);
   const usageBox = new BoxRenderable(ctx, {
     ...PANEL,
     id: "usage-box",
@@ -267,7 +286,7 @@ function topPane(ctx: RenderContext) {
   usageBox.add(usage);
   top.add(listCol);
   top.add(usageBox);
-  return { top, list, listBox, listFoot, usageBox, usage };
+  return { top, ...listParts, usageBox, usage };
 }
 
 function transcriptPane(ctx: RenderContext) {
@@ -533,11 +552,16 @@ export class TuiApp {
   private unsubscribe: (() => void) | null = null;
   private readonly terminal: Terminal;
   /** the list refresh interval and the default filter's store */
-  private readonly host: Pick<TuiInit, "listRefreshMs" | "saveConfig">;
+  private readonly host: Pick<TuiInit, "listRefreshMs" | "saveConfig" | "saveStore">;
   private quitting: Promise<void> | null = null;
   private launching = false;
+  /** a composer send waits for the host's reply; enter again does nothing */
+  private submitting = false;
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
+  private launchGitSeq = 0;
+  private sessionGitSeq = 0;
+  private reloads = 0;
   private title = "";
   private hostVersion: string | null = null;
   /** a native CLI or editor has the terminal */
@@ -644,21 +668,59 @@ export class TuiApp {
     this.guard(this.refreshUsage(false));
     this.guard(this.refreshGit());
     return [
-      setInterval(() => this.guard(this.refreshUsage(false)), USAGE_REFRESH_MS),
-      setInterval(() => this.guard(this.refreshGit()), GIT_REFRESH_MS),
+      setInterval(() => this.polled(async () => this.refreshUsage(false)), USAGE_REFRESH_MS),
+      setInterval(() => this.polled(async () => this.refreshGit()), GIT_REFRESH_MS),
       ...(this.host.listRefreshMs > 0
-        ? [setInterval(() => this.guard(this.refresh()), this.host.listRefreshMs)]
+        ? [setInterval(() => this.polled(async () => this.refresh()), this.host.listRefreshMs)]
         : []),
     ];
   }
 
-  /** A result for a cwd `/cd` has left since is dropped. */
+  /** Polls skip while the host is lost or its state is reloading. */
+  private polled(task: () => Promise<unknown>) {
+    if (hostReady(this.state)) {
+      this.guard(task());
+    }
+  }
+
+  /** The host reads the branches of the cwd and of the composer's folder. */
   private async refreshGit() {
+    await Promise.all([this.refreshLaunchGit(), this.refreshSessionGit()]);
+  }
+
+  /** A result for a cwd `/cd` has left since is dropped. */
+  private async refreshLaunchGit() {
+    this.launchGitSeq += 1;
+    const seq = this.launchGitSeq;
     const { cwd } = this.state;
-    const git = await gitInfo(cwd);
-    if (cwd === this.state.cwd) {
+    const git = await this.client.gitStatus(cwd);
+    if (seq === this.launchGitSeq && cwd === this.state.cwd) {
       this.state.git = git;
       this.scheduleRedraw();
+    }
+  }
+
+  /** The composer's folder's, when it is not the cwd; a result for a folder the composer has left is dropped. */
+  private async refreshSessionGit() {
+    this.sessionGitSeq += 1;
+    const seq = this.sessionGitSeq;
+    const cwd = composerCwd(this.state);
+    if (cwd === this.state.cwd) {
+      return;
+    }
+    const info = await this.client.gitStatus(cwd);
+    if (seq === this.sessionGitSeq && cwd === composerCwd(this.state)) {
+      this.state.sessionGit = { cwd, info };
+      this.scheduleRedraw();
+    }
+  }
+
+  /** A selection in another folder reads its branch, unless it is already known. */
+  private syncSessionGit() {
+    const cwd = composerCwd(this.state);
+    const known = cwd === this.state.cwd || this.state.sessionGit?.cwd === cwd;
+    if (!known && hostReady(this.state)) {
+      this.guard(this.refreshSessionGit());
     }
   }
 
@@ -671,7 +733,7 @@ export class TuiApp {
     try {
       await task;
     } catch (error) {
-      this.state.notice = error instanceof Error ? error.message : String(error);
+      this.state.notice = failureNotice(error);
       this.scheduleRedraw();
     }
   }
@@ -703,25 +765,70 @@ export class TuiApp {
     this.terminal.status(status);
   }
 
-  /** The client replays missed events when it can (resync false); otherwise every transcript is fetched again. */
+  /**
+   * The client replays missed events when it can (resync false); otherwise every transcript is fetched again, as are
+   * those of sessions whose send got no reply. Actions wait until the reload is done.
+   */
   private onReconnect(resync: boolean | undefined) {
     if (resync !== false) {
       this.state.timelines.clear();
     }
+    for (const id of this.state.unconfirmed) {
+      this.state.timelines.delete(id);
+    }
+    this.state.unconfirmed.clear();
+    this.state.syncing = true;
     this.guard(this.reload());
   }
 
-  /** Calls made while the host was lost failed: reload the snapshots and the open transcript unless it is loaded. */
+  /** The version first, then the snapshots and the open transcript unless it is loaded. */
   private async reload() {
+    this.reloads += 1;
+    const run = this.reloads;
     this.hostVersion = null;
+    try {
+      const loaded = await this.reloadHost(run);
+      if (
+        run === this.reloads &&
+        loaded &&
+        this.state.connection === "open" &&
+        this.versionMatches()
+      ) {
+        this.state.notice = "reconnected";
+      }
+    } catch (error) {
+      if (run === this.reloads) {
+        throw error;
+      }
+    } finally {
+      if (run === this.reloads) {
+        this.state.syncing = false;
+        this.scheduleRedraw();
+      }
+    }
+  }
+
+  private async reloadHost(run: number) {
+    if (!(await this.checkHostVersion()) || run !== this.reloads) {
+      return false;
+    }
     await this.refresh();
+    if (run !== this.reloads) {
+      return false;
+    }
+    await this.refreshGit();
+    if (run !== this.reloads || this.state.connection !== "open") {
+      return false;
+    }
+    return this.reloadTranscript();
+  }
+
+  private async reloadTranscript(): Promise<boolean> {
     const id = this.state.selected;
-    if (id && !this.state.timelines.has(id)) {
-      await this.loadTimeline(id);
+    if (id && categoryOf(id) === null && !this.state.timelines.get(id)?.loaded) {
+      return this.loadTimeline(id);
     }
-    if (!this.hostVersion || this.hostVersion === VERSION) {
-      this.state.notice = "reconnected";
-    }
+    return true;
   }
 
   /**
@@ -731,44 +838,158 @@ export class TuiApp {
   private async refresh() {
     this.refreshes += 1;
     const run = this.refreshes;
-    await this.refreshMeta();
+    if (!(await this.refreshMeta())) {
+      return;
+    }
     const sessions = await this.client.sessions({ limit: 300 });
     if (run !== this.refreshes) {
       return;
     }
+    this.keepOrphanedDraft(sessions);
     setSessions(this.state, sessions);
-    const current = sessions.find((s) => s.id === this.state.selected);
-    const wrongArchive =
-      current !== undefined && current.archived !== (this.state.view === "archived");
-    if (!current || wrongArchive) {
+    if (this.selectionGone(sessions)) {
       await this.select(visibleSessions(this.state)[0]?.id ?? null);
     }
     this.scheduleRedraw();
   }
 
+  /**
+   * The selected session left the host's list or its archive bucket with text in the composer: the text stays its
+   * draft and joins the history, so it never lands in the session selected next.
+   */
+  private keepOrphanedDraft(sessions: SessionInfo[]) {
+    const id = this.orphanedSelection(sessions);
+    const unsent = this.w.composer.plainText;
+    if (!id || !unsent.trim() || this.state.marked.size > 0 || this.state.focus === "orchestrate") {
+      return;
+    }
+    this.state.drafts.set(id, unsent);
+    remember(this.state.history, unsent);
+    this.state.selected = null;
+    this.setDraft("");
+  }
+
+  private orphanedSelection(sessions: SessionInfo[]) {
+    const old = this.state.sessions.find((s) => s.id === this.state.selected);
+    const now = sessions.find((s) => s.id === old?.id);
+    return old && now?.archived !== old.archived ? old.id : null;
+  }
+
+  /** The selected session left the host's list or the view; a selected category, the list. */
+  private selectionGone(sessions: SessionInfo[]) {
+    const id = this.state.selected;
+    if (categoryOf(id) !== null) {
+      return !this.listed(id ?? "");
+    }
+    const current = sessions.find((s) => s.id === id);
+    return !current || current.archived !== (this.state.view === "archived");
+  }
+
+  /** False when the host's version keeps the TUI from going on. */
   private async refreshMeta() {
+    if (!(await this.checkHostVersion())) {
+      return false;
+    }
     const profiles = await this.client.profiles();
     this.state.profiles = profiles.map((p) => p.id);
     this.state.profileProviders = new Map(profiles.map((p) => [p.id, p.provider]));
     this.state.groups = await this.client.groups();
     this.state.prompts = await this.client.pending();
     this.state.amphetamine = await this.readAmphetamine();
-    await this.checkHostVersion();
+    await this.readHostInfo();
+    return true;
   }
 
+  /** A remote host's panchestrator defaults; the cwd stays the TUI's. */
+  private async readHostInfo() {
+    if (this.state.remote) {
+      const { panchestrator } = await this.client.hostInfo();
+      this.state.panchestrator = panchestrator;
+    }
+  }
+
+  /** Checked once per connection; false when a remote host runs another version. */
   private async checkHostVersion() {
+    const run = this.reloads;
     if (this.hostVersion !== null) {
-      return;
+      return this.state.connection === "open";
     }
     try {
       const version = await this.client.version();
-      this.hostVersion = version;
-      if (version && version !== VERSION && !this.state.notice) {
-        this.state.notice = `host ${version} ≠ tui ${VERSION} — pan kill to restart`;
+      if (run !== this.reloads) {
+        return false;
       }
+      this.hostVersion = version;
     } catch {
-      // older or unreachable host; ignore version check
+      return true;
     }
+    if (this.versionMatches()) {
+      return true;
+    }
+    return this.versionMismatch(this.hostVersion);
+  }
+
+  private versionMatches() {
+    return !this.hostVersion || this.hostVersion === VERSION;
+  }
+
+  /** A local host can be restarted; a remote one disconnects: only upgrading pan on a side fixes it. */
+  private versionMismatch(version: string) {
+    const { remote } = this.state;
+    if (!remote) {
+      this.state.notice ||= `host ${version} ≠ tui ${VERSION} — pan kill to restart`;
+      return true;
+    }
+    this.disconnectRemote(
+      `${remote.alias}: remote pan is ${version}, local is ${VERSION}; upgrade pan so both match`,
+    );
+    return false;
+  }
+
+  private disconnectRemote(reason: string) {
+    if (this.client.disconnect) {
+      this.client.disconnect(reason);
+    } else {
+      this.client.close();
+      this.state.connection = "closed";
+      this.state.connectionReason = reason;
+      this.state.notice = reason;
+    }
+    this.state.syncing = false;
+  }
+
+  /** Host-changing actions wait while the host is lost or reloading; the notice says why. */
+  private blocked() {
+    if (hostReady(this.state)) {
+      return false;
+    }
+    this.state.notice = blockedNotice(this.state);
+    this.scheduleRedraw();
+    return true;
+  }
+
+  private gated(action: Action): Action {
+    return async () => (this.blocked() ? undefined : action());
+  }
+
+  /** `r`: a disconnected client dials again; a connected one refreshes. */
+  private async retry() {
+    if (this.state.connection === "disconnected") {
+      this.client.reconnect?.();
+      this.state.notice = `reconnecting to ${hostLabel(this.state)}…`;
+      return;
+    }
+    if (!this.blocked()) {
+      await Promise.all([this.refresh(), this.refreshUsage(true), this.refreshGit()]);
+    }
+  }
+
+  /** What remote mode leaves out says so. */
+  private unsupported(notice: string) {
+    if (this.state.remote) {
+      this.state.notice = notice;
+    }
+    return this.state.remote !== null;
   }
 
   private async readAmphetamine() {
@@ -800,23 +1021,63 @@ export class TuiApp {
     this.state.enhanced = null;
     this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
     this.state.output = null;
+    this.syncSessionGit();
     this.toBottom();
     this.scheduleRedraw();
     if (!id) {
       return;
     }
     visit(this.state.trail, id);
-    await this.ensureTimeline(id);
+    await this.show(id);
+  }
+
+  /** A session's transcript; a category's row shows its sessions, drawn from the list. */
+  private async show(id: string) {
+    if (categoryOf(id) === null) {
+      await this.ensureTimeline(id);
+    }
+  }
+
+  /** A selection the list stops showing: a session filed in a closed category opens it, else the top row is picked. */
+  private async keepSelectionVisible() {
+    const id = this.state.selected;
+    if (id && !this.listed(id)) {
+      expandAncestors(this.state, id);
+    }
+    if (!id || !this.listed(id)) {
+      await this.select(visibleSessions(this.state)[0]?.id ?? null);
+    }
+  }
+
+  private listed(id: string) {
+    return visibleSessions(this.state).some((s) => s.id === id);
+  }
+
+  /** opt+0: "curating…" shows while the handyman works. */
+  private async curateSelection() {
+    const pending = curateTargets(this.client, this.state);
+    this.scheduleRedraw();
+    await this.apply(pending);
+  }
+
+  /** The categorized view on or off; the selection stays when it is still listed. */
+  private async toggleCategorized() {
+    this.state.categorized = !this.state.categorized;
+    await this.keepSelectionVisible();
+    this.state.notice = this.state.categorized ? "categorized view" : "all sessions";
+    await this.host.saveStore(storeOf(this.state));
   }
 
   private async ensureTimeline(id: string) {
     const timeline = this.state.timelines.get(id);
     const session = this.state.sessions.find((s) => s.id === id);
-    if (timeline?.loaded && session?.attached) {
+    if (timeline?.loaded && (!hostReady(this.state) || session?.attached)) {
       setTimeline(this.state, id, timeline);
       return;
     }
-    await this.loadTimeline(id);
+    if (hostReady(this.state)) {
+      await this.loadTimeline(id);
+    }
   }
 
   /**
@@ -824,22 +1085,23 @@ export class TuiApp {
    * A response is dropped when a newer load (re-selection, resync) has replaced its loading timeline; a failed load
    * leaves no timeline, so the next selection or reconnect fetches it again.
    */
-  private async loadTimeline(id: string) {
+  private async loadTimeline(id: string): Promise<boolean> {
     const loading = loadingTimeline();
     setTimeline(this.state, id, loading);
     const fetched = await this.fetchDetail(id);
     if (this.state.timelines.get(id) !== loading) {
-      return;
+      return false;
     }
     this.applyFetched(id, loading, fetched);
     this.scheduleRedraw();
+    return fetched.detail !== null;
   }
 
   private async fetchDetail(id: string) {
     try {
       return { detail: await this.client.detail(id), error: null };
     } catch (error) {
-      return { detail: null, error: error instanceof Error ? error.message : String(error) };
+      return { detail: null, error: failureNotice(error) };
     }
   }
 
@@ -895,7 +1157,10 @@ export class TuiApp {
     if (!id) {
       return;
     }
-    if (this.state.marked.has(id)) {
+    const category = categoryOf(id);
+    if (category !== null) {
+      toggleCategoryMarks(this.state, category);
+    } else if (this.state.marked.has(id)) {
       this.state.marked.delete(id);
     } else {
       this.state.marked.add(id);
@@ -992,10 +1257,19 @@ export class TuiApp {
     await this.select(id);
   }
 
-  /** Accepts enhanced draft, else allows the selected session's prompt, else dismisses /ask answer. */
+  /**
+   * Accepts enhanced draft, else allows the selected session's prompt, else dismisses a finished `!command`, else the
+   * /ask answer.
+   */
   private async okKey() {
     if (this.state.enhanced) {
       this.state.enhanced = null;
+      return;
+    }
+    if (this.dismissShell()) {
+      return;
+    }
+    if (this.blocked()) {
       return;
     }
     const answer = this.shownAnswer();
@@ -1013,7 +1287,9 @@ export class TuiApp {
       this.setDraft(original);
       return;
     }
-    await this.quickAnswer("n");
+    if (!this.blocked()) {
+      await this.quickAnswer("n");
+    }
   }
 
   /** Takes `answer` off the queue while `act` runs on its session; it comes back if `act` fails. */
@@ -1028,9 +1304,35 @@ export class TuiApp {
     }
   }
 
-  /** The /ask answer above the composer; a prompt of the selected session hides it. */
+  /** The /ask answer above the composer; a prompt of the selected session or a `!command` hides it. */
   private shownAnswer() {
-    return selectedPrompt(this.state) ? undefined : this.state.answers[0];
+    return selectedPrompt(this.state) || this.state.shell ? undefined : this.state.answers[0];
+  }
+
+  /** A finished `!command` shown above the composer goes; false when none is shown. */
+  private dismissShell() {
+    if (selectedPrompt(this.state) || !this.state.shell || this.state.shell.running) {
+      return false;
+    }
+    this.state.shell = null;
+    return true;
+  }
+
+  /** opt+o: the shown `!command`'s output in the transcript's place, else the /ask answer's session joins the list. */
+  private async expandOrKeep() {
+    if (this.state.enhanced || selectedPrompt(this.state)) {
+      return;
+    }
+    const { shell } = this.state;
+    if (shell) {
+      if (!shell.running && shellBody(shell).length > 0) {
+        this.state.output = { text: shellText(shell), raw: true };
+      }
+      return;
+    }
+    if (!this.blocked()) {
+      await this.keepAnswer();
+    }
   }
 
   /** The shown /ask answer's session joins the list; returns its id. */
@@ -1125,6 +1427,9 @@ export class TuiApp {
 
   /** The clipboard's image goes with the next message. */
   private async pasteImage() {
+    if (this.unsupported("clipboard images are not supported in remote mode")) {
+      return;
+    }
     const path = await this.terminal.clipboardImage();
     if (path) {
       this.state.images.push(path);
@@ -1137,10 +1442,15 @@ export class TuiApp {
   private onPaste(event: PasteEvent) {
     this.emit({ type: "interact" });
     const paths = pastedImages(decodePasteBytes(event.bytes));
-    if (paths) {
-      event.preventDefault();
-      this.guard(this.attach(paths));
+    if (!paths) {
+      return;
     }
+    event.preventDefault();
+    if (this.unsupported("file drops are not supported in remote mode")) {
+      this.scheduleRedraw();
+      return;
+    }
+    this.guard(this.attach(paths));
   }
 
   private async attach(paths: string[]) {
@@ -1158,7 +1468,9 @@ export class TuiApp {
       this.state.orchestratePermissions = mode;
       return;
     }
-    await this.apply(setPermissions(this.client, this.state, mode));
+    if (!this.blocked()) {
+      await this.apply(setPermissions(this.client, this.state, mode));
+    }
   }
 
   /** opt+↑↓ (hyper+↑↓ where opt+arrows are taken) step the launch's maxAgents. */
@@ -1178,12 +1490,13 @@ export class TuiApp {
   private readonly optionActions: Actions = {
     a: () => this.w.composer.selectAll(),
     c: () => this.copySelected(),
-    d: async () => this.toggleArchive(),
-    E: async () => this.enhanceDraft(),
-    o: async () => this.keepAnswer(),
-    O: async () => this.openAnswer(),
+    d: this.gated(async () => this.toggleArchive()),
+    E: this.gated(async () => this.enhanceDraft()),
+    o: async () => this.expandOrKeep(),
+    O: this.gated(async () => this.openAnswer()),
     p: () => this.toggleOrchestrate(),
     "-": async () => this.toggleChildren(),
+    "0": this.gated(async () => this.curateSelection()),
     space: () => this.toggleMark(),
     u: () => {
       this.state.usageView = NEXT_USAGE_VIEW[this.state.usageView];
@@ -1205,7 +1518,7 @@ export class TuiApp {
       const affected = await this.client.archive({ ids, archived });
       await this.finishArchive(affected, archived, before, prevSelected);
     } catch (error) {
-      this.state.notice = error instanceof Error ? error.message : String(error);
+      this.state.notice = failureNotice(error);
     }
   }
 
@@ -1225,6 +1538,7 @@ export class TuiApp {
     if (prevSelected && hidden.has(prevSelected)) {
       await this.select(neighbourAfter(before, prevSelected, hidden));
     }
+    await this.keepSelectionVisible();
     this.state.notice = `${archived ? "archived" : "unarchived"} ${affected.length}`;
   }
 
@@ -1299,8 +1613,9 @@ export class TuiApp {
     if (this.state.settings) {
       return this.onSettingsKey(key, this.state.settings);
     }
-    if (key.name === "escape") {
-      this.closeOutput();
+    if (key.name === "escape" && this.escape()) {
+      key.preventDefault();
+      return undefined;
     }
     if (this.state.focus === "composer" || this.state.focus === "orchestrate") {
       return this.onComposerKey(key);
@@ -1380,6 +1695,25 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
+  /** Closing expanded shell output consumes esc. Closing help also lets the focused pane handle it. */
+  private escape() {
+    const { output, shell, focus, enhanced } = this.state;
+    if (output) {
+      this.closeOutput();
+      return output.raw === true;
+    }
+    if (!shell || focus === "orchestrate" || enhanced || selectedPrompt(this.state)) {
+      return false;
+    }
+    if (shell.running) {
+      this.guard(this.client.cancelShell(shell.id));
+    } else {
+      this.state.shell = null;
+      this.scheduleRedraw();
+    }
+    return true;
+  }
+
   private closeOutput() {
     if (this.state.output !== null) {
       this.state.output = null;
@@ -1430,11 +1764,11 @@ export class TuiApp {
       right: () => this.setFocus("composer"),
       l: () => this.setFocus("composer"),
       "/": () => this.startCommand(),
-      x: async () => this.withSelected(async (id) => this.client.interrupt(id)),
-      R: async () => this.withSelected(async (id) => this.client.release(id)),
+      x: this.gated(async () => this.withSelected(async (id) => this.client.interrupt(id))),
+      R: this.gated(async () => this.withSelected(async (id) => this.client.release(id))),
       o: async () => this.openNative(),
       O: async () => this.openBeside(),
-      r: async () => Promise.all([this.refresh(), this.refreshUsage(true), this.refreshGit()]),
+      r: async () => this.retry(),
       "?": async () =>
         this.state.output === null
           ? this.apply(runComposer(this.client, this.state, "/help"))
@@ -1465,7 +1799,7 @@ export class TuiApp {
     if (this.state.view === "archived") {
       return { escape: () => this.setView("sessions") };
     }
-    return {};
+    return { c: async () => this.toggleCategorized() };
   }
 
   private async onListKey(key: KeyEvent) {
@@ -1480,7 +1814,7 @@ export class TuiApp {
     if (this.state.timelinePanel) {
       return this.setFocus(this.state.focus);
     }
-    if (this.state.settings || !this.state.selected) {
+    if (this.state.settings || !this.hasTranscript()) {
       return;
     }
     this.closeOutput();
@@ -1514,8 +1848,12 @@ export class TuiApp {
     this.drawTimeline();
   }
 
+  private hasTranscript() {
+    return Boolean(this.state.selected) && categoryOf(this.state.selected) === null;
+  }
+
   private openSearch(mode: SearchMode) {
-    if (this.state.settings || (mode === "find" && !this.state.selected)) {
+    if (this.state.settings || (mode === "find" && !this.hasTranscript())) {
       return;
     }
     this.closeOutput();
@@ -1601,14 +1939,17 @@ export class TuiApp {
   }
 
   private async withSelected(fn: (id: string) => Promise<unknown>) {
-    if (this.state.selected) {
+    if (this.state.selected && categoryOf(this.state.selected) === null) {
       await fn(this.state.selected);
     }
   }
 
   private async openNative() {
     const id = this.state.selected;
-    if (!id) {
+    if (this.unsupported("native CLI launch is not supported in remote mode")) {
+      return;
+    }
+    if (!id || categoryOf(id) !== null) {
       return;
     }
     await this.suspendFor(await this.client.terminal(id));
@@ -1629,7 +1970,10 @@ export class TuiApp {
 
   private async openBeside() {
     const id = this.state.selected;
-    if (!id) {
+    if (this.unsupported("Rex panes are not supported in remote mode")) {
+      return;
+    }
+    if (!id || categoryOf(id) !== null) {
       return;
     }
     if (!this.terminal.beside) {
@@ -1668,29 +2012,127 @@ export class TuiApp {
       await this.submitOrchestrate(text);
       return;
     }
+    if (text.startsWith("!")) {
+      this.startShell(text);
+      return;
+    }
     await this.submitComposer(text);
   }
 
-  private async submitComposer(text: string) {
-    this.beforeSubmit(text);
-    const pending = runComposer(this.client, this.state, text);
-    this.emit({ type: "submit", text, focus: "composer" });
-    if (this.state.handymanBusy > 0) {
+  /** `!command` runs on the host in the composer's folder; the composer stays free while it runs. */
+  private startShell(draft: string) {
+    const command = draft.slice(1).trim();
+    if (this.shellRefused(command)) {
+      return;
+    }
+    remember(this.state.history, draft);
+    this.setDraft("");
+    this.state.notice = "";
+    this.state.enhanced = null;
+    this.closeOutput();
+    const run = newShell(command, composerCwd(this.state));
+    this.state.shell = run;
+    this.syncTick();
+    this.guard(this.runShell(run, draft));
+  }
+
+  /** An empty command, one still running or a host that can't take it: the draft stays, the notice says why. */
+  private shellRefused(command: string) {
+    if (!command || this.state.shell?.running) {
+      this.state.notice = command ? "shell already running (esc cancels)" : "usage: !<command>";
+      this.scheduleRedraw();
+      return true;
+    }
+    return this.blocked();
+  }
+
+  private async runShell(run: ShellRun, draft: string) {
+    const owner = this.state.selected;
+    try {
+      const { id, command, cwd } = run;
+      finishShell(this.state, id, await this.client.shell({ id, command, cwd }));
+      this.guard(this.refreshGit());
+    } catch (error) {
+      this.shellFailed(run, draft, owner, error);
+    } finally {
+      this.syncTick();
       this.scheduleRedraw();
     }
+  }
+
+  /** A lost command gives its draft back only to the same empty composer. */
+  private shellFailed(run: ShellRun, draft: string, owner: string | null, error: unknown) {
+    if (this.state.shell !== run) {
+      return;
+    }
+    run.running = false;
+    run.error = failureNotice(error);
+    this.state.notice = run.error;
+    const lost = error instanceof NotSentError || error instanceof DeliveryUnknownError;
+    if (
+      lost &&
+      this.state.focus !== "orchestrate" &&
+      this.state.selected === owner &&
+      composerCwd(this.state) === run.cwd &&
+      this.w.composer.plainText === ""
+    ) {
+      this.setDraft(draft);
+    }
+  }
+
+  /** The draft stays in the composer until the host acknowledges it; local commands run while the host is lost. */
+  private async submitComposer(text: string) {
+    if (this.submitting || (!isLocalCommand(this.state, text) && this.blocked())) {
+      return;
+    }
+    this.submitting = true;
+    this.emit({ type: "submit", text, focus: "composer" });
+    this.scheduleRedraw();
     try {
-      await this.apply(pending);
+      await this.sendComposer(text);
     } finally {
+      this.submitting = false;
       this.emit({ type: "submitted" });
     }
+  }
+
+  private async sendComposer(text: string) {
+    const ids = targets(this.state);
+    const owner = this.state.marked.size === 0 ? this.state.selected : null;
+    let result: CommandResult;
+    try {
+      result = await runComposer(this.client, this.state, text);
+    } catch (error) {
+      this.sendFailed(error, ids);
+      return;
+    }
+    this.clearSent(text, owner);
+    await this.useResult(result);
     this.afterSubmit(text);
   }
 
-  private beforeSubmit(text: string) {
+  /** Before the result changes the selection, so the cleared draft is the one sent. */
+  private clearSent(text: string, owner: string | null) {
+    if (owner && this.state.drafts.get(owner)?.trim() === text) {
+      this.state.drafts.delete(owner);
+    }
+    if ((!owner || owner === this.state.selected) && this.w.composer.plainText.trim() === text) {
+      this.setDraft("");
+    }
     this.state.enhanced = null;
-    this.setDraft("");
-    this.closeOutput();
     remember(this.state.history, text);
+    this.closeOutput();
+  }
+
+  /** The draft stays; a send that may have arrived is never repeated, its transcripts are fetched on reconnect. */
+  private sendFailed(error: unknown, ids: string[]) {
+    if (error instanceof DeliveryUnknownError) {
+      for (const id of ids) {
+        this.state.unconfirmed.add(id);
+      }
+    }
+    this.state.notice = failureNotice(error, DRAFT_FAILURE);
+    this.scheduleRedraw();
   }
 
   private afterSubmit(text: string) {
@@ -1703,7 +2145,7 @@ export class TuiApp {
   }
 
   private async submitOrchestrate(text: string) {
-    if (this.launching) {
+    if (this.launching || this.blocked()) {
       return;
     }
     this.launching = true;
@@ -1721,7 +2163,7 @@ export class TuiApp {
       const session = await this.launchOrchestrate(text);
       await this.afterOrchestrate(session, text);
     } catch (error) {
-      this.state.notice = error instanceof Error ? error.message : String(error);
+      this.state.notice = failureNotice(error, DRAFT_FAILURE);
     } finally {
       this.emit({ type: "submitted" });
     }
@@ -1776,6 +2218,10 @@ export class TuiApp {
     if (result.defaultFilter !== undefined) {
       await this.host.saveConfig({ filter: result.defaultFilter });
     }
+    if (result.store) {
+      await this.keepSelectionVisible();
+      await this.host.saveStore(storeOf(this.state));
+    }
   }
 
   private showPanel(result: CommandResult) {
@@ -1787,14 +2233,16 @@ export class TuiApp {
       this.toggleTimeline();
     }
     if (result.settings) {
-      this.openSettings(result.settings);
+      this.openSettings(result.settings, result.host);
     }
   }
 
-  /** The panel takes the list's keys; the TUI's own values join the host's. */
-  private openSettings(host: HostSettings) {
+  /** The panel takes the list's keys; the TUI's own values join the host's, a remote host's shown read-only. */
+  private openSettings(values: HostSettings, info: HostInfo | undefined) {
+    const { remote } = this.state;
+    const host = remote && info ? { alias: remote.alias, info } : null;
     this.state.output = null;
-    this.state.settings = { values: { ...this.style, ...host }, row: 0 };
+    this.state.settings = { values: { ...this.style, ...values }, row: 0, host };
     this.setFocus("list");
   }
 
@@ -1824,11 +2272,21 @@ export class TuiApp {
     this.state.settings = panel && movedPanel(panel, delta);
   }
 
-  /** The host takes a worktree change for this run, the composer a style or side one; the config file keeps both. */
+  /**
+   * The host takes a worktree change for this run, the composer a style or side one; the config file keeps both. A
+   * remote host's rows are read-only: only layout changes reach the laptop's config.
+   */
   private async changeSetting(panel: SettingsPanel, delta: number) {
+    if (panel.host && onHostRow(panel)) {
+      this.state.notice = `host setting is read-only on ${panel.host.alias}`;
+      return;
+    }
     const patch = steppedSetting(panel, delta);
     const values = { ...panel.values, ...patch };
     if (patch.worktree || patch.worktreeCleanup) {
+      if (this.blocked()) {
+        return;
+      }
       await this.client.settings(patch);
     } else {
       this.relayout(values);
@@ -1853,15 +2311,26 @@ export class TuiApp {
   }
 
   private async apply(pending: Promise<CommandResult>) {
+    let result: CommandResult;
     try {
-      const result = await pending;
+      result = await pending;
+    } catch (error) {
+      this.state.notice = failureNotice(error);
+      this.scheduleRedraw();
+      return;
+    }
+    await this.useResult(result);
+  }
+
+  private async useResult(result: CommandResult) {
+    try {
       if (result.clipboard) {
         this.copy(result.clipboard);
       } else {
         await this.applyResult(result);
       }
     } catch (error) {
-      this.state.notice = error instanceof Error ? error.message : String(error);
+      this.state.notice = failureNotice(error);
     }
     this.scheduleRedraw();
   }
@@ -1870,16 +2339,14 @@ export class TuiApp {
     this.closeSearch();
     this.state.timelinePanel = null;
     const prev = this.state.focus;
+    this.state.focus = focus;
     if (prev !== focus && (prev === "orchestrate" || focus === "orchestrate")) {
-      const next = swapOrchestrateDraft(
-        this.state,
-        this.w.composer.plainText,
-        focus === "orchestrate",
+      this.setDraft(
+        swapOrchestrateDraft(this.state, this.w.composer.plainText, focus === "orchestrate"),
       );
-      this.state.focus = focus;
-      this.setDraft(next);
-    } else {
-      this.state.focus = focus;
+      if (prev === "orchestrate") {
+        this.syncSessionGit();
+      }
     }
     if (focus === "composer" || focus === "orchestrate") {
       this.w.composer.focus();
@@ -1949,6 +2416,7 @@ export class TuiApp {
 
   private drawListChrome(layout: Layout, active: Tone | null) {
     paintFrame(this.w.listBox, active);
+    this.w.listHead.content = listHeadBorder(this.state, layout.list + BORDER, active);
     const reports = layout.usage.place === "border" ? this.state.usage : [];
     this.w.listFoot.content = usageBorder(
       reports,
@@ -2127,19 +2595,21 @@ export class TuiApp {
     }
   }
 
-  /** The list box, `height` rows incl. borders. */
+  /** The list box, `height` rows incl. its head and foot. */
   private drawList(layout: Layout, height: number) {
     const { w, state } = this;
     const rows = height - BORDER;
     this.listRows = rows;
     w.list.content =
       state.view === "groups" ? groupList(state, layout, rows) : sessionList(state, layout, rows);
-    w.listBox.title = listTitle(state, layout.list);
   }
 
-  /** Frames tick while a turn runs: the spinners turn and the info line's elapsed time counts. */
+  /** Frames tick while a turn or a `!command` runs: the spinners turn and the info line's elapsed time counts. */
   private syncTick() {
-    const live = this.state.turns.size > 0 || this.state.sessions.some(isRunning);
+    const live =
+      this.state.turns.size > 0 ||
+      this.state.sessions.some(isRunning) ||
+      this.state.shell?.running === true;
     if (live && !this.tick) {
       this.tick = setInterval(() => this.onTick(), SPIN_MS);
     }
@@ -2163,7 +2633,7 @@ export class TuiApp {
 
   /** A click on a list row selects it (the group under it in the groups view) and gives the list the keys. */
   private onListClick(event: MouseEvent) {
-    const id = listRowId(this.state, this.listRows, event.y - this.w.listBox.y - 1);
+    const id = listRowId(this.state, this.listRows, event.y - this.w.listBox.y);
     this.setFocus("list");
     if (id) {
       this.emit({ type: "interact" });
@@ -2214,6 +2684,9 @@ export class TuiApp {
   }
 
   private async close() {
+    if (this.state.shell?.running) {
+      await Promise.allSettled([this.client.cancelShell(this.state.shell.id)]);
+    }
     await this.discardAnswers();
     this.unsubscribe?.();
     this.stopTick();
@@ -2231,27 +2704,6 @@ export class TuiApp {
 
 function isRunning(session: SessionInfo) {
   return session.attached && session.state === "running";
-}
-
-const FILTER_TITLE_CELLS = 16;
-
-function listCount(shown: number, total: number, filtered: boolean) {
-  return filtered ? `${shown}/${total}` : String(shown);
-}
-
-function listTitle(state: TuiState, width: number) {
-  const filtered = Boolean(state.filter);
-  const filter = filtered ? ` · filter "${clipCells(state.filter, FILTER_TITLE_CELLS)}"` : "";
-  if (state.view === "groups") {
-    const count = listCount(visibleGroups(state).length, totalGroups(state), filtered);
-    return clipCells(` groups (${count})${filter} · G sessions `, width);
-  }
-  const count = listCount(visibleSessions(state).length, totalSessions(state), filtered);
-  const title =
-    state.view === "archived"
-      ? ` archived (${count})${filter} · A sessions `
-      : ` sessions (${count})${filter} `;
-  return clipCells(title, width);
 }
 
 /** cells the composer's bottom border keeps clear of the notice: a corner and a dash each side */

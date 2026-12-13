@@ -1,13 +1,16 @@
 import { stat } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
-import path from "node:path";
+import { userInfo } from "node:os";
 
+import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { amphetamineSetup } from "../shared/format.ts";
 import { isPermissionMode, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   AmphetamineState,
+  AnswerRequest,
   AskRequest,
+  CurateRequest,
+  HostInfo,
   HostSettings,
   PanClient,
   PermissionMode,
@@ -19,7 +22,15 @@ import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slas
 import {
   type Output,
   type TuiState,
+  applyCurated,
   applyEvent,
+  categoryId,
+  categoryNames,
+  categoryOf,
+  composerCwd,
+  renameCategory,
+  samePrompt,
+  setCategory,
   selectedPrompt,
   shownPermissions,
   targets,
@@ -40,6 +51,10 @@ export interface CommandResult {
   defaultFilter?: string | null;
   /** open the `/settings` panel: the host's settings, the TUI adds its own */
   settings?: HostSettings;
+  /** remote mode: the host's defaults, shown read-only in `/settings` */
+  host?: HostInfo;
+  /** categories or the categorized view changed: keep them for the next run */
+  store?: true;
 }
 
 type Handler = (client: PanClient, state: TuiState, arg: string) => Promise<CommandResult>;
@@ -55,6 +70,8 @@ const LIST_HELP: HelpRow[] = [
   ["space  opt+space", "mark / unmark for a shared message (opt+space: composer too)"],
   ["g  u", "mark the selected session's group; clear marks"],
   ["G", "groups view: space marks a group, → writes to it"],
+  ["c", "categorized view: sessions under their /category, opt+- opens one"],
+  ["opt+0", "curate the selection (marked, category or session): rename and categorize"],
   ["A", "archived view (A or esc returns to sessions)"],
   ["opt+d", "archive marked / selected session (unarchives in archived view; composer too)"],
   ["w  ctrl+g", "jump to the next session waiting for an answer (? in the list)"],
@@ -105,6 +122,14 @@ const COMPOSER_HELP: HelpRow[] = [
     "toggle panchestrator launch mode (enter launches, shift+tab perm, opt+↑↓ / hyper+↑↓ max agents, esc cancels)",
   ],
   ["/", "pan's commands, then the session's own (//name: only its own); tab completes"],
+  [
+    "!command",
+    "run a shell command on the host in the composer's folder: esc cancels, ctrl+y ok, opt+o expands its output",
+  ],
+  [
+    "folders",
+    "the composer bar: the selected session's; the list's top border: where new sessions start",
+  ],
 ];
 
 const PROMPT_HELP: HelpRow[] = [
@@ -137,6 +162,9 @@ function splitFirst(text: string) {
 function selectedOrThrow(state: TuiState) {
   if (!state.selected) {
     throw new Error("select a session first");
+  }
+  if (categoryOf(state.selected) !== null) {
+    throw new Error("select a session, not a category");
   }
   return state.selected;
 }
@@ -210,9 +238,11 @@ const handoffCmd: Handler = async (client, state, arg) => {
 const consultCmd: Handler = async (client, state, arg) => {
   const { head, rest } = splitFirst(arg);
   const id = selectedOrThrow(state);
+  const profiles = head.split(",");
+  state.notice = `consulting ${profiles.join(", ")}…`;
   const results = await client.consult({
     id,
-    profiles: head.split(","),
+    profiles,
     question: rest,
     deliver: true,
   });
@@ -262,9 +292,14 @@ const imgCmd: Handler = async (client, state, arg) => {
   return { notice: results.map((r) => r.path ?? `${r.model}: ${r.error}`).join(" · ") };
 };
 
-const cdCmd: Handler = async (_client, state, arg) => {
-  state.cwd = path.resolve(state.cwd, (arg || "~").replace(/^~(?=\/|$)/u, homedir()));
-  return Promise.resolve({ notice: `cwd ${state.cwd}` });
+/** The host resolves the folder; a missing one leaves the cwd as it was. */
+const cdCmd: Handler = async (client, state, arg) => {
+  const next = await client.resolveDir({ path: arg || "~", base: state.cwd });
+  if (next !== state.cwd) {
+    state.cwd = next;
+    state.git = state.sessionGit?.cwd === next ? state.sessionGit.info : null;
+  }
+  return { notice: `cwd ${state.cwd}` };
 };
 
 async function isDirectory(dir: string) {
@@ -277,8 +312,11 @@ async function isDirectory(dir: string) {
 }
 
 const editorCmd: Handler = async (_client, state) => {
-  const selected = state.sessions.find((s) => s.id === state.selected)?.cwd;
-  return { editorDir: selected && (await isDirectory(selected)) ? selected : state.cwd };
+  if (state.remote) {
+    return { notice: "/editor is not supported in remote mode" };
+  }
+  const dir = composerCwd(state);
+  return { editorDir: (await isDirectory(dir)) ? dir : state.cwd };
 };
 
 const permCmd: Handler = async (client, state, arg) => {
@@ -314,9 +352,19 @@ function showPermissions(state: TuiState, id: string, mode: PermissionMode | nul
   state.sessions = state.sessions.map((s) => (s.id === id ? { ...s, permissions: mode } : s));
 }
 
+/** A selected category is renamed (an existing name merges them); a session gets its name in the list. */
 const renameCmd: Handler = async (client, state, arg) => {
-  await client.rename({ id: selectedOrThrow(state), name: arg });
-  return {};
+  const category = categoryOf(state.selected);
+  if (category === null) {
+    await client.rename({ id: selectedOrThrow(state), name: arg });
+    return {};
+  }
+  const name = arg.trim();
+  if (!name) {
+    throw new Error("a category needs a name; /category --clear removes it");
+  }
+  renameCategory(state, category, name);
+  return { store: true, select: categoryId(name), notice: `category "${name}"` };
 };
 
 const curateCmd: Handler = async (client, state, arg) => {
@@ -324,16 +372,54 @@ const curateCmd: Handler = async (client, state, arg) => {
   if (!filter) {
     return { notice: usage("curate") };
   }
+  return curate(client, state, { filter });
+};
+
+/** The marked sessions, the selected category's or the selected session: curated, and placed in categories. */
+export async function curateTargets(client: PanClient, state: TuiState): Promise<CommandResult> {
+  const ids = targets(state);
+  if (ids.length === 0) {
+    return { notice: "select a session first" };
+  }
+  return curate(client, state, { filter: "", ids });
+}
+
+async function curate(client: PanClient, state: TuiState, req: CurateRequest) {
   state.notice = "curating…";
   state.handymanBusy += 1;
   try {
-    const { entries } = await client.curate({ filter });
+    const { entries } = await client.curate({ ...req, categories: categoryNames(state) });
     const ok = entries.filter((e) => e.error === null).length;
     const failed = entries.length - ok;
-    return { notice: failed > 0 ? `curated ${ok} (${failed} failed)` : `curated ${ok}` };
+    const { placed, created } = applyCurated(state, entries);
+    const notice = [
+      failed > 0 ? `curated ${ok} (${failed} failed)` : `curated ${ok}`,
+      ...(placed > 0 ? [`${placed} categorized`] : []),
+      ...created.map((name) => `new category "${name}"`),
+    ].join(" · ");
+    return { notice, ...(placed > 0 ? { store: true as const } : {}) };
   } finally {
     state.handymanBusy -= 1;
   }
+}
+
+/** `/category NAME` puts the targets in it; `--clear` takes them out (all of a selected category's: deletes it). */
+const categoryCmd: Handler = async (_client, state, arg) => {
+  const name = arg.trim();
+  const ids = targets(state);
+  if (!name) {
+    throw new Error(usage("category"));
+  }
+  if (ids.length === 0) {
+    throw new Error("select a session first");
+  }
+  const count = setCategory(state, ids, name === "--clear" ? null : name);
+  if (count === 0) {
+    throw new Error("sub-sessions stay under their root session");
+  }
+  state.marked.clear();
+  const notice = name === "--clear" ? `uncategorized ${count}` : `${count} in category "${name}"`;
+  return Promise.resolve({ store: true, notice });
 };
 
 /** What `/filter` changes: the list's filter, the saved default, or both. */
@@ -395,7 +481,13 @@ function copyReply(state: TuiState, arg: string): CommandResult {
   return clipboard ? { clipboard } : { notice: "no such reply" };
 }
 
-const settingsCmd: Handler = async (client) => ({ settings: await client.settings() });
+const settingsCmd: Handler = async (client, state) => {
+  if (!state.remote) {
+    return { settings: await client.settings() };
+  }
+  const host = await client.hostInfo();
+  return { settings: host, host };
+};
 
 const pruneCmd: Handler = async (client) => {
   const { removed, kept } = await client.pruneWorktrees();
@@ -419,14 +511,33 @@ const answerCmd: Handler = async (client, state, arg) => {
   if (prompt.kind !== "question" || !arg) {
     throw new Error(`${usage("answer")}, for questions`);
   }
-  await client.answer({
+  return answerOnce(client, state, {
     sessionId: prompt.sessionId,
     promptId: prompt.id,
     optionId: TEXT_OPTION,
     text: arg,
   });
-  return {};
 };
+
+const STALE_ANSWER = "no pending request ";
+
+/** Another client answered first: the prompt goes, and the answer is not repeated. */
+async function answerOnce(
+  client: PanClient,
+  state: TuiState,
+  req: AnswerRequest,
+): Promise<CommandResult> {
+  try {
+    await client.answer(req);
+  } catch (error) {
+    if (!(error instanceof Error && error.message.includes(STALE_ANSWER))) {
+      throw error;
+    }
+    state.prompts = state.prompts.filter((p) => !samePrompt(p, req.sessionId, req.promptId));
+    return { notice: "prompt already handled" };
+  }
+  return {};
+}
 
 /** `/model NAME`, `/effort LEVEL`: one setting of the selected session. */
 function settingCmd(name: "model" | "effort"): Handler {
@@ -452,7 +563,7 @@ function parseAmphetamineArg(arg: string, active: boolean) {
   throw new Error(usage("amphetamine"));
 }
 
-function amphetamineResult(next: AmphetamineState): CommandResult {
+function amphetamineResult(next: AmphetamineState, username: string): CommandResult {
   if (!next.active) {
     return { notice: "amphetamine off" };
   }
@@ -461,7 +572,7 @@ function amphetamineResult(next: AmphetamineState): CommandResult {
   }
   return {
     notice: "amphetamine on (idle only · esc closes setup)",
-    output: { text: amphetamineSetup(userInfo().username) },
+    output: { text: amphetamineSetup(username) },
   };
 }
 
@@ -469,7 +580,7 @@ const amphetamineCmd: Handler = async (client, state, arg) => {
   const target = parseAmphetamineArg(arg, state.amphetamine.active);
   const next = await client.amphetamine(target);
   state.amphetamine = next;
-  return amphetamineResult(next);
+  return amphetamineResult(next, state.remote?.username ?? userInfo().username);
 };
 
 const HANDLERS: Record<CommandName, Handler> = {
@@ -484,6 +595,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   perm: permCmd,
   rename: renameCmd,
   curate: curateCmd,
+  category: categoryCmd,
   filter: filterCmd,
   amphetamine: amphetamineCmd,
   settings: settingsCmd,
@@ -514,8 +626,7 @@ export async function answerPrompt(
   if (!optionId) {
     return { notice: "no such option" };
   }
-  await client.answer({ sessionId: prompt.sessionId, promptId: prompt.id, optionId });
-  return {};
+  return answerOnce(client, state, { sessionId: prompt.sessionId, promptId: prompt.id, optionId });
 }
 
 function nothingWaiting(state: TuiState) {
@@ -529,6 +640,50 @@ function nothingWaiting(state: TuiState) {
 /** The attached images, for a request; `state.images` empties once it succeeds. */
 function attached(state: TuiState) {
   return state.images.length > 0 ? { images: state.images } : {};
+}
+
+/** Commands that change nothing on the host: they run while it is lost. */
+const LOCAL_COMMANDS: ReadonlySet<string> = new Set([
+  "help",
+  "filter",
+  "copy",
+  "timeline",
+  "category",
+]);
+
+export function isLocalCommand(state: TuiState, text: string) {
+  if (!text.startsWith("/")) {
+    return false;
+  }
+  const { head } = splitFirst(text.slice(1));
+  return LOCAL_COMMANDS.has(head) || (head === "rename" && categoryOf(state.selected) !== null);
+}
+
+/** What a failed call says; a dropped connection tells "never sent" from "sent, no reply". */
+export interface FailureText {
+  unknown: string;
+  notSent: string;
+}
+
+export const DRAFT_FAILURE: FailureText = {
+  unknown:
+    "Delivery unknown — connection dropped before host replied; draft kept, check transcript before resending",
+  notSent: "Not sent — connection closed; draft kept",
+};
+
+const ACTION_FAILURE: FailureText = {
+  unknown: "Delivery unknown — connection dropped before host replied; check before retrying",
+  notSent: "Not sent — connection closed",
+};
+
+export function failureNotice(error: unknown, text = ACTION_FAILURE) {
+  if (error instanceof DeliveryUnknownError) {
+    return text.unknown;
+  }
+  if (error instanceof NotSentError) {
+    return text.notSent;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function sendPlain(client: PanClient, state: TuiState, text: string): Promise<CommandResult> {

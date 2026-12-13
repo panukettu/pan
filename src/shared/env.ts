@@ -16,6 +16,15 @@ export function terminalEnv(
   return { ...Object.fromEntries(kept), ...command.env };
 }
 
+/** The env for processes pan runs without a terminal: `inherited` without Rex's `REX_*` vars, then `overrides`. */
+export function headlessEnv(
+  inherited: Record<string, string | undefined>,
+  overrides?: Record<string, string>,
+) {
+  const kept = Object.entries(inherited).filter(([key]) => !key.startsWith("REX_"));
+  return { ...Object.fromEntries(kept), ...overrides };
+}
+
 const MASK = "***";
 const ENV_REF = /^\$[A-Za-z_]\w*$/u;
 

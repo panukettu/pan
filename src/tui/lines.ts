@@ -5,20 +5,25 @@ import {
   PROVIDER_COLOR,
   STATE_MARK,
   contextPercent,
+  homed,
   modelName,
-  tildify,
   twoDigits,
 } from "../shared/format.ts";
-import type { PermissionMode, SessionInfo } from "../types.ts";
+import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart } from "./cells.ts";
 import type { Layout } from "./layout.ts";
 import {
-  type GitInfo,
+  composerCwd,
+  composerGit,
   type ListView,
   launchMaxAgents,
   shownPermissions,
+  totalGroups,
+  totalSessions,
   type TuiState,
+  visibleGroups,
+  visibleSessions,
   waitingIds,
 } from "./state.ts";
 import { TONE, type Tone, chunk, clipRow, painted, pill } from "./theme.ts";
@@ -94,14 +99,20 @@ const WORKTREE = /^(?<repo>.+)\/(?:\.claude\/worktrees|\.worktrees)\/(?<tree>.+)
 const FOLDER_CELLS = 40;
 const BRANCH_CELLS = 40;
 
-/** Where new sessions start: `repo/worktree` inside a worktree, else the path under `~`. */
-function folderChunks(cwd: string): TextChunk[] {
+/** A folder: `repo/worktree` inside a worktree, else the path under `~`. */
+function pathChunks(cwd: string, remote: RemoteHost | null): TextChunk[] {
   const { repo, tree } = WORKTREE.exec(cwd)?.groups ?? {};
   if (!repo || !tree) {
-    return [TONE.cyan.fg(clipStart(tildify(cwd), FOLDER_CELLS))];
+    return [TONE.cyan.fg(clipStart(homed(cwd, remote), FOLDER_CELLS))];
   }
   const name = repo.split("/").at(-1) ?? "";
   return [TONE.cyan.fg(name), TONE.subtle.fg("/"), TONE.cyan.fg(clipStart(tree, FOLDER_CELLS))];
+}
+
+/** On a remote host the folder follows its alias: `alias · ~/path`. */
+function folderChunks(cwd: string, remote: RemoteHost | null): TextChunk[] {
+  const path = pathChunks(cwd, remote);
+  return remote ? [TONE.accent.fg(remote.alias), TONE.subtle.fg(DOT), ...path] : path;
 }
 
 function gitChunks(git: GitInfo): TextChunk[] {
@@ -181,11 +192,10 @@ function targetChunks(state: TuiState, width: number): TextChunk[] {
 const NEW_OUTPUT = "↓ new output · end";
 const INFO_RANK = { folder: 1, git: 2, upstream: 6 } as const;
 
-/** Where new sessions start and its branch, dropped from the branch's end on a narrow line. */
-export function whereSegments(state: TuiState): Segment[] {
-  const { git } = state;
+/** A folder and its branch, dropped from the branch's end on a narrow line. */
+function placeSegments(state: TuiState, cwd: string, git: GitInfo | null): Segment[] {
   return [
-    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder, chain: GIT },
+    { chunks: folderChunks(cwd, state.remote), rank: INFO_RANK.folder, chain: GIT },
     { chunks: git ? gitChunks(git) : [], rank: INFO_RANK.git, chain: GIT, glue: "@" },
     {
       chunks: [TONE.subtle.fg(git && !git.upstream ? "(no upstream)" : "")],
@@ -193,6 +203,11 @@ export function whereSegments(state: TuiState): Segment[] {
       chain: GIT,
     },
   ];
+}
+
+/** The composer's folder (the selected session's) and its branch. */
+export function whereSegments(state: TuiState): Segment[] {
+  return placeSegments(state, composerCwd(state), composerGit(state));
 }
 
 /** At the line's right end: a hint while the transcript is scrolled up past new output, then the target's state. */
@@ -257,8 +272,8 @@ function titled(row: Row): Row {
 }
 
 /**
- * The composer's top border in `frame`, the info in it: at the left, the target's profile, where new sessions start
- * and its branch, the target's name; at the right, a hint while the transcript is scrolled up past new output, then
+ * The composer's top border in `frame`, the info in it: at the left, the target's profile, the composer's folder and
+ * its branch, the target's name; at the right, a hint while the transcript is scrolled up past new output, then
  * the target's state.
  */
 export function infoBorder(state: TuiState, layout: Layout, frame: Tone, now = Date.now()) {
@@ -298,6 +313,36 @@ export function borderLine(segments: Segment[], width: number, frame: Tone, corn
 /** The segments that fit `width` cells: left ones from its start, right ones at its end. */
 export function plainLine(segments: Segment[], width: number): Row {
   return clipRow(spread(fitted(segments, width), width), width);
+}
+
+const FILTER_TITLE_CELLS = 16;
+
+function listCount(shown: number, total: number, filtered: boolean) {
+  return filtered ? `${shown}/${total}` : String(shown);
+}
+
+function listTitle(state: TuiState) {
+  const filtered = Boolean(state.filter);
+  const filter = filtered ? ` · filter "${clipCells(state.filter, FILTER_TITLE_CELLS)}"` : "";
+  if (state.view === "groups") {
+    const count = listCount(visibleGroups(state).length, totalGroups(state), filtered);
+    return `groups (${count})${filter} · G sessions`;
+  }
+  const count = listCount(visibleSessions(state).length, totalSessions(state), filtered);
+  const categorized = state.categorized ? " · categorized" : "";
+  return state.view === "archived"
+    ? `archived (${count})${filter} · A sessions`
+    : `sessions (${count})${filter}${categorized}`;
+}
+
+/**
+ * The list's top border `width` cells wide, in `active` (faint without the keys): the list's title at the left;
+ * where new sessions start and its branch at the right.
+ */
+export function listHeadBorder(state: TuiState, width: number, active: Tone | null) {
+  const title: Segment = { chunks: [(active ?? TONE.subtle).fg(listTitle(state))], rank: 0 };
+  const launch = placeSegments(state, state.cwd, state.git).map((s) => ({ ...s, right: true }));
+  return borderLine([title, ...launch], width, active ?? TONE.faint, TOP);
 }
 
 type Mode = ListView | "composer" | "orchestrate" | "history" | "find" | "timeline";
@@ -351,13 +396,32 @@ function hintChunks(hint: string): TextChunk[] {
   return [TONE.accent.fg(hint.slice(0, space)), TONE.subtle.fg(hint.slice(space))];
 }
 
-function connectionChunk(state: TuiState) {
+function localConnectionChunk(state: TuiState) {
   if (state.connection === "open") {
     return chunk("");
   }
   return TONE.red.fg(
     bold(state.connection === "reconnecting" ? "⚠ host lost, reconnecting…" : "⚠ disconnected"),
   );
+}
+
+/** A remote host's alias and one of three states: connected (syncing while a reconnect reloads), reconnecting, disconnected. */
+function remoteConnectionChunk(state: TuiState, alias: string) {
+  if (state.connection === "reconnecting") {
+    return TONE.red.fg(bold(`⚠ ${alias} · reconnecting…`));
+  }
+  if (state.connection !== "open") {
+    return TONE.red.fg(bold(`✗ ${alias} · disconnected`));
+  }
+  return state.syncing
+    ? TONE.yellow.fg(bold(`⚠ ${alias} · syncing…`))
+    : TONE.green.fg(`⇄ ${alias} · connected`);
+}
+
+function connectionChunk(state: TuiState) {
+  return state.remote
+    ? remoteConnectionChunk(state, state.remote.alias)
+    : localConnectionChunk(state);
 }
 
 export function modelLabel(session: SessionInfo) {
@@ -413,7 +477,7 @@ function amphetamineChunk(state: TuiState) {
   return TONE.orange.fg(bold(state.amphetamine.lidClosed ? "⚡ awake+lid" : "⚡ awake"));
 }
 
-/** Keep-awake, a lost host and prompts waiting: they always show. */
+/** Keep-awake, the connection (a remote host's alias with it) and prompts waiting: they always show. */
 export function alertSegments(state: TuiState): Segment[] {
   const waiting = waitingIds(state).length;
   const flag = waiting > 0 ? `⚑ ${waiting} waiting` : "";

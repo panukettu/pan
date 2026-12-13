@@ -9,6 +9,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 
+import { headlessEnv } from "../../shared/env.ts";
 import { VERSION } from "../../shared/version.ts";
 
 /** What one ACP session listens to on the shared connection. */
@@ -136,7 +137,7 @@ export class AgyHost {
   private spawnAcp() {
     return Bun.spawn(["agy", "acp"], {
       cwd: homedir(),
-      env: { ...process.env, ...this.env },
+      env: headlessEnv(process.env, this.env),
       stdin: "pipe",
       stdout: "pipe",
       stderr: "ignore",

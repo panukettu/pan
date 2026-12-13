@@ -64,17 +64,22 @@ function deliver(ws: Socket, entry: Sequenced) {
   }
 }
 
-function publish(stream: Stream, event: PanEvent) {
+function record(stream: Stream, event: PanEvent) {
   stream.seq += 1;
-  const entry = { seq: stream.seq, event };
-  stream.buffer.push(entry);
+  stream.buffer.push({ seq: stream.seq, event });
   if (stream.buffer.length > BUFFER_SIZE) {
     stream.buffer.shift();
+  }
+}
+
+function publish(stream: Stream, event: PanEvent) {
+  if (event.type !== "shell") {
+    record(stream, event);
   }
   let encoded: string | null = null;
   for (const ws of stream.sockets) {
     if (passes(ws.data.filter, event)) {
-      encoded ??= JSON.stringify({ event, seq: entry.seq });
+      encoded ??= JSON.stringify({ event, seq: stream.seq });
       ws.send(encoded);
     }
   }

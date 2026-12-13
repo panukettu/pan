@@ -13,14 +13,15 @@ const keys: KeyStore = {
   },
 };
 
-const client = await connect(new URLSearchParams(location.search).get("url")!, {
+const client = await connect({
+  url: new URLSearchParams(location.search).get("url")!,
   token: "desktop-test",
 });
 if (location.search.includes("offline")) {
   const profiles = client.profiles;
   client.profiles = async () => {
     client.profiles = profiles;
-    throw new Error("pan changed ports");
+    throw new Error("run pan serve");
   };
 }
 createRoot(document.body).render(

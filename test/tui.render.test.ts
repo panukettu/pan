@@ -9,10 +9,12 @@ import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { TuiApp } from "../src/tui/app.ts";
 import { cells } from "../src/tui/cells.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
+import type { TuiStore } from "../src/tui/state.ts";
 import { TONE } from "../src/tui/theme.ts";
 import type {
   ConfigPatch,
   ComposerStyle,
+  GitInfo,
   Item,
   PanLocation,
   Listener,
@@ -20,6 +22,7 @@ import type {
   PanEvent,
   PermissionMode,
   SessionQuery,
+  ShellRequest,
   ToolAction,
   ToolItem,
 } from "../src/types.ts";
@@ -62,6 +65,7 @@ interface RigOptions {
   filter?: string;
   /** overrides config persistence; defaults to recording into `rig.saved` and `rig.patches` */
   saveConfig?: (patch: ConfigPatch) => Promise<void>;
+  saveStore?: (store: TuiStore) => Promise<void>;
   composerStyle?: ComposerStyle;
   panLocation?: PanLocation;
 }
@@ -161,6 +165,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       patches.push(patch);
       if (patch.filter !== undefined) saved.push(patch.filter);
     },
+    saveStore = async () => {},
   } = options;
   const saved: (string | null)[] = [];
   const patches: ConfigPatch[] = [];
@@ -195,6 +200,8 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       panLocation,
       panchestrator: pan.config.panchestrator,
       saveConfig,
+      store: { categorized: false, categories: {} },
+      saveStore,
     },
     terminal,
   );
@@ -1372,9 +1379,14 @@ describe("keys", () => {
     await r.t.mockInput.typeText("/ask");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("usage: /ask"), "the usage notice");
+    await clearComposer(r);
     await r.t.mockInput.typeText("/ask claude,codex");
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes("usage: /ask") && emptyComposer(f), "the usage notice again");
+    await r.until(
+      (f) => f.includes("usage: /ask") && composerRow(f).includes("/ask claude,codex"),
+      "the usage notice again, the draft kept",
+    );
+    await clearComposer(r);
     expect(r.world.saved.size).toBe(1);
     await r.t.mockInput.typeText("/ask is **this** bold");
     r.t.mockInput.pressEnter();
@@ -1588,6 +1600,13 @@ function emptyComposer(frame: string) {
   return /^│› +│/u.test(composerRow(frame));
 }
 
+/** A failed command keeps its draft: opt+a and backspace clear it. */
+async function clearComposer(r: Rig) {
+  r.t.mockInput.pressKey("a", { meta: true });
+  r.t.mockInput.pressBackspace();
+  await r.until((f) => emptyComposer(f), "the cleared composer");
+}
+
 function listBoxWidth(frame: string) {
   const top = frame.split("\n").find((l) => l.includes(" sessions ("))!;
   return Bun.stringWidth(top.slice(0, top.lastIndexOf("╮") + 1));
@@ -1781,6 +1800,7 @@ describe("composer and list pane", () => {
     await r.t.mockInput.typeText("/nope");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("unknown command /nope"), "the unknown command");
+    await clearComposer(r);
     await r.t.mockInput.typeText("//nope x");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("claude heard: /nope x"), "the forced command");
@@ -1898,8 +1918,12 @@ describe("/editor", () => {
 
   test("without a selection, reports a launch failure if the /cd folder is missing", async () => {
     const r = await editorRig({ filter: "agy", ready: (f) => f.includes("no sessions match") });
-    await r.t.mockInput.typeText("/cd missing");
+    const gone = nodePath.join(r.home, "gone");
+    mkdirSync(gone);
+    await r.t.mockInput.typeText(`/cd ${gone}`);
     r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("cwd ") && f.includes("/gone ─"), "the /cd folder");
+    rmSync(gone, { recursive: true });
     await submitEditor(r, "true");
     await r.until(
       (f) => f.includes("could not start editor") && f.includes("ENOENT"),
@@ -2085,6 +2109,43 @@ describe("transcript", () => {
     const typed = await r.until((f) => !f.includes("Subagent Alpha"), "opt+- (–) collapses");
     expect(typed).not.toContain("› –");
     expect(typed).toContain("enter send");
+  });
+
+  test("c lists categories: /category files the selection, `-` opens it, /rename renames it, all kept for the next run", async () => {
+    const stores: TuiStore[] = [];
+    const r = await rig(100, {
+      saveStore: async (store) => {
+        stores.push(store);
+      },
+    });
+    const [only] = await r.pan.sessions();
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/category release");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('1 in category "release"'), "filed in the category");
+    r.t.mockInput.pressEscape();
+    await r.until((f) => !statusRow(f).includes("enter send"), "the list focused");
+    r.t.mockInput.pressKey("c");
+    const filed = await r.until(
+      (f) => f.includes("sessions (2) · categorized"),
+      "the category opened onto the selected session",
+    );
+    expect(filed).toMatch(/≡ .*▾1 release/u);
+    expect(filed).toContain("└─ ");
+
+    r.t.mockInput.pressKey("-");
+    const closed = await r.until((f) => f.includes("sessions (1) · categorized"), "closed");
+    expect(closed).toMatch(/▌≡ .*▸1 release/u);
+    expect(closed).toContain("release · 1 sessions");
+
+    r.t.mockInput.pressKey("-");
+    await r.until((f) => f.includes("sessions (2) · categorized"), "opened again");
+
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/rename shipping");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("▾1 shipping"), "the category renamed");
+    expect(stores.at(-1)).toEqual({ categorized: true, categories: { [only!.id]: "shipping" } });
   });
 
   test("a host with a different version shows a mismatch notice on connect", async () => {
@@ -2594,4 +2655,154 @@ test("shift+opt+e enhances draft, ctrl+n restores original, ctrl+y keeps and tak
   );
   expect(kept).toContain("Enhanced: fix login");
   expect(answers).toEqual([]);
+});
+
+const MAIN: GitInfo = { branch: "main", dirty: false, upstream: true, ahead: 0, behind: 0 };
+const FEAT: GitInfo = { branch: "feat/x", dirty: false, upstream: true, ahead: 0, behind: 0 };
+
+/** The host's git answers by folder; the folders asked, the shells run and cancelled are recorded. */
+function hostCalls(git: (cwd: string) => GitInfo | null) {
+  const calls = { git: [] as string[], shell: [] as ShellRequest[], cancel: [] as string[] };
+  const wrap = (client: PanClient): PanClient =>
+    new Proxy(client, {
+      get: (target, key, receiver) => {
+        if (key === "gitStatus") {
+          return async (cwd: string) => {
+            calls.git.push(cwd);
+            return git(cwd);
+          };
+        }
+        if (key === "shell") {
+          return async (req: ShellRequest) => {
+            calls.shell.push(req);
+            return target.shell(req);
+          };
+        }
+        if (key === "cancelShell") {
+          return async (id: string) => {
+            calls.cancel.push(id);
+            return target.cancelShell(id);
+          };
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  return { calls, wrap };
+}
+
+function listHead(frame: string) {
+  return linesOf(frame).find((line) => line.includes(" sessions (")) ?? "";
+}
+
+/** The composer's top border: the last one that is not the list's. */
+function infoRow(frame: string) {
+  return linesOf(frame).findLast((l) => l.includes("╭─") && !l.includes(" sessions (")) ?? "";
+}
+
+/** Rows that hold `text` alone, in the panel or the transcript. */
+function outputLines(frame: string, text: string) {
+  return linesOf(frame).filter((l) => l.replace(/^▌/u, "").trim() === text).length;
+}
+
+function spanColor(r: Rig, text: string) {
+  const spans = r.t.captureSpans().lines.flatMap((line) => line.spans);
+  return spans.find((span) => span.text.includes(text))?.fg;
+}
+
+/** A claude session started in `home/sub`, selected by a click on its row. */
+async function selectSub(r: Rig) {
+  const sub = nodePath.join(r.home, "sub");
+  mkdirSync(sub);
+  await r.pan.start({ agents: [{ profile: "claude" }], cwd: sub, text: "alpha" });
+  const two = await r.until((f) => f.includes("sessions (2)"), "two sessions");
+  await r.t.mockMouse.click(10, rowOf(two, "alpha"));
+  await r.until((f) => infoRow(f).includes("╭─ claude · "), "the clicked session");
+  return sub;
+}
+
+describe("folders", () => {
+  test("the list's top border names where new sessions start; the composer's, the selected session's folder", async () => {
+    const host = hostCalls((cwd) => (cwd.endsWith("/sub") ? FEAT : MAIN));
+    const r = await rig(140, { wrap: host.wrap });
+    const launch = `${nodePath.basename(r.home)}@main`;
+    const start = await r.until((f) => listHead(f).includes(`${launch} ─╮`), "the launch folder");
+    expect(listHead(start)).toMatch(/^╭─ sessions \(1\) ─+ /u);
+    expect(infoRow(start)).toContain(`╭─ codex · `);
+    expect(infoRow(start)).toContain(launch);
+    const sub = await selectSub(r);
+    const picked = await r.until((f) => infoRow(f).includes("/sub@feat/x"), "its branch");
+    expect(infoRow(picked)).toMatch(/╭─ claude · \S+\/sub@feat\/x · /u);
+    expect(listHead(picked)).toContain(`${launch} ─╮`);
+    expect(host.calls.git).toContain(sub);
+    await r.t.mockMouse.click(10, rowOf(picked, "日本"));
+    const back = await r.until((f) => infoRow(f).includes("╭─ codex · "), "the seeded session");
+    expect(infoRow(back)).toContain(launch);
+    await r.t.mockMouse.click(10, rowOf(back, "alpha"));
+    await r.until((f) => infoRow(f).includes("/sub@feat/x"), "the session's folder again");
+    r.t.mockInput.pressKey("p", { meta: true });
+    const orchestrate = await r.until((f) => f.includes("◈ panchestrator"), "orchestrate mode");
+    expect(infoRow(orchestrate)).toContain(launch);
+    expect(infoRow(orchestrate)).not.toContain("/sub@");
+  });
+});
+
+describe("!command", () => {
+  test("runs in the selected session's folder, streams above the composer, ends green; opt+o expands, ctrl+y dismisses", async () => {
+    const host = hostCalls(() => MAIN);
+    const r = await rig(120, { height: 34, wrap: host.wrap });
+    const sub = await selectSub(r);
+    r.t.mockInput.pressTab();
+    const command = String.raw`printf 'first\n'; sleep 0.4; pwd; echo oops >&2`;
+    await r.t.mockInput.typeText(`!${command}`);
+    await r.until((f) => composerRow(f).includes("oops"), "the typed command");
+    const asked = host.calls.git.length;
+    r.t.mockInput.pressEnter();
+    const live = await r.until((f) => f.includes("first") && f.includes("running"), "live output");
+    expect(live).toContain("esc cancel");
+    expect(emptyComposer(live)).toBe(true);
+    expect(spanColor(r, "  running")).toEqual(TONE.cyan.color);
+    const done = await r.until((f) => f.includes("exit 0"), "the exit status");
+    expect(done).toContain("$ printf 'first");
+    expect(done).toContain(`${nodePath.basename(r.home)}/sub`);
+    expect(done).toContain("oops");
+    expect(done).toContain("ctrl+y ok   opt+o expand");
+    expect(spanColor(r, "  exit 0")).toEqual(TONE.green.color);
+    expect(host.calls.shell).toEqual([expect.objectContaining({ command, cwd: sub })]);
+    await r.until(() => host.calls.git.length > asked, "git read again");
+    r.t.mockInput.pressKey("o", { meta: true });
+    await r.until((f) => outputLines(f, "oops") === 2, "expanded");
+    r.t.mockInput.pressEscape();
+    const closed = await r.until((f) => outputLines(f, "oops") === 1, "closed");
+    expect(statusRow(closed)).toContain("enter send");
+    r.t.mockInput.pressKey("y", { ctrl: true });
+    await r.until((f) => !f.includes("ctrl+y ok"), "dismissed");
+  });
+
+  test("esc cancels a running command and keeps the composer; another waits; a failing one ends red", async () => {
+    const host = hostCalls(() => MAIN);
+    const r = await rig(120, { wrap: host.wrap });
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText(String.raw`!printf 'tick\n'; sleep 5`);
+    r.t.mockInput.pressEnter();
+    await r.until((f) => outputLines(f, "tick") === 1 && f.includes("running"), "live output");
+    r.t.mockInput.pressKey("o", { meta: true });
+    expect(outputLines(await r.frame(), "tick")).toBe(1);
+    await r.t.mockInput.typeText("!echo next; exit 3");
+    r.t.mockInput.pressEnter();
+    const busy = await r.until((f) => f.includes("shell already running (esc cancels)"), "busy");
+    expect(composerRow(busy)).toContain("!echo next; exit 3");
+    r.t.mockInput.pressEscape();
+    const cancelled = await r.until((f) => f.includes("cancelled"), "cancelled");
+    expect(host.calls.cancel).toHaveLength(1);
+    expect(spanColor(r, "  cancelled")).toEqual(TONE.yellow.color);
+    expect(statusRow(cancelled)).toContain("enter send");
+    r.t.mockInput.pressEnter();
+    const failed = await r.until((f) => f.includes("exit 3"), "the failure");
+    expect(failed).not.toContain("shell already running");
+    expect(failed).toContain("next");
+    expect(spanColor(r, "  exit 3")).toEqual(TONE.red.color);
+    r.t.mockInput.pressEscape();
+    const dismissed = await r.until((f) => !f.includes("exit 3"), "dismissed by esc");
+    expect(statusRow(dismissed)).toContain("enter send");
+  });
 });

@@ -28,8 +28,18 @@ export const COMMANDS = {
     usage: "ask|auto|full",
     about: "the selected session's permission mode, and new sessions'",
   },
-  rename: { usage: "[NAME]", about: "the selected session's name in the list; alone clears it" },
-  curate: { usage: "FILTER|all", about: "rename matching sessions using the handyman model" },
+  rename: {
+    usage: "[NAME]",
+    about: "the selected session's name in the list (alone clears it), or the selected category's",
+  },
+  curate: {
+    usage: "FILTER|all",
+    about: "rename matching sessions using the handyman model and place them in categories",
+  },
+  category: {
+    usage: "NAME|--clear",
+    about: "put the marked sessions, or the selection, in a category; --clear takes them out",
+  },
   filter: {
     usage: "[TEXT|PROFILE|2d|N]…",
     about:

@@ -125,6 +125,9 @@ describe("daemon launcher", () => {
     try {
       const { version } = await Bun.file(path.join(import.meta.dir, "..", "package.json")).json();
       expect(await panCli(dir, ["version"])).toBe(`pan ${version}\nhost 0.4.3\n`);
+      const discovered = await panCli(dir, ["discover"]);
+      expect(discovered.trim().split("\n")).toHaveLength(1);
+      expect(JSON.parse(discovered)).toEqual({ port: server.port, version: "0.4.3", token });
       const proc = Bun.spawn([process.execPath, CLI, "ls"], {
         env: { ...process.env, PAN_HOME: dir },
         stdout: "pipe",

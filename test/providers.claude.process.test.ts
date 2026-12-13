@@ -114,7 +114,14 @@ test("claude asks several questions one prompt at a time and replies with every 
 
 test("claude sessions show their model, effort and the main thread's context use, not a sub-agent's or a synthetic reply's", async () => {
   const pan = panOn(driver);
-  const session = await afterFirstTurn(pan, "claude", "SUBAGENT");
+  const { id } = await afterFirstTurn(pan, "claude", "SUBAGENT");
+  // the CLI's settings reply, which names the effort, may land after the turn
+  const deadline = Date.now() + 3000;
+  let session = (await pan.detail(id)).session;
+  while (session.effort === null && Date.now() < deadline) {
+    await Bun.sleep(10);
+    session = (await pan.detail(id)).session;
+  }
   expect(session).toMatchObject({
     model: "fake-sonnet",
     effort: "high",

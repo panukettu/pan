@@ -39,13 +39,13 @@ type LineKind =
   | "title"
   /** alerts, the notice and the key hints at the right */
   | "keys"
-  /** where new sessions start; alerts, the notice and the key hints at the right */
+  /** the composer's folder; alerts, the notice and the key hints at the right */
   | "where-keys"
-  /** where new sessions start; the target's state at the right */
+  /** the composer's folder; the target's state at the right */
   | "where"
   /** the model and permission mode, then the target's profile and name */
   | "model-session"
-  /** the chips; where new sessions start at the right */
+  /** the chips; the composer's folder at the right */
   | "toolbar"
   | "plain";
 

@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { mkdirSync, utimesSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 
-import { connect } from "../src/client/client.ts";
+import { connect, NotSentError } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
 import { Store } from "../src/core/store.ts";
 import { serve } from "../src/server/server.ts";
@@ -24,11 +24,12 @@ const pan = new Pan({
 });
 const token = "e2e-token";
 const server = serve(pan, 0, { token });
+const endpoint = { url: `ws://127.0.0.1:${server.port}/ws`, token };
 let client: PanClient;
 const events: PanEvent[] = [];
 
 beforeAll(async () => {
-  client = await connect(`ws://127.0.0.1:${server.port}/ws`, { token });
+  client = await connect(endpoint);
   client.subscribe((event) => events.push(event));
 });
 
@@ -63,6 +64,69 @@ async function startOne(text: string, profile = "claude") {
   return id;
 }
 
+async function raceAnswers(sessionId: string, promptId: string) {
+  const second = await connect(endpoint);
+  const answer = { sessionId, promptId, optionId: "deny" };
+  try {
+    await expect(second.answer({ ...answer, promptId: "stale" })).rejects.toThrow(
+      "no pending request stale",
+    );
+    const results = await Promise.allSettled([client.answer(answer), second.answer(answer)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")?.reason).toEqual(
+      new Error(`no pending request ${promptId}`),
+    );
+    expect(await second.pending()).toEqual([]);
+  } finally {
+    second.close();
+  }
+}
+
+describe("host defaults and paths over the websocket API", () => {
+  test("reports the host account and session defaults", async () => {
+    expect(await client.hostInfo()).toEqual({
+      homeDir: homedir(),
+      username: userInfo().username,
+      permissions: config.permissions,
+      panchestrator: config.panchestrator,
+      worktree: config.worktree,
+      worktreeCleanup: config.worktreeCleanup,
+    });
+  });
+
+  test("resolves directories on the host and names invalid paths", async () => {
+    const base = tempHome();
+    const project = path.join(base, "project");
+    mkdirSync(project);
+    await Bun.write(path.join(base, "file"), "text");
+    expect(await client.resolveDir({ path: "~", base })).toBe(homedir());
+    expect(await client.resolveDir({ path: "~/.", base })).toBe(homedir());
+    expect(await client.resolveDir({ path: "." })).toBe(homedir());
+    expect(await client.resolveDir({ path: "project", base })).toBe(project);
+    expect(await client.resolveDir({ path: project })).toBe(project);
+    await expect(client.resolveDir({ path: "missing", base })).rejects.toThrow(
+      "no such directory: missing",
+    );
+    await expect(client.resolveDir({ path: "file", base })).rejects.toThrow(
+      "not a directory: file",
+    );
+  });
+
+  test("reports the host working tree and returns null outside a repository", async () => {
+    const cwd = tempHome();
+    expect(Bun.spawnSync(["git", "init", "-b", "wave", cwd]).exitCode).toBe(0);
+    await Bun.write(path.join(cwd, "untracked"), "new");
+    expect(await client.gitStatus(cwd)).toEqual({
+      branch: "wave",
+      dirty: true,
+      upstream: false,
+      ahead: 0,
+      behind: 0,
+    });
+    expect(await client.gitStatus(tmpdir())).toBeNull();
+  });
+});
+
 describe("pan core over the websocket API", () => {
   test("launches all three agents as a group, streams their replies and lists them", async () => {
     const result = await client.start({
@@ -89,7 +153,7 @@ describe("pan core over the websocket API", () => {
     ]);
   });
 
-  test("a permission request waits for an answer from the client", async () => {
+  test("only one client can answer a pending request", async () => {
     const result = await client.start({
       agents: [{ profile: "codex" }],
       cwd: "/work",
@@ -103,7 +167,7 @@ describe("pan core over the websocket API", () => {
     }
     const [prompt] = await client.pending();
     expect(prompt).toMatchObject({ sessionId: id, title: "Bash", detail: "rm -rf build" });
-    await client.answer({ sessionId: id, promptId: prompt?.id ?? "", optionId: "deny" });
+    await raceAnswers(id, prompt?.id ?? "");
     await turnsEnded([id]);
     expect(await lastAssistant(id)).toMatchObject({
       text: "codex heard: PERMIT delete build (deny)",
@@ -340,10 +404,10 @@ describe("pan core over the websocket API", () => {
 
   test("calls on a closed connection reject instead of hanging", async () => {
     const other = serve(pan, 0, { token });
-    const lost = await connect(`ws://127.0.0.1:${other.port}/ws`, { token });
+    const lost = await connect({ url: `ws://127.0.0.1:${other.port}/ws`, token });
     await other.stop(true);
     await Bun.sleep(100);
-    expect(await lost.profiles().catch(String)).toContain("pan connection closed");
+    await expect(lost.profiles()).rejects.toBeInstanceOf(NotSentError);
     lost.close();
   });
 
@@ -1203,6 +1267,8 @@ describe("pan core over the websocket API", () => {
         });
         if (input.text.includes("<draft>")) {
           reply("Fix the OAuth token refresh bug in src/auth.ts");
+        } else if (input.text.includes("Existing categories: auth")) {
+          reply('"OAuth refresh"\ncategory: auth');
         } else {
           reply("Fix OAuth token refresh");
         }
@@ -1217,7 +1283,7 @@ describe("pan core over the websocket API", () => {
       await core.archive({ ids: ["codex:s2"], archived: true });
       const curated = await core.curate({ filter: "all" });
       expect(curated.entries).toEqual([
-        { id: "codex:s1", name: "Fix OAuth token refresh", error: null },
+        { id: "codex:s1", name: "Fix OAuth token refresh", category: null, error: null },
       ]);
       const sessions = await core.sessions();
       expect(sessions.find((s) => s.id === "codex:s1")?.name).toBe("Fix OAuth token refresh");
@@ -1230,6 +1296,16 @@ describe("pan core over the websocket API", () => {
         cwd: homedir(),
       });
       expect(configured).toContainEqual({ effort: "low" });
+
+      const categorized = await core.curate({
+        filter: "",
+        ids: ["codex:s1"],
+        categories: ["auth"],
+      });
+      expect(categorized.entries).toEqual([
+        { id: "codex:s1", name: "OAuth refresh", category: "auth", error: null },
+      ]);
+      expect(fakes.world.sent.at(-1)?.text).toStartWith("Name this session.");
 
       const rewritten = await core.enhance({ draft: "fix auth", cwd: "/repo/app" });
       expect(rewritten).toBe("Fix the OAuth token refresh bug in src/auth.ts");

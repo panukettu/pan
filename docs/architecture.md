@@ -7,30 +7,29 @@
  (agents)                                                 └─ ~/.pan/pan.db (profiles, groups, parent links, names, archived, last seen)
 ```
 
-- `src/types.ts`: every shared type. `PanApi` is the full UI surface; `PanClient` adds `subscribe` and `close`.
-- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), orchestrator policy and wait (`orchestrate.ts`), worker settlement notifications (`notify.ts`), usage board, prompts for handoff/consult/orchestrate/curate/enhance, image generation, and store. Imports nothing from `server/`, `mcp/`, `cli/`, or `tui/` (lint-enforced).
+- `src/types.ts`: every shared type. `PanApi` is the full UI surface. `PanClient` adds `subscribe`, `close`, and optional `disconnect` and `reconnect`.
+- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), shell execution, streaming and cancellation (`shell.ts`), orchestrator policy and wait (`orchestrate.ts`), worker settlement notifications (`notify.ts`), usage board, prompts for handoff/consult/orchestrate/curate/enhance, image generation, and store. Imports nothing from `server/`, `mcp/`, `cli/`, or `tui/` (lint-enforced).
 - `src/providers/<name>/`: one `Driver` per provider: list native sessions, read native history, open/resume a live session (`Handle`: send, interrupt, answer, close), read usage, build native resume command, and delete a saved session (`null` for agy, which can't).
-- `src/shared/`: pure helpers shared across layers: formatting plus the glyph, color, and usage-level tables used by both terminal UIs (`format.ts`), markdown parsing and layout into styled segments (`markdown.ts`), ANSI rendering with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), session list filter parsing and matching (`filter.ts`), provider image types (`images.ts`), transcript text, RPC method list, and `wire`.
+- `src/shared/`: pure helpers shared across layers: formatting plus the glyph, color, and usage-level tables used by both terminal UIs (`format.ts`), markdown parsing and layout into styled segments (`markdown.ts`), ANSI rendering with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), session list filter parsing and matching (`filter.ts`), provider image types (`images.ts`), transcript text, Git status parsing, connection errors, RPC method list, and `wire`.
 - `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, and heartbeats.
-- `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core.
-- `desktop/`: optional Electrobun 2 client. The Bun process reads the daemon file, connects through `pan/client`, presents the native folder picker, and reads the selected folder's Git branch for the prompt. It also validates and saves desktop shortcuts in `$PAN_HOME/desktop/keybindings.json`. The WebKit view stores appearance preferences locally, routes keyboard, menu and palette actions through the same commands, and uses typed RPC for session actions and Pan events. Daemon credentials stay in Bun. The desktop has its own dependencies and SDK so CLI builds can run without Hutch.
+- `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core. Browser-safe: an `EndpointResolver` supplies the URL and token before every dial, `verify` gates each socket, and `PermanentConnectError`, `NotSentError` and `DeliveryUnknownError` (`src/shared/errors.ts`) tell stop-retrying, never-sent and sent-without-reply apart.
+- `desktop/`: optional Electrobun 2 client. The Bun process reads the local daemon port and token from `daemon.json` on each connection through `pan/client`, presents the native folder picker, and reads the selected folder's Git branch for the prompt. It also validates and saves desktop shortcuts in `$PAN_HOME/desktop/keybindings.json`. The WebKit view stores appearance preferences locally, routes keyboard, menu and palette actions through the same commands, and uses typed RPC for session actions and Pan events. Daemon credentials stay in Bun. The desktop has its own dependencies and SDK so CLI builds can run without Hutch.
 - `src/mcp/`: Streamable HTTP MCP handler mounted at `/mcp` on `pan serve`, allowing agents to ask or hand off to each other without per-session subprocesses.
 - `src/cli/`: composition root and `pan` commands:
-  - Daemon startup (`ensureHost`): reads `<home>/daemon.json` (port + token, re-read before every redial) and checks `client.version()` on connect; serializes launchers with a SQLite lock also held by shutdown until sessions release; fails immediately if the daemon dies while booting. One-shot commands run the core in-process when no host is running.
-  - Watches and exit codes: `new` exits 1 if any profile failed; a bounded `-w` watch exits 1 if a reconnect lost events or the host stays unreachable for 30 s. Watches (`-w`, `show -f`) stream reply text (not reasoning); multi-session watches print whole lines prefixed `profile · <id prefix> │`. `show -f` subscribes before fetching the transcript.
+  - Daemon startup (`ensureHost`): reads `<home>/daemon.json` (port + token, re-read before every redial) and checks `client.version()` on every connection; serializes launchers with a SQLite lock also held by shutdown until sessions release; fails immediately if the daemon dies while booting. One-shot commands run the core in-process when no host is running.
+  - Watches and exit codes: `new` exits 1 if any profile failed; a bounded `-w` watch exits 1 if a reconnect lost events or the host stays unreachable for 30 s. Both `-w` and `show -f` exit 1 on a permanent disconnect. Watches stream reply text (not reasoning); multi-session watches print whole lines prefixed `profile · <id prefix> │`. `show -f` subscribes before fetching the transcript.
   - Output and validation: human-readable output (`output.ts`: tables sized in terminal cells, transcripts) is stripped of raw terminal escapes and ANSI-styled (`src/shared/ansi.ts`) on a terminal; `--json` prints API data for scripts. Unknown options and missing IDs or prompts exit 1 with the command's usage line before any host starts.
 - `src/tui/`: OpenTUI terminal UI over a `PanClient`:
-  - `state.ts`: pure state and event reducer.
+  - `state.ts`: pure state and event reducer. `composerCwd` (the selected session's folder, else `cwd`) is where the composer's `folder@branch`, `/editor` and `!command` point; `git` holds the branch of `cwd`, `sessionGit` that of `composerCwd` when it differs. `shell` holds the last `!command`: live `shell` events append to its output (capped at 256 KiB) until the `shell` RPC's result settles it.
   - `theme.ts`: color palette, model pill, and meters.
   - `view.ts`: styled list, transcript, and usage text.
   - `timeline.ts` renders a compact view of the selected session's loaded items. It folds long runs of calls, tracks the selected step by item ID during live updates, and pages through one expanded step. The transcript keeps its own scroll position. Switching sessions with the keyboard starts a fresh timeline at the new session's latest step.
   - `search.ts` searches the rendered transcript or the TUI's in-memory input history. The search field has its own focus and leaves the composer draft in place. Transcript search reuses matches in an unchanged prefix and pauses automatic scrolling while a match is selected. `/copy` reads the original assistant text from the selected timeline.
-  - `bars.ts`: prompt bar (including enhanced-prompt review panel) and terminal title.
-  - `lines.ts` renders the info line in the composer’s top border and selects status line key hints by focus and list view. Its segment groups (target, state, `folder@branch`, alerts, hints) and its border and plain line renderers serve `frame.ts` too.
+  - `bars.ts`: prompt bar (enhanced-prompt review, the selected session's prompt, the `!command` panel, `/ask` answers) and terminal title.
+  - `lines.ts` renders the list's top border (title, and `folder@branch` of `state.cwd`) and the info line in the composer’s top border, and selects status line key hints by focus and list view. Its segment groups (target, state, `folder@branch` of `composerCwd`, alerts, hints) and its border and plain line renderers serve `frame.ts` too.
   - `frame.ts`: the non-classic `composerStyle` layouts. Each `FrameSpec` says where the mascot sits (beside or docked inside the frame) and what the header, top border, rows under the draft, bottom border and status line show. `footGeometry` gives the footer's cells and its `FootShape`.
-  - `git.ts`: cwd branch state from `git status`.
   - `slash.ts`: slash command table and completion.
-  - `settings.ts`: the `/settings` panel: its rows, value stepping and text. A style or side change rebuilds the composer area in place (`relayout`, the mascot re-docked); worktree changes go to the host's `settings`.
+  - `settings.ts`: the `/settings` panel: its rows, value stepping and text. A style or side change rebuilds the composer area in place (`relayout`, the mascot re-docked); worktree changes go to the host's `settings`. On a remote host only the layout rows change; the host's `hostInfo` defaults show read-only.
   - `attach.ts`: clipboard images (`osascript`) and dropped paths.
   - `md.ts`: markdown layout as rows.
   - `commands.ts`: composer commands and help.
@@ -39,9 +38,25 @@
   - `mascot.ts` mounts a standalone listener that inserts its widget before the composer, or inside the frame in a docked style. `mountMascot` returns the function that sizes the left slot. The listener caches `StyledText` frames, drives animation, and derives the mood and its next deadline together.
   - `rex.ts`: program status (OSC 7501) and Rex panes.
   - `app.ts` owns the widgets, keys, and mouse. Its `subscribe` and `emit` methods deliver `TuiEvent` notifications for core events, interaction, draft changes, submission, drawing, animation ticks, suspension and shutdown. The `draft` event marks typing and paste with `typed: true` and programmatic replacements with `typed: false`.
-  - `TuiApp.suspendFor` hands the terminal to a native CLI or `/editor` until the process exits. The TUI and `pan config --edit` share editor selection and argument handling in `src/shared/env.ts`.
+  - `TuiApp.suspendFor` hands the terminal to a native CLI or `/editor` until the process exits. The TUI and `pan config --edit` share editor selection and argument handling in `src/shared/env.ts`. Interactive spawns keep Rex's `REX_*` vars; headless ones (daemon, agent processes, host shell commands) drop them via `headlessEnv`.
 
 To remove the mascot, delete the `mountMascot` import and call in `app.ts`, then remove the two mascot modules and their tests. The unassigned `sideSlot` defaults to zero width and height, so the composer takes the full row.
+
+## Remote Pan (`pan --host ALIAS`)
+
+```
+ laptop                                                         ALIAS (system ssh)
+ pan --host ALIAS ── ssh -T … ALIAS "sh -c 'PATH=… exec pan discover'" ──▶ {port, version, token} of the running daemon
+ TUI ─ PanClient ─ ws://127.0.0.1:<free>/ws ═ ssh -N -L 127.0.0.1:<free>:127.0.0.1:<port> ═▶ pan serve (127.0.0.1)
+```
+
+- `src/cli/commands.ts` branches on `--host` before `ensureHost()`: no local daemon, `daemon.json` or process control. The TUI gets `remote: {alias, homeDir, username}` and the host's `permissions` and `panchestrator` from `hostInfo()`; `saveConfig` keeps only `composerStyle`, `panLocation` and `filter`, and `tui.json` is neither read nor written.
+- `src/cli/remote.ts` (`connectRemote`) passes `connect` an `EndpointResolver` that runs on every dial:
+  - Discovery runs `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o ControlPersist=no -- ALIAS "sh -c 'PATH=… exec pan discover'"` with a 15 s timeout. The reported version must match the local one.
+  - The client owns an `ssh -N` forward with the same private-connection options plus `ExitOnForwardFailure=yes` and `ServerAliveInterval=10`. It listens on a free loopback port and is ready once `/health` answers through it. Closing the endpoint sends `SIGTERM`, then `SIGKILL` after 300 ms if needed. Process exit, `SIGTERM` and `SIGHUP` kill all active forwards immediately.
+  - `verify`: `version()` over the new socket must match before any call, on the first connection and after every reconnect.
+  - Failures: SSH host-key or auth rejection, missing remote pan or `discover`, and a version mismatch throw `PermanentConnectError` (the client goes `disconnected`); a stopped daemon and network errors retry. Only known causes are reported, prefixed with the alias; SSH output, the token and `pan kill` never reach messages. The alias is validated before ssh runs; the token stays out of arguments, environment and saved files.
+- `src/tui/` remote mode resolves `/cd` (`resolveDir`), `folder@branch` (`gitStatus`) and `!command` (`shell`, `cancelShell`) on the host, blocks host-changing actions unless `hostReady` (open and synced), checks the host version before reloading after a reconnect, and refuses file drops, clipboard images, native CLI, Rex panes and `/editor`.
 
 ## ToS boundary
 
