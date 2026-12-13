@@ -481,6 +481,8 @@ export interface PanApi {
   amphetamine: (active?: boolean) => Promise<AmphetamineState>;
   /** the host's worktree settings, the given ones changed first (for this run; the config file is the caller's) */
   settings: (patch?: Partial<HostSettings>) => Promise<HostSettings>;
+  /** removes clean, unused pan worktrees and branches already merged into their base */
+  pruneWorktrees: () => Promise<PruneResult>;
   version: () => Promise<string>;
 }
 
@@ -664,6 +666,11 @@ export interface Worktree {
   branch: string;
   base: string;
   baseCommit: string;
+}
+
+export interface PruneResult {
+  removed: string[];
+  kept: number;
 }
 
 /** How the TUI lays out its composer; "classic" keeps the info line in the top border and the status line under it. */

@@ -397,6 +397,15 @@ function copyReply(state: TuiState, arg: string): CommandResult {
 
 const settingsCmd: Handler = async (client) => ({ settings: await client.settings() });
 
+const pruneCmd: Handler = async (client) => {
+  const { removed, kept } = await client.pruneWorktrees();
+  if (removed.length === 0) {
+    return { notice: kept > 0 ? `nothing to prune (${kept} kept)` : "nothing to prune" };
+  }
+  const suffix = kept > 0 ? ` (${kept} kept)` : "";
+  return { notice: `pruned ${removed.length} worktree(s)${suffix}` };
+};
+
 const versionCmd: Handler = async (client) => ({
   notice: `pan ${VERSION} · host ${await client.version()}`,
 });
@@ -478,6 +487,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   filter: filterCmd,
   amphetamine: amphetamineCmd,
   settings: settingsCmd,
+  prune: pruneCmd,
   version: versionCmd,
   help: helpCmd,
   answer: answerCmd,

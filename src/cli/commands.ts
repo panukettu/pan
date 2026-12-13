@@ -955,6 +955,23 @@ export const COMMANDS: Record<string, Command> = {
     { group: "sessions", args: "ID", about: "stop pan's process for a session" },
     async (c, a) => c.release(a[0] ?? ""),
   ),
+  prune: simple(
+    {
+      group: "sessions",
+      args: "",
+      about: "remove clean, unused pan worktrees and branches already merged into their base",
+    },
+    async (c) => {
+      const result = await c.pruneWorktrees();
+      if (result.removed.length === 0) {
+        return result.kept > 0
+          ? `no merged worktrees to prune (${result.kept} kept)`
+          : "no merged worktrees to prune";
+      }
+      const suffix = result.kept > 0 ? `\n(${result.kept} kept)` : "";
+      return `pruned ${result.removed.length}:\n${result.removed.join("\n")}${suffix}`;
+    },
+  ),
   pending: listing({
     group: "sessions",
     about: "permission requests and questions waiting for you",

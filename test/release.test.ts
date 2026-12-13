@@ -13,7 +13,7 @@ function git(cwd: string, ...args: string[]) {
   return run.stdout.toString().trim();
 }
 
-function makeRepoWithOrigin(version = "0.13.0") {
+async function makeRepoWithOrigin(version = "0.13.0") {
   const root = tempHome();
   const origin = path.join(root, "origin.git");
   const repo = path.join(root, "repo");
@@ -25,7 +25,7 @@ function makeRepoWithOrigin(version = "0.13.0") {
   git(repo, "config", "user.name", "t");
   git(repo, "config", "user.email", "t@t");
   git(repo, "remote", "add", "origin", origin);
-  Bun.write(
+  await Bun.write(
     path.join(repo, "package.json"),
     `${JSON.stringify({ name: "pan", version }, null, 2)}\n`,
   );
@@ -45,7 +45,7 @@ test("semver bump and highestVersion pick max of package.json and tags", () => {
 });
 
 test("preflight passes on clean main synced with origin and warns on sibling worktree ahead", async () => {
-  const { repo } = makeRepoWithOrigin("0.13.2");
+  const { repo } = await makeRepoWithOrigin("0.13.2");
   git(repo, "checkout", "-q", "-b", "pan/main/codex/13-12/01-00");
   git(repo, "commit", "-q", "--allow-empty", "-m", "side work");
   git(repo, "checkout", "-q", "main");
@@ -59,7 +59,7 @@ test("preflight passes on clean main synced with origin and warns on sibling wor
 });
 
 test("preflight fails on side branch, dirty tree, behind origin, or unmerged v* tag", async () => {
-  const { root, origin, repo } = makeRepoWithOrigin("0.13.0");
+  const { root, origin, repo } = await makeRepoWithOrigin("0.13.0");
 
   // Unmerged v0.13.1 tag on a side branch (the exact v0.13.1 incident).
   git(repo, "checkout", "-q", "-b", "pan/main/codex/side");

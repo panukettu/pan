@@ -43,6 +43,10 @@ export const COMMANDS = {
     usage: "",
     about: "inspect and change composerStyle, panLocation, worktree and worktreeCleanup",
   },
+  prune: {
+    usage: "",
+    about: "remove clean, unused pan worktrees and branches already merged into their base",
+  },
   version: { usage: "", about: "this TUI's version and the host's" },
   help: { usage: "", about: "all keys and commands" },
 } as const;
