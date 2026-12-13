@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { Pan } from "../src/core/pan.ts";
@@ -17,10 +17,17 @@ afterAll(async () => {
   await pan.dispose();
 });
 
-function git(cwd: string, ...args: string[]) {
-  const run = Bun.spawnSync(["git", "-C", cwd, ...args], { stderr: "pipe" });
+function gitEnv(cwd: string, env: Record<string, string>, ...args: string[]) {
+  const run = Bun.spawnSync(["git", "-C", cwd, ...args], {
+    stderr: "pipe",
+    env: { ...process.env, ...env },
+  });
   if (run.exitCode !== 0) throw new Error(run.stderr.toString());
   return run.stdout.toString().trim();
+}
+
+function git(cwd: string, ...args: string[]) {
+  return gitEnv(cwd, {}, ...args);
 }
 
 function makeRepo() {
@@ -107,5 +114,228 @@ describe("worktree mode", () => {
     expect(existsSync(source.cwd)).toBe(true);
     await pan.release(target.id);
     expect(existsSync(source.cwd)).toBe(false);
+  });
+
+  test("release and pruneWorktrees remove merged branches, preserve unmerged/dirty, and restore off current base", async () => {
+    const localHome = tempHome();
+    const localRepo = path.join(localHome, "repo");
+    mkdirSync(localRepo, { recursive: true });
+    git(localRepo, "init", "-q", "-b", "main");
+    git(localRepo, "config", "commit.gpgsign", "false");
+    git(
+      localRepo,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "init",
+    );
+
+    const { drivers: localDrivers } = fakeDrivers();
+    const localPan = new Pan({
+      config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "delete" }),
+      drivers: localDrivers,
+    });
+    try {
+      const started = await localPan.start({
+        agents: [{ profile: "claude" }, { profile: "codex" }, { profile: "agy" }],
+        cwd: localRepo,
+        text: "work",
+      });
+      const byProfile = new Map(started.sessions.map((s) => [s.profile, s]));
+      const claude = byProfile.get("claude")!;
+      const codex = byProfile.get("codex")!;
+      const agy = byProfile.get("agy")!;
+
+      // claude: commit + merge into main BEFORE release -> release deletes branch too.
+      await Bun.write(path.join(claude.cwd, "a.txt"), "a\n");
+      git(claude.cwd, "add", "a.txt");
+      git(claude.cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "feat a");
+      const claudeBranch = git(claude.cwd, "rev-parse", "--abbrev-ref", "HEAD");
+      git(localRepo, "merge", "-q", "--ff-only", claudeBranch);
+      await localPan.release(claude.id);
+      expect(existsSync(claude.cwd)).toBe(false);
+      expect(git(localRepo, "branch", "--list", claudeBranch)).toBe("");
+
+      // codex: commit, release (branch kept), then cherry-pick into main -> pruneWorktrees deletes it.
+      await Bun.write(path.join(codex.cwd, "b.txt"), "b\n");
+      git(codex.cwd, "add", "b.txt");
+      git(codex.cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "feat b");
+      const codexBranch = git(codex.cwd, "rev-parse", "--abbrev-ref", "HEAD");
+      const codexSha = git(codex.cwd, "rev-parse", "HEAD");
+      await localPan.release(codex.id);
+      expect(git(localRepo, "branch", "--list", codexBranch)).not.toBe("");
+      git(localRepo, "-c", "user.name=t", "-c", "user.email=t@t", "cherry-pick", codexSha);
+
+      // agy: unmerged commit -> kept by pruneWorktrees.
+      await Bun.write(path.join(agy.cwd, "c.txt"), "c\n");
+      git(agy.cwd, "add", "c.txt");
+      git(agy.cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "unmerged c");
+      const agyBranch = git(agy.cwd, "rev-parse", "--abbrev-ref", "HEAD");
+      await localPan.release(agy.id);
+
+      const pruned = await localPan.pruneWorktrees();
+      expect(pruned.removed).toEqual([codexBranch]);
+      expect(pruned.kept).toBe(1);
+      expect(git(localRepo, "branch", "--list", codexBranch)).toBe("");
+      expect(git(localRepo, "branch", "--list", agyBranch)).not.toBe("");
+
+      // Resuming claude (whose merged branch was deleted) restores off CURRENT main (has a.txt & b.txt).
+      const mainHead = git(localRepo, "rev-parse", "HEAD");
+      await localPan.send({ ids: [claude.id], text: "follow up" });
+      expect(git(claude.cwd, "rev-parse", "HEAD")).toBe(mainHead);
+      expect(existsSync(path.join(claude.cwd, "b.txt"))).toBe(true);
+
+      // Releasing claude again without new commits removes the fresh branch cleanly (baseCommit was updated).
+      await localPan.release(claude.id);
+      expect(git(localRepo, "branch", "--list", claudeBranch)).toBe("");
+
+      // Manually deleted worktree dir (stale git metadata) + dirty worktree + handoff dedupe:
+      const extraPan = new Pan({
+        config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "keep" }),
+        drivers: localDrivers,
+      });
+      try {
+        const s2 = await extraPan.start({
+          agents: [{ profile: "claude" }, { profile: "codex" }],
+          cwd: localRepo,
+          text: "extra",
+        });
+        const [stale, dirty] = s2.sessions;
+        const handed = await extraPan.handoff({
+          from: stale!.id,
+          to: "agy",
+          instruction: "continue",
+        });
+        const staleBranch = git(stale!.cwd, "rev-parse", "--abbrev-ref", "HEAD");
+        await Bun.write(path.join(dirty!.cwd, "untracked.txt"), "keep me");
+        await extraPan.release(stale!.id);
+        await extraPan.release(handed.id);
+        await extraPan.release(dirty!.id);
+        // Delete worktree directory by hand to leave stale git worktree metadata.
+        rmSync(stale!.cwd, { recursive: true, force: true });
+
+        const pruned2 = await extraPan.pruneWorktrees();
+        expect(pruned2.removed).toEqual([staleBranch]);
+        expect(pruned2.kept).toBe(2); // agy (unmerged) + dirty
+        expect(existsSync(dirty!.cwd)).toBe(true);
+        expect(git(localRepo, "branch", "--list", staleBranch)).toBe("");
+      } finally {
+        await extraPan.dispose();
+      }
+    } finally {
+      await localPan.dispose();
+    }
+  });
+
+  test("new worktree emits UI-only notices when origin or newer sibling worktrees are ahead of main", async () => {
+    const localHome = tempHome();
+    const origin = path.join(localHome, "origin.git");
+    const localRepo = path.join(localHome, "repo");
+    const other = path.join(localHome, "other");
+    mkdirSync(origin, { recursive: true });
+    mkdirSync(localRepo, { recursive: true });
+    git(origin, "init", "--bare", "-q", "-b", "main");
+    git(localRepo, "init", "-q", "-b", "main");
+    git(localRepo, "config", "commit.gpgsign", "false");
+    git(localRepo, "remote", "add", "origin", origin);
+    gitEnv(
+      localRepo,
+      { GIT_COMMITTER_DATE: "2026-01-02T00:00:00Z" },
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "init",
+      "--date=2026-01-02T00:00:00Z",
+    );
+    git(localRepo, "push", "-q", "-u", "origin", "main");
+
+    // Older abandoned sibling branch should NOT trigger noise.
+    git(localRepo, "checkout", "-q", "-b", "pan/main/codex/old-stale");
+    gitEnv(
+      localRepo,
+      { GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" },
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "old",
+      "--date=2026-01-01T00:00:00Z",
+    );
+    git(localRepo, "checkout", "-q", "main");
+
+    // Newer sibling branch SHOULD trigger notice.
+    git(localRepo, "checkout", "-q", "-b", "pan/main/codex/fresh-work");
+    gitEnv(
+      localRepo,
+      { GIT_COMMITTER_DATE: "2026-01-03T00:00:00Z" },
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "fresh",
+      "--date=2026-01-03T00:00:00Z",
+    );
+    git(localRepo, "checkout", "-q", "main");
+
+    // Advance origin/main without pulling into localRepo.
+    git(localHome, "clone", "-q", origin, other);
+    git(other, "config", "commit.gpgsign", "false");
+    git(
+      other,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "remote ahead",
+    );
+    git(other, "push", "-q", "origin", "main");
+    const localHeadBefore = git(localRepo, "rev-parse", "HEAD");
+
+    const { drivers: localDrivers } = fakeDrivers();
+    const localPan = new Pan({
+      config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "delete" }),
+      drivers: localDrivers,
+    });
+    try {
+      const started = await localPan.start({
+        agents: [{ profile: "agy" }],
+        cwd: localRepo,
+        text: "check",
+      });
+      const session = started.sessions[0]!;
+      // Still branches off local HEAD (no silent divergence), main untouched.
+      expect(git(session.cwd, "rev-parse", "HEAD")).toBe(localHeadBefore);
+      expect(git(localRepo, "rev-parse", "HEAD")).toBe(localHeadBefore);
+
+      const detail = await localPan.detail(session.id);
+      const notices = detail.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
+      expect(notices.some((n) => n.includes("origin/main is 1 commit(s) ahead"))).toBe(true);
+      expect(notices.some((n) => n.includes("pan/main/codex/fresh-work"))).toBe(true);
+      expect(notices.some((n) => n.includes("pan/main/codex/old-stale"))).toBe(false);
+    } finally {
+      await localPan.dispose();
+    }
   });
 });

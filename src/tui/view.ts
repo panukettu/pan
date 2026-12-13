@@ -230,7 +230,7 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, mar
 }
 
 /** The slice of `count` rows that keeps `index` in view. */
-function windowStart(index: number, count: number, height: number) {
+export function windowStart(index: number, count: number, height: number) {
   return Math.max(0, Math.min(Math.max(0, index) - Math.floor(height / 2), count - height));
 }
 
@@ -348,7 +348,7 @@ function assistantChunks(item: TextItem, view: TranscriptView): TextChunk[] {
   ];
 }
 
-function clock(at: number, now = new Date()) {
+export function clock(at: number, now = new Date()) {
   const date = new Date(at);
   const time = `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`;
   if (date.toDateString() === now.toDateString()) {
@@ -610,6 +610,7 @@ export function transcriptKey(state: TuiState, width: number): unknown[] {
   return [
     state.output,
     state.settings,
+    state.timelinePanel,
     width,
     id,
     provider,

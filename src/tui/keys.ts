@@ -27,6 +27,7 @@ const OPTION_TYPED: Record<string, string> = {
   œ: "o",
   Œ: "O",
   π: "p",
+  "†": "t",
   "–": "-",
   "\u00a0": "space",
 };

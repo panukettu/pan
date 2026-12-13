@@ -25,8 +25,10 @@ import type {
   SessionInfo,
   UsageReport,
 } from "../types.ts";
+import type { Search } from "./search.ts";
 import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
+import type { TimelinePanel } from "./timeline.ts";
 
 export interface Timeline {
   items: Item[];
@@ -144,6 +146,8 @@ export interface TuiState {
   /** the usage panel, else its summary in the status line */
   usageView: UsageView;
   history: History;
+  search: Search | null;
+  timelinePanel: TimelinePanel | null;
   trail: Trail;
   focus: Focus;
   /** animation frame, counted up while a session runs a turn */
@@ -217,6 +221,8 @@ export function initialState({ cwd, permissions, filter, panchestrator }: TuiSta
     images: [],
     usageView: "panel",
     history: { lines: [], at: 0, draft: "" },
+    search: null,
+    timelinePanel: null,
     trail: { ids: [], at: -1 },
     focus: "list",
     spin: 0,
@@ -781,17 +787,20 @@ export function remember(history: History, line: string) {
   history.draft = "";
 }
 
+/** Accept a search result, keeping any edits as the draft after the newest entry. */
+export function recallMatch(history: History, current: string, index: number) {
+  history.draft = unsentText(history, current);
+  history.at = index;
+  return history.lines[index] ?? history.draft;
+}
+
 /** The composer text `delta` lines away in the history (past the newest: the unsent draft); null at either end. */
 export function recall(history: History, current: string, delta: number) {
   const at = Math.max(0, Math.min(history.lines.length, history.at + delta));
   if (at === history.at) {
     return null;
   }
-  if (history.at === history.lines.length) {
-    history.draft = current;
-  }
-  history.at = at;
-  return history.lines[at] ?? history.draft;
+  return recallMatch(history, history.at === history.lines.length ? current : history.draft, at);
 }
 
 /** "profile · title" of a session; the id when it is not listed. */

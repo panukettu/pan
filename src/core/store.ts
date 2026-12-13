@@ -59,6 +59,11 @@ interface WorktreeRow {
   base_commit: string;
 }
 
+function toWorktree(row: WorktreeRow): Worktree {
+  const { repo, path, cwd, branch, base } = row;
+  return { repo, path, cwd, branch, base, baseCommit: row.base_commit };
+}
+
 interface LeaseRow {
   pid: number;
   at: number;
@@ -360,11 +365,17 @@ export class Store {
     const row = this.db
       .query<WorktreeRow, [string]>("select * from worktrees where id = ?1")
       .get(id);
-    if (!row) {
-      return undefined;
-    }
-    const { repo, path, cwd, branch, base } = row;
-    return { repo, path, cwd, branch, base, baseCommit: row.base_commit };
+    return row ? toWorktree(row) : undefined;
+  }
+
+  allWorktrees(): Worktree[] {
+    return this.db.query<WorktreeRow, []>("select * from worktrees").all().map(toWorktree);
+  }
+
+  updateWorktreeBase(repo: string, branch: string, baseCommit: string) {
+    this.db
+      .query("update worktrees set base_commit = ?3 where repo = ?1 and branch = ?2")
+      .run(repo, branch, baseCommit);
   }
 
   worktreeBranches() {

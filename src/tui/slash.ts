@@ -14,6 +14,8 @@ export const COMMANDS = {
     about: "read-only answers above the composer; askProfile unless named",
   },
   answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
+  timeline: { usage: "", about: "browse the selected session one step per row" },
+  copy: { usage: "[N]", about: "copy a reply as Markdown, counting from the latest (1)" },
   model: { usage: "NAME", about: "the selected session's model from its next turn" },
   effort: { usage: "LEVEL", about: "the selected session's reasoning effort from its next turn" },
   img: { usage: "PROMPT", about: "generate an image (OpenRouter or agy)" },
@@ -40,6 +42,10 @@ export const COMMANDS = {
   settings: {
     usage: "",
     about: "inspect and change composerStyle, panLocation, worktree and worktreeCleanup",
+  },
+  prune: {
+    usage: "",
+    about: "remove clean, unused pan worktrees and branches already merged into their base",
   },
   version: { usage: "", about: "this TUI's version and the host's" },
   help: { usage: "", about: "all keys and commands" },

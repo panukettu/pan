@@ -481,6 +481,8 @@ export interface PanApi {
   amphetamine: (active?: boolean) => Promise<AmphetamineState>;
   /** the host's worktree settings, the given ones changed first (for this run; the config file is the caller's) */
   settings: (patch?: Partial<HostSettings>) => Promise<HostSettings>;
+  /** removes clean, unused pan worktrees and branches already merged into their base */
+  pruneWorktrees: () => Promise<PruneResult>;
   version: () => Promise<string>;
 }
 
@@ -630,7 +632,7 @@ export interface Driver {
   list: () => Promise<NativeSession[]>;
   history: (nativeId: string, cwd: string) => Promise<Item[]>;
   open: (opts: OpenOptions, sink: DriverSink) => Promise<Handle>;
-  usage: (profile: Profile) => Promise<UsageReport>;
+  usage: (profile: Profile, refresh?: boolean) => Promise<UsageReport>;
   terminal: (nativeId: string, profile: Profile) => string[];
   /** deletes a saved session; null where the provider can't */
   remove: ((nativeId: string, profile: Profile) => Promise<void>) | null;
@@ -664,6 +666,11 @@ export interface Worktree {
   branch: string;
   base: string;
   baseCommit: string;
+}
+
+export interface PruneResult {
+  removed: string[];
+  kept: number;
 }
 
 /** How the TUI lays out its composer; "classic" keeps the info line in the top border and the status line under it. */

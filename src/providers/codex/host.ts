@@ -26,12 +26,14 @@ interface Incoming {
   error?: { message?: string };
 }
 
+const IDLE_MS = 60_000;
+
 const INITIALIZE = {
   clientInfo: { name: "pan", title: "pan", version: VERSION },
   capabilities: { experimentalApi: true },
 };
 
-/** One `codex app-server` process shared by every codex thread pan drives. */
+/** One `codex app-server` process shared by every codex thread pan drives; idles out when unused. */
 export class CodexHost {
   private proc: LineProc | null = null;
   private ready: Promise<void> | null = null;
@@ -39,9 +41,13 @@ export class CodexHost {
   private readonly pending = new Map<number, Pending>();
   private readonly router = new ThreadRouter();
   private readonly env: Record<string, string>;
+  private readonly idleMs: number;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private busy = 0;
 
-  constructor(env: Record<string, string>) {
+  constructor(env: Record<string, string>, idleMs = IDLE_MS) {
     this.env = env;
+    this.idleMs = idleMs;
   }
 
   isRunning() {
@@ -49,15 +55,28 @@ export class CodexHost {
   }
 
   async request<T, M extends Method = Method>(method: M, params: ParamsOf<M>): Promise<T> {
-    await this.start();
-    return this.send<T>(method, params);
+    this.busy += 1;
+    this.clearIdle();
+    try {
+      await this.start();
+      return await this.send<T>(method, params);
+    } finally {
+      this.busy = Math.max(0, this.busy - 1);
+      this.touchIdle();
+    }
   }
 
   listen(threadId: string, listener: ThreadListener) {
-    return this.router.listen(threadId, listener);
+    this.clearIdle();
+    const unlisten = this.router.listen(threadId, listener);
+    return () => {
+      unlisten();
+      this.touchIdle();
+    };
   }
 
   async dispose() {
+    this.clearIdle();
     const { proc } = this;
     this.proc = null;
     this.ready = null;
@@ -67,6 +86,26 @@ export class CodexHost {
     proc.end();
     proc.proc.kill();
     await proc.proc.exited;
+  }
+
+  private clearIdle() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private touchIdle() {
+    this.clearIdle();
+    if (this.idleMs <= 0 || this.router.size > 0 || this.busy > 0 || !this.proc) {
+      return;
+    }
+    this.idleTimer = setTimeout(() => {
+      if (this.router.size === 0 && this.busy === 0) {
+        void this.dispose();
+      }
+    }, this.idleMs);
+    this.idleTimer.unref();
   }
 
   private async start() {
@@ -180,6 +219,7 @@ export class CodexHost {
     if (this.proc && this.proc !== proc) {
       return;
     }
+    this.clearIdle();
     const error = clip(stderr || `codex app-server exited with ${code}`, 400);
     for (const pending of this.pending.values()) {
       pending.reject(new Error(error));

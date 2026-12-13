@@ -1,14 +1,17 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { utimesSync } from "node:fs";
 import path from "node:path";
 
 import type { CodexHost } from "../src/providers/codex/host.ts";
-import { listThreads, type ListHost } from "../src/providers/codex/index.ts";
+import { codexDriver, listThreads, type ListHost } from "../src/providers/codex/index.ts";
 import { threadItems, threadTitle } from "../src/providers/codex/items.ts";
 import type { ServerNotification } from "../src/providers/codex/protocol/ServerNotification.ts";
 import type { ServerRequest } from "../src/providers/codex/protocol/ServerRequest.ts";
 import type { Thread } from "../src/providers/codex/protocol/v2/Thread.ts";
 import { type ThreadListener, ThreadRouter } from "../src/providers/codex/router.ts";
 import { CodexSession, labelled } from "../src/providers/codex/session.ts";
+import { tempHome } from "./fake-driver.ts";
 import { openOptions } from "./fakes/harness.ts";
 
 const fixture = path.join(import.meta.dir, "fixtures", "codex-thread.json");
@@ -155,4 +158,180 @@ test("codex prompts from a sub-agent thread are labelled", () => {
   };
   expect(labelled(prompt, message, "parent")?.title).toBe("sub-agent abcdef12: shell");
   expect(labelled(prompt, message, "abcdef123456")?.title).toBe("shell");
+});
+
+function writeStateDb(file: string, rows: unknown[][]) {
+  const db = new Database(file);
+  db.run(`CREATE TABLE threads (
+    id TEXT PRIMARY KEY,
+    cwd TEXT NOT NULL,
+    source TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    name TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    preview TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    updated_at_ms INTEGER,
+    model TEXT,
+    reasoning_effort TEXT
+  )`);
+  const insert = db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  for (const row of rows) {
+    insert.run(...(row as Parameters<typeof insert.run>));
+  }
+  db.close();
+}
+
+test("codex listing reads newest state_*.sqlite (including mcp) without booting codex app-server", async () => {
+  const home = tempHome();
+  const oldDb = path.join(home, "state_6.sqlite");
+  writeStateDb(oldDb, [
+    ["stale", "/old", "cli", 0, null, "Old DB", "Old DB", 100, 100_000, null, null],
+  ]);
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(oldDb, past, past);
+  writeStateDb(path.join(home, "state_5.sqlite"), [
+    ["t1", "/work/a", "vscode", 0, "Named thread", "raw", "preview", 200, 200_500, "gpt-6", "high"],
+    ["t2", "/work/b", "mcp", 0, null, "Fallback", "MCP body", 150, null, null, null],
+    ["t-arch", "/work/c", "cli", 1, null, "Archived", "Archived", 300, 300_000, null, null],
+    ["t-sub", "/work/d", '{"subagent":{}}', 0, null, "Sub", "Sub", 400, 400_000, null, null],
+    [
+      "t-custom",
+      "/work/f",
+      '{"custom":"x"}',
+      0,
+      null,
+      "Custom",
+      "Custom",
+      450,
+      450_000,
+      null,
+      null,
+    ],
+    ["t-unk", "/work/g", "unknown", 0, null, "Unk", "Unk", 460, 460_000, null, null],
+    ["t-empty", "/work/e", "cli", 0, null, "", "", 500, 500_000, null, null],
+  ]);
+  let requests = 0;
+  const host = {
+    isRunning: () => false,
+    request: async () => {
+      requests += 1;
+      return Promise.resolve({ data: [], nextCursor: null });
+    },
+    dispose: async () => Promise.resolve(),
+  } as unknown as CodexHost;
+
+  const driver = codexDriver({ codexHome: home, host: () => host });
+  const listed = await driver.list();
+  expect(requests).toBe(0);
+  expect(listed).toEqual([
+    {
+      nativeId: "t1",
+      title: "Named thread",
+      lastMessage: "",
+      cwd: "/work/a",
+      updatedAt: 200_500,
+      model: "gpt-6",
+      effort: "high",
+      context: null,
+      busyElsewhere: false,
+    },
+    {
+      nativeId: "t2",
+      title: "MCP body",
+      lastMessage: "",
+      cwd: "/work/b",
+      updatedAt: 150_000,
+      model: null,
+      effort: null,
+      context: null,
+      busyElsewhere: false,
+    },
+  ]);
+});
+
+test("codex listing falls back to thread/list when state db is missing or incompatible", async () => {
+  const brokenHome = tempHome();
+  const db = new Database(path.join(brokenHome, "state_5.sqlite"));
+  db.run("CREATE TABLE wrong (id TEXT)");
+  db.close();
+
+  const errors: string[] = [];
+  const savedWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    errors.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    let calls = 0;
+    const host = {
+      isRunning: () => false,
+      request: async () => {
+        calls += 1;
+        return Promise.resolve({ data: [{ ...thread, id: `rpc-${calls}` }], nextCursor: null });
+      },
+      dispose: async () => Promise.resolve(),
+    } as unknown as CodexHost;
+
+    const missing = codexDriver({ codexHome: "/nonexistent", host: () => host });
+    expect((await missing.list()).map((s) => s.nativeId)).toEqual(["rpc-1"]);
+
+    const broken = codexDriver({ codexHome: brokenHome, host: () => host });
+    expect((await broken.list()).map((s) => s.nativeId)).toEqual(["rpc-2"]);
+    expect((await broken.list()).map((s) => s.nativeId)).toEqual(["rpc-3"]);
+    expect(errors).toHaveLength(1);
+  } finally {
+    process.stderr.write = savedWrite;
+  }
+});
+
+test("codex usage caches while idle and refreshes on reset, live host, or force", async () => {
+  let running = false;
+  let calls = 0;
+  let resetsAt: number | null = Math.floor(Date.now() / 1000) + 3600;
+  const host = {
+    isRunning: () => running,
+    request: async () => {
+      calls += 1;
+      return Promise.resolve({
+        rateLimits: {
+          planType: "pro",
+          credits: null,
+          primary: { usedPercent: calls * 10, windowDurationMins: 300, resetsAt },
+          secondary: null,
+        },
+      });
+    },
+    dispose: async () => Promise.resolve(),
+  } as unknown as CodexHost;
+
+  const driver = codexDriver({ codexHome: "/nonexistent", host: () => host });
+  const profile = { id: "codex", provider: "codex" as const };
+
+  const first = await driver.usage(profile, false);
+  expect(calls).toBe(1);
+  expect(first.windows[0]?.usedPercent).toBe(10);
+
+  // Idle background poll reuses cached report while window hasn't reset.
+  const cached = await driver.usage(profile, false);
+  expect(calls).toBe(1);
+  expect(cached.windows[0]?.usedPercent).toBe(10);
+
+  // Explicit refresh fetches even when idle.
+  resetsAt = Math.floor(Date.now() / 1000) - 10;
+  const forced = await driver.usage(profile, true);
+  expect(calls).toBe(2);
+  expect(forced.windows[0]?.usedPercent).toBe(20);
+
+  // Past resetsAt invalidates the idle cache on the next background poll.
+  resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  const afterReset = await driver.usage(profile, false);
+  expect(calls).toBe(3);
+  expect(afterReset.windows[0]?.usedPercent).toBe(30);
+
+  // Running host refreshes even on background polls.
+  running = true;
+  const live = await driver.usage(profile, false);
+  expect(calls).toBe(4);
+  expect(live.windows[0]?.usedPercent).toBe(40);
 });

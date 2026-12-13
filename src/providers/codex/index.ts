@@ -10,6 +10,7 @@ import type { ThreadListResponse } from "./protocol/v2/ThreadListResponse.ts";
 import type { ThreadReadResponse } from "./protocol/v2/ThreadReadResponse.ts";
 import type { ThreadSourceKind } from "./protocol/v2/ThreadSourceKind.ts";
 import { CodexSession } from "./session.ts";
+import { codexHome, listStoredThreads } from "./store.ts";
 
 const PAGE_SIZE = 200;
 /** Safety stop for `thread/list` pagination (PAGE_SIZE × MAX_PAGES threads). */
@@ -113,24 +114,58 @@ async function readUsage(host: CodexHost) {
   return usageReport(response);
 }
 
-export function codexDriver(): Driver {
+export interface CodexDriverOptions {
+  /** builds the host for an env; tests pass a fake */
+  host?: (env: Record<string, string>) => CodexHost;
+  /** codex home directory holding `state_*.sqlite` */
+  codexHome?: string;
+  /** configured default codex profile so its env applies to the default host */
+  profile?: Profile;
+}
+
+function usageExpired(report: UsageReport) {
+  const now = Date.now();
+  return report.windows.some((w) => w.resetsAt !== null && w.resetsAt <= now);
+}
+
+async function readCachedUsage(
+  host: CodexHost,
+  profileId: string,
+  cache: Map<string, UsageReport>,
+  refresh: boolean,
+) {
+  const cached = cache.get(profileId);
+  if (!refresh && !host.isRunning() && cached && !cached.error && !usageExpired(cached)) {
+    return cached;
+  }
+  const report = await readUsage(host);
+  cache.set(profileId, report);
+  return report;
+}
+
+export function codexDriver(options: CodexDriverOptions = {}): Driver {
+  const makeHost = options.host ?? ((env) => new CodexHost(env));
   const hosts = new Map<string, CodexHost>();
+  const cachedUsage = new Map<string, UsageReport>();
   const hostFor = (profile: Profile) => {
-    const host = hosts.get(profile.id) ?? new CodexHost(profileEnv(profile));
+    const host = hosts.get(profile.id) ?? makeHost(profileEnv(profile));
     hosts.set(profile.id, host);
     return host;
   };
-  const defaultHost = hostFor({ id: "codex", provider: "codex" });
+  const defaultProfile = options.profile ?? { id: "codex", provider: "codex" };
+  const defaultHost = hostFor(defaultProfile);
+  const storeHome = options.codexHome ?? codexHome(profileEnv(defaultProfile));
   return {
     provider: "codex",
-    list: async () => listThreads(defaultHost),
+    list: async () => listStoredThreads(storeHome) ?? listThreads(defaultHost),
     history: async (nativeId) => readThread(defaultHost, nativeId),
     open: async (opts, sink) => {
       const session = new CodexSession(hostFor(opts.profile), sink);
       await session.open(opts);
       return session;
     },
-    usage: async (profile) => readUsage(hostFor(profile)),
+    usage: async (profile, refresh = false) =>
+      readCachedUsage(hostFor(profile), profile.id, cachedUsage, refresh),
     remove: async (nativeId, profile) => {
       await hostFor(profile).request<ThreadDeleteResponse>("thread/delete", { threadId: nativeId });
     },

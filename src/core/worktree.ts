@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import nodePath from "node:path";
 
 import { twoDigits } from "../shared/format.ts";
-import type { Worktree } from "../types.ts";
+import type { PruneResult, Worktree } from "../types.ts";
 
 /** Where and for whom a new session's worktree is made. */
 export interface WorktreeSpec {
@@ -22,18 +22,38 @@ interface GitRun {
   err: string;
 }
 
-async function git(cwd: string, args: string[]): Promise<GitRun> {
+const FETCH_TIMEOUT_MS = 4000;
+const FETCH_TTL_MS = 30_000;
+const fetchTimes = new Map<string, number>();
+
+function gitEnv() {
+  return {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_SSH_COMMAND: process.env["GIT_SSH_COMMAND"] ?? "ssh -o BatchMode=yes",
+  };
+}
+
+async function git(cwd: string, args: string[], timeoutMs = 0): Promise<GitRun> {
   const proc = Bun.spawn(["git", "-C", cwd, ...args], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
+    env: gitEnv(),
   });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { ok: code === 0, out: out.trim(), err: err.trim() };
+  const timer = timeoutMs > 0 ? setTimeout(() => proc.kill(), timeoutMs) : null;
+  try {
+    const [out, err, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { ok: code === 0, out: out.trim(), err: err.trim() };
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 async function gitOrThrow(cwd: string, args: string[]) {
@@ -70,6 +90,43 @@ async function baseName(repo: string) {
   return branch === "HEAD" ? gitOrThrow(repo, ["rev-parse", "--short", "HEAD"]) : branch;
 }
 
+function splitUpstream(upstream: string): [string, string] | null {
+  const slash = upstream.indexOf("/");
+  if (slash <= 0 || slash === upstream.length - 1) {
+    return null;
+  }
+  return [upstream.slice(0, slash), upstream.slice(slash + 1)];
+}
+
+async function upstreamTarget(cwd: string) {
+  const repo = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  if (!repo.ok) {
+    return null;
+  }
+  const base = await git(repo.out, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  if (!base.ok || base.out === "HEAD" || base.out.startsWith("pan/")) {
+    return null;
+  }
+  const upstream = await git(repo.out, ["rev-parse", "--abbrev-ref", "@{upstream}"]);
+  const parts = upstream.ok ? splitUpstream(upstream.out) : null;
+  return parts ? { repo: repo.out, upstream: upstream.out, parts } : null;
+}
+
+/** Best-effort narrow fetch of the checked-out branch's upstream; safe to run outside the worktree lock. */
+export async function fetchBase(cwd: string) {
+  const target = await upstreamTarget(cwd);
+  if (!target) {
+    return;
+  }
+  const key = `${target.repo}\0${target.upstream}`;
+  const now = Date.now();
+  if (now - (fetchTimes.get(key) ?? 0) < FETCH_TTL_MS) {
+    return;
+  }
+  fetchTimes.set(key, now);
+  await git(target.repo, ["fetch", "--quiet", target.parts[0], target.parts[1]], FETCH_TIMEOUT_MS);
+}
+
 /**
  * A new branch `pan/<base>/<label>/<dd-mm>/<hh-mm>` off the current commit, checked out under
  * `<home>/worktrees/<repo>/`. Null outside a git repo or in one without commits: the session runs in place.
@@ -100,17 +157,115 @@ function worktreePath(home: string, repo: string, branch: string) {
   return nodePath.join(home, "worktrees", nodePath.basename(repo), leaf);
 }
 
+async function commitTime(repo: string, ref: string) {
+  const res = await git(repo, ["log", "-1", "--format=%ct", ref]);
+  return res.ok ? Number(res.out) : 0;
+}
+
+async function upstreamNotice(tree: Worktree) {
+  if (tree.base.startsWith("pan/")) {
+    return null;
+  }
+  const upstream = await git(tree.repo, ["rev-parse", "--abbrev-ref", `${tree.base}@{upstream}`]);
+  if (!upstream.ok) {
+    return null;
+  }
+  const ahead = await git(tree.repo, [
+    "rev-list",
+    "--count",
+    `${tree.baseCommit}..${upstream.out}`,
+  ]);
+  const n = Number(ahead.out);
+  return ahead.ok && n > 0 ? `${upstream.out} is ${n} commit(s) ahead of ${tree.base}` : null;
+}
+
+async function siblingLabel(tree: Worktree, ref: string, baseTime: number) {
+  const count = await git(tree.repo, [
+    "rev-list",
+    "--cherry-pick",
+    "--right-only",
+    "--count",
+    `${tree.baseCommit}...${ref}`,
+  ]);
+  const n = Number(count.out);
+  if (!count.ok || n <= 0) {
+    return null;
+  }
+  const tagged = await git(tree.repo, ["tag", "--points-at", ref, "v*"]);
+  const newer = (await commitTime(tree.repo, ref)) > baseTime;
+  return newer || (tagged.ok && Boolean(tagged.out)) ? `${ref} (+${n})` : null;
+}
+
+async function siblingNotice(tree: Worktree) {
+  const refs = await git(tree.repo, [
+    "for-each-ref",
+    "--format=%(refname:short)",
+    `refs/heads/pan/${tree.base}/`,
+  ]);
+  if (!refs.ok || !refs.out) {
+    return null;
+  }
+  const baseTime = await commitTime(tree.repo, tree.baseCommit);
+  const siblings = refs.out.split("\n").filter((r) => r && r !== tree.branch);
+  const labels: string[] = [];
+  for (const ref of siblings) {
+    const label = await siblingLabel(tree, ref, baseTime);
+    if (label) {
+      labels.push(label);
+    }
+  }
+  return labels.length > 0 ? `Other worktrees ahead of ${tree.base}: ${labels.join(", ")}` : null;
+}
+
+/** UI-only notices when `tree`'s base lags its upstream or newer/tagged sibling pan worktrees. */
+export async function worktreeNotices(tree: Worktree): Promise<string[]> {
+  const [upstream, siblings] = await Promise.all([upstreamNotice(tree), siblingNotice(tree)]);
+  return [upstream, siblings].filter((note): note is string => note !== null);
+}
+
 async function hasCommits(tree: Worktree) {
   const ahead = await git(tree.repo, ["rev-list", "--count", `${tree.baseCommit}..${tree.branch}`]);
   return !ahead.ok || ahead.out !== "0";
 }
 
-/** Removes the worktree, and its branch when that has no commits beyond the base. */
+/** True only when `branch` is provably merged into local `refs/heads/<base>`; conservative on uncertainty. */
+async function isMerged(repo: string, base: string, branch: string) {
+  if (!branch.startsWith("pan/") || !(await branchExists(repo, base))) {
+    return false;
+  }
+  const baseRef = `refs/heads/${base}`;
+  const ancestor = await git(repo, ["merge-base", "--is-ancestor", branch, baseRef]);
+  if (ancestor.ok) {
+    return true;
+  }
+  const merges = await git(repo, ["rev-list", "--merges", "--count", `${baseRef}..${branch}`]);
+  if (!merges.ok || merges.out !== "0") {
+    return false;
+  }
+  const cherry = await git(repo, ["cherry", baseRef, branch]);
+  return cherry.ok && !cherry.out.split("\n").some((line) => line.startsWith("+"));
+}
+
+async function branchDeletable(tree: Worktree) {
+  if (!tree.branch.startsWith("pan/")) {
+    return false;
+  }
+  return !(await hasCommits(tree)) || (await isMerged(tree.repo, tree.base, tree.branch));
+}
+
+/** Removes the worktree, and its branch when that has no unmerged commits beyond the base. */
 export async function removeWorktree(tree: Worktree) {
-  await gitOrThrow(tree.repo, ["worktree", "remove", "--force", tree.path]);
-  if (!(await hasCommits(tree))) {
+  if (existsSync(tree.path)) {
+    await gitOrThrow(tree.repo, ["worktree", "remove", "--force", tree.path]);
+  }
+  if ((await branchExists(tree.repo, tree.branch)) && (await branchDeletable(tree))) {
     await gitOrThrow(tree.repo, ["branch", "-D", tree.branch]);
   }
+}
+
+async function isClean(path: string) {
+  const status = await git(path, ["status", "--porcelain"]);
+  return status.ok && !status.out;
 }
 
 /** `removeWorktree`, unless it has uncommitted changes or untracked files (ignored ones go with it). */
@@ -118,20 +273,93 @@ export async function removeCleanWorktree(tree: Worktree) {
   if (!existsSync(tree.path)) {
     return;
   }
-  const status = await git(tree.path, ["status", "--porcelain"]);
-  if (status.ok && !status.out) {
+  if (await isClean(tree.path)) {
     await removeWorktree(tree);
   }
 }
 
-/** Checks a removed worktree out again where it was, on its branch, or on a new one off its base. */
-export async function restoreWorktree(tree: Worktree) {
+async function restoreCommit(tree: Worktree) {
+  const base = await git(tree.repo, ["rev-parse", "--verify", `refs/heads/${tree.base}`]);
+  return base.ok ? base.out : tree.baseCommit;
+}
+
+/** Checks a removed worktree out again where it was, on its branch, or on a new one off current base. */
+export async function restoreWorktree(tree: Worktree): Promise<Worktree> {
+  let updated = tree;
   if (!existsSync(tree.path)) {
     await gitOrThrow(tree.repo, ["worktree", "prune"]);
-    const args = (await branchExists(tree.repo, tree.branch))
-      ? [tree.path, tree.branch]
-      : ["-b", tree.branch, tree.path, tree.baseCommit];
-    await gitOrThrow(tree.repo, ["worktree", "add", "-q", ...args]);
+    if (await branchExists(tree.repo, tree.branch)) {
+      await gitOrThrow(tree.repo, ["worktree", "add", "-q", tree.path, tree.branch]);
+    } else {
+      const target = await restoreCommit(tree);
+      await gitOrThrow(tree.repo, ["worktree", "add", "-q", "-b", tree.branch, tree.path, target]);
+      updated = { ...tree, baseCommit: target };
+    }
   }
   mkdirSync(tree.cwd, { recursive: true });
+  return updated;
+}
+
+async function pruneOne(tree: Worktree): Promise<"removed" | "kept" | "skip"> {
+  if (!tree.branch.startsWith("pan/")) {
+    return "skip";
+  }
+  const hasDir = existsSync(tree.path);
+  const hasBranch = await branchExists(tree.repo, tree.branch);
+  if (!hasDir && !hasBranch) {
+    return "skip";
+  }
+  if (hasDir && !(await isClean(tree.path))) {
+    return "kept";
+  }
+  if (hasBranch && !(await branchDeletable(tree))) {
+    return "kept";
+  }
+  await removeWorktree(tree);
+  return "removed";
+}
+
+function uniqueByPath(trees: Worktree[]) {
+  const seen = new Map<string, Worktree>();
+  for (const tree of trees) {
+    if (!seen.has(tree.path)) {
+      seen.set(tree.path, tree);
+    }
+  }
+  return [...seen.values()];
+}
+
+async function safePruneOne(tree: Worktree): Promise<"removed" | "kept" | "skip"> {
+  try {
+    return await pruneOne(tree);
+  } catch {
+    return "kept";
+  }
+}
+
+async function pruneRepoMetadata(trees: Worktree[]) {
+  const repos = new Set(trees.map((t) => t.repo));
+  for (const repo of repos) {
+    await git(repo, ["worktree", "prune"]);
+  }
+}
+
+/** Removes clean, unused pan worktrees and branches already merged into their local base. */
+export async function pruneWorktrees(
+  trees: Worktree[],
+  isInUse: (tree: Worktree) => boolean,
+): Promise<PruneResult> {
+  const removed: string[] = [];
+  let kept = 0;
+  const active = uniqueByPath(trees).filter((tree) => !isInUse(tree));
+  await pruneRepoMetadata(active);
+  for (const tree of active) {
+    const outcome = await safePruneOne(tree);
+    if (outcome === "removed") {
+      removed.push(tree.branch);
+    } else if (outcome === "kept") {
+      kept += 1;
+    }
+  }
+  return { removed, kept };
 }

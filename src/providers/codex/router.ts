@@ -67,6 +67,10 @@ export class ThreadRouter {
     this.learnItem(message.params?.item);
   }
 
+  get size() {
+    return this.threads.size;
+  }
+
   all() {
     return [...this.threads.values()];
   }

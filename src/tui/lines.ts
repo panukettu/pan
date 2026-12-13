@@ -198,7 +198,11 @@ export function whereSegments(state: TuiState): Segment[] {
 /** At the line's right end: a hint while the transcript is scrolled up past new output, then the target's state. */
 export function stateSegments(state: TuiState, now: number): Segment[] {
   return [
-    { chunks: [TONE.accent.fg(state.unseen ? NEW_OUTPUT : "")], rank: 0, right: true },
+    {
+      chunks: [TONE.accent.fg(state.unseen && !state.timelinePanel ? NEW_OUTPUT : "")],
+      rank: 0,
+      right: true,
+    },
     { chunks: [TONE.subtle.fg(infoStatus(state, now))], rank: 0, right: true },
   ];
 }
@@ -296,24 +300,37 @@ export function plainLine(segments: Segment[], width: number): Row {
   return clipRow(spread(fitted(segments, width), width), width);
 }
 
-type Mode = ListView | "composer" | "orchestrate";
+type Mode = ListView | "composer" | "orchestrate" | "history" | "find" | "timeline";
 
 /** Key hints, most useful first: a narrow line keeps the first ones; `?` lists every key. */
 const KEYS: Record<Mode, string[]> = {
   sessions: [
     "enter write",
     "? help",
+    "t timeline",
     "opt+p orchestrate",
     "space mark",
     "ctrl+f filter",
+    "f find",
     "G groups",
     "A archived",
-    "opt+d archive",
     "q quit",
+    "opt+d archive",
+    "y copy",
   ],
   groups: ["enter write to group", "? help", "space mark group", "G sessions", "A archived"],
   archived: ["A sessions", "? help", "opt+d unarchive", "ctrl+f filter", "q quit"],
-  composer: ["enter send", "esc list", "/ commands", "shift+opt+e enhance", "↑↓ history"],
+  composer: [
+    "enter send",
+    "esc list",
+    "/ commands",
+    "opt+t timeline",
+    "shift+opt+e enhance",
+    "ctrl+r history",
+  ],
+  timeline: ["enter toggle", "esc close", "↑↓ steps", "pgup/pgdn page", "end latest"],
+  history: ["enter edit", "esc cancel", "↑↓ matches", "ctrl+r older"],
+  find: ["enter older", "esc close", "↑↓ matches"],
   orchestrate: ["enter launch", "shift+tab perm", "opt+↑↓ max", "opt+p / esc cancel"],
 };
 
@@ -369,6 +386,9 @@ function sessionChunks(state: TuiState): TextChunk[] {
 }
 
 function modeOf(state: TuiState): Mode {
+  if (state.timelinePanel) {
+    return "timeline";
+  }
   if (state.focus === "orchestrate") {
     return "orchestrate";
   }
@@ -414,7 +434,7 @@ function statusSegments(state: TuiState): Segment[] {
 
 /** The key hints of the focus at the line's right end, the most useful kept on a narrow line. */
 export function hintSegments(state: TuiState): Segment[] {
-  return KEYS[modeOf(state)].map((h, i): Segment => ({
+  return KEYS[state.search?.mode ?? modeOf(state)].map((h, i): Segment => ({
     chunks: hintChunks(h),
     rank: hintRank(i),
     right: true,

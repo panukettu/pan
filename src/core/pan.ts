@@ -43,6 +43,7 @@ import type {
   PermissionMode,
   Profile,
   ProviderId,
+  PruneResult,
   SendRequest,
   SessionDetail,
   SessionInfo,
@@ -65,7 +66,7 @@ import {
   generateImages,
   imageFileName,
 } from "./img.ts";
-import { lastReply, latestMessage } from "./items.ts";
+import { lastReply, latestMessage, notice } from "./items.ts";
 import { LiveSession } from "./live.ts";
 import { ModelCatalog } from "./model-catalog.ts";
 import { WorkerNotifier } from "./notify.ts";
@@ -96,9 +97,12 @@ import { type Seen, type SessionMeta, Store } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
 import {
   createWorktree,
+  fetchBase,
+  pruneWorktrees,
   removeCleanWorktree,
   removeWorktree,
   restoreWorktree,
+  worktreeNotices,
 } from "./worktree.ts";
 
 const LIST_TTL_MS = 3000;
@@ -491,6 +495,17 @@ async function firstTurn(live: LiveSession, req: StartRequest) {
   await live.send(req);
 }
 
+async function emitWorktreeNotices(live: LiveSession, tree: Worktree) {
+  try {
+    const notices = await worktreeNotices(tree);
+    for (const text of notices) {
+      live.apply({ type: "item", item: notice(text) });
+    }
+  } catch {
+    return;
+  }
+}
+
 /** The core service. Every UI talks to this, in-process or through the server. */
 export class Pan implements PanClient {
   readonly config: Config;
@@ -512,6 +527,7 @@ export class Pan implements PanClient {
   private readonly turnConsults = new Map<string, Set<AbortController>>();
   /** per calling session id: in-flight `wait_sessions` calls (woken by `send`, suppress push dupes) */
   private readonly activeWaits = new Map<string, Set<ActiveWait>>();
+  private readonly restoring = new Set<string>();
   private readonly notifier: WorkerNotifier;
   private readonly listeners = new Set<Listener>();
   private readonly board: UsageBoard;
@@ -527,9 +543,12 @@ export class Pan implements PanClient {
     const defaultAgy =
       options.config.profiles.find((p) => p.id === "agy") ??
       options.config.profiles.find((p) => p.provider === "agy");
+    const defaultCodex =
+      options.config.profiles.find((p) => p.id === "codex") ??
+      options.config.profiles.find((p) => p.provider === "codex");
     this.drivers = options.drivers ?? {
       claude: claudeDriver(claudeDirs(options.config.profiles)),
-      codex: codexDriver(),
+      codex: codexDriver(defaultCodex ? { profile: defaultCodex } : {}),
       agy: agyDriver(defaultAgy ? { profile: defaultAgy } : {}),
     };
     this.board = new UsageBoard(options.config.profiles, this.drivers);
@@ -857,9 +876,12 @@ export class Pan implements PanClient {
     }
   }
 
-  /** A live session (a handoff's, say) still works in the worktree. */
+  /** A live or restoring session (a handoff's, say) still works in the worktree. */
   private inUse(tree: Worktree) {
-    return [...this.live.values()].some((l) => l.info.cwd.startsWith(tree.path));
+    return (
+      this.restoring.has(tree.path) ||
+      [...this.live.values()].some((l) => l.info.cwd.startsWith(tree.path))
+    );
   }
 
   async handoff(req: HandoffRequest) {
@@ -869,6 +891,21 @@ export class Pan implements PanClient {
     const git = await gitSnapshot(source.session.cwd);
     await live.send({ text: handoffPrompt({ ...source, git }, target.id, req.instruction) });
     return live.info;
+  }
+
+  private async withRestored<T>(id: string, fn: (tree: Worktree | undefined) => Promise<T>) {
+    const existing = this.store.worktree(id);
+    if (existing) {
+      this.restoring.add(existing.path);
+    }
+    try {
+      const tree = await this.restoredWorktree(id);
+      return await fn(tree);
+    } finally {
+      if (existing) {
+        this.restoring.delete(existing.path);
+      }
+    }
   }
 
   private async openHandoffReserved(
@@ -881,8 +918,9 @@ export class Pan implements PanClient {
       this.reserveSlots(rootId, [target]);
     }
     try {
-      const tree = await this.restoredWorktree(source.session.id);
-      return await this.openHandoff(source, target, permissions, tree);
+      return await this.withRestored(source.session.id, async (tree) =>
+        this.openHandoff(source, target, permissions, tree),
+      );
     } finally {
       if (rootId) {
         this.releaseSlots(rootId, 1);
@@ -1025,6 +1063,12 @@ export class Pan implements PanClient {
     this.config.worktree = worktree;
     this.config.worktreeCleanup = worktreeCleanup;
     return Promise.resolve({ worktree, worktreeCleanup });
+  }
+
+  async pruneWorktrees(): Promise<PruneResult> {
+    return this.withWorktreeLock(async () =>
+      pruneWorktrees(this.store.allWorktrees(), (tree) => this.inUse(tree)),
+    );
   }
 
   async pending() {
@@ -1240,8 +1284,7 @@ export class Pan implements PanClient {
       this.reserveSlots(rootId, [profile]);
     }
     try {
-      await this.restoredWorktree(info.id);
-      return await this.openResume(info, profile);
+      return await this.withRestored(info.id, async () => this.openResume(info, profile));
     } finally {
       if (rootId) {
         this.releaseSlots(rootId, 1);
@@ -1321,10 +1364,14 @@ export class Pan implements PanClient {
   /** The session's worktree, checked out again if `release` removed it. */
   private async restoredWorktree(id: string) {
     const tree = this.store.worktree(id);
-    if (tree) {
-      await this.withWorktreeLock(async () => restoreWorktree(tree));
+    if (!tree) {
+      return undefined;
     }
-    return tree;
+    const updated = await this.withWorktreeLock(async () => restoreWorktree(tree));
+    if (updated.baseCommit !== tree.baseCommit) {
+      this.store.updateWorktreeBase(tree.repo, tree.branch, updated.baseCommit);
+    }
+    return updated;
   }
 
   /** One worktree per new session in `worktree` mode, serialized so parallel `start` calls don't race git. */
@@ -1332,6 +1379,7 @@ export class Pan implements PanClient {
     if (mode !== "worktree") {
       return [];
     }
+    await fetchBase(cwd);
     return this.withWorktreeLock(async () => {
       const trees: (Worktree | null)[] = [];
       const reserved = this.store.worktreeBranches();
@@ -1372,14 +1420,16 @@ export class Pan implements PanClient {
     if (!tree) {
       return this.open(spec);
     }
+    let live: LiveSession;
     try {
-      const live = await this.open({ ...spec, cwd: tree.cwd });
+      live = await this.open({ ...spec, cwd: tree.cwd });
       this.store.putWorktree(live.info.id, tree);
-      return live;
     } catch (error) {
       await this.withWorktreeLock(async () => removeWorktree(tree));
       throw error;
     }
+    await emitWorktreeNotices(live, tree);
+    return live;
   }
 
   private refuseDisposed() {

@@ -150,13 +150,14 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - Pasted text keeps its lines, `alt+enter` adds a line, and the composer supports at most 4 rows.
 - Images: `ctrl+v` attaches the clipboard's image (a screenshot on macOS); image files dropped on the terminal (or their absolute paths pasted) attach instead of inserting text. They show as `▣ name.png` above the composer and send with the next message, `/new`, or `/ask`; `⌫` in an empty composer drops the last attachment. Other dropped files stay as paths in the text for the agent to read.
 - `↑` on the first line / `↓` on the last line recall sent lines.
+- `ctrl+r` from the composer or list searches prompts and commands sent during this TUI run, newest first. Type to filter, then use `ctrl+r` or `↑` for older matches and `↓` for newer ones. `enter` recalls the full text for editing. `esc` returns to your draft.
 - Typing `/` suggests commands with descriptions (`pan`'s own first, then the selected session's).
 - `tab` completes commands, and after `/model ` or `/effort ` completes the selected session's models or its model's efforts (listed as you type).
 - `opt+a` selects the whole draft (`opt+c` copies it, backspace clears it).
 - `shift+opt+e` (`É`) rewrites the drafted prompt via the `handyman` model and shows an `enhanced prompt` review panel above the composer (`ctrl+y` keeps it, `ctrl+n` restores the original draft; editing or submitting keeps it).
 - `opt+d` (`∂`) archives the marked or selected session (unarchives in the archived view).
 - Each session keeps its own unsent draft when switching sessions.
-- `opt+j` / `opt+k` select the session below / above; `opt+h` / `opt+l` go back / forward through the sessions selected this run (also works in the list).
+- `opt+j` / `opt+k` select the session below / above. `opt+h` / `opt+l` go back / forward through the sessions selected this run. These keys work in the composer, list, and timeline.
 - `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
 - `opt+space` marks / unmarks the selected session for a shared message (`space` in the list).
 - At 80 columns by 22 rows or larger, an animated pan mascot sits to the left of the composer (inside its panel in the `docked` styles); `"panLocation": "right"` in the config moves it to the right. It starts `happy`.
@@ -167,11 +168,17 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 #### Copy
 
+- `y` in the list or `/copy` in the composer copies the selected session's latest nonempty assistant reply as original Markdown via OSC 52, including text off screen. During streaming it copies the text received so far. `/copy 2` copies the previous reply, and so on. Use `//copy` for a provider's own command.
 - Dragging over text (e.g. the transcript) selects it and copies on release via OSC 52 (some terminals require enabling clipboard writes). `opt+c` copies a selection again.
-- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+-` `–`, `opt+space` NBSP).
+- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+t` `†`, `opt+-` `–`, `opt+space` NBSP).
 
 #### Output / thinking
 
+- `alt+t` (`opt+t` on Mac) or `ctrl+o` toggles the compact timeline from the composer or list. You can also press `t` in the list or run `/timeline`. Switching sessions with `opt+h/j/k/l` keeps the timeline open at the new session's latest step.
+- Each row previews a message, thought, tool call, or notice. Runs of more than six calls show the first and last two with a count of hidden calls and failures.
+- Use `↑↓` or `k`/`j` to move and `enter` to reveal hidden calls or toggle the selected step's details. `pgup`/`pgdn` page through the list or an open step. `home` goes to the first step and `end` follows new steps. `esc` returns to the transcript with your draft intact.
+- `f` in the list or `ctrl+t` from either pane finds literal text in the displayed transcript, ignoring case. `enter` or `↑` goes to the next older match, `↓` or `shift+enter` goes newer, and `esc` closes search at the match. `end` in the list returns to live output. Expand with `e` before searching for hidden tool output.
+- While searching or browsing the timeline, the status line still shows waiting requests. Press `esc` or `ctrl+c` to close the panel and see the request and its answer keys.
 - Work between messages collapses to the latest thought and one row per run of similar calls (`✓ Explored 3 files, 1 search  a.ts · b.ts · TODO`, `✓ Ran 2 commands  make · ls`, `✓ Edited 1 file  plan.md`). A failed call shows its input and first + last lines. `e` expands / collapses every call and thought for the selected session.
 - Groups: `G` toggles group view (`space` marks a group for input; `enter` marks and opens the composer). In the sessions view, `g` marks the selected session's group.
 
@@ -182,7 +189,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - The usage panel shrinks below 130 columns; below 100 columns it moves above the sessions with a source's windows side by side, wrapping under its label. Window labels too long for the side panel get their own row.
 - `opt+u` steps through usage views: panel → one-line summary in the sessions box's bottom border → no usage → panel. Without enough rows for the panel, the summary moves to the border automatically.
 - On narrow screens the status line prioritizes alerts, the model bracket, and the first two key hints. The info line prioritizes the profile and name.
-- `q` or `ctrl+c` quits.
+- `q` in the list or `ctrl+c` outside search and the timeline quits.
 
 ### desktop draft
 

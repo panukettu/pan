@@ -48,5 +48,6 @@ Thumbs.db
 
 # agents
 /.agents/*
+/.agent-temp/
 /.claude/*
 /.remember/*

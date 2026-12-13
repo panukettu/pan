@@ -3,6 +3,7 @@ import {
   type CliRenderer,
   CliRenderEvents,
   createCliRenderer,
+  InputRenderableEvents,
   type KeyBinding,
   decodePasteBytes,
   type KeyEvent,
@@ -50,7 +51,6 @@ import { keyName, optionLetter } from "./keys.ts";
 import {
   barRows,
   BORDER,
-  composerLines,
   COMPOSER_ROWS,
   draftRows,
   fitUsage,
@@ -65,6 +65,7 @@ import {
 import { infoBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
+import { Search, type SearchMode, searchPane } from "./search.ts";
 import { type SettingsPanel, movedPanel, steppedSetting } from "./settings.ts";
 import { completeSlash } from "./slash.ts";
 import {
@@ -79,6 +80,7 @@ import {
   nextWaiting,
   type Output,
   recall,
+  recallMatch,
   remember,
   type QuickKey,
   quickOption,
@@ -110,6 +112,7 @@ import {
   visit,
 } from "./state.ts";
 import { TONE, type Tone } from "./theme.ts";
+import { TimelinePanel } from "./timeline.ts";
 import {
   groupList,
   listRowId,
@@ -122,7 +125,8 @@ import {
   usageRows,
 } from "./view.ts";
 
-type Actions = Record<string, () => unknown>;
+type Action = () => unknown;
+type Actions = Record<string, Action>;
 
 /** What the TUI tells the terminal besides the renderer's frames. */
 export interface Terminal {
@@ -146,7 +150,9 @@ interface Widgets {
   usage: TextRenderable;
   scroll: ScrollBoxRenderable;
   log: TextRenderable;
+  timeline: TextRenderable;
   prompt: TextRenderable;
+  search: ReturnType<typeof searchPane>;
   info: TextRenderable;
   composerRow: BoxRenderable;
   foot: BoxRenderable;
@@ -279,7 +285,14 @@ function transcriptPane(ctx: RenderContext) {
   });
   const log = new TextRenderable(ctx, { id: "log", content: "" });
   scroll.add(log);
-  return { scroll, log };
+  const timeline = new TextRenderable(ctx, {
+    id: "timeline",
+    visible: false,
+    flexGrow: 1,
+    height: 0,
+    wrapMode: "none",
+  });
+  return { scroll, log, timeline };
 }
 
 /** Enter sends; alt+enter (shift+enter where the terminal tells it apart) starts a new line. */
@@ -469,12 +482,13 @@ function layout(renderer: CliRenderer, spec: FrameSpec | null, pan: PanLocation)
   const top = topPane(ctx);
   const log = transcriptPane(ctx);
   const lines = linePanes(ctx);
-  for (const child of [top.top, log.scroll, lines.prompt]) {
+  const search = searchPane(ctx);
+  for (const child of [top.top, log.scroll, log.timeline, lines.prompt, search.bar]) {
     root.add(child);
   }
   const input = composerArea(ctx, root, lines.status, spec, pan);
   renderer.root.add(root);
-  return { root, ...top, ...log, ...lines, ...composerWidgets(input), pan };
+  return { root, ...top, ...log, ...lines, search, ...composerWidgets(input), pan };
 }
 
 /** The composer's row at the root's foot, the status line under it; a framed style's sits under its frame. */
@@ -534,6 +548,7 @@ export class TuiApp {
   private drawn: unknown[] = [];
   /** the output drawn last, to scroll when it opens or closes */
   private drawnOutput: Output | null = null;
+  private pendingOutput: string | null = null;
 
   constructor(client: PanClient, renderer: CliRenderer, init: TuiInit, terminal: Terminal) {
     this.client = client;
@@ -545,9 +560,20 @@ export class TuiApp {
     const { composerStyle, panLocation } = init;
     this.style = { composerStyle, panLocation };
     this.w = layout(renderer, frameOf(composerStyle), panLocation);
-    this.w.scroll.verticalScrollBar.onChange = () => this.onScrolled();
-    this.w.listBox.onMouseDown = (event) => this.onListClick(event);
+    this.wirePanes();
     this.wireComposer();
+  }
+
+  private wirePanes() {
+    const { scroll, listBox, timeline } = this.w;
+    scroll.verticalScrollBar.onChange = () => this.onScrolled();
+    listBox.onMouseDown = (event) => this.onListClick(event);
+    timeline.onMouseScroll = ({ scroll: wheel }) => {
+      if (wheel?.direction === "up" || wheel?.direction === "down") {
+        this.state.timelinePanel?.scroll(wheel.direction === "up" ? -1 : 1);
+        this.drawTimeline();
+      }
+    };
   }
 
   /** The composer's handlers; a click on it or a line of its frame writes there. */
@@ -565,9 +591,7 @@ export class TuiApp {
 
   private focusComposer() {
     this.emit({ type: "interact" });
-    if (this.state.focus !== "orchestrate") {
-      this.setFocus("composer");
-    }
+    this.setFocus(this.state.focus === "orchestrate" ? "orchestrate" : "composer");
   }
 
   async run() {
@@ -586,6 +610,7 @@ export class TuiApp {
   }
 
   private listen() {
+    this.w.search.input.on(InputRenderableEvents.INPUT, () => this.updateSearch());
     this.unsubscribe = this.client.subscribe((event) => this.onEvent(event));
     this.renderer.keyInput.on("keypress", (key: KeyEvent) => this.guard(this.onKey(key)));
     this.renderer.on(CliRenderEvents.RESIZE, () => this.redraw());
@@ -759,7 +784,19 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
+  private switchTranscript(id: string | null) {
+    if (id === this.state.selected) {
+      return;
+    }
+    if (id && this.state.timelinePanel) {
+      this.state.timelinePanel = new TimelinePanel();
+    } else if (this.state.search || this.state.timelinePanel) {
+      this.setFocus(this.state.focus);
+    }
+  }
+
   private async select(id: string | null) {
+    this.switchTranscript(id);
     this.state.enhanced = null;
     this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
     this.state.output = null;
@@ -841,7 +878,7 @@ export class TuiApp {
     const sessions = visibleSessions(this.state);
     const index = sessions.findIndex((s) => s.id === this.state.selected);
     const next = sessions[Math.max(0, Math.min(sessions.length - 1, index + delta))];
-    if (next) {
+    if (next && next.id !== this.state.selected) {
       this.guard(this.select(next.id));
     }
   }
@@ -1026,19 +1063,34 @@ export class TuiApp {
     await this.apply(answerPrompt(this.client, this.state, (options) => quickOption(options, key)));
   }
 
-  /** Global keys first (they work while the composer has focus), then focus-specific ones. */
   private async onKey(key: KeyEvent) {
     this.emit({ type: "interact" });
-    const action = this.globalAction(key);
-    if (!action) {
-      return this.onPlainKey(key);
+    if (this.state.search) {
+      return this.onSearchKey(key, this.state.search);
     }
-    key.preventDefault();
-    await action();
-    return this.scheduleRedraw();
+    const option = optionLetter(key) ?? "";
+    const shared = this.sessionAction(key, option);
+    if (!shared && this.state.timelinePanel) {
+      return this.onTimelineKey(key, this.state.timelinePanel);
+    }
+    const action = shared ?? this.globalAction(key, option);
+    return action ? this.runKeyAction(key, action) : this.onPlainKey(key);
   }
 
-  private globalAction(key: KeyEvent) {
+  private async runKeyAction(key: KeyEvent, action: Action) {
+    key.preventDefault();
+    await action();
+    this.scheduleRedraw();
+  }
+
+  private sessionAction(key: KeyEvent, option: string) {
+    if (option === "t" || (key.ctrl && key.name === "o")) {
+      return () => this.toggleTimeline();
+    }
+    return this.sessionNavigation[option];
+  }
+
+  private globalAction(key: KeyEvent, option: string) {
     const step = this.maxAgentStep(key);
     if (step) {
       return step;
@@ -1049,7 +1101,7 @@ export class TuiApp {
     if (key.shift && key.name === "tab") {
       return async () => this.cyclePermissions();
     }
-    return this.optionActions[optionLetter(key) ?? ""];
+    return this.optionActions[option];
   }
 
   /** In orchestrate mode only; a ctrl+opt+shift+cmd hyper key carries meta. */
@@ -1066,6 +1118,8 @@ export class TuiApp {
     y: async () => this.okKey(),
     n: async () => this.denyKey(),
     f: () => this.startFilter(),
+    r: () => this.openSearch("history"),
+    t: () => this.openSearch("find"),
     v: async () => this.pasteImage(),
   };
 
@@ -1113,18 +1167,21 @@ export class TuiApp {
     down: () => stepMaxAgents(this.state, -1),
   };
 
+  private readonly sessionNavigation: Actions = {
+    h: () => this.retrace(-1),
+    j: () => this.move(1),
+    k: () => this.move(-1),
+    l: () => this.retrace(1),
+  };
+
   /** In the list and the composer alike. */
   private readonly optionActions: Actions = {
     a: () => this.w.composer.selectAll(),
     c: () => this.copySelected(),
     d: async () => this.toggleArchive(),
     E: async () => this.enhanceDraft(),
-    j: () => this.move(1),
-    k: () => this.move(-1),
     o: async () => this.keepAnswer(),
     O: async () => this.openAnswer(),
-    h: () => this.retrace(-1),
-    l: () => this.retrace(1),
     p: () => this.toggleOrchestrate(),
     "-": async () => this.toggleChildren(),
     space: () => this.toggleMark(),
@@ -1333,7 +1390,11 @@ export class TuiApp {
   /** A new prompt the user may not be looking at: another session's, or the composer isn't in use. */
   private wantsBell(prompt: PendingPrompt) {
     const known = this.state.prompts.some((p) => samePrompt(p, prompt.sessionId, prompt.id));
-    const seen = prompt.sessionId === this.state.selected && this.state.focus === "composer";
+    const seen =
+      prompt.sessionId === this.state.selected &&
+      this.state.focus === "composer" &&
+      !this.state.search &&
+      !this.state.timelinePanel;
     return !known && !seen;
   }
 
@@ -1357,6 +1418,9 @@ export class TuiApp {
       space: () => this.toggleMark(),
       "-": async () => this.toggleChildren(),
       e: () => this.toggleToolOutput(),
+      f: () => this.openSearch("find"),
+      t: () => this.toggleTimeline(),
+      y: async () => this.apply(runComposer(this.client, this.state, "/copy")),
       g: () => this.markGroup(),
       G: () => this.setView(this.state.view === "groups" ? "sessions" : "groups"),
       A: () => this.setView(this.state.view === "archived" ? "sessions" : "archived"),
@@ -1407,16 +1471,122 @@ export class TuiApp {
   private async onListKey(key: KeyEvent) {
     const actions = { ...this.listActions(), ...this.viewActions() };
     const action = actions[keyName(key)];
-    if (!action) {
+    if (action) {
+      await this.runKeyAction(key, action);
+    }
+  }
+
+  private toggleTimeline() {
+    if (this.state.timelinePanel) {
+      return this.setFocus(this.state.focus);
+    }
+    if (this.state.settings || !this.state.selected) {
       return;
     }
+    this.closeOutput();
+    this.w.composer.blur();
+    this.state.timelinePanel = new TimelinePanel();
+    this.redraw();
+  }
+
+  private onTimelineKey(key: KeyEvent, panel: TimelinePanel) {
     key.preventDefault();
-    try {
-      await action();
-    } catch (error) {
-      this.state.notice = error instanceof Error ? error.message : String(error);
+    const name = keyName(key);
+    if (key.ctrl ? key.name === "c" : ["escape", "q", "t"].includes(name)) {
+      return this.toggleTimeline();
     }
-    this.scheduleRedraw();
+    if (key.ctrl || key.meta) {
+      return;
+    }
+    const actions: Actions = {
+      up: () => panel.move(-1),
+      k: () => panel.move(-1),
+      down: () => panel.move(1),
+      j: () => panel.move(1),
+      home: () => panel.move(-Infinity),
+      end: () => panel.move(Infinity),
+      pageup: () => panel.page(-1),
+      pagedown: () => panel.page(1),
+      return: () => panel.toggle(),
+      kpenter: () => panel.toggle(),
+    };
+    actions[name]?.();
+    this.drawTimeline();
+  }
+
+  private openSearch(mode: SearchMode) {
+    if (this.state.settings || (mode === "find" && !this.state.selected)) {
+      return;
+    }
+    this.closeOutput();
+    this.redraw();
+    this.w.composer.blur();
+    const { bar, label, input } = this.w.search;
+    bar.visible = true;
+    label.content = ` ${mode} › `;
+    input.value = "";
+    this.state.search = new Search(mode, this.w.log.content, this.transcriptLoaded());
+    this.updateSearch();
+    input.focus();
+  }
+
+  private updateSearch() {
+    const { search } = this.state;
+    if (search) {
+      search.update(this.w.search.input.value, this.state.history.lines);
+      this.showMatch(search);
+    }
+  }
+
+  private showMatch(search: Search) {
+    if (search.mode === "find") {
+      search.draw(this.w.log, this.w.scroll);
+    } else {
+      this.scheduleRedraw();
+    }
+    this.w.search.count.content = search.counter;
+  }
+
+  private onSearchKey(key: KeyEvent, search: Search) {
+    const actions: Actions = {
+      escape: () => this.setFocus(this.state.focus),
+      up: () => search.step(-1),
+      down: () => search.step(1),
+      return: () => this.acceptSearch(search, key.shift),
+      kpenter: () => this.acceptSearch(search, key.shift),
+      linefeed: () => this.acceptSearch(search, key.shift),
+      ...(key.ctrl ? { r: () => search.step(-1), c: () => this.setFocus(this.state.focus) } : {}),
+    };
+    const action = actions[key.name];
+    if (action) {
+      key.preventDefault();
+      action();
+      if (this.state.search) {
+        this.showMatch(search);
+      }
+    }
+  }
+
+  private acceptSearch(search: Search, reverse: boolean) {
+    if (search.mode === "find") {
+      search.step(reverse ? 1 : -1);
+      return;
+    }
+    const index = search.historyIndex;
+    if (index !== undefined) {
+      this.setFocus(this.state.focus === "list" ? "composer" : this.state.focus);
+      this.state.enhanced = null;
+      this.setDraft(recallMatch(this.state.history, this.w.composer.plainText, index));
+    }
+  }
+
+  private closeSearch() {
+    if (this.state.search) {
+      this.state.search.close(this.w.log, this.w.scroll);
+      this.state.search = null;
+      this.w.search.input.blur();
+      this.w.search.bar.visible = false;
+    }
   }
 
   private startFilter() {
@@ -1587,16 +1757,16 @@ export class TuiApp {
     await this.reveal(session.id);
     this.state.focus = "composer";
     this.setDraft("");
-    this.w.composer.focus();
+    if (!this.state.search && !this.state.timelinePanel) {
+      this.w.composer.focus();
+    }
   }
 
   private async applyResult(result: CommandResult) {
     this.state.notice = result.editorDir
       ? await this.openEditor(result.editorDir)
       : (result.notice ?? "");
-    if (result.output !== undefined) {
-      this.state.output = result.output;
-    }
+    this.showPanel(result);
     if (result.reveal) {
       await this.reveal(result.reveal);
     } else if (result.select) {
@@ -1605,6 +1775,16 @@ export class TuiApp {
     }
     if (result.defaultFilter !== undefined) {
       await this.host.saveConfig({ filter: result.defaultFilter });
+    }
+  }
+
+  private showPanel(result: CommandResult) {
+    if (result.output !== undefined) {
+      this.setFocus(this.state.focus);
+      this.state.output = result.output;
+    }
+    if (result.timeline) {
+      this.toggleTimeline();
     }
     if (result.settings) {
       this.openSettings(result.settings);
@@ -1674,7 +1854,12 @@ export class TuiApp {
 
   private async apply(pending: Promise<CommandResult>) {
     try {
-      await this.applyResult(await pending);
+      const result = await pending;
+      if (result.clipboard) {
+        this.copy(result.clipboard);
+      } else {
+        await this.applyResult(result);
+      }
     } catch (error) {
       this.state.notice = error instanceof Error ? error.message : String(error);
     }
@@ -1682,6 +1867,8 @@ export class TuiApp {
   }
 
   private setFocus(focus: Focus) {
+    this.closeSearch();
+    this.state.timelinePanel = null;
     const prev = this.state.focus;
     if (prev !== focus && (prev === "orchestrate" || focus === "orchestrate")) {
       const next = swapOrchestrateDraft(
@@ -1727,8 +1914,8 @@ export class TuiApp {
     this.drawList(layout, top - usageAbove(layout, rows));
   }
 
-  private drawFooter(layout: Layout, foot: FootGeometry, footTop: number, side: SideSlot) {
-    this.drawComposer(foot, footTop, side);
+  private drawFooter(layout: Layout, foot: FootGeometry, lines: number, side: SideSlot) {
+    this.drawComposer(foot, lines, side);
     this.drawChrome(layout, foot);
     this.syncTick();
     this.emit({
@@ -1746,11 +1933,12 @@ export class TuiApp {
     const wide = layoutFor(width, this.state.usageView);
     const { pane, rows } = this.drawUsage(wide);
     const bar = this.drawBar(wide, pane, foot);
-    const { top, log } = paneFit(height, pane, bar, foot.shape);
+    const draft = draftRows(this.w.composer.plainText, foot.text);
+    const { top, log, lines } = paneFit(height, pane, bar, foot.shape, draft);
     const layout = fitUsage(wide, top, rows);
     this.placeTop(layout, top, rows);
     this.drawTranscript(layout.width - LOG_CHROME, log);
-    this.drawFooter(layout, foot, top + bar, side);
+    this.drawFooter(layout, foot, lines, side);
   }
 
   private redraw() {
@@ -1807,8 +1995,24 @@ export class TuiApp {
     return { pane, rows };
   }
 
+  private drawSearchBar(search: Search, width: number) {
+    const preview = search.mode === "history";
+    this.w.prompt.height = preview ? 1 : 0;
+    if (preview) {
+      this.w.prompt.content = search.preview(this.state.history.lines, width);
+    }
+    return preview ? 2 : 1;
+  }
+
   /** The prompt bar under a top pane `pane` tall, and the composer's placeholder; returns the bar's rows. */
   private drawBar(layout: Layout, pane: number, foot: FootGeometry) {
+    if (this.state.timelinePanel) {
+      this.w.prompt.height = 0;
+      return 0;
+    }
+    if (this.state.search) {
+      return this.drawSearchBar(this.state.search, layout.width);
+    }
     const room = { width: layout.width, ...barRows(this.renderer.height, pane, foot.shape) };
     const bar = promptBar(this.state, room);
     this.w.prompt.content = bar.content;
@@ -1818,10 +2022,8 @@ export class TuiApp {
   }
 
   /** A multi-line draft grows the composer into rows the transcript can spare; a tall terminal spaces it out. */
-  private drawComposer(foot: FootGeometry, above: number, side: SideSlot) {
+  private drawComposer(foot: FootGeometry, lines: number, side: SideSlot) {
     const { height } = this.renderer;
-    const rows = draftRows(this.w.composer.plainText, foot.text);
-    const lines = composerLines(height, above, rows, foot.shape);
     if (this.w.frame) {
       sizeFrame(this.w, this.w.frame, foot, frameRows(this.w.frame.spec, lines, side));
       return;
@@ -1834,16 +2036,69 @@ export class TuiApp {
     this.w.composerBox.height = BORDER - TOP_BORDER + pad + padBottom + lines;
   }
 
-  /** The transcript box, hidden when `rows` can't hold its borders. */
+  private inspectingTranscript() {
+    return this.state.timelinePanel !== null || this.state.search?.mode === "find";
+  }
+
+  private transcriptLoaded() {
+    return this.state.timelines.get(this.state.selected ?? "")?.loaded === true;
+  }
+
   private drawTranscript(width: number, rows: number) {
-    this.w.scroll.visible = rows > 0;
+    const { timelinePanel } = this.state;
+    this.w.scroll.visible = rows > 0 && !timelinePanel;
+    this.w.timeline.visible = rows > 0 && timelinePanel !== null;
     const key = transcriptKey(this.state, width);
+    key.push(this.inspectingTranscript() ? rows : 0);
     if (sameKey(key, this.drawn)) {
       return;
     }
     this.drawn = key;
-    this.w.log.content = transcript(this.state, width);
-    this.scrollForOutput();
+    if (timelinePanel) {
+      return this.drawTimeline(width, rows);
+    }
+    this.drawLog(width);
+  }
+
+  private drawLog(width: number) {
+    const content = transcript(this.state, width);
+    if (this.state.search?.mode === "find") {
+      this.state.search.refresh(content, this.transcriptLoaded());
+      this.showMatch(this.state.search);
+    } else {
+      this.w.log.content = content;
+      this.scrollForOutput();
+    }
+    if (this.pendingOutput) {
+      this.checkOutput(this.pendingOutput);
+      this.pendingOutput = null;
+    }
+  }
+
+  private checkOutput(id: string) {
+    this.w.scroll.afterLayout(() => {
+      if (this.state.selected === id && !this.atBottom()) {
+        this.state.unseen = true;
+        this.scheduleRedraw();
+      }
+    });
+  }
+
+  private drawTimeline(width?: number, height?: number) {
+    const { timelinePanel, selected, timelines } = this.state;
+    const pane = this.w.timeline;
+    if (!timelinePanel || !selected) {
+      return;
+    }
+    const timeline = timelines.get(selected);
+    if (!timeline?.loaded) {
+      pane.content = timeline ? " Timeline  loading…" : " Timeline  unavailable";
+      return;
+    }
+    if (width !== undefined && height !== undefined) {
+      timelinePanel.update(timeline.items, width, height);
+    }
+    pane.content = timelinePanel.render();
   }
 
   /** Help opens at its top; the transcript goes back to its latest output when it closes. */
@@ -1854,7 +2109,11 @@ export class TuiApp {
     }
     this.drawnOutput = output;
     if (output) {
-      this.w.scroll.scrollTo(0);
+      this.w.scroll.afterLayout(() => {
+        if (this.state.output === output) {
+          this.w.scroll.scrollTo(0);
+        }
+      });
     } else {
       this.toBottom();
     }
@@ -1921,16 +2180,15 @@ export class TuiApp {
     return bar.scrollPosition >= bar.scrollSize - bar.viewportSize - 1;
   }
 
-  /**
-   * Read before the event lands, while the position reflects the transcript as drawn. A user message opens a turn:
-   * the view follows it.
-   */
+  /** Find can hold the old bottom in place. Check for new rows after the next layout. */
   private noteOutput(event: PanEvent) {
     const output = event.type === "item" || event.type === "delta";
     if (!output || event.sessionId !== this.state.selected) {
       return;
     }
-    if (event.type === "item" && event.item.kind === "user") {
+    if (this.inspectingTranscript()) {
+      this.pendingOutput = event.sessionId;
+    } else if (event.type === "item" && event.item.kind === "user") {
       this.toBottom();
     } else if (!this.atBottom()) {
       this.state.unseen = true;

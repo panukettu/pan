@@ -31,6 +31,8 @@ export interface CommandResult {
   notice?: string;
   output?: Output;
   editorDir?: string;
+  clipboard?: string;
+  timeline?: boolean;
   select?: string;
   /** reveal a session across views/filters and select it */
   reveal?: string;
@@ -64,6 +66,9 @@ const LIST_HELP: HelpRow[] = [
   ["e", "expand / collapse every tool call and thought"],
   ["-  opt+-", "expand / collapse a session's sub-agents (opt+-: composer too)"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
+  ["f  ctrl+t", "find in transcript (ctrl+t in composer too), enter / ↑ older, ↓ newer, esc close"],
+  ["t  opt+t  ctrl+o", "toggle timeline (opt+t or ctrl+o in composer), ↑↓ move, enter unfold"],
+  ["y", "copy the latest assistant reply as Markdown"],
   ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],
   ["r", "refresh list, usage and git state"],
@@ -72,8 +77,8 @@ const LIST_HELP: HelpRow[] = [
     "drag  opt+c",
     "select text, e.g. in the transcript: copied when you let go; opt+c copies again",
   ],
-  ["opt+j  opt+k", "select the session below / above (composer too)"],
-  ["opt+h  opt+l", "back / forward through the sessions selected this run (composer too)"],
+  ["opt+j  opt+k", "select the session below / above (composer and timeline too)"],
+  ["opt+h  opt+l", "back / forward through session history (composer and timeline too)"],
   [
     "ctrl+v",
     "attach the clipboard's image to the next message (dropped image files attach too; ⌫ drops)",
@@ -92,6 +97,7 @@ const COMPOSER_HELP: HelpRow[] = [
   ["alt+enter", "new line (a pasted text keeps its lines)"],
   ["esc  ←  tab", "back to the list (← and tab in an empty composer)"],
   ["↑ ↓", "recall lines sent this run (on the first / last line)"],
+  ["ctrl+r", "search sent lines, ctrl+r / ↑ older, ↓ newer, enter edit, esc cancel"],
   ["opt+a", "select the whole draft: opt+c copies it, backspace clears it"],
   ["shift+opt+e", "enhance drafted prompt with handyman (ctrl+y keep, ctrl+n undo)"],
   [
@@ -374,7 +380,31 @@ const filterCmd: Handler = async (_client, state, arg) => {
 
 const helpCmd: Handler = async () => Promise.resolve({ output: { text: HELP } });
 
+function copyReply(state: TuiState, arg: string): CommandResult {
+  const timeline = state.timelines.get(selectedOrThrow(state));
+  if (arg && !/^[1-9]\d*$/u.test(arg)) {
+    return { notice: usage("copy") };
+  }
+  if (!timeline?.loaded) {
+    return { notice: "transcript unavailable" };
+  }
+  const replies = timeline.items.flatMap((item) =>
+    item.kind === "assistant" && item.text.trim() ? [item.text] : [],
+  );
+  const clipboard = replies.at(-Number(arg || 1));
+  return clipboard ? { clipboard } : { notice: "no such reply" };
+}
+
 const settingsCmd: Handler = async (client) => ({ settings: await client.settings() });
+
+const pruneCmd: Handler = async (client) => {
+  const { removed, kept } = await client.pruneWorktrees();
+  if (removed.length === 0) {
+    return { notice: kept > 0 ? `nothing to prune (${kept} kept)` : "nothing to prune" };
+  }
+  const suffix = kept > 0 ? ` (${kept} kept)` : "";
+  return { notice: `pruned ${removed.length} worktree(s)${suffix}` };
+};
 
 const versionCmd: Handler = async (client) => ({
   notice: `pan ${VERSION} · host ${await client.version()}`,
@@ -457,9 +487,15 @@ const HANDLERS: Record<CommandName, Handler> = {
   filter: filterCmd,
   amphetamine: amphetamineCmd,
   settings: settingsCmd,
+  prune: pruneCmd,
   version: versionCmd,
   help: helpCmd,
   answer: answerCmd,
+  timeline: async (_, state, arg) => {
+    selectedOrThrow(state);
+    return Promise.resolve(arg ? { notice: usage("timeline") } : { timeline: true });
+  },
+  copy: async (_, state, arg) => Promise.resolve(copyReply(state, arg)),
   model: settingCmd("model"),
   effort: settingCmd("effort"),
 };

@@ -4,21 +4,26 @@ import { expandEnv, isIsolated, ownClaudeDir } from "./config.ts";
 
 const TTL_MS = 60_000;
 
-type Fetcher = () => Promise<UsageReport>;
+type Fetcher = (refresh: boolean) => Promise<UsageReport>;
 
-async function fetchReport(source: string, fetcher: Fetcher) {
+async function fetchReport(source: string, fetcher: Fetcher, refresh: boolean) {
   try {
-    return await fetcher();
+    return await fetcher(refresh);
   } catch (error) {
     return failedReport(source, source, error);
   }
+}
+
+interface InflightFetch {
+  promise: Promise<UsageReport>;
+  refresh: boolean;
 }
 
 /** Usage per source: one per provider, per claude config dir and per key. Cached briefly. */
 export class UsageBoard {
   private readonly cache = new Map<string, UsageReport>();
   private readonly fetchers = new Map<string, Fetcher>();
-  private readonly inflight = new Map<string, Promise<UsageReport>>();
+  private readonly inflight = new Map<string, InflightFetch>();
   /** profiles on an Anthropic account by id: their live snapshots update their account's source */
   private readonly accounts = new Map<string, Profile>();
 
@@ -64,23 +69,33 @@ export class UsageBoard {
     return merged;
   }
 
-  private async get(source: string, refresh: boolean) {
+  private freshCache(source: string, refresh: boolean) {
     const cached = this.cache.get(source);
-    if (cached && !cached.error && !refresh && Date.now() - cached.fetchedAt < TTL_MS) {
+    return cached && !cached.error && !refresh && Date.now() - cached.fetchedAt < TTL_MS
+      ? cached
+      : null;
+  }
+
+  private async get(source: string, refresh: boolean) {
+    const cached = this.freshCache(source, refresh);
+    if (cached) {
       return cached;
     }
-    // A fetch already running is the fresh read, even for a refresh.
     const running = this.inflight.get(source);
-    if (running) {
-      return running;
+    if (running && (!refresh || running.refresh)) {
+      return running.promise;
     }
     const fetcher = this.fetchers.get(source);
     if (!fetcher) {
       throw new Error(`no usage source ${source}`);
     }
-    const load = this.load(source, fetcher);
-    this.inflight.set(source, load);
-    return load;
+    const promise = this.load(source, fetcher, refresh, () => {
+      if (this.inflight.get(source)?.promise === promise) {
+        this.inflight.delete(source);
+      }
+    });
+    this.inflight.set(source, { promise, refresh });
+    return promise;
   }
 
   private keepWindowsOnError(source: string, report: UsageReport) {
@@ -91,13 +106,13 @@ export class UsageBoard {
     return { ...prev, error: report.error };
   }
 
-  private async load(source: string, fetcher: Fetcher) {
+  private async load(source: string, fetcher: Fetcher, refresh: boolean, clear: () => void) {
     try {
-      const report = this.keepWindowsOnError(source, await fetchReport(source, fetcher));
+      const report = this.keepWindowsOnError(source, await fetchReport(source, fetcher, refresh));
       this.cache.set(source, report);
       return report;
     } finally {
-      this.inflight.delete(source);
+      clear();
     }
   }
 }
@@ -126,8 +141,8 @@ function fetcherFor(profile: Profile, driver: Driver): Fetcher | null {
   }
   if (onClaudeAccount(profile)) {
     const source = sourceOf(profile);
-    return async () => ({
-      ...(await driver.usage(profile)),
+    return async (refresh) => ({
+      ...(await driver.usage(profile, refresh)),
       source,
       label: source,
     });
@@ -135,5 +150,5 @@ function fetcherFor(profile: Profile, driver: Driver): Fetcher | null {
   if (profile.id !== profile.provider) {
     return null;
   }
-  return async () => driver.usage(profile);
+  return async (refresh) => driver.usage(profile, refresh);
 }
