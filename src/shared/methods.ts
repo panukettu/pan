@@ -5,6 +5,8 @@ const METHOD_SET = {
   hostInfo: true,
   resolveDir: true,
   gitStatus: true,
+  shell: true,
+  cancelShell: true,
   sessions: true,
   detail: true,
   start: true,

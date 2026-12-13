@@ -50,6 +50,7 @@ import type {
   SessionDetail,
   SessionInfo,
   SessionQuery,
+  ShellRequest,
   StartRequest,
   StartResult,
   TerminalCommand,
@@ -103,6 +104,7 @@ import {
   stripOrchestratorItem,
   withFiles,
 } from "./prompts.ts";
+import { Shell } from "./shell.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
 import {
@@ -571,6 +573,7 @@ export class Pan implements PanClient {
   private readonly restoring = new Set<string>();
   private readonly notifier: WorkerNotifier;
   private readonly listeners = new Set<Listener>();
+  private readonly shells = new Map<string, () => void>();
   private readonly board: UsageBoard;
   private readonly modelCatalog: ModelCatalog;
   private readonly awake: Amphetamine;
@@ -1100,6 +1103,27 @@ export class Pan implements PanClient {
   readonly gitStatus = gitStatus;
   readonly resolveDir = resolveDir;
 
+  async shell(req: ShellRequest) {
+    this.refuseDisposed();
+    const id = req.id || crypto.randomUUID();
+    if (this.shells.has(id)) {
+      throw new Error(`shell already running: ${id}`);
+    }
+    const shell = new Shell(req, (chunk) => this.emit({ type: "shell", id, chunk }));
+    this.shells.set(id, () => shell.cancel());
+    try {
+      return await shell.run();
+    } finally {
+      this.shells.delete(id);
+    }
+  }
+
+  async cancelShell(id: string) {
+    const cancel = this.shells.get(id);
+    cancel?.();
+    return cancel !== undefined;
+  }
+
   async hostInfo(): Promise<HostInfo> {
     const { permissions, panchestrator, worktree, worktreeCleanup } = this.config;
     return {
@@ -1164,6 +1188,9 @@ export class Pan implements PanClient {
 
   async dispose() {
     this.disposed = true;
+    for (const cancel of this.shells.values()) {
+      cancel();
+    }
     this.notifier.dispose();
     await Promise.allSettled([this.awake.disable()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));

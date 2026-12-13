@@ -216,6 +216,7 @@ export interface AmphetamineState {
 }
 
 export type PanEvent =
+  | { type: "shell"; id: string; chunk: string }
   | { type: "session"; session: SessionInfo }
   | { type: "item"; sessionId: string; item: Item }
   | { type: "delta"; sessionId: string; itemId: string; text: string }
@@ -472,6 +473,23 @@ export interface ResolveDirRequest {
   base?: string;
 }
 
+export interface ShellRequest {
+  id?: string;
+  command: string;
+  cwd: string;
+}
+
+export interface ShellResult {
+  command: string;
+  cwd: string;
+  exitCode: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  cancelled: boolean;
+}
+
 export interface RemoteHost {
   alias: string;
   homeDir: string;
@@ -483,6 +501,8 @@ export interface PanApi {
   hostInfo: () => Promise<HostInfo>;
   resolveDir: (req: ResolveDirRequest) => Promise<string>;
   gitStatus: (cwd: string) => Promise<GitInfo | null>;
+  shell: (req: ShellRequest) => Promise<ShellResult>;
+  cancelShell: (id: string) => Promise<boolean>;
   sessions: (query?: SessionQuery) => Promise<SessionInfo[]>;
   detail: (id: string) => Promise<SessionDetail>;
   start: (req: StartRequest) => Promise<StartResult>;
