@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 
-import { connect } from "../src/client/client.ts";
+import { connect, NotSentError, PermanentConnectError } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
 import { serve } from "../src/server/server.ts";
-import type { PanEvent } from "../src/types.ts";
+import type { PanApi, PanEvent } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 /** What `daemon.json` would hold: every host start makes a new token. */
@@ -13,7 +13,19 @@ const restarted = new Pan({ config: testConfig(tempHome()), drivers: fakeDrivers
 let server = serve(pan, 0, { token });
 const port = server.port ?? 0;
 const url = `ws://127.0.0.1:${port}/ws`;
-const client = await connect(url, { token: async () => Promise.resolve(token) });
+const closed: string[] = [];
+
+async function endpoint() {
+  const address = `ws://127.0.0.1:${server.port}/ws`;
+  return { url: address, token, close: () => closed.push(address) };
+}
+
+async function verify(api: PanApi) {
+  expect(await api.version()).toBe(await pan.version());
+  await Bun.sleep(25);
+}
+
+const client = await connect(endpoint, { verify });
 const events: PanEvent[] = [];
 client.subscribe((event) => events.push(event));
 
@@ -54,8 +66,8 @@ async function startFast(text: string) {
 describe("event subscription", () => {
   test("a filtered client gets its sessions' events plus global ones; 'none' gets no events", async () => {
     const mine = await startFast("mine");
-    const only = await connect(url, { token, events: [mine] });
-    const none = await connect(url, { token, events: "none" });
+    const only = await connect({ url, token }, { events: [mine] });
+    const none = await connect({ url, token }, { events: "none" });
     const seen: Record<"only" | "none", PanEvent[]> = { only: [], none: [] };
     only.subscribe((e) => seen.only.push(e));
     none.subscribe((e) => seen.none.push(e));
@@ -93,7 +105,7 @@ describe("reconnect", () => {
   test("events emitted while the server was down are replayed, in order, after reconnecting", async () => {
     await server.stop(true);
     await until(() => lastConnection()?.state === "reconnecting", "reconnecting");
-    await expect(client.profiles()).rejects.toThrow("pan connection closed");
+    await expect(client.profiles()).rejects.toBeInstanceOf(NotSentError);
 
     const emitted: PanEvent[] = [];
     const off = pan.subscribe((e) => emitted.push(e));
@@ -110,12 +122,74 @@ describe("reconnect", () => {
     expect((await client.profiles()).length).toBeGreaterThan(0);
   });
 
-  test("after a host restart with a new token the client reconnects with resync: true", async () => {
-    await server.stop(true);
-    await until(() => lastConnection()?.state === "reconnecting", "reconnecting");
+  test("rediscovers the address and token and releases each endpoint once", async () => {
+    const before = closed.length;
     token = "restarted-token";
-    server = serve(restarted, port, { token });
+    const replacement = serve(restarted, 0, { token });
+    await server.stop(true);
+    server = replacement;
+    await until(() => lastConnection()?.state === "reconnecting", "reconnecting");
+    expect(closed.slice(before)).toEqual([url]);
     await until(() => lastConnection()?.state === "open", "reopen");
     expect(lastConnection()).toEqual({ type: "connection", state: "open", resync: true });
+    client.close();
+    expect(closed.slice(before)).toEqual([url, `ws://127.0.0.1:${server.port}/ws`]);
   });
 });
+
+async function failingPeer(stage: string) {
+  const host = serve(pan, 0, { token });
+  const counts = { attempts: 0, releases: 0 };
+  const seen: PanEvent[] = [];
+  const peer = await connect(
+    async () => {
+      counts.attempts += 1;
+      if (counts.attempts === 2 && stage === "resolve") {
+        throw new PermanentConnectError(stage);
+      }
+      const port = counts.attempts === 1 ? host.port : server.port;
+      return {
+        url: `ws://127.0.0.1:${port}/ws`,
+        token,
+        close: () => {
+          counts.releases += 1;
+        },
+      };
+    },
+    {
+      verify: async (api) => {
+        await api.version();
+        if (counts.attempts === 2 && stage === "verify") {
+          throw new PermanentConnectError(stage);
+        }
+      },
+    },
+  );
+  peer.subscribe((e) => seen.push(e));
+  await host.stop(true);
+  return { peer, counts, seen };
+}
+
+test.each(["resolve", "verify"])(
+  "permanent %s failure waits for manual reconnect",
+  async (stage) => {
+    const { peer, counts, seen } = await failingPeer(stage);
+    try {
+      await until(() => seen.length >= 2, "permanent failure");
+      await Bun.sleep(450);
+      expect(seen).toEqual([
+        { type: "connection", state: "reconnecting" },
+        { type: "connection", state: "disconnected", reason: stage },
+      ]);
+      expect(counts).toEqual({ attempts: 2, releases: stage === "verify" ? 2 : 1 });
+      peer.reconnect?.();
+      await until(
+        () => seen.some((e) => e.type === "connection" && e.state === "open"),
+        "manual reconnect",
+      );
+      expect(seen[2]).toEqual({ type: "connection", state: "reconnecting" });
+    } finally {
+      peer.close();
+    }
+  },
+);

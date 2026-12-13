@@ -50,13 +50,19 @@ const FAKE_COMMANDS: SessionCommand[] = [
   { name: "review", description: "review the changes", hint: "" },
 ];
 
+interface Permit {
+  promptId: string;
+  resolve: (optionId: string) => void;
+}
+
 class FakeHandle implements Handle {
   readonly nativeId: string;
   private readonly provider: ProviderId;
   private readonly sink: DriverSink;
   private readonly world: FakeWorld;
   private readonly cwd: string;
-  private permit: ((optionId: string) => void) | null = null;
+  private permit: Permit | null = null;
+  private promptCount = 0;
   private closing = false;
   /** an ephemeral session the provider doesn't save */
   private readonly unsaved: boolean;
@@ -110,8 +116,13 @@ class FakeHandle implements Handle {
   }
 
   async answer(promptId: string, optionId: string) {
+    const { permit } = this;
+    if (!permit || permit.promptId !== promptId) {
+      throw new Error(`no pending request ${promptId}`);
+    }
+    this.permit = null;
     this.sink({ type: "prompt_resolved", promptId });
-    this.permit?.(optionId);
+    permit.resolve(optionId);
   }
 
   async close() {
@@ -133,29 +144,35 @@ class FakeHandle implements Handle {
     }
     let suffix = "";
     if (text.includes("PERMIT")) {
-      const optionId = await new Promise<string>((resolve) => {
-        this.permit = resolve;
-        this.sink({
-          type: "prompt",
-          prompt: {
-            id: "p1",
-            kind: "permission",
-            title: "Bash",
-            detail: "rm -rf build",
-            options: [
-              { id: "allow", label: "Allow", kind: "allow" },
-              { id: "deny", label: "Deny", kind: "deny" },
-            ],
-            at: Date.now(),
-          },
-        });
-      });
+      const optionId = await this.requestPermission();
       suffix = ` (${optionId})`;
       if (text.includes("PERMIT_SLOW")) {
         await Bun.sleep(40);
       }
     }
     this.finish(text, suffix);
+  }
+
+  private async requestPermission() {
+    this.promptCount += 1;
+    const promptId = `p${this.promptCount}`;
+    return new Promise<string>((resolve) => {
+      this.permit = { promptId, resolve };
+      this.sink({
+        type: "prompt",
+        prompt: {
+          id: promptId,
+          kind: "permission",
+          title: "Bash",
+          detail: "rm -rf build",
+          options: [
+            { id: "allow", label: "Allow", kind: "allow" },
+            { id: "deny", label: "Deny", kind: "deny" },
+          ],
+          at: Date.now(),
+        },
+      });
+    });
   }
 
   private finish(text: string, suffix: string) {

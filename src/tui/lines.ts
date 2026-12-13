@@ -9,12 +9,11 @@ import {
   tildify,
   twoDigits,
 } from "../shared/format.ts";
-import type { PermissionMode, SessionInfo } from "../types.ts";
+import type { GitInfo, PermissionMode, SessionInfo } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart } from "./cells.ts";
 import type { Layout } from "./layout.ts";
 import {
-  type GitInfo,
   type ListView,
   launchMaxAgents,
   shownPermissions,

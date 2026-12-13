@@ -1,8 +1,11 @@
+import { DeliveryUnknownError, NotSentError, PermanentConnectError } from "../shared/errors.ts";
 import { METHODS, parseFrame } from "../shared/methods.ts";
 import { wire } from "../shared/wire.ts";
 import type {
   ConnectOptions,
   ConnectionState,
+  Endpoint,
+  EndpointResolver,
   Listener,
   PanApi,
   PanClient,
@@ -13,6 +16,7 @@ import type {
   StreamHello,
 } from "../types.ts";
 
+export { DeliveryUnknownError, NotSentError, PermanentConnectError } from "../shared/errors.ts";
 export type * from "../types.ts";
 
 interface Pending {
@@ -20,28 +24,39 @@ interface Pending {
   reject: (error: Error) => void;
 }
 
-interface Dialed {
-  ws: WebSocket;
-  hello: StreamHello;
-}
+type ConnectionEvent = Extract<PanEvent, { type: "connection" }>;
+type Reply = Extract<RpcResponse, { id: number }>;
+type StreamFrame = Exclude<RpcResponse, Reply | { hello: StreamHello }>;
 
-/** `hello.seq` advances with every event and heartbeat: a redial resumes from there. */
-interface Connection extends Dialed {
-  url: string;
-  options: ConnectOptions;
-  /** aborting removes the current socket's listeners */
-  unlisten: AbortController;
+interface Socket {
+  ws: WebSocket;
+  endpoint: Endpoint;
   pending: Map<number, Pending>;
-  listeners: Set<Listener>;
   nextId: number;
-  state: ConnectionState;
-  delay: number;
-  retry: ReturnType<typeof setTimeout> | undefined;
+  unlisten: AbortController;
   watchdog: ReturnType<typeof setTimeout> | undefined;
 }
 
-type ConnectionEvent = Extract<PanEvent, { type: "connection" }>;
-type Reply = Extract<RpcResponse, { id: number }>;
+interface Caller {
+  socket: Socket;
+  state: ConnectionState;
+}
+
+interface Dialed {
+  socket: Socket;
+  hello: StreamHello;
+  buffer: StreamFrame[];
+}
+
+interface Connection extends Caller {
+  target: Endpoint | EndpointResolver;
+  options: ConnectOptions;
+  hello: StreamHello;
+  listeners: Set<Listener>;
+  delay: number;
+  retry: ReturnType<typeof setTimeout> | undefined;
+  shutdown: AbortController;
+}
 
 const PROTOCOL = "pan";
 const FIRST_RETRY_MS = 200;
@@ -59,35 +74,150 @@ function streamUrl(url: string, options: ConnectOptions, cursor: StreamCursor | 
   return target.href;
 }
 
-/** The server's first frame is its hello; a socket that closes or says anything else first failed. */
-async function firstHello(ws: WebSocket) {
-  return new Promise<StreamHello>((resolve, reject) => {
-    const fail = () => reject(new Error("no hello"));
+function openSocket(
+  endpoint: Endpoint,
+  options: ConnectOptions,
+  cursor: StreamCursor | null,
+  shutdown: AbortSignal,
+): Socket {
+  if (shutdown.aborted) {
+    endpoint.close?.();
+    throw new NotSentError();
+  }
+  try {
+    const protocols = [PROTOCOL, `${PROTOCOL}.bearer.${endpoint.token}`];
+    return {
+      ws: new WebSocket(streamUrl(endpoint.url, options, cursor), protocols),
+      endpoint,
+      pending: new Map(),
+      nextId: 0,
+      unlisten: new AbortController(),
+      watchdog: undefined,
+    };
+  } catch {
+    endpoint.close?.();
+    throw new Error("cannot open pan connection");
+  }
+}
+
+function settle(socket: Socket, reply: Reply) {
+  const waiter = socket.pending.get(reply.id);
+  socket.pending.delete(reply.id);
+  if ("error" in reply) {
+    waiter?.reject(new Error(reply.error));
+  } else {
+    waiter?.resolve(reply.result);
+  }
+}
+
+function stopListening(socket: Socket) {
+  socket.unlisten.abort();
+  clearTimeout(socket.watchdog);
+}
+
+function release(socket: Socket) {
+  if (socket.unlisten.signal.aborted) {
+    return;
+  }
+  stopListening(socket);
+  dispose(socket);
+}
+
+function dispose(socket: Socket) {
+  socket.ws.close();
+  socket.endpoint.close?.();
+  for (const waiter of socket.pending.values()) {
+    waiter.reject(new DeliveryUnknownError());
+  }
+  socket.pending.clear();
+}
+
+function receive(socket: Socket, message: MessageEvent, stream: (frame: StreamFrame) => void) {
+  const frame = parseFrame(String(message.data));
+  if (!frame) {
+    return;
+  }
+  const data = wire<RpcResponse>(frame);
+  if ("id" in data) {
+    settle(socket, data);
+  } else if ("event" in data || "heartbeat" in data) {
+    stream(data);
+  }
+}
+
+function armWatchdog(socket: Socket, hello: StreamHello, fail: () => void) {
+  clearTimeout(socket.watchdog);
+  socket.watchdog = setTimeout(fail, hello.heartbeatMs * MISSED_HEARTBEATS);
+}
+
+function readStream(
+  socket: Socket,
+  hello: StreamHello,
+  stream: (frame: StreamFrame) => void,
+  fail: () => void,
+) {
+  socket.ws.addEventListener(
+    "message",
+    (message) => {
+      armWatchdog(socket, hello, fail);
+      receive(socket, message, stream);
+    },
+    { signal: socket.unlisten.signal },
+  );
+  armWatchdog(socket, hello, fail);
+}
+
+/** Install the replay buffer in the hello handler, before yielding to verification. */
+async function firstHello(socket: Socket, shutdown: AbortSignal) {
+  return new Promise<Dialed>((resolve, reject) => {
+    const {
+      ws,
+      unlisten: { signal },
+    } = socket;
+    const fail = () => {
+      release(socket);
+      reject(new Error(`cannot reach pan at ${socket.endpoint.url}`));
+    };
+    shutdown.addEventListener("abort", fail, { signal });
+    ws.addEventListener("error", fail, { signal });
+    ws.addEventListener("close", fail, { signal });
     ws.addEventListener(
       "message",
       (message) => {
         const frame = parseFrame(String(message.data));
-        return frame && "hello" in frame ? resolve(wire<StreamHello>(frame["hello"])) : fail();
+        if (!frame || !("hello" in frame)) {
+          return fail();
+        }
+        const hello = wire<StreamHello>(frame["hello"]);
+        const buffer: StreamFrame[] = [];
+        readStream(socket, hello, (data) => buffer.push(data), fail);
+        resolve({ socket, hello, buffer });
       },
-      { once: true },
+      { once: true, signal },
     );
-    ws.addEventListener("error", fail, { once: true });
-    ws.addEventListener("close", fail, { once: true });
   });
 }
 
-async function tokenOf(options: ConnectOptions) {
-  return typeof options.token === "string" ? options.token : options.token();
-}
-
-async function dial(url: string, options: ConnectOptions, cursor: StreamCursor | null) {
-  const protocols = [PROTOCOL, `${PROTOCOL}.bearer.${await tokenOf(options)}`];
-  const ws = new WebSocket(streamUrl(url, options, cursor), protocols);
+async function dial(
+  target: Endpoint | EndpointResolver,
+  options: ConnectOptions,
+  cursor: StreamCursor | null,
+  shutdown: AbortSignal,
+) {
+  const endpoint = typeof target === "function" ? await target() : target;
+  const socket = openSocket(endpoint, options, cursor, shutdown);
   try {
-    return { ws, hello: await firstHello(ws) };
-  } catch {
-    ws.close();
-    throw new Error(`cannot reach pan at ${url}`);
+    const dialed = await firstHello(socket, shutdown);
+    if (options.verify) {
+      await options.verify(apiFor({ socket, state: "open" }));
+    }
+    if (socket.unlisten.signal.aborted || socket.ws.readyState !== WebSocket.OPEN) {
+      throw new NotSentError();
+    }
+    return dialed;
+  } catch (error) {
+    release(socket);
+    throw error;
   }
 }
 
@@ -102,41 +232,25 @@ function notify(conn: Connection, event: ConnectionEvent) {
   emit(conn, event);
 }
 
-function settle(conn: Connection, reply: Reply) {
-  const waiter = conn.pending.get(reply.id);
-  conn.pending.delete(reply.id);
-  if ("error" in reply) {
-    waiter?.reject(new Error(reply.error));
+function deliver(conn: Connection, frame: StreamFrame) {
+  if ("event" in frame) {
+    conn.hello.seq = frame.seq;
+    emit(conn, frame.event);
   } else {
-    waiter?.resolve(reply.result);
+    conn.hello.seq = frame.heartbeat;
   }
 }
 
-function onMessage(conn: Connection, message: MessageEvent) {
-  armWatchdog(conn);
-  const frame = parseFrame(String(message.data));
-  if (!frame) {
-    return;
+function replay(conn: Connection, dialed: Dialed) {
+  for (const frame of dialed.buffer) {
+    if (conn.state !== "open" || conn.socket !== dialed.socket) {
+      break;
+    }
+    deliver(conn, frame);
   }
-  const data = wire<RpcResponse>(frame);
-  if ("event" in data) {
-    conn.hello.seq = data.seq;
-    emit(conn, data.event);
-  } else if ("heartbeat" in data) {
-    conn.hello.seq = data.heartbeat;
-  } else if ("id" in data) {
-    settle(conn, data);
-  }
+  dialed.buffer.length = 0;
 }
 
-function rejectPending(conn: Connection) {
-  for (const waiter of conn.pending.values()) {
-    waiter.reject(new Error("pan connection closed"));
-  }
-  conn.pending.clear();
-}
-
-/** A listener may have closed the client while handling `reconnecting`. */
 function scheduleRetry(conn: Connection) {
   if (conn.state === "closed") {
     return;
@@ -145,13 +259,8 @@ function scheduleRetry(conn: Connection) {
   conn.delay = Math.min(conn.delay * 2, MAX_RETRY_MS);
 }
 
-/** The socket closed, or went silent past the heartbeat budget (half-open): reject calls and redial. */
 function drop(conn: Connection) {
-  conn.unlisten.abort();
-  conn.unlisten = new AbortController();
-  clearTimeout(conn.watchdog);
-  conn.ws.close();
-  rejectPending(conn);
+  release(conn.socket);
   if (conn.state === "closed") {
     return;
   }
@@ -159,54 +268,82 @@ function drop(conn: Connection) {
   scheduleRetry(conn);
 }
 
-function armWatchdog(conn: Connection) {
-  clearTimeout(conn.watchdog);
-  conn.watchdog = setTimeout(() => drop(conn), conn.hello.heartbeatMs * MISSED_HEARTBEATS);
+function listen(conn: Connection, buffer: StreamFrame[]) {
+  const { socket, hello } = conn;
+  stopListening(socket);
+  socket.unlisten = new AbortController();
+  const { signal } = socket.unlisten;
+  const fail = () => drop(conn);
+  socket.ws.addEventListener("close", fail, { signal });
+  socket.ws.addEventListener("error", fail, { signal });
+  readStream(
+    socket,
+    hello,
+    (frame) => (buffer.length > 0 ? buffer.push(frame) : deliver(conn, frame)),
+    fail,
+  );
 }
 
-function listen(conn: Connection) {
-  const { signal } = conn.unlisten;
-  conn.ws.addEventListener("message", (message) => onMessage(conn, message), { signal });
-  conn.ws.addEventListener("close", () => drop(conn), { signal });
-  armWatchdog(conn);
+function promote(conn: Connection, dialed: Dialed) {
+  conn.socket = dialed.socket;
+  conn.hello = dialed.hello;
+  conn.delay = FIRST_RETRY_MS;
+  listen(conn, dialed.buffer);
+  notify(conn, { type: "connection", state: "open", resync: dialed.hello.resync });
+  replay(conn, dialed);
 }
 
-async function redial(conn: Connection) {
-  try {
-    return await dial(conn.url, conn.options, conn.hello);
-  } catch {
-    return null;
-  }
-}
-
-/** Resume from the last seen event; the server replays what was missed or says to resync. */
 async function retry(conn: Connection) {
   conn.retry = undefined;
-  const dialed = await redial(conn);
+  let dialed: Dialed;
+  try {
+    dialed = await dial(conn.target, conn.options, conn.hello, conn.shutdown.signal);
+  } catch (error) {
+    if (conn.state === "closed") {
+      return;
+    }
+    return error instanceof PermanentConnectError
+      ? notify(conn, { type: "connection", state: "disconnected", reason: error.message })
+      : scheduleRetry(conn);
+  }
   if (conn.state === "closed") {
-    return dialed?.ws.close();
+    return release(dialed.socket);
   }
-  if (!dialed) {
-    return scheduleRetry(conn);
-  }
-  conn.delay = FIRST_RETRY_MS;
-  conn.ws = dialed.ws;
-  conn.hello = dialed.hello;
-  listen(conn);
-  return notify(conn, { type: "connection", state: "open", resync: dialed.hello.resync });
+  promote(conn, dialed);
 }
 
-async function call(conn: Connection, method: PanMethod, params: unknown[]) {
-  if (conn.ws.readyState !== WebSocket.OPEN) {
-    throw new Error("pan connection closed");
+function reconnect(conn: Connection) {
+  if (conn.state !== "disconnected") {
+    return;
   }
-  conn.nextId += 1;
-  const id = conn.nextId;
-  const result = await new Promise((resolve, reject) => {
-    conn.pending.set(id, { resolve, reject });
-    conn.ws.send(JSON.stringify({ id, method, params }));
+  conn.delay = FIRST_RETRY_MS;
+  notify(conn, { type: "connection", state: "reconnecting" });
+  if (!conn.shutdown.signal.aborted) {
+    void retry(conn);
+  }
+}
+
+async function call(conn: Caller, method: PanMethod, params: unknown[]) {
+  const { socket } = conn;
+  if (conn.state !== "open" || socket.ws.readyState !== WebSocket.OPEN) {
+    throw new NotSentError();
+  }
+  socket.nextId += 1;
+  const id = socket.nextId;
+  return new Promise((resolve, reject) => {
+    socket.pending.set(id, { resolve, reject });
+    try {
+      socket.ws.send(JSON.stringify({ id, method, params }));
+    } catch (error) {
+      socket.pending.delete(id);
+      reject(new NotSentError(undefined, { cause: error }));
+    }
   });
-  return result;
+}
+
+function apiFor(conn: Caller) {
+  const stubs = METHODS.map((m) => [m, async (...params: unknown[]) => call(conn, m, params)]);
+  return wire<PanApi>(Object.fromEntries(stubs));
 }
 
 function close(conn: Connection) {
@@ -214,39 +351,47 @@ function close(conn: Connection) {
     return;
   }
   clearTimeout(conn.retry);
-  clearTimeout(conn.watchdog);
-  notify(conn, { type: "connection", state: "closed" });
-  conn.ws.close();
+  conn.shutdown.abort();
+  const active = !conn.socket.unlisten.signal.aborted;
+  stopListening(conn.socket);
+  try {
+    notify(conn, { type: "connection", state: "closed" });
+  } finally {
+    if (active) {
+      dispose(conn.socket);
+    }
+  }
 }
 
-/**
- * A PanClient backed by a running `pan serve`, same surface as the in-process core. When the socket drops
- * (or stops sending heartbeats) it reconnects with backoff; in-flight calls reject, subscribers stay and get
- * `{type: "connection", state}` events, and missed events are replayed (`resync: false`) or lost (`resync: true`).
- */
-export async function connect(url: string, options: ConnectOptions): Promise<PanClient> {
+export async function connect(
+  target: Endpoint | EndpointResolver,
+  options: ConnectOptions = {},
+): Promise<PanClient> {
+  const shutdown = new AbortController();
+  const dialed = await dial(target, options, null, shutdown.signal);
   const conn: Connection = {
-    ...(await dial(url, options, null)),
-    url,
+    socket: dialed.socket,
+    hello: dialed.hello,
+    target,
     options,
-    unlisten: new AbortController(),
-    pending: new Map(),
+    shutdown,
     listeners: new Set(),
-    nextId: 0,
     state: "open",
     delay: FIRST_RETRY_MS,
     retry: undefined,
-    watchdog: undefined,
   };
-  listen(conn);
-  const stubs = METHODS.map((m) => [m, async (...params: unknown[]) => call(conn, m, params)]);
-  const api = wire<PanApi>(Object.fromEntries(stubs));
+  listen(conn, dialed.buffer);
+  // Give the caller a turn to subscribe to events received during verification.
+  if (dialed.buffer.length > 0) {
+    setTimeout(() => replay(conn, dialed), 0);
+  }
   return {
-    ...api,
+    ...apiFor(conn),
     subscribe: (listener) => {
       conn.listeners.add(listener);
       return () => conn.listeners.delete(listener);
     },
+    reconnect: () => reconnect(conn),
     close: () => close(conn),
   };
 }

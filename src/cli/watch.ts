@@ -321,6 +321,9 @@ function fail(state: WatchState, reason: string) {
  * stays unreachable: a turn end it never sees would leave it hanging.
  */
 function onConnection(state: WatchState, connection: ConnectionEvent) {
+  if (connection.state === "disconnected") {
+    return fail(state, connection.reason ?? "disconnected from the pan host");
+  }
   if (state.follow) {
     return;
   }

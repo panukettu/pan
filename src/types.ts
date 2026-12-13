@@ -229,14 +229,10 @@ export type PanEvent =
   | { type: "commands"; sessionId: string; commands: SessionCommand[] }
   /** the models a running session can switch to now, replacing those it offered before */
   | { type: "models"; sessionId: string; models: SessionModel[] }
-  /**
-   * Emitted locally by the remote client when its socket drops, reconnects or is closed. On a reconnect's `open`,
-   * `resync` is true when events were lost (refetch state) and false when the missed ones were replayed.
-   */
-  | { type: "connection"; state: ConnectionState; resync?: boolean };
+  /** On `open`, `resync` means events were lost. On `disconnected`, `reason` explains why retries stopped. */
+  | { type: "connection"; state: ConnectionState; resync?: boolean; reason?: string };
 
-/** open: connected. reconnecting: socket dropped, retrying with backoff. closed: `close()` was called. */
-export type ConnectionState = "open" | "reconnecting" | "closed";
+export type ConnectionState = "open" | "reconnecting" | "disconnected" | "closed";
 
 export interface Input {
   text: string;
@@ -454,8 +450,39 @@ export interface SessionDetail {
   models: SessionModel[];
 }
 
+/** A working tree as `git status` reports it. */
+export interface GitInfo {
+  /** the branch, or a short commit id when detached */
+  branch: string;
+  dirty: boolean;
+  upstream: boolean;
+  ahead: number;
+  behind: number;
+}
+
+export interface HostInfo extends HostSettings {
+  homeDir: string;
+  username: string;
+  permissions: PermissionMode;
+  panchestrator: PanchestratorConfig;
+}
+
+export interface ResolveDirRequest {
+  path: string;
+  base?: string;
+}
+
+export interface RemoteHost {
+  alias: string;
+  homeDir: string;
+  username: string;
+}
+
 /** The whole surface a UI needs. Implemented in-process by the core and remotely by the client. */
 export interface PanApi {
+  hostInfo: () => Promise<HostInfo>;
+  resolveDir: (req: ResolveDirRequest) => Promise<string>;
+  gitStatus: (cwd: string) => Promise<GitInfo | null>;
   sessions: (query?: SessionQuery) => Promise<SessionInfo[]>;
   detail: (id: string) => Promise<SessionDetail>;
   start: (req: StartRequest) => Promise<StartResult>;
@@ -497,6 +524,7 @@ export type PanMethod = keyof PanApi;
 export type Listener = (event: PanEvent) => void;
 
 export interface PanClient extends PanApi {
+  reconnect?: () => void;
   subscribe: (listener: Listener) => () => void;
   close: () => void;
 }
@@ -510,11 +538,19 @@ export interface RpcRequest<M extends PanMethod = PanMethod> {
 /** Which events a remote client receives: every one, none, or those of these session ids plus global ones. */
 export type EventFilter = "all" | "none" | string[];
 
+export interface Endpoint {
+  url: string;
+  token: string;
+  close?: () => void;
+}
+
+export type EndpointResolver = () => Promise<Endpoint>;
+
 export interface ConnectOptions {
-  /** the server's token, or a lookup run before every dial (a restarted host has a new token) */
-  token: string | (() => Promise<string>);
-  /** default "all" */
+  /** Defaults to all events. */
   events?: EventFilter;
+  /** Runs on each new socket before it accepts application calls. */
+  verify?: (api: PanApi) => Promise<void>;
 }
 
 export type McpHandler = (request: Request, sessionToken: string) => Promise<Response>;

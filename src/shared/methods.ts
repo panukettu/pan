@@ -2,6 +2,9 @@ import type { PanMethod } from "../types.ts";
 import { parseJson, wire } from "./wire.ts";
 
 const METHOD_SET = {
+  hostInfo: true,
+  resolveDir: true,
+  gitStatus: true,
   sessions: true,
   detail: true,
   start: true,

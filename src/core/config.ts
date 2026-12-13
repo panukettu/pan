@@ -74,7 +74,7 @@ export function panHome() {
   return process.env["PAN_HOME"] ?? nodePath.join(homedir(), ".pan");
 }
 
-function expandHome(path: string) {
+export function expandHome(path: string) {
   if (path === "~" || path.startsWith("~/")) {
     return nodePath.join(homedir(), path.slice(1));
   }

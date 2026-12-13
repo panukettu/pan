@@ -1,5 +1,5 @@
-import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, stat } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
 import nodePath from "node:path";
 
 import { agyDriver } from "../providers/agy/index.ts";
@@ -28,6 +28,7 @@ import type {
   Group,
   Handle,
   HandoffRequest,
+  HostInfo,
   HostSettings,
   ImgRequest,
   ImgResult,
@@ -44,6 +45,7 @@ import type {
   Profile,
   ProviderId,
   PruneResult,
+  ResolveDirRequest,
   SendRequest,
   SessionDetail,
   SessionInfo,
@@ -57,7 +59,15 @@ import type {
   WorktreeMode,
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
-import { checkChoices, claudeDir, claudeDirs, profileEnv, scrubbedPrefixes } from "./config.ts";
+import {
+  checkChoices,
+  claudeDir,
+  claudeDirs,
+  expandHome,
+  profileEnv,
+  scrubbedPrefixes,
+} from "./config.ts";
+import { gitStatus } from "./git.ts";
 import {
   type AgyImageTarget,
   IMG_TIMEOUT_MS,
@@ -120,6 +130,23 @@ const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>([
   "models",
 ]);
 const ASK_CANCELLED = "cancelled with the asking turn";
+
+async function resolveDir({ path, base }: ResolveDirRequest) {
+  const resolved = nodePath.resolve(base || homedir(), expandHome(path));
+  let info;
+  try {
+    info = await stat(resolved);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      throw new Error(`no such directory: ${path}`, { cause: error });
+    }
+    throw error;
+  }
+  if (!info.isDirectory()) {
+    throw new Error(`not a directory: ${path}`);
+  }
+  return resolved;
+}
 
 export interface PanOptions {
   config: Config;
@@ -1068,6 +1095,21 @@ export class Pan implements PanClient {
       this.emit({ type: "amphetamine", state });
     }
     return state;
+  }
+
+  readonly gitStatus = gitStatus;
+  readonly resolveDir = resolveDir;
+
+  async hostInfo(): Promise<HostInfo> {
+    const { permissions, panchestrator, worktree, worktreeCleanup } = this.config;
+    return {
+      homeDir: homedir(),
+      username: userInfo().username,
+      permissions,
+      panchestrator,
+      worktree,
+      worktreeCleanup,
+    };
   }
 
   // oxlint-disable-next-line class-methods-use-this -- PanApi method; the version is this process's

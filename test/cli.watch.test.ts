@@ -236,11 +236,23 @@ async function until(check: () => boolean, what: string) {
 }
 
 describe("watch across reconnects", () => {
+  test.each([true, false])("a permanent disconnect ends the watch (follow=%s)", async (follow) => {
+    const printed = captureStdout();
+    const { hand, client } = handClient();
+    const watcher = startWatch(client, follow);
+    watcher.track([A]);
+    hand.emit({ type: "connection", state: "disconnected", reason: "version mismatch" });
+    expect(await outcome(watcher.done, 200)).toBe("done");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+    expect(printed()).toContain("version mismatch");
+  });
+
   test("a bounded watch waits through a reconnect and ends on the replayed turn end", async () => {
     const token = "watch-token";
     let server = serve(pan, 0, { token });
     const port = server.port ?? 0;
-    const client = await connect(`ws://127.0.0.1:${port}/ws`, { token });
+    const client = await connect({ url: `ws://127.0.0.1:${port}/ws`, token });
     const events: PanEvent[] = [];
     client.subscribe((e) => events.push(e));
     const watcher = startWatch(client, false);

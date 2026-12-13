@@ -1,6 +1,6 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
 
-import { connect } from "../src/client/client.ts";
+import { connect, DeliveryUnknownError, NotSentError } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
 import { serve } from "../src/server/server.ts";
 import type { PanEvent } from "../src/types.ts";
@@ -33,7 +33,9 @@ const fake = Bun.serve<{ heartbeatMs: number }>({
       ws.send(JSON.stringify({ hello: { epoch: "e", seq: 0, resync: false, heartbeatMs } }));
     },
     message: (ws, raw) => {
-      const { id } = JSON.parse(String(raw)) as { id: number };
+      const { id, method } = JSON.parse(String(raw)) as { id: number; method: string };
+      if (method === "send") return ws.close();
+      if (method === "wait") return;
       for (const frame of GARBAGE) ws.send(frame);
       ws.send(JSON.stringify({ event: GROUP, seq: 1 }));
       ws.send(JSON.stringify({ id, result: "pong" }));
@@ -60,7 +62,7 @@ async function until(check: () => boolean, what: string) {
 
 describe("malformed frames", () => {
   test("the client skips frames that aren't JSON objects", async () => {
-    const client = await connect(`ws://127.0.0.1:${fake.port}/ws?hb=60000`, { token });
+    const client = await connect({ url: `ws://127.0.0.1:${fake.port}/ws?hb=60000`, token });
     const events: PanEvent[] = [];
     client.subscribe((e) => events.push(e));
     expect(String(await client.profiles())).toBe("pong");
@@ -84,10 +86,80 @@ describe("malformed frames", () => {
   });
 });
 
+describe("delivery", () => {
+  const endpoint = { url: `ws://127.0.0.1:${fake.port}/ws?hb=60000`, token };
+
+  test("a failed handshake releases the endpoint without exposing its token", async () => {
+    const url = `ws://127.0.0.1:${server.port}/ws`;
+    const close = mock(() => undefined);
+    await expect(connect({ url, token: "wrong-secret", close })).rejects.toThrow(
+      new Error(`cannot reach pan at ${url}`),
+    );
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  test("closing during verification releases the new endpoint and never reopens", async () => {
+    const close = mock(() => undefined);
+    const seen: PanEvent[] = [];
+    let checks = 0;
+    const client = await connect(
+      { ...endpoint, close },
+      {
+        verify: async (api) => {
+          checks += 1;
+          if (checks === 2) await api.wait({ ids: ["a"], mode: "all" });
+        },
+      },
+    );
+    client.subscribe((e) => seen.push(e));
+    await expect(client.send({ ids: ["a"], text: "once" })).rejects.toBeInstanceOf(
+      DeliveryUnknownError,
+    );
+    await until(() => checks === 2, "reconnect verification");
+    await expect(client.profiles()).rejects.toBeInstanceOf(NotSentError);
+    client.close();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(seen).toEqual([
+      { type: "connection", state: "reconnecting" },
+      { type: "connection", state: "closed" },
+    ]);
+  });
+
+  test("events arriving during initial verification reach the subscriber", async () => {
+    const client = await connect(endpoint, {
+      verify: async (api) => {
+        await api.version();
+        await Bun.sleep(20);
+      },
+    });
+    const events: PanEvent[] = [];
+    client.subscribe((e) => events.push(e));
+    await until(() => events.length > 0, "buffered event");
+    expect(events).toEqual([GROUP]);
+    client.close();
+  });
+
+  test("a dropped reply and a call made offline have different delivery outcomes", async () => {
+    const client = await connect(endpoint);
+    await expect(client.send({ ids: ["a"], text: "once" })).rejects.toBeInstanceOf(
+      DeliveryUnknownError,
+    );
+    await expect(client.profiles()).rejects.toBeInstanceOf(NotSentError);
+    client.close();
+  });
+
+  test("closing the client rejects an outstanding RPC", async () => {
+    const client = await connect(endpoint);
+    const pending = client.profiles();
+    client.close();
+    await expect(pending).rejects.toBeInstanceOf(DeliveryUnknownError);
+  });
+});
+
 describe("heartbeat", () => {
   test("a socket that stops sending heartbeats is dropped and redialed; a beating one stays", async () => {
-    const beating = await connect(`ws://127.0.0.1:${server.port}/ws`, { token });
-    const silent = await connect(`ws://127.0.0.1:${fake.port}/ws?hb=40`, { token });
+    const beating = await connect({ url: `ws://127.0.0.1:${server.port}/ws`, token });
+    const silent = await connect({ url: `ws://127.0.0.1:${fake.port}/ws?hb=40`, token });
     const seen: Record<"beating" | "silent", string[]> = { beating: [], silent: [] };
     beating.subscribe((e) => e.type === "connection" && seen.beating.push(e.state));
     silent.subscribe((e) => e.type === "connection" && seen.silent.push(e.state));
@@ -100,7 +172,7 @@ describe("heartbeat", () => {
   });
 
   test("a client closed by a listener on 'reconnecting' doesn't redial", async () => {
-    const client = await connect(`ws://127.0.0.1:${fake.port}/ws?hb=40`, { token });
+    const client = await connect({ url: `ws://127.0.0.1:${fake.port}/ws?hb=40`, token });
     const before = dials;
     client.subscribe(
       (e) => e.type === "connection" && e.state === "reconnecting" && client.close(),

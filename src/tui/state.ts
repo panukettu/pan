@@ -14,6 +14,7 @@ import type {
   ConfigPatch,
   ConnectionState,
   CurateEntry,
+  GitInfo,
   Group,
   Item,
   PanchestratorConfig,
@@ -21,6 +22,7 @@ import type {
   PendingPrompt,
   PermissionMode,
   ProviderId,
+  RemoteHost,
   SessionCommand,
   SessionModel,
   SessionInfo,
@@ -48,16 +50,6 @@ export const NEXT_USAGE_VIEW: Record<UsageView, UsageView> = {
   border: "off",
   off: "panel",
 };
-
-/** A working tree as `git status` reports it. */
-export interface GitInfo {
-  /** the branch, or a short commit id when detached */
-  branch: string;
-  dirty: boolean;
-  upstream: boolean;
-  ahead: number;
-  behind: number;
-}
 
 /** Lines sent from the composer this run, oldest first. */
 export interface History {
@@ -108,6 +100,7 @@ export interface TuiState {
   groupCursor: string | null;
   /** the client's link to the host; anything but open means events may be missed */
   connection: ConnectionState;
+  remote: RemoteHost | null;
   marked: Set<string>;
   filter: string;
   timelines: Map<string, Timeline>;
@@ -185,6 +178,7 @@ export interface TuiStore {
 
 type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator"> & {
   store: TuiStore;
+  remote?: RemoteHost | null;
 };
 export type TuiInit = TuiStart &
   Pick<Config, "listRefreshMs" | "composerStyle" | "panLocation"> & {
@@ -213,13 +207,14 @@ function initialCollections() {
   };
 }
 
-export function initialState({ store, ...start }: TuiStart): TuiState {
+export function initialState({ store, remote = null, ...start }: TuiStart): TuiState {
   return {
     sessions: [],
     selected: null,
     view: "sessions",
     groupCursor: null,
     connection: "open",
+    remote,
     prompts: [],
     usage: [],
     profiles: [],
