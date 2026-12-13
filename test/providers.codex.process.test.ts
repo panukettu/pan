@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { CodexHost } from "../src/providers/codex/host.ts";
 import { codexDriver } from "../src/providers/codex/index.ts";
 import type { Profile } from "../src/types.ts";
 import {
@@ -179,4 +180,35 @@ test("codex app-server that fails initialize is not left running", async () => {
     "initialize refused",
   );
   expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+});
+
+test("CodexHost stays alive while active, reaps once idle, and respawns on the next request", async () => {
+  const pidFile = path.join(cli.root, "idle.pid");
+  const host = new CodexHost({ FAKE_PID_FILE: pidFile }, 100);
+  const unlisten = host.listen("t-idle", {
+    notify: () => undefined,
+    request: () => undefined,
+    exit: () => undefined,
+  });
+  await host.request("account/rateLimits/read", undefined);
+  const firstPid = Number(readFileSync(pidFile, "utf8"));
+  expect(isAlive(firstPid)).toBe(true);
+  await Bun.sleep(150);
+  expect(isAlive(firstPid)).toBe(true);
+
+  // Unlisten starts the idle clock; a request mid-window resets it.
+  unlisten();
+  await Bun.sleep(60);
+  await host.request("account/rateLimits/read", undefined);
+  await Bun.sleep(60);
+  expect(isAlive(firstPid)).toBe(true);
+
+  // Going quiet reaps the process, and a subsequent request boots a fresh one.
+  await until(() => !isAlive(firstPid));
+  expect(host.isRunning()).toBe(false);
+  await host.request("account/rateLimits/read", undefined);
+  const secondPid = Number(readFileSync(pidFile, "utf8"));
+  expect(secondPid).not.toBe(firstPid);
+  expect(isAlive(secondPid)).toBe(true);
+  await host.dispose();
 });

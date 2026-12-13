@@ -19,6 +19,7 @@ const TAIL_BYTES = 96 * 1024;
 const MAX_SESSIONS = 400;
 const CACHE_MAX = MAX_SESSIONS * 2;
 const DESCRIBE_CONCURRENCY = 12;
+const SCAN_CONCURRENCY = 24;
 
 interface SessionFile {
   configDir: string;
@@ -26,7 +27,6 @@ interface SessionFile {
   nativeId: string;
   mtime: number;
   size: number;
-  metaMtime: number;
   /** a sub-agent's: the session it ran in */
   parent?: string;
 }
@@ -44,8 +44,6 @@ interface AgentMeta {
   description?: string;
 }
 
-const SUB_AGENTS = new Bun.Glob("*/subagents/agent-*.jsonl");
-
 type ReplyMeta = Pick<NativeSession, "model" | "effort" | "context">;
 
 interface LiveMarker {
@@ -53,6 +51,14 @@ interface LiveMarker {
   pid?: number;
   kind?: string;
   entrypoint?: string;
+}
+
+async function entriesIn(dir: string) {
+  try {
+    return await readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
 }
 
 async function namesIn(dir: string) {
@@ -73,9 +79,10 @@ async function readJson<T extends object>(path: string): Promise<Partial<T>> {
 
 async function listFiles(dir: string): Promise<SessionFile[]> {
   const root = nodePath.join(dir, "projects");
-  const projects = await namesIn(root);
-  const nested = await Promise.all(
-    projects.map(async (p) => sessionFiles(dir, nodePath.join(root, p))),
+  const entries = await entriesIn(root);
+  const projects = entries.filter((e) => e.isDirectory() || e.isSymbolicLink()).map((e) => e.name);
+  const nested = await mapLimit(projects, SCAN_CONCURRENCY, async (p) =>
+    sessionFiles(dir, nodePath.join(root, p)),
   );
   return nested.flat();
 }
@@ -111,7 +118,6 @@ async function sessionFile(configDir: string, path: string): Promise<SessionFile
     nativeId,
     mtime: info.mtimeMs,
     size: info.size,
-    metaMtime: subAgent ? await metaMtime(path) : 0,
   };
   return subAgent
     ? { ...file, parent: nodePath.basename(nodePath.dirname(nodePath.dirname(path))) }
@@ -127,13 +133,30 @@ function threadLines(path: string, lines: Line[]) {
   return isSubAgent(path) ? lines.map((l) => ({ ...l, isSidechain: false })) : lines;
 }
 
+function isSubAgentFile(name: string) {
+  return name.startsWith("agent-") && name.endsWith(".jsonl");
+}
+
+async function subAgentPaths(projectDir: string, dirName: string) {
+  const dir = nodePath.join(projectDir, dirName, "subagents");
+  const entries = await entriesIn(dir);
+  return entries
+    .filter((e) => e.isFile() && isSubAgentFile(e.name))
+    .map((e) => nodePath.join(dir, e.name));
+}
+
 /** A project's sessions, and the sub-agents they ran (`<session>/subagents/agent-<id>.jsonl`). */
 async function sessionFiles(configDir: string, projectDir: string): Promise<SessionFile[]> {
-  const names = await namesIn(projectDir);
-  const jsonl = names.filter((n) => n.endsWith(".jsonl"));
-  const agents = await Array.fromAsync(SUB_AGENTS.scan({ cwd: projectDir, onlyFiles: true }));
-  const paths = [...jsonl, ...agents].map((n) => nodePath.join(projectDir, n));
-  const files = await Promise.all(paths.map(async (p) => sessionFile(configDir, p)));
+  const entries = await entriesIn(projectDir);
+  const jsonl = entries
+    .filter((e) => !e.isDirectory() && e.name.endsWith(".jsonl"))
+    .map((e) => nodePath.join(projectDir, e.name));
+  const subDirs = entries.filter((e) => e.isDirectory() && !e.name.startsWith("."));
+  const nested = await Promise.all(subDirs.map(async (d) => subAgentPaths(projectDir, d.name)));
+  const agents = nested.flat();
+  const files = await Promise.all(
+    [...jsonl, ...agents].map(async (p) => sessionFile(configDir, p)),
+  );
   return files.filter((f): f is SessionFile => f !== null);
 }
 
@@ -228,16 +251,12 @@ async function describe(file: SessionFile): Promise<NativeSession | null> {
   };
 }
 
-function cacheHit(file: SessionFile) {
+function cacheHit(file: SessionFile, meta: number) {
   const entry = catalogCache.get(file.path);
   if (!entry) {
     return undefined;
   }
-  if (
-    entry.mtime !== file.mtime ||
-    entry.size !== file.size ||
-    entry.metaMtime !== file.metaMtime
-  ) {
+  if (entry.mtime !== file.mtime || entry.size !== file.size || entry.metaMtime !== meta) {
     return undefined;
   }
   catalogCache.delete(file.path);
@@ -245,12 +264,12 @@ function cacheHit(file: SessionFile) {
   return entry;
 }
 
-function cachePut(file: SessionFile, session: NativeSession | null) {
+function cachePut(file: SessionFile, meta: number, session: NativeSession | null) {
   catalogCache.delete(file.path);
   catalogCache.set(file.path, {
     mtime: file.mtime,
     size: file.size,
-    metaMtime: file.metaMtime,
+    metaMtime: meta,
     session,
   });
   for (const key of catalogCache.keys()) {
@@ -262,13 +281,14 @@ function cachePut(file: SessionFile, session: NativeSession | null) {
 }
 
 async function describeCached(file: SessionFile) {
-  const hit = cacheHit(file);
+  const meta = file.parent === undefined ? 0 : await metaMtime(file.path);
+  const hit = cacheHit(file, meta);
   if (hit) {
     return hit.session;
   }
   try {
     const session = await describe(file);
-    cachePut(file, session);
+    cachePut(file, meta, session);
     return session;
   } catch (error) {
     if (isEnoent(error)) {

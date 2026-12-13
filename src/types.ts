@@ -630,7 +630,7 @@ export interface Driver {
   list: () => Promise<NativeSession[]>;
   history: (nativeId: string, cwd: string) => Promise<Item[]>;
   open: (opts: OpenOptions, sink: DriverSink) => Promise<Handle>;
-  usage: (profile: Profile) => Promise<UsageReport>;
+  usage: (profile: Profile, refresh?: boolean) => Promise<UsageReport>;
   terminal: (nativeId: string, profile: Profile) => string[];
   /** deletes a saved session; null where the provider can't */
   remove: ((nativeId: string, profile: Profile) => Promise<void>) | null;

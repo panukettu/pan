@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, symlinkSync, utimesSync } from "node:fs";
 import path from "node:path";
 
 import { listClaude, readClaudeHistory } from "../src/providers/claude/catalog.ts";
@@ -129,6 +129,36 @@ test("a claude sub-agent lists under its session by its description and reads li
     "Review the store",
     "Found two bugs.",
   ]);
+});
+
+test("claude listing skips dot-dirs and symlinked dirs, and refreshes sub-agent title when meta changes", async () => {
+  const dir = tempHome();
+  const project = path.join(dir, "projects", "app");
+  const subDir = path.join(project, "s1", "subagents");
+  mkdirSync(subDir, { recursive: true });
+  mkdirSync(path.join(project, "memory"), { recursive: true });
+  mkdirSync(path.join(project, ".hidden", "subagents"), { recursive: true });
+  const target = path.join(dir, "outside");
+  mkdirSync(path.join(target, "subagents"), { recursive: true });
+  symlinkSync(target, path.join(project, "linked"));
+
+  await Bun.write(path.join(subDir, "agent-a1.jsonl"), SUB_AGENT.join("\n"));
+  await Bun.write(
+    path.join(project, ".hidden", "subagents", "agent-dot.jsonl"),
+    SUB_AGENT.join("\n"),
+  );
+  await Bun.write(path.join(target, "subagents", "agent-link.jsonl"), SUB_AGENT.join("\n"));
+  const metaPath = path.join(subDir, "agent-a1.meta.json");
+  await Bun.write(metaPath, JSON.stringify({ description: "Initial title" }));
+
+  const first = await listClaude([dir]);
+  expect(first.map((s) => [s.nativeId, s.title])).toEqual([["agent-a1", "Initial title"]]);
+
+  await Bun.write(metaPath, JSON.stringify({ description: "Renamed title" }));
+  const bumped = new Date(Date.now() + 5000);
+  utimesSync(metaPath, bumped, bumped);
+  const second = await listClaude([dir]);
+  expect(second.map((s) => [s.nativeId, s.title])).toEqual([["agent-a1", "Renamed title"]]);
 });
 
 test("claude usage reset times are read in the zone they name, not the machine's", () => {

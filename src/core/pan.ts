@@ -527,9 +527,12 @@ export class Pan implements PanClient {
     const defaultAgy =
       options.config.profiles.find((p) => p.id === "agy") ??
       options.config.profiles.find((p) => p.provider === "agy");
+    const defaultCodex =
+      options.config.profiles.find((p) => p.id === "codex") ??
+      options.config.profiles.find((p) => p.provider === "codex");
     this.drivers = options.drivers ?? {
       claude: claudeDriver(claudeDirs(options.config.profiles)),
-      codex: codexDriver(),
+      codex: codexDriver(defaultCodex ? { profile: defaultCodex } : {}),
       agy: agyDriver(defaultAgy ? { profile: defaultAgy } : {}),
     };
     this.board = new UsageBoard(options.config.profiles, this.drivers);
