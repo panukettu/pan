@@ -27,6 +27,7 @@ import {
   categoryId,
   categoryNames,
   categoryOf,
+  composerCwd,
   renameCategory,
   samePrompt,
   setCategory,
@@ -121,6 +122,14 @@ const COMPOSER_HELP: HelpRow[] = [
     "toggle panchestrator launch mode (enter launches, shift+tab perm, opt+↑↓ / hyper+↑↓ max agents, esc cancels)",
   ],
   ["/", "pan's commands, then the session's own (//name: only its own); tab completes"],
+  [
+    "!command",
+    "run a shell command on the host in the composer's folder: esc cancels, ctrl+y ok, opt+o expands its output",
+  ],
+  [
+    "folders",
+    "the composer's top border: the selected session's; the list's top border: where new sessions start",
+  ],
 ];
 
 const PROMPT_HELP: HelpRow[] = [
@@ -302,8 +311,8 @@ const editorCmd: Handler = async (_client, state) => {
   if (state.remote) {
     return { notice: "/editor is not supported in remote mode" };
   }
-  const selected = state.sessions.find((s) => s.id === state.selected)?.cwd;
-  return { editorDir: selected && (await isDirectory(selected)) ? selected : state.cwd };
+  const dir = composerCwd(state);
+  return { editorDir: (await isDirectory(dir)) ? dir : state.cwd };
 };
 
 const permCmd: Handler = async (client, state, arg) => {

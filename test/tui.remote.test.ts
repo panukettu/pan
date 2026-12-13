@@ -188,6 +188,17 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   return r;
 }
 
+function listHead(frame: string) {
+  return frame.split("\n").find((line) => line.includes(" sessions (")) ?? "";
+}
+
+/** The composer's top border: the last one that is not the list's. */
+function infoRow(frame: string) {
+  return (
+    frame.split("\n").findLast((line) => line.includes("╭─") && !line.includes(" sessions (")) ?? ""
+  );
+}
+
 function composerRow(frame: string) {
   const row = frame.split("\n").findLast((line) => /│[›◈] /u.test(line));
   return row?.slice(row.indexOf("│")) ?? "";
@@ -556,13 +567,18 @@ describe("remote mode", () => {
     r.remote.overrides.set("gitStatus", async () => Promise.resolve(git));
     r.t.mockInput.pressTab();
     await submit(r, "/cd projects");
-    await r.until((f) => f.includes(`${ALIAS} · ~/projects@remote-main`), "the host folder");
+    const moved = await r.until(
+      (f) => listHead(f).includes(`${ALIAS} · ~/projects@remote-main ─╮`),
+      "the host folder at the right of the list's top border",
+    );
+    expect(listHead(moved)).toMatch(/^╭─ sessions \(1\) ─+ /u);
+    expect(infoRow(moved)).toContain(`${ALIAS} · ~@remote-main · seeded`);
     expect(r.remote.calls.get("resolveDir")?.[0]).toEqual([{ path: "projects", base: r.home }]);
-    expect(r.remote.calls.get("gitStatus")?.at(-1)).toEqual([nodePath.join(r.home, "projects")]);
+    expect(r.remote.calls.get("gitStatus")).toContainEqual([nodePath.join(r.home, "projects")]);
     const checks = r.remote.count("gitStatus");
     await submit(r, "/cd missing");
     const missing = await r.until((f) => f.includes("no such directory: missing"), "missing");
-    expect(missing).toContain(`${ALIAS} · ~/projects@`);
+    expect(listHead(missing)).toContain(`${ALIAS} · ~/projects@`);
     expect(r.remote.count("gitStatus")).toBe(checks);
     r.t.mockInput.pressKey("a", { meta: true });
     r.t.mockInput.pressBackspace();
@@ -595,5 +611,43 @@ describe("remote mode", () => {
     await r.until((f) => f.includes("‹ docked ›"), "the layout change");
     expect(r.patches).toEqual([{ composerStyle: "docked" }]);
     expect(r.remote.count("settings")).toBe(0);
+  });
+});
+
+describe("!command", () => {
+  test("names the host; offline keeps the draft while ctrl+y and opt+o work; a lost call gives the draft back", async () => {
+    const r = await rig(120);
+    r.t.mockInput.pressTab();
+    const command = String.raw`printf 'res%s\n' ult`;
+    await submit(r, `!${command}`);
+    const done = await r.until((f) => f.includes("exit 0"), "the result");
+    expect(done).toContain(`▌ [${ALIAS}] $ printf`);
+    expect(r.remote.calls.get("shell")?.[0]).toEqual([
+      expect.objectContaining({ command, cwd: r.home }),
+    ]);
+    r.remote.emit({ type: "connection", state: "reconnecting" });
+    await submit(r, "!echo again");
+    const blocked = await r.until((f) => f.includes(`${ALIAS} is reconnecting…`), "blocked");
+    expect(composerRow(blocked)).toContain("!echo again");
+    expect(r.remote.count("shell")).toBe(1);
+    r.t.mockInput.pressKey("o", { meta: true });
+    await r.until(
+      (f) => f.split("\n").filter((l) => l.includes("result")).length === 2,
+      "expanded",
+    );
+    r.t.mockInput.pressKey("y", { ctrl: true });
+    await r.until((f) => !f.includes("ctrl+y ok"), "dismissed offline");
+    r.remote.emit({ type: "connection", state: "open", resync: false });
+    await r.until((f) => f.includes(`⇄ ${ALIAS} · connected`), "connected again");
+    const errors = [new NotSentError(), new DeliveryUnknownError()];
+    r.remote.overrides.set("shell", async () => Promise.reject(errors.shift()));
+    for (const notice of ["Not sent — connection closed", "Delivery unknown"]) {
+      r.t.mockInput.pressEnter();
+      const lost = await r.until(
+        (f) => f.includes(notice) && composerRow(f).includes("!echo again"),
+        `${notice}: the draft back`,
+      );
+      expect(lost).toContain("$ echo again  error");
+    }
   });
 });

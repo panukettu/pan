@@ -671,9 +671,9 @@ function helpLine(line: string): TextChunk[] {
   return [TONE.accent.fg(keys), chunk(about), chunk(NL)];
 }
 
-/** Help as rows of keys. */
-function outputText({ text }: Output) {
-  return new StyledText(trimEnd(text.split(NL).flatMap(helpLine)));
+/** Help as rows of keys; raw text as it is. */
+function outputText({ text, raw }: Output) {
+  return new StyledText(trimEnd(raw ? [chunk(text)] : text.split(NL).flatMap(helpLine)));
 }
 
 /** The selected session's transcript, `width` cells wide, or the panel or output shown instead. */

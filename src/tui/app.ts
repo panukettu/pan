@@ -20,7 +20,7 @@ import {
 } from "@opentui/core";
 
 import { editorArgv, terminalEnv } from "../shared/env.ts";
-import { DeliveryUnknownError } from "../shared/errors.ts";
+import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
@@ -36,7 +36,7 @@ import type {
   TerminalCommand,
 } from "../types.ts";
 import { clipboardImage, pastedImages } from "./attach.ts";
-import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
+import { composerPlaceholder, promptBar, shellText, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
 import {
   answerPrompt,
@@ -72,7 +72,7 @@ import {
   spacing,
   usageAbove,
 } from "./layout.ts";
-import { infoBorder, statusLine } from "./lines.ts";
+import { infoBorder, listHeadBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { Search, type SearchMode, searchPane } from "./search.ts";
@@ -81,6 +81,10 @@ import { completeSlash } from "./slash.ts";
 import {
   applyEvent,
   blockedNotice,
+  composerCwd,
+  finishShell,
+  newShell,
+  type ShellRun,
   cursorGroup,
   hostLabel,
   hostReady,
@@ -110,8 +114,6 @@ import {
   expandAncestors,
   toggleChildren,
   toggleGroupMarks,
-  totalGroups,
-  totalSessions,
   type TuiInit,
   type Answer,
   type Timeline,
@@ -161,6 +163,7 @@ interface Widgets {
   top: BoxRenderable;
   list: TextRenderable;
   listBox: BoxRenderable;
+  listHead: TextRenderable;
   listFoot: TextRenderable;
   usageBox: BoxRenderable;
   usage: TextRenderable;
@@ -246,32 +249,32 @@ const FOCUS_TONE: Record<ListView | "composer" | "orchestrate", Tone> = {
   orchestrate: TONE.orange,
 };
 
+/** A row of the list's own: its top and bottom borders carry text. */
+function borderRow(ctx: RenderContext, id: string) {
+  return new TextRenderable(ctx, { id, content: "", height: 1, flexShrink: 0, wrapMode: "none" });
+}
+
 function listPane(ctx: RenderContext) {
   const listCol = new BoxRenderable(ctx, { id: "list-col", flexGrow: 1, flexDirection: "column" });
   const listBox = new BoxRenderable(ctx, {
     ...PANEL,
     id: "list-box",
-    title: " sessions ",
-    border: ["top", "left", "right"],
+    border: ["left", "right"],
     flexGrow: 1,
   });
   const list = new TextRenderable(ctx, { id: "list", content: "", wrapMode: "none" });
-  const listFoot = new TextRenderable(ctx, {
-    id: "list-foot",
-    content: "",
-    height: 1,
-    flexShrink: 0,
-    wrapMode: "none",
-  });
+  const listHead = borderRow(ctx, "list-head");
+  const listFoot = borderRow(ctx, "list-foot");
   listBox.add(list);
+  listCol.add(listHead);
   listCol.add(listBox);
   listCol.add(listFoot);
-  return { listCol, list, listBox, listFoot };
+  return { listCol, list, listBox, listHead, listFoot };
 }
 
 function topPane(ctx: RenderContext) {
   const top = new BoxRenderable(ctx, { id: "top", flexDirection: "row", flexShrink: 0 });
-  const { listCol, list, listBox, listFoot } = listPane(ctx);
+  const { listCol, ...listParts } = listPane(ctx);
   const usageBox = new BoxRenderable(ctx, {
     ...PANEL,
     id: "usage-box",
@@ -283,7 +286,7 @@ function topPane(ctx: RenderContext) {
   usageBox.add(usage);
   top.add(listCol);
   top.add(usageBox);
-  return { top, list, listBox, listFoot, usageBox, usage };
+  return { top, ...listParts, usageBox, usage };
 }
 
 function transcriptPane(ctx: RenderContext) {
@@ -678,13 +681,40 @@ export class TuiApp {
     }
   }
 
-  /** The host reads the branch; a result for a cwd `/cd` has left since is dropped. */
+  /** The host reads the branches of the cwd and of the composer's folder. */
   private async refreshGit() {
+    await Promise.all([this.refreshLaunchGit(), this.refreshSessionGit()]);
+  }
+
+  /** A result for a cwd `/cd` has left since is dropped. */
+  private async refreshLaunchGit() {
     const { cwd } = this.state;
     const git = await this.client.gitStatus(cwd);
     if (cwd === this.state.cwd) {
       this.state.git = git;
       this.scheduleRedraw();
+    }
+  }
+
+  /** The composer's folder's, when it is not the cwd; a result for a folder the composer has left is dropped. */
+  private async refreshSessionGit() {
+    const cwd = composerCwd(this.state);
+    if (cwd === this.state.cwd) {
+      return;
+    }
+    const info = await this.client.gitStatus(cwd);
+    if (cwd === composerCwd(this.state)) {
+      this.state.sessionGit = { cwd, info };
+      this.scheduleRedraw();
+    }
+  }
+
+  /** A selection in another folder reads its branch, unless it is already known. */
+  private syncSessionGit() {
+    const cwd = composerCwd(this.state);
+    const known = cwd === this.state.cwd || this.state.sessionGit?.cwd === cwd;
+    if (!known && hostReady(this.state)) {
+      this.guard(this.refreshSessionGit());
     }
   }
 
@@ -985,6 +1015,7 @@ export class TuiApp {
     this.state.enhanced = null;
     this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
     this.state.output = null;
+    this.syncSessionGit();
     this.toBottom();
     this.scheduleRedraw();
     if (!id) {
@@ -1220,10 +1251,16 @@ export class TuiApp {
     await this.select(id);
   }
 
-  /** Accepts enhanced draft, else allows the selected session's prompt, else dismisses /ask answer. */
+  /**
+   * Accepts enhanced draft, else allows the selected session's prompt, else dismisses a finished `!command`, else the
+   * /ask answer.
+   */
   private async okKey() {
     if (this.state.enhanced) {
       this.state.enhanced = null;
+      return;
+    }
+    if (this.dismissShell()) {
       return;
     }
     if (this.blocked()) {
@@ -1261,9 +1298,30 @@ export class TuiApp {
     }
   }
 
-  /** The /ask answer above the composer; a prompt of the selected session hides it. */
+  /** The /ask answer above the composer; a prompt of the selected session or a `!command` hides it. */
   private shownAnswer() {
-    return selectedPrompt(this.state) ? undefined : this.state.answers[0];
+    return selectedPrompt(this.state) || this.state.shell ? undefined : this.state.answers[0];
+  }
+
+  /** A finished `!command` shown above the composer goes; false when none is shown. */
+  private dismissShell() {
+    if (selectedPrompt(this.state) || !this.state.shell || this.state.shell.running) {
+      return false;
+    }
+    this.state.shell = null;
+    return true;
+  }
+
+  /** opt+o: the shown `!command`'s output in the transcript's place, else the /ask answer's session joins the list. */
+  private async expandOrKeep() {
+    const { shell } = this.state;
+    if (!selectedPrompt(this.state) && shell && shell.output.length > 0) {
+      this.state.output = { text: shellText(shell), raw: true };
+      return;
+    }
+    if (!this.blocked()) {
+      await this.keepAnswer();
+    }
   }
 
   /** The shown /ask answer's session joins the list; returns its id. */
@@ -1423,7 +1481,7 @@ export class TuiApp {
     c: () => this.copySelected(),
     d: this.gated(async () => this.toggleArchive()),
     E: this.gated(async () => this.enhanceDraft()),
-    o: this.gated(async () => this.keepAnswer()),
+    o: async () => this.expandOrKeep(),
     O: this.gated(async () => this.openAnswer()),
     p: () => this.toggleOrchestrate(),
     "-": async () => this.toggleChildren(),
@@ -1544,8 +1602,9 @@ export class TuiApp {
     if (this.state.settings) {
       return this.onSettingsKey(key, this.state.settings);
     }
-    if (key.name === "escape") {
-      this.closeOutput();
+    if (key.name === "escape" && this.escape()) {
+      key.preventDefault();
+      return undefined;
     }
     if (this.state.focus === "composer" || this.state.focus === "orchestrate") {
       return this.onComposerKey(key);
@@ -1623,6 +1682,25 @@ export class TuiApp {
     }
     this.emit({ type: "draft", typed });
     this.scheduleRedraw();
+  }
+
+  /**
+   * esc closes the output (and goes on to what esc does where the keys are); else it cancels a running `!command` or
+   * dismisses a finished one, and stops there.
+   */
+  private escape() {
+    if (this.state.output !== null) {
+      this.closeOutput();
+      return false;
+    }
+    const { shell } = this.state;
+    if (shell?.running) {
+      this.guard(this.client.cancelShell(shell.id));
+    } else if (shell) {
+      this.state.shell = null;
+      this.scheduleRedraw();
+    }
+    return shell !== null;
   }
 
   private closeOutput() {
@@ -1923,7 +2001,63 @@ export class TuiApp {
       await this.submitOrchestrate(text);
       return;
     }
+    if (text.startsWith("!")) {
+      this.startShell(text);
+      return;
+    }
     await this.submitComposer(text);
+  }
+
+  /** `!command` runs on the host in the composer's folder; the composer stays free while it runs. */
+  private startShell(draft: string) {
+    const command = draft.slice(1).trim();
+    if (this.shellRefused(command)) {
+      return;
+    }
+    remember(this.state.history, draft);
+    this.setDraft("");
+    this.state.enhanced = null;
+    this.closeOutput();
+    const run = newShell(command, composerCwd(this.state));
+    this.state.shell = run;
+    this.syncTick();
+    this.guard(this.runShell(run, draft));
+  }
+
+  /** An empty command, one still running or a host that can't take it: the draft stays, the notice says why. */
+  private shellRefused(command: string) {
+    if (!command || this.state.shell?.running) {
+      this.state.notice = command ? "shell already running (esc cancels)" : "usage: !<command>";
+      this.scheduleRedraw();
+      return true;
+    }
+    return this.blocked();
+  }
+
+  private async runShell(run: ShellRun, draft: string) {
+    try {
+      const { id, command, cwd } = run;
+      finishShell(this.state, id, await this.client.shell({ id, command, cwd }));
+      this.guard(this.refreshGit());
+    } catch (error) {
+      this.shellFailed(run, draft, error);
+    } finally {
+      this.syncTick();
+      this.scheduleRedraw();
+    }
+  }
+
+  /** A command never sent, or sent with no reply, gives its draft back to an empty composer. */
+  private shellFailed(run: ShellRun, draft: string, error: unknown) {
+    if (this.state.shell !== run) {
+      return;
+    }
+    run.running = false;
+    run.error = failureNotice(error);
+    const lost = error instanceof NotSentError || error instanceof DeliveryUnknownError;
+    if (lost && this.w.composer.plainText === "") {
+      this.setDraft(draft);
+    }
   }
 
   /** The draft stays in the composer until the host acknowledges it; local commands run while the host is lost. */
@@ -2264,6 +2398,7 @@ export class TuiApp {
 
   private drawListChrome(layout: Layout, active: Tone | null) {
     paintFrame(this.w.listBox, active);
+    this.w.listHead.content = listHeadBorder(this.state, layout.list + BORDER, active);
     const reports = layout.usage.place === "border" ? this.state.usage : [];
     this.w.listFoot.content = usageBorder(
       reports,
@@ -2442,19 +2577,21 @@ export class TuiApp {
     }
   }
 
-  /** The list box, `height` rows incl. borders. */
+  /** The list box, `height` rows incl. its head and foot. */
   private drawList(layout: Layout, height: number) {
     const { w, state } = this;
     const rows = height - BORDER;
     this.listRows = rows;
     w.list.content =
       state.view === "groups" ? groupList(state, layout, rows) : sessionList(state, layout, rows);
-    w.listBox.title = listTitle(state, layout.list);
   }
 
-  /** Frames tick while a turn runs: the spinners turn and the info line's elapsed time counts. */
+  /** Frames tick while a turn or a `!command` runs: the spinners turn and the info line's elapsed time counts. */
   private syncTick() {
-    const live = this.state.turns.size > 0 || this.state.sessions.some(isRunning);
+    const live =
+      this.state.turns.size > 0 ||
+      this.state.sessions.some(isRunning) ||
+      this.state.shell?.running === true;
     if (live && !this.tick) {
       this.tick = setInterval(() => this.onTick(), SPIN_MS);
     }
@@ -2478,7 +2615,7 @@ export class TuiApp {
 
   /** A click on a list row selects it (the group under it in the groups view) and gives the list the keys. */
   private onListClick(event: MouseEvent) {
-    const id = listRowId(this.state, this.listRows, event.y - this.w.listBox.y - 1);
+    const id = listRowId(this.state, this.listRows, event.y - this.w.listBox.y);
     this.setFocus("list");
     if (id) {
       this.emit({ type: "interact" });
@@ -2529,6 +2666,9 @@ export class TuiApp {
   }
 
   private async close() {
+    if (this.state.shell?.running) {
+      this.guard(this.client.cancelShell(this.state.shell.id));
+    }
     await this.discardAnswers();
     this.unsubscribe?.();
     this.stopTick();
@@ -2546,28 +2686,6 @@ export class TuiApp {
 
 function isRunning(session: SessionInfo) {
   return session.attached && session.state === "running";
-}
-
-const FILTER_TITLE_CELLS = 16;
-
-function listCount(shown: number, total: number, filtered: boolean) {
-  return filtered ? `${shown}/${total}` : String(shown);
-}
-
-function listTitle(state: TuiState, width: number) {
-  const filtered = Boolean(state.filter);
-  const filter = filtered ? ` · filter "${clipCells(state.filter, FILTER_TITLE_CELLS)}"` : "";
-  if (state.view === "groups") {
-    const count = listCount(visibleGroups(state).length, totalGroups(state), filtered);
-    return clipCells(` groups (${count})${filter} · G sessions `, width);
-  }
-  const count = listCount(visibleSessions(state).length, totalSessions(state), filtered);
-  const categorized = state.categorized ? " · categorized" : "";
-  const title =
-    state.view === "archived"
-      ? ` archived (${count})${filter} · A sessions `
-      : ` sessions (${count})${filter}${categorized} `;
-  return clipCells(title, width);
 }
 
 /** cells the composer's bottom border keeps clear of the notice: a corner and a dash each side */

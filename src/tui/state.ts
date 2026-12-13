@@ -26,6 +26,7 @@ import type {
   SessionCommand,
   SessionModel,
   SessionInfo,
+  ShellResult,
   UsageReport,
 } from "../types.ts";
 import type { Search } from "./search.ts";
@@ -86,9 +87,31 @@ export interface TreeRow {
   last: boolean;
 }
 
-/** Text shown instead of the transcript: help as rows of keys. */
+/** Text shown instead of the transcript: help as rows of keys, or `raw` text as it is. */
 export interface Output {
   text: string;
+  raw?: boolean;
+}
+
+/** A `!command` run on the host from the composer, shown above it until dismissed. */
+export interface ShellRun {
+  id: string;
+  command: string;
+  cwd: string;
+  running: boolean;
+  /** both pipes as they arrived */
+  output: string;
+  exitCode: number | null;
+  signal: string | null;
+  truncated: boolean;
+  cancelled: boolean;
+  error?: string;
+}
+
+/** A folder's repository; null outside one. */
+export interface FolderGit {
+  cwd: string;
+  info: GitInfo | null;
 }
 
 export interface TuiState {
@@ -154,6 +177,10 @@ export interface TuiState {
   spin: number;
   /** the cwd's repository; null outside one */
   git: GitInfo | null;
+  /** the composer's folder's repository, when it is not the cwd */
+  sessionGit: FolderGit | null;
+  /** the last `!command`, until dismissed */
+  shell: ShellRun | null;
   /** output arrived for the transcript while it was scrolled up */
   unseen: boolean;
   amphetamine: AmphetamineState;
@@ -211,6 +238,8 @@ function initialCollections() {
     orchestrateMaxAgents: null,
     handymanBusy: 0,
     enhanced: null,
+    sessionGit: null,
+    shell: null,
   };
 }
 
@@ -736,6 +765,76 @@ export function applyEvent(state: TuiState, event: PanEvent) {
   }
 }
 
+/** the live output kept, as the host caps what it captures */
+const SHELL_BYTES = 256 * 1024;
+
+function appendShell(run: ShellRun | null, id: string, chunk: string) {
+  if (!run?.running || run.id !== id || run.truncated) {
+    return;
+  }
+  const room = SHELL_BYTES - Buffer.byteLength(run.output);
+  if (Buffer.byteLength(chunk) <= room) {
+    run.output += chunk;
+    return;
+  }
+  const { read } = new TextEncoder().encodeInto(chunk, new Uint8Array(Math.max(0, room)));
+  run.output += chunk.slice(0, read);
+  run.truncated = true;
+}
+
+export function newShell(command: string, cwd: string): ShellRun {
+  return {
+    id: crypto.randomUUID(),
+    command,
+    cwd,
+    running: true,
+    output: "",
+    exitCode: null,
+    signal: null,
+    truncated: false,
+    cancelled: false,
+  };
+}
+
+/** The streamed output unless chunks were missed: then the host's capture, stdout before stderr. */
+function finalOutput(live: string, { stdout, stderr }: ShellResult) {
+  if (live.length >= stdout.length + stderr.length) {
+    return live;
+  }
+  return [stdout.replace(/\n$/u, ""), stderr].filter(Boolean).join("\n");
+}
+
+/** The host's result for the shown run; a dismissed or replaced run's is dropped. */
+export function finishShell(state: TuiState, id: string, result: ShellResult) {
+  const run = state.shell;
+  if (run?.id !== id) {
+    return;
+  }
+  run.running = false;
+  run.output = finalOutput(run.output, result);
+  run.exitCode = result.exitCode;
+  run.signal = result.signal;
+  run.truncated ||= result.truncated;
+  run.cancelled = result.cancelled;
+}
+
+/** The composer's folder: the selected session's, else (and while orchestrating) where new sessions start. */
+export function composerCwd(state: TuiState) {
+  if (state.focus === "orchestrate") {
+    return state.cwd;
+  }
+  return state.sessions.find((s) => s.id === state.selected)?.cwd || state.cwd;
+}
+
+/** The composer's folder's repository; null outside one or while unknown. */
+export function composerGit(state: TuiState) {
+  const cwd = composerCwd(state);
+  if (cwd === state.cwd) {
+    return state.git;
+  }
+  return state.sessionGit?.cwd === cwd ? state.sessionGit.info : null;
+}
+
 function applyOther(state: TuiState, event: PanEvent) {
   if (event.type === "prompt") {
     addPrompt(state, event.prompt);
@@ -796,6 +895,9 @@ function applyOffer(state: TuiState, event: PanEvent) {
   }
   if (event.type === "amphetamine") {
     state.amphetamine = event.state;
+  }
+  if (event.type === "shell") {
+    appendShell(state.shell, event.id, event.chunk);
   }
 }
 

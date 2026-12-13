@@ -555,12 +555,14 @@ describe("layout", () => {
     return plain(infoBorder(state, layout, TONE.faint));
   }
 
-  test("info line: profile · folder@branch state · description in its own color; the target's state at the right end, no notice", () => {
+  test("info line: profile · the session's folder@branch · description in its own color; the target's state at the right end, no notice", () => {
     const id = "claude:f134c41b-a579-4016-83df-135ea118e8de";
     const state = stateWith(id, []);
-    state.sessions.push(session(id, "Streaming parser refactor that goes on and on"));
-    state.cwd = "/work/repo/.claude/worktrees/ui";
-    state.git = { branch: "feat/ui", dirty: true, upstream: true, ahead: 2, behind: 1 };
+    const cwd = "/work/repo/.claude/worktrees/ui";
+    state.sessions.push({ ...session(id, "Streaming parser refactor that goes on and on"), cwd });
+    state.git = { branch: "launch", dirty: false, upstream: true, ahead: 0, behind: 0 };
+    const ui = { branch: "feat/ui", dirty: true, upstream: true, ahead: 2, behind: 1 };
+    state.sessionGit = { cwd, info: ui };
     state.notice = "sent to claude";
     const styled = infoBorder(state, layoutFor(120), TONE.faint);
     const line = plain(styled);
@@ -571,13 +573,28 @@ describe("layout", () => {
     const description = styled.chunks.find((c) => c.text.startsWith("Streaming"));
     expect(description?.fg).toEqual(TONE.cream.color);
     expect(cells(line)).toBeLessThanOrEqual(120);
-    state.git = { branch: "main", dirty: false, upstream: false, ahead: 0, behind: 0 };
+    state.sessionGit = {
+      cwd,
+      info: { ...ui, branch: "main", dirty: false, upstream: false, ahead: 0, behind: 0 },
+    };
     state.marked = new Set(["a", "b", "c"]);
     state.unseen = true;
     const marked = info(state, layoutFor(120));
     expect(marked).toContain("@main  (no upstream) · 3 marked");
     expect(marked).toMatch(/^╭─ \S.*─ ↓ new output · end ─╮$/u);
     expect(cells(marked)).toBe(120);
+  });
+
+  test("the info line's folder: the selected session's, else and while orchestrating the cwd", () => {
+    const state = stateWith(null, []);
+    state.git = { branch: "main", dirty: false, upstream: true, ahead: 0, behind: 0 };
+    expect(info(state, layoutFor(120))).toContain("/work@main");
+    state.selected = "a";
+    const info2 = { ...state.git, branch: "feat" };
+    state.sessionGit = { cwd: "/work/project", info: info2 };
+    expect(info(state, layoutFor(120))).toContain("/work/project@feat");
+    state.focus = "orchestrate";
+    expect(info(state, layoutFor(120))).toContain("/work@main");
   });
 
   test("a narrow info line drops the branch with what is said about it; the profile and description stay", () => {
