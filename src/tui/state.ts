@@ -751,8 +751,16 @@ function applyOther(state: TuiState, event: PanEvent) {
     state.groups = [event.group, ...state.groups.filter((g) => g.id !== event.group.id)];
   }
   if (event.type === "connection") {
-    state.connection = event.state;
-    state.connectionReason = event.reason ?? "";
+    applyConnection(state, event);
+  }
+}
+
+/** A client that stopped retrying says why at once, not on the next blocked action. */
+function applyConnection(state: TuiState, event: Extract<PanEvent, { type: "connection" }>) {
+  state.connection = event.state;
+  state.connectionReason = event.reason ?? "";
+  if (event.state === "disconnected") {
+    state.notice = blockedNotice(state);
   }
 }
 

@@ -29,6 +29,7 @@ The MCP server `pan` provides:
 
 ```sh
 pan                                   # TUI
+pan --host home-macbook               # TUI here, host + agents on an SSH alias (also `pan tui --host ALIAS`)
 pan ls                                # list, latest first, short id
 pan new -p claude,codex,agy -w "review src/parser.ts"     # group + watch (1-line/agent)
 pan new -p claude@max,codex/gpt-6.2-astra@high "plan it"  # profile[/model][@effort] per agent
@@ -131,7 +132,7 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `/perm ask|auto|full`: sets the selected session's permission mode (running or not; kept on resume) and the mode new sessions start in.
 - `/NAME ARGS`: runs one of the selected session's own commands or skills (claude slash commands, codex skills + `/compact`, agy commands) as a turn; suggested after `pan`'s own. `//NAME` sends it even when `pan` has a command of that name or the session doesn't list it.
 - `/amphetamine [on|off]`: toggles keeping macOS awake via `caffeinate -dimsu`, and blocks lid-closed sleep via `pmset -a disablesleep 1/0` when a passwordless sudoers rule is configured. Sleep restores automatically on toggle-off or daemon exit/crash. Shows `⚡ awake` / `⚡ awake+lid` in the status line (CLI: `pan amphetamine [on|off|status]`).
-- `/settings`: a panel in the transcript's place for `composerStyle`, `panLocation`, `worktree` and `worktreeCleanup`: ↑↓ picks, ←→ changes, esc closes. A change applies at once (the composer re-lays out; the host takes the worktree ones) and is saved to `config.json`.
+- `/settings`: a panel in the transcript's place for `composerStyle`, `panLocation`, `worktree` and `worktreeCleanup`: ↑↓ picks, ←→ changes, esc closes. A change applies at once (the composer re-lays out; the host takes the worktree ones) and is saved to `config.json`. On a remote host only the layout rows change; see [Remote host](#remote-host).
 - `/version`: shows TUI and host version.
 
 #### Prompts
@@ -192,12 +193,27 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - On narrow screens the status line prioritizes alerts, the model bracket, and the first two key hints. The info line prioritizes the profile and name.
 - `q` in the list or `ctrl+c` outside search and the timeline quits.
 
+### Remote host
+
+`pan --host ALIAS` (or `pan tui --host ALIAS`, `--host=ALIAS`) runs the TUI here and the host and agents on `ALIAS`, an existing alias of the system `ssh` (batch mode: keys or an agent, no password prompts). Other commands reject `--host`.
+
+- The remote machine needs a running pan host (`pan serve`, or a session command there) of the same pan version, with `pan` in `~/.pan/bin`, `~/.local/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or the login `PATH`.
+- `pan discover` over SSH returns the host's port, version and token; the TUI then talks to it through its own loopback forward (`ControlMaster=no`, `ControlPath=none`, `ControlPersist=no`, so a shared connection can't keep it alive). The token stays in memory. Quitting closes the forward; remote sessions keep running. A failed connection never starts a local host.
+- Folders and Git are the host's: the TUI starts in the remote home, `/cd` resolves there (a missing folder keeps the current one), and `folder@branch` shows the remote branch.
+- Settings: `worktree`, `worktreeCleanup`, `permissions` and `panchestrator` come from the host; `/settings` shows them read-only. Only `composerStyle`, `panLocation` and `filter` are saved to this machine's `config.json`. Categories aren't saved.
+- Not supported (each says so): file drops, clipboard images, `o` native CLI, `O` Rex panes, `/editor`.
+- Connection, in the status line (the terminal title names the alias): `⇄ ALIAS · connected`, `⚠ ALIAS · syncing…` while a reconnect reloads, `⚠ ALIAS · reconnecting…`, `✗ ALIAS · disconnected`. Until connected and synced, sends, approvals and other host actions are blocked and the draft stays.
+  - Reconnecting: transient failures retry with backoff (200 ms to 5 s), rediscovering the port and token, so a restarted host is found again; the version is checked, then sessions, prompts and the open transcript reload.
+  - Disconnected: a rejected SSH host key or login, a missing remote pan or another pan version stops retrying and shows the cause; `r` in the list retries. Upgrade pan so both sides match; `pan kill` doesn't help.
+  - A send whose connection drops before the host replies shows `Delivery unknown` (`Not sent` if it never left); the draft stays and nothing is resent automatically.
+
 ### Dev
 
 ```sh
 bun run lint && bun run fmt
 bun test test/core.e2e.test.ts               # offline, fake providers
 bun test test/tui.unit.test.ts test/tui.render.test.ts test/tui.pty.test.ts   # TUI: pure, in-process, PTY
+bun test test/remote.e2e.test.ts             # pan --host over a fake ssh to an in-process host
 PAN_LIVE=1 bun test test/live.e2e.test.ts # real CLIs, tiny prompts
 bun run gen:codex                            # regenerate codex app-server types after a codex upgrade
 ```

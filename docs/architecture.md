@@ -12,7 +12,7 @@
 - `src/providers/<name>/`: one `Driver` per provider: list native sessions, read native history, open/resume a live session (`Handle`: send, interrupt, answer, close), read usage, build native resume command, and delete a saved session (`null` for agy, which can't).
 - `src/shared/`: pure helpers shared across layers: formatting plus the glyph, color, and usage-level tables used by both terminal UIs (`format.ts`), markdown parsing and layout into styled segments (`markdown.ts`), ANSI rendering with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), session list filter parsing and matching (`filter.ts`), provider image types (`images.ts`), transcript text, Git status parsing, connection errors, RPC method list, and `wire`.
 - `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, and heartbeats.
-- `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core.
+- `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core. Browser-safe: an `EndpointResolver` supplies the URL and token before every dial, `verify` gates each socket, and `PermanentConnectError`, `NotSentError` and `DeliveryUnknownError` (`src/shared/errors.ts`) tell stop-retrying, never-sent and sent-without-reply apart.
 - `src/mcp/`: Streamable HTTP MCP handler mounted at `/mcp` on `pan serve`, allowing agents to ask or hand off to each other without per-session subprocesses.
 - `src/cli/`: composition root and `pan` commands:
   - Daemon startup (`ensureHost`): reads `<home>/daemon.json` (port + token, re-read before every redial) and checks `client.version()` on every connection; serializes launchers with a SQLite lock also held by shutdown until sessions release; fails immediately if the daemon dies while booting. One-shot commands run the core in-process when no host is running.
@@ -27,9 +27,8 @@
   - `bars.ts`: prompt bar (including enhanced-prompt review panel) and terminal title.
   - `lines.ts` renders the info line in the composer’s top border and selects status line key hints by focus and list view. Its segment groups (target, state, `folder@branch`, alerts, hints) and its border and plain line renderers serve `frame.ts` too.
   - `frame.ts`: the non-classic `composerStyle` layouts. Each `FrameSpec` says where the mascot sits (beside or docked inside the frame) and what the header, top border, rows under the draft, bottom border and status line show. `footGeometry` gives the footer's cells and its `FootShape`.
-  - `git.ts`: cwd branch state from `git status`.
   - `slash.ts`: slash command table and completion.
-  - `settings.ts`: the `/settings` panel: its rows, value stepping and text. A style or side change rebuilds the composer area in place (`relayout`, the mascot re-docked); worktree changes go to the host's `settings`.
+  - `settings.ts`: the `/settings` panel: its rows, value stepping and text. A style or side change rebuilds the composer area in place (`relayout`, the mascot re-docked); worktree changes go to the host's `settings`. On a remote host only the layout rows change; the host's `hostInfo` defaults show read-only.
   - `attach.ts`: clipboard images (`osascript`) and dropped paths.
   - `md.ts`: markdown layout as rows.
   - `commands.ts`: composer commands and help.
@@ -41,6 +40,22 @@
   - `TuiApp.suspendFor` hands the terminal to a native CLI or `/editor` until the process exits. The TUI and `pan config --edit` share editor selection and argument handling in `src/shared/env.ts`.
 
 To remove the mascot, delete the `mountMascot` import and call in `app.ts`, then remove the two mascot modules and their tests. The unassigned `sideSlot` defaults to zero width and height, so the composer takes the full row.
+
+## Remote Pan (`pan --host ALIAS`)
+
+```
+ laptop                                                         ALIAS (system ssh)
+ pan --host ALIAS ── ssh -T … ALIAS 'exec pan discover' ───────▶ {port, version, token} of the running daemon
+ TUI ─ PanClient ─ ws://127.0.0.1:<free>/ws ═ ssh -N -L 127.0.0.1:<free>:127.0.0.1:<port> ═▶ pan serve (127.0.0.1)
+```
+
+- `src/cli/commands.ts` branches on `--host` before `ensureHost()`: no local daemon, `daemon.json` or process control. The TUI gets `remote: {alias, homeDir, username}` and the host's `permissions` and `panchestrator` from `hostInfo()`; `saveConfig` keeps only `composerStyle`, `panLocation` and `filter`, and `tui.json` is neither read nor written.
+- `src/cli/remote.ts` (`connectRemote`) passes `connect` an `EndpointResolver` that runs on every dial:
+  - Discovery: `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o ControlPersist=no -- ALIAS 'PATH=… exec pan discover'` (killed after 15 s); the reported version must equal the local one.
+  - Forward: a client-owned `ssh -N` with the same private-connection options plus `ExitOnForwardFailure=yes` and `ServerAliveInterval=10`, on a free loopback port, ready once `/health` answers through it. The endpoint's `close()` kills it (`SIGTERM`, `SIGKILL` after 300 ms, and on process exit), so every drop, failed dial or `client.close()` releases its forward.
+  - `verify`: `version()` over the new socket must match before any call, on the first connection and after every reconnect.
+  - Failures: SSH host-key or auth rejection, missing remote pan or `discover`, and a version mismatch throw `PermanentConnectError` (the client goes `disconnected`); a stopped daemon and network errors retry. Only known causes are reported, prefixed with the alias; SSH output, the token and `pan kill` never reach messages. The alias is validated before ssh runs; the token stays out of arguments, environment and saved files.
+- `src/tui/` remote mode resolves `/cd` (`resolveDir`) and `folder@branch` (`gitStatus`) on the host, blocks host-changing actions unless `hostReady` (open and synced), checks the host version before reloading after a reconnect, and refuses file drops, clipboard images, native CLI, Rex panes and `/editor`.
 
 ## ToS boundary
 
