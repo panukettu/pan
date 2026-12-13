@@ -157,7 +157,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - `shift+opt+e` (`É`) rewrites the drafted prompt via the `handyman` model and shows an `enhanced prompt` review panel above the composer (`ctrl+y` keeps it, `ctrl+n` restores the original draft; editing or submitting keeps it).
 - `opt+d` (`∂`) archives the marked or selected session (unarchives in the archived view).
 - Each session keeps its own unsent draft when switching sessions.
-- `opt+j` / `opt+k` select the session below / above; `opt+h` / `opt+l` go back / forward through the sessions selected this run (also works in the list).
+- `opt+j` / `opt+k` select the session below / above. `opt+h` / `opt+l` go back / forward through the sessions selected this run. These keys work in the composer, list, and timeline.
 - `opt+-` expands / collapses the selected session's sub-agents (`-` in the list).
 - `opt+space` marks / unmarks the selected session for a shared message (`space` in the list).
 - At 80 columns by 22 rows or larger, an animated pan mascot sits to the left of the composer (inside its panel in the `docked` styles); `"panLocation": "right"` in the config moves it to the right. It starts `happy`.
@@ -170,11 +170,12 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 - `y` in the list or `/copy` in the composer copies the selected session's latest nonempty assistant reply as original Markdown via OSC 52, including text off screen. During streaming it copies the text received so far. `/copy 2` copies the previous reply, and so on. Use `//copy` for a provider's own command.
 - Dragging over text (e.g. the transcript) selects it and copies on release via OSC 52 (some terminals require enabling clipboard writes). `opt+c` copies a selection again.
-- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+-` `–`, `opt+space` NBSP).
+- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+t` `†`, `opt+-` `–`, `opt+space` NBSP).
 
 #### Output / thinking
 
-- `t` in the list, `ctrl+o` from either pane, or `/timeline` opens a compact timeline of the selected session. Each row previews a message, thought, tool call, or notice. Runs of more than six calls show the first and last two with a count of hidden calls and failures.
+- `alt+t` (`opt+t` on Mac) or `ctrl+o` toggles the compact timeline from the composer or list. You can also press `t` in the list or run `/timeline`. Switching sessions with `opt+h/j/k/l` keeps the timeline open at the new session's latest step.
+- Each row previews a message, thought, tool call, or notice. Runs of more than six calls show the first and last two with a count of hidden calls and failures.
 - Use `↑↓` or `k`/`j` to move and `enter` to reveal hidden calls or toggle the selected step's details. `pgup`/`pgdn` page through the list or an open step. `home` goes to the first step and `end` follows new steps. `esc` returns to the transcript with your draft intact.
 - `f` in the list or `ctrl+t` from either pane finds literal text in the displayed transcript, ignoring case. `enter` or `↑` goes to the next older match, `↓` or `shift+enter` goes newer, and `esc` closes search at the match. `end` in the list returns to live output. Expand with `e` before searching for hidden tool output.
 - While searching or browsing the timeline, the status line still shows waiting requests. Press `esc` or `ctrl+c` to close the panel and see the request and its answer keys.

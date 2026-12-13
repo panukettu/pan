@@ -783,10 +783,19 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
-  private async select(id: string | null) {
-    if ((this.state.search || this.state.timelinePanel) && id !== this.state.selected) {
+  private switchTranscript(id: string | null) {
+    if (id === this.state.selected) {
+      return;
+    }
+    if (id && this.state.timelinePanel) {
+      this.state.timelinePanel = new TimelinePanel();
+    } else if (this.state.search || this.state.timelinePanel) {
       this.setFocus(this.state.focus);
     }
+  }
+
+  private async select(id: string | null) {
+    this.switchTranscript(id);
     this.state.enhanced = null;
     this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
     this.state.output = null;
@@ -1059,9 +1068,6 @@ export class TuiApp {
     if (this.state.search) {
       return this.onSearchKey(key, this.state.search);
     }
-    if (this.state.timelinePanel) {
-      return this.onTimelineKey(key, this.state.timelinePanel);
-    }
     const action = this.globalAction(key);
     if (!action) {
       return this.onPlainKey(key);
@@ -1072,6 +1078,9 @@ export class TuiApp {
   }
 
   private globalAction(key: KeyEvent) {
+    if (this.state.timelinePanel) {
+      return this.sessionShortcuts[optionLetter(key) ?? ""];
+    }
     const step = this.maxAgentStep(key);
     if (step) {
       return step;
@@ -1149,18 +1158,23 @@ export class TuiApp {
     down: () => stepMaxAgents(this.state, -1),
   };
 
+  private readonly sessionShortcuts: Actions = {
+    h: () => this.retrace(-1),
+    j: () => this.move(1),
+    k: () => this.move(-1),
+    l: () => this.retrace(1),
+    t: () => (this.state.timelinePanel ? this.setFocus(this.state.focus) : this.openTimeline()),
+  };
+
   /** In the list and the composer alike. */
   private readonly optionActions: Actions = {
+    ...this.sessionShortcuts,
     a: () => this.w.composer.selectAll(),
     c: () => this.copySelected(),
     d: async () => this.toggleArchive(),
     E: async () => this.enhanceDraft(),
-    j: () => this.move(1),
-    k: () => this.move(-1),
     o: async () => this.keepAnswer(),
     O: async () => this.openAnswer(),
-    h: () => this.retrace(-1),
-    l: () => this.retrace(1),
     p: () => this.toggleOrchestrate(),
     "-": async () => this.toggleChildren(),
     space: () => this.toggleMark(),
@@ -1275,6 +1289,9 @@ export class TuiApp {
   }
 
   private async onPlainKey(key: KeyEvent) {
+    if (this.state.timelinePanel) {
+      return this.onTimelineKey(key, this.state.timelinePanel);
+    }
     if (this.state.settings) {
       return this.onSettingsKey(key, this.state.settings);
     }

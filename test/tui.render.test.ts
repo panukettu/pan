@@ -624,6 +624,46 @@ const WORK: Item[] = [
 ];
 
 describe("compact timeline", () => {
+  test("opt+t toggles the timeline from the composer without typing into the draft", async () => {
+    const r = await rig(90);
+    const input = r.t.mockInput;
+    input.pressTab();
+    await input.typeText("draft");
+    for (const key of ["t", "†"]) {
+      input.pressKey(key, { meta: key === "t" });
+      expect(await r.frame()).toContain("Timeline  empty");
+      input.pressKey(key, { meta: key === "t" });
+      expect(await r.frame()).not.toContain("Timeline");
+    }
+    await input.typeText("!");
+    expect(composerRow(await r.frame())).toContain("draft!");
+  });
+
+  test("opt+j/k and opt+h/l switch sessions and history without leaving the timeline", async () => {
+    const r = await rig(100, { items: WORK });
+    await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "alpha" });
+    await r.until((f) => f.includes("sessions (2)") && f.includes("codex ·"), "two sessions");
+    const input = r.t.mockInput;
+    input.pressTab();
+    await input.typeText("unsent");
+    input.pressKey("o", { ctrl: true });
+    input.pressKey("k");
+    expect(await r.frame()).toContain("Timeline  9/10");
+    input.pressKey("k", { meta: true });
+    const next = await r.frame();
+    expect(next).toMatch(/you +alpha/u);
+    expect(next).not.toContain("unsent");
+    input.pressKey("√");
+    expect(await r.frame()).toContain("Timeline  10/10");
+    input.pressKey("˛");
+    expect(await r.frame()).toMatch(/you +alpha/u);
+    input.pressKey("l", { meta: true });
+    expect(await r.frame()).toContain("Timeline  10/10");
+    input.pressKey("t", { meta: true });
+    await input.typeText("!");
+    expect(composerRow(await r.frame())).toContain("unsent!");
+  });
+
   test("t shows individual steps, unfolds a run and inspects just one call", async () => {
     const r = await rig(92, { height: 40, items: WORK });
     const input = r.t.mockInput;
