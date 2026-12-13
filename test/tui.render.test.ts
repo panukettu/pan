@@ -1377,9 +1377,14 @@ describe("keys", () => {
     await r.t.mockInput.typeText("/ask");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("usage: /ask"), "the usage notice");
+    await clearComposer(r);
     await r.t.mockInput.typeText("/ask claude,codex");
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes("usage: /ask") && emptyComposer(f), "the usage notice again");
+    await r.until(
+      (f) => f.includes("usage: /ask") && composerRow(f).includes("/ask claude,codex"),
+      "the usage notice again, the draft kept",
+    );
+    await clearComposer(r);
     expect(r.world.saved.size).toBe(1);
     await r.t.mockInput.typeText("/ask is **this** bold");
     r.t.mockInput.pressEnter();
@@ -1593,6 +1598,13 @@ function emptyComposer(frame: string) {
   return /^│› +│/u.test(composerRow(frame));
 }
 
+/** A failed command keeps its draft: opt+a and backspace clear it. */
+async function clearComposer(r: Rig) {
+  r.t.mockInput.pressKey("a", { meta: true });
+  r.t.mockInput.pressBackspace();
+  await r.until((f) => emptyComposer(f), "the cleared composer");
+}
+
 function listBoxWidth(frame: string) {
   const top = frame.split("\n").find((l) => l.includes(" sessions ("))!;
   return Bun.stringWidth(top.slice(0, top.lastIndexOf("╮") + 1));
@@ -1786,6 +1798,7 @@ describe("composer and list pane", () => {
     await r.t.mockInput.typeText("/nope");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("unknown command /nope"), "the unknown command");
+    await clearComposer(r);
     await r.t.mockInput.typeText("//nope x");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("claude heard: /nope x"), "the forced command");
@@ -1903,8 +1916,12 @@ describe("/editor", () => {
 
   test("without a selection, reports a launch failure if the /cd folder is missing", async () => {
     const r = await editorRig({ filter: "agy", ready: (f) => f.includes("no sessions match") });
-    await r.t.mockInput.typeText("/cd missing");
+    const gone = nodePath.join(r.home, "gone");
+    mkdirSync(gone);
+    await r.t.mockInput.typeText(`/cd ${gone}`);
     r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("cwd ") && f.includes("/gone ─"), "the /cd folder");
+    rmSync(gone, { recursive: true });
     await submitEditor(r, "true");
     await r.until(
       (f) => f.includes("could not start editor") && f.includes("ENOENT"),

@@ -1,14 +1,16 @@
 import { stat } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
-import path from "node:path";
+import { userInfo } from "node:os";
 
+import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { amphetamineSetup } from "../shared/format.ts";
 import { isPermissionMode, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   AmphetamineState,
+  AnswerRequest,
   AskRequest,
   CurateRequest,
+  HostInfo,
   HostSettings,
   PanClient,
   PermissionMode,
@@ -26,6 +28,7 @@ import {
   categoryNames,
   categoryOf,
   renameCategory,
+  samePrompt,
   setCategory,
   selectedPrompt,
   shownPermissions,
@@ -47,6 +50,8 @@ export interface CommandResult {
   defaultFilter?: string | null;
   /** open the `/settings` panel: the host's settings, the TUI adds its own */
   settings?: HostSettings;
+  /** remote mode: the host's defaults, shown read-only in `/settings` */
+  host?: HostInfo;
   /** categories or the categorized view changed: keep them for the next run */
   store?: true;
 }
@@ -278,9 +283,10 @@ const imgCmd: Handler = async (client, state, arg) => {
   return { notice: results.map((r) => r.path ?? `${r.model}: ${r.error}`).join(" · ") };
 };
 
-const cdCmd: Handler = async (_client, state, arg) => {
-  state.cwd = path.resolve(state.cwd, (arg || "~").replace(/^~(?=\/|$)/u, homedir()));
-  return Promise.resolve({ notice: `cwd ${state.cwd}` });
+/** The host resolves the folder; a missing one leaves the cwd as it was. */
+const cdCmd: Handler = async (client, state, arg) => {
+  state.cwd = await client.resolveDir({ path: arg || "~", base: state.cwd });
+  return { notice: `cwd ${state.cwd}` };
 };
 
 async function isDirectory(dir: string) {
@@ -293,6 +299,9 @@ async function isDirectory(dir: string) {
 }
 
 const editorCmd: Handler = async (_client, state) => {
+  if (state.remote) {
+    return { notice: "/editor is not supported in remote mode" };
+  }
   const selected = state.sessions.find((s) => s.id === state.selected)?.cwd;
   return { editorDir: selected && (await isDirectory(selected)) ? selected : state.cwd };
 };
@@ -459,7 +468,13 @@ function copyReply(state: TuiState, arg: string): CommandResult {
   return clipboard ? { clipboard } : { notice: "no such reply" };
 }
 
-const settingsCmd: Handler = async (client) => ({ settings: await client.settings() });
+const settingsCmd: Handler = async (client, state) => {
+  if (!state.remote) {
+    return { settings: await client.settings() };
+  }
+  const host = await client.hostInfo();
+  return { settings: host, host };
+};
 
 const pruneCmd: Handler = async (client) => {
   const { removed, kept } = await client.pruneWorktrees();
@@ -483,14 +498,33 @@ const answerCmd: Handler = async (client, state, arg) => {
   if (prompt.kind !== "question" || !arg) {
     throw new Error(`${usage("answer")}, for questions`);
   }
-  await client.answer({
+  return answerOnce(client, state, {
     sessionId: prompt.sessionId,
     promptId: prompt.id,
     optionId: TEXT_OPTION,
     text: arg,
   });
-  return {};
 };
+
+const STALE_ANSWER = "no pending request ";
+
+/** Another client answered first: the prompt goes, and the answer is not repeated. */
+async function answerOnce(
+  client: PanClient,
+  state: TuiState,
+  req: AnswerRequest,
+): Promise<CommandResult> {
+  try {
+    await client.answer(req);
+  } catch (error) {
+    if (!(error instanceof Error && error.message.includes(STALE_ANSWER))) {
+      throw error;
+    }
+    state.prompts = state.prompts.filter((p) => !samePrompt(p, req.sessionId, req.promptId));
+    return { notice: "prompt already handled" };
+  }
+  return {};
+}
 
 /** `/model NAME`, `/effort LEVEL`: one setting of the selected session. */
 function settingCmd(name: "model" | "effort"): Handler {
@@ -516,7 +550,7 @@ function parseAmphetamineArg(arg: string, active: boolean) {
   throw new Error(usage("amphetamine"));
 }
 
-function amphetamineResult(next: AmphetamineState): CommandResult {
+function amphetamineResult(next: AmphetamineState, username: string): CommandResult {
   if (!next.active) {
     return { notice: "amphetamine off" };
   }
@@ -525,7 +559,7 @@ function amphetamineResult(next: AmphetamineState): CommandResult {
   }
   return {
     notice: "amphetamine on (idle only · esc closes setup)",
-    output: { text: amphetamineSetup(userInfo().username) },
+    output: { text: amphetamineSetup(username) },
   };
 }
 
@@ -533,7 +567,7 @@ const amphetamineCmd: Handler = async (client, state, arg) => {
   const target = parseAmphetamineArg(arg, state.amphetamine.active);
   const next = await client.amphetamine(target);
   state.amphetamine = next;
-  return amphetamineResult(next);
+  return amphetamineResult(next, state.remote?.username ?? userInfo().username);
 };
 
 const HANDLERS: Record<CommandName, Handler> = {
@@ -579,8 +613,7 @@ export async function answerPrompt(
   if (!optionId) {
     return { notice: "no such option" };
   }
-  await client.answer({ sessionId: prompt.sessionId, promptId: prompt.id, optionId });
-  return {};
+  return answerOnce(client, state, { sessionId: prompt.sessionId, promptId: prompt.id, optionId });
 }
 
 function nothingWaiting(state: TuiState) {
@@ -594,6 +627,50 @@ function nothingWaiting(state: TuiState) {
 /** The attached images, for a request; `state.images` empties once it succeeds. */
 function attached(state: TuiState) {
   return state.images.length > 0 ? { images: state.images } : {};
+}
+
+/** Commands that change nothing on the host: they run while it is lost. */
+const LOCAL_COMMANDS: ReadonlySet<string> = new Set([
+  "help",
+  "filter",
+  "copy",
+  "timeline",
+  "category",
+]);
+
+export function isLocalCommand(state: TuiState, text: string) {
+  if (!text.startsWith("/")) {
+    return false;
+  }
+  const { head } = splitFirst(text.slice(1));
+  return LOCAL_COMMANDS.has(head) || (head === "rename" && categoryOf(state.selected) !== null);
+}
+
+/** What a failed call says; a dropped connection tells "never sent" from "sent, no reply". */
+export interface FailureText {
+  unknown: string;
+  notSent: string;
+}
+
+export const DRAFT_FAILURE: FailureText = {
+  unknown:
+    "Delivery unknown — connection dropped before host replied; draft kept, check transcript before resending",
+  notSent: "Not sent — connection closed; draft kept",
+};
+
+const ACTION_FAILURE: FailureText = {
+  unknown: "Delivery unknown — connection dropped before host replied; check before retrying",
+  notSent: "Not sent — connection closed",
+};
+
+export function failureNotice(error: unknown, text = ACTION_FAILURE) {
+  if (error instanceof DeliveryUnknownError) {
+    return text.unknown;
+  }
+  if (error instanceof NotSentError) {
+    return text.notSent;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function sendPlain(client: PanClient, state: TuiState, text: string): Promise<CommandResult> {

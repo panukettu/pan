@@ -82,6 +82,11 @@ export function labelChunk(state: TuiState, id: string, max: number) {
   return session ? painted(label, PROVIDER_COLOR[session.provider]) : chunk(label);
 }
 
+/** The remote host's alias, so an approval always names the machine it runs on. */
+function hostChunks(state: TuiState): Row {
+  return state.remote ? [TONE.accent.fg(bold(`[${state.remote.alias}] `))] : [];
+}
+
 /** With sessions marked the info line names no session, so the asker does. */
 function askerRow(state: TuiState, prompt: PendingPrompt, width: number): Row {
   const { mark } = PROMPT_TEXT[prompt.kind];
@@ -89,8 +94,10 @@ function askerRow(state: TuiState, prompt: PendingPrompt, width: number): Row {
   const more = queued > 0 ? `  (+${queued} more)` : "";
   const label = labelChunk(state, prompt.sessionId, LABEL_CELLS);
   const who = state.marked.size > 0 ? [chunk(" · "), label] : [];
-  const room = width - cells(mark + more) - widthOf(who);
+  const host = hostChunks(state);
+  const room = width - cells(mark + more) - widthOf(who) - widthOf(host);
   return [
+    ...host,
     TONE.yellow.fg(bold(mark)),
     bold(TONE.cream.fg(clipCells(prompt.title, room))),
     ...who,
@@ -296,5 +303,6 @@ export function composerPlaceholder(state: TuiState, width: number) {
 
 export function terminalTitle(state: TuiState) {
   const waiting = waitingIds(state).length;
-  return waiting > 0 ? `pan · ${waiting} waiting` : "pan";
+  const parts = ["pan", state.remote?.alias ?? "", waiting > 0 ? `${waiting} waiting` : ""];
+  return parts.filter(Boolean).join(" · ");
 }

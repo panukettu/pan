@@ -100,6 +100,12 @@ export interface TuiState {
   groupCursor: string | null;
   /** the client's link to the host; anything but open means events may be missed */
   connection: ConnectionState;
+  /** why the client stopped retrying; empty unless disconnected */
+  connectionReason: string;
+  /** a reconnect is reloading the host's state; actions wait until it is current */
+  syncing: boolean;
+  /** sessions whose last send got no reply: their transcripts are fetched again on reconnect */
+  unconfirmed: Set<string>;
   remote: RemoteHost | null;
   marked: Set<string>;
   filter: string;
@@ -198,6 +204,7 @@ function initialCollections() {
     expandedParents: new Set<string>(),
     turns: new Map<string, number>(),
     drafts: new Map<string, string>(),
+    unconfirmed: new Set<string>(),
     orchestrateDraft: "",
     unownedDraft: "",
     orchestratePermissions: null,
@@ -214,6 +221,8 @@ export function initialState({ store, remote = null, ...start }: TuiStart): TuiS
     view: "sessions",
     groupCursor: null,
     connection: "open",
+    connectionReason: "",
+    syncing: false,
     remote,
     prompts: [],
     usage: [],
@@ -743,7 +752,31 @@ function applyOther(state: TuiState, event: PanEvent) {
   }
   if (event.type === "connection") {
     state.connection = event.state;
+    state.connectionReason = event.reason ?? "";
   }
+}
+
+/** Host-changing actions wait for an open connection whose state is current. */
+export function hostReady(state: TuiState) {
+  return state.connection === "open" && !state.syncing;
+}
+
+export function hostLabel(state: TuiState) {
+  return state.remote?.alias ?? "host";
+}
+
+/** Why a host-changing action did not run. */
+export function blockedNotice(state: TuiState) {
+  const host = hostLabel(state);
+  if (state.connection === "disconnected") {
+    const why = state.connectionReason ? `: ${state.connectionReason}` : "";
+    return `${host} disconnected${why} · r retries`;
+  }
+  if (state.connection === "closed") {
+    return `${host} connection closed`;
+  }
+  const phase = state.connection === "open" ? "syncing" : "reconnecting";
+  return `${host} is ${phase}… · wait until it is connected`;
 }
 
 function applyOffer(state: TuiState, event: PanEvent) {

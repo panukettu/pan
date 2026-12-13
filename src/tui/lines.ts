@@ -9,7 +9,7 @@ import {
   tildify,
   twoDigits,
 } from "../shared/format.ts";
-import type { GitInfo, PermissionMode, SessionInfo } from "../types.ts";
+import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
 import { cells, clipCells, clipStart } from "./cells.ts";
 import type { Layout } from "./layout.ts";
@@ -93,14 +93,33 @@ const WORKTREE = /^(?<repo>.+)\/(?:\.claude\/worktrees|\.worktrees)\/(?<tree>.+)
 const FOLDER_CELLS = 40;
 const BRANCH_CELLS = 40;
 
+/** `path` under the remote user's home as `~`. */
+function remoteTildify(path: string, home: string) {
+  if (path === home) {
+    return "~";
+  }
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+function homed(cwd: string, remote: RemoteHost | null) {
+  return remote ? remoteTildify(cwd, remote.homeDir) : tildify(cwd);
+}
+
 /** Where new sessions start: `repo/worktree` inside a worktree, else the path under `~`. */
-function folderChunks(cwd: string): TextChunk[] {
+function pathChunks(cwd: string, remote: RemoteHost | null): TextChunk[] {
   const { repo, tree } = WORKTREE.exec(cwd)?.groups ?? {};
   if (!repo || !tree) {
-    return [TONE.cyan.fg(clipStart(tildify(cwd), FOLDER_CELLS))];
+    return [TONE.cyan.fg(clipStart(homed(cwd, remote), FOLDER_CELLS))];
   }
   const name = repo.split("/").at(-1) ?? "";
   return [TONE.cyan.fg(name), TONE.subtle.fg("/"), TONE.cyan.fg(clipStart(tree, FOLDER_CELLS))];
+}
+
+/** On a remote host the folder follows its alias: `alias · ~/path`. */
+function folderChunks(state: TuiState): TextChunk[] {
+  const { remote, cwd } = state;
+  const path = pathChunks(cwd, remote);
+  return remote ? [TONE.accent.fg(remote.alias), TONE.subtle.fg(DOT), ...path] : path;
 }
 
 function gitChunks(git: GitInfo): TextChunk[] {
@@ -184,7 +203,7 @@ const INFO_RANK = { folder: 1, git: 2, upstream: 6 } as const;
 export function whereSegments(state: TuiState): Segment[] {
   const { git } = state;
   return [
-    { chunks: folderChunks(state.cwd), rank: INFO_RANK.folder, chain: GIT },
+    { chunks: folderChunks(state), rank: INFO_RANK.folder, chain: GIT },
     { chunks: git ? gitChunks(git) : [], rank: INFO_RANK.git, chain: GIT, glue: "@" },
     {
       chunks: [TONE.subtle.fg(git && !git.upstream ? "(no upstream)" : "")],
@@ -350,13 +369,32 @@ function hintChunks(hint: string): TextChunk[] {
   return [TONE.accent.fg(hint.slice(0, space)), TONE.subtle.fg(hint.slice(space))];
 }
 
-function connectionChunk(state: TuiState) {
+function localConnectionChunk(state: TuiState) {
   if (state.connection === "open") {
     return chunk("");
   }
   return TONE.red.fg(
     bold(state.connection === "reconnecting" ? "⚠ host lost, reconnecting…" : "⚠ disconnected"),
   );
+}
+
+/** A remote host's alias and one of three states: connected (syncing while a reconnect reloads), reconnecting, disconnected. */
+function remoteConnectionChunk(state: TuiState, alias: string) {
+  if (state.connection === "reconnecting") {
+    return TONE.red.fg(bold(`⚠ ${alias} · reconnecting…`));
+  }
+  if (state.connection !== "open") {
+    return TONE.red.fg(bold(`✗ ${alias} · disconnected`));
+  }
+  return state.syncing
+    ? TONE.yellow.fg(bold(`⚠ ${alias} · syncing…`))
+    : TONE.green.fg(`⇄ ${alias} · connected`);
+}
+
+function connectionChunk(state: TuiState) {
+  return state.remote
+    ? remoteConnectionChunk(state, state.remote.alias)
+    : localConnectionChunk(state);
 }
 
 export function modelLabel(session: SessionInfo) {
@@ -412,7 +450,7 @@ function amphetamineChunk(state: TuiState) {
   return TONE.orange.fg(bold(state.amphetamine.lidClosed ? "⚡ awake+lid" : "⚡ awake"));
 }
 
-/** Keep-awake, a lost host and prompts waiting: they always show. */
+/** Keep-awake, the connection (a remote host's alias with it) and prompts waiting: they always show. */
 export function alertSegments(state: TuiState): Segment[] {
   const waiting = waitingIds(state).length;
   const flag = waiting > 0 ? `⚑ ${waiting} waiting` : "";

@@ -4,11 +4,11 @@ import { RGBA, type StyledText } from "@opentui/core";
 
 import { eachLine } from "../src/core/proc.ts";
 import { PROVIDER_COLOR, bar } from "../src/shared/format.ts";
+import { parseStatus } from "../src/shared/git.ts";
 import { promptBar } from "../src/tui/bars.ts";
 import { cells, clipCells, clipStart, fit, wrapCells } from "../src/tui/cells.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
 import { FRAMES, footGeometry, frameTexts } from "../src/tui/frame.ts";
-import { parseStatus } from "../src/tui/git.ts";
 import { keyName, optionLetter } from "../src/tui/keys.ts";
 import { fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
 import { infoBorder, statusLine } from "../src/tui/lines.ts";
