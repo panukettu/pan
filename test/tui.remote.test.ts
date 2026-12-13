@@ -34,6 +34,8 @@ class Remote {
   readonly dropped = new Set<PanEvent["type"]>();
   reconnects = 0;
   closes = 0;
+  disconnect: PanClient["disconnect"] = (reason) =>
+    this.emit({ type: "connection", state: "disconnected", ...(reason ? { reason } : {}) });
 
   wrap = (client: PanClient): PanClient =>
     new Proxy(client, {
@@ -42,6 +44,7 @@ class Remote {
         if (name === "subscribe") {
           return (listener: Listener) => this.subscribe(target, listener);
         }
+        if (name === "disconnect") return this.disconnect;
         if (name === "reconnect") {
           return () => {
             this.reconnects += 1;
@@ -96,6 +99,7 @@ interface Rig {
 interface RigOptions {
   height?: number;
   composerStyle?: ComposerStyle;
+  homeDir?: string;
 }
 
 const rigs: Rig[] = [];
@@ -111,13 +115,18 @@ afterEach(async () => {
 async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const { height = 30, composerStyle = "classic" } = options;
   const home = tempHome("tui-remote-");
+  const homeDir = options.homeDir ?? home;
   const { pan } = fakePan(home, [
-    { provider: "codex", session: { title: "seeded", updatedAt: Date.now() - 60_000 } },
+    {
+      provider: "codex",
+      session: { title: "seeded", cwd: homeDir, updatedAt: Date.now() - 60_000 },
+      items: [{ id: "saved", at: Date.now(), kind: "assistant", text: "cached answer" }],
+    },
   ]);
   const t = await createTestRenderer({ width, height, exitOnCtrlC: false });
   const remote = new Remote();
   const patches: ConfigPatch[] = [];
-  const host: RemoteHost = { alias: ALIAS, homeDir: home, username: REMOTE_USER };
+  const host: RemoteHost = { alias: ALIAS, homeDir, username: REMOTE_USER };
   let clipboardReads = 0;
   let title = "";
   const terminal = {
@@ -133,7 +142,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     },
   };
   const init = {
-    cwd: home,
+    cwd: homeDir,
     permissions: "ask" as const,
     listRefreshMs: 60_000,
     filter: "",
@@ -221,8 +230,12 @@ describe("the host alias", () => {
   );
 
   test("the folder shows under the remote home, the terminal title names the host", async () => {
-    const r = await rig(120);
-    await r.until((f) => f.includes(`${ALIAS} · ~@`) || f.includes(`${ALIAS} · ~ `), "home as ~");
+    const r = await rig(180, { homeDir: "/srv/remote-user" });
+    const frame = await r.until(
+      (f) => f.includes(`${ALIAS} · ~@`) || f.includes(`${ALIAS} · ~ `),
+      "home as ~",
+    );
+    expect(frame.split("\n").find((line) => line.includes("seeded"))).toContain("~");
     expect(r.title()).toBe(`pan · ${ALIAS}`);
   });
 
@@ -306,16 +319,138 @@ describe("connection gating", () => {
     const frame = await r.until((f) => f.includes(`✗ ${ALIAS} · disconnected`), "disconnected");
     expect(frame).toContain(`remote pan is 0.0.1, local is ${VERSION}`);
     expect(frame).not.toContain("pan kill");
-    expect(r.remote.closes).toBe(1);
+    expect(r.remote.closes).toBe(0);
     expect(r.remote.count("sessions")).toBe(sessions);
     r.t.mockInput.pressTab();
     await submit(r, "hello");
     await r.until((f) => f.includes("upgrade pan so both match · r retries"), "blocked");
     expect(r.remote.count("send")).toBe(0);
+    await toList(r);
+    r.t.mockInput.pressKey("r");
+    await r.until((f) => f.includes(`reconnecting to ${ALIAS}…`), "manual retry");
+    expect(r.remote.reconnects).toBe(1);
   });
+
+  test("a version mismatch without disconnect closes without offering retry", async () => {
+    const r = await rig(180);
+    r.remote.disconnect = undefined;
+    r.remote.overrides.set("version", async () => "0.0.1");
+    r.remote.emit({ type: "connection", state: "open", resync: true });
+    const frame = await r.until((f) => f.includes("upgrade pan so both match"), "version mismatch");
+    expect(r.remote.closes).toBe(1);
+    expect(frame).not.toContain("r retries");
+  });
+
+  test("an earlier reload finishing cannot unblock actions during the next reload", async () => {
+    const r = await rig(140);
+    const first = gate();
+    const second = gate();
+    const versions = r.remote.count("version");
+    r.remote.overrides.set("version", async () => {
+      const held = r.remote.count("version") === versions + 1 ? first : second;
+      await held.opened;
+      return VERSION;
+    });
+    for (let i = 0; i < 2; i += 1) {
+      r.remote.emit({ type: "connection", state: "reconnecting" });
+      r.remote.emit({ type: "connection", state: "open", resync: true });
+    }
+    first.open();
+    await r.frame();
+    r.t.mockInput.pressTab();
+    await submit(r, "still syncing");
+    const frame = await r.frame();
+    second.open();
+    expect(frame).toContain(`${ALIAS} is syncing…`);
+    expect(r.remote.count("send")).toBe(0);
+    await r.until((f) => f.includes("reconnected"), "the latest reload");
+  });
+
+  test("a replaying reconnect replaces a transcript still loading from the previous socket", async () => {
+    const r = await rig(140);
+    const held = gate();
+    r.remote.overrides.set("detail", async () => {
+      await held.opened;
+      throw new DeliveryUnknownError();
+    });
+    r.remote.emit({ type: "connection", state: "open", resync: true });
+    await r.until(
+      (f) => f.includes("syncing…") && !f.includes("cached answer"),
+      "pending transcript",
+    );
+    r.remote.overrides.delete("detail");
+    r.remote.emit({ type: "connection", state: "reconnecting" });
+    r.remote.emit({ type: "connection", state: "open", resync: false });
+    const frame = await r.until((f) => f.includes("reconnected"), "the second reload");
+    held.open();
+    expect(frame).toContain("cached answer");
+    expect(await r.frame()).not.toContain("Delivery unknown");
+  });
+
+  test("a failed transcript reload shows the delivery error instead of reconnected", async () => {
+    const r = await rig(160);
+    r.remote.overrides.set("detail", async () => {
+      throw new NotSentError();
+    });
+    r.remote.emit({ type: "connection", state: "open", resync: true });
+    const frame = await r.until(
+      (f) => !f.includes("syncing…") && !f.includes("cached answer"),
+      "reload failure",
+    );
+    expect(frame).toContain("Not sent — connection closed");
+    expect(frame).not.toContain("reconnected");
+  });
+
+  test.each(["reconnecting", "disconnected"] as const)(
+    "browsing while %s preserves a detached transcript without fetching",
+    async (state) => {
+      const r = await rig(140);
+      await r.pan.start({ agents: [{ profile: "claude" }], cwd: r.home, text: "second" });
+      await r.until(
+        (f) => f.includes("sessions (2)") && f.includes("cached answer"),
+        "cached transcript",
+      );
+      const details = r.remote.count("detail");
+      r.remote.emit({ type: "connection", state });
+      r.t.mockInput.pressArrow("up");
+      await r.until((f) => f.includes("claude ·"), "uncached session");
+      r.t.mockInput.pressArrow("down");
+      const frame = await r.until((f) => f.includes("codex ·"), "detached session");
+      expect(r.remote.count("detail")).toBe(details);
+      expect(frame).toContain("cached answer");
+    },
+  );
 });
 
 describe("delivery", () => {
+  test("an acknowledged send clears the draft of the session left while sending", async () => {
+    const r = await rig(140);
+    await r.pan.start({ agents: [{ profile: "claude" }], cwd: r.home, text: "second" });
+    await r.until((f) => f.includes("sessions (2)"), "two sessions");
+    const held = gate();
+    r.remote.overrides.set("send", async () => held.opened);
+    r.t.mockInput.pressTab();
+    await submit(r, "sent once");
+    await toList(r);
+    r.t.mockInput.pressArrow("up");
+    await r.until((f) => f.includes("claude ·"), "claude selected");
+    held.open();
+    await r.frame();
+    r.t.mockInput.pressArrow("down");
+    const frame = await r.until((f) => f.includes("codex ·"), "codex selected");
+    expect(r.remote.count("send")).toBe(1);
+    expect(composerRow(frame)).not.toContain("sent once");
+  });
+
+  test("a failed filter keeps the composer focused for corrections", async () => {
+    const r = await rig(140);
+    r.t.mockInput.pressTab();
+    await submit(r, "/filter --bad");
+    await r.until((f) => f.includes("usage: /filter"), "filter error");
+    r.t.mockInput.pressBackspace();
+    expect(composerRow(await r.frame())).toContain("/filter --ba ");
+  });
+
   test("delivery unknown keeps the draft, never resends, refetches the transcript on reconnect", async () => {
     const r = await rig(160);
     const held = gate();
@@ -424,9 +559,11 @@ describe("remote mode", () => {
     await r.until((f) => f.includes(`${ALIAS} · ~/projects@remote-main`), "the host folder");
     expect(r.remote.calls.get("resolveDir")?.[0]).toEqual([{ path: "projects", base: r.home }]);
     expect(r.remote.calls.get("gitStatus")?.at(-1)).toEqual([nodePath.join(r.home, "projects")]);
+    const checks = r.remote.count("gitStatus");
     await submit(r, "/cd missing");
     const missing = await r.until((f) => f.includes("no such directory: missing"), "missing");
     expect(missing).toContain(`${ALIAS} · ~/projects@`);
+    expect(r.remote.count("gitStatus")).toBe(checks);
     r.t.mockInput.pressKey("a", { meta: true });
     r.t.mockInput.pressBackspace();
     const idleOnly = { active: true, lidClosed: false };

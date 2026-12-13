@@ -524,6 +524,7 @@ export type PanMethod = keyof PanApi;
 export type Listener = (event: PanEvent) => void;
 
 export interface PanClient extends PanApi {
+  disconnect?: (reason?: string) => void;
   reconnect?: () => void;
   subscribe: (listener: Listener) => () => void;
   close: () => void;

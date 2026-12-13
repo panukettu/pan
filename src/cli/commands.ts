@@ -582,6 +582,7 @@ async function remoteHostInfo(client: PanClient, alias: string) {
 }
 
 async function remoteTui(host: string, config: Config) {
+  const { runTui } = await import("../tui/app.ts");
   const client = await connectRemote(host);
   try {
     const { homeDir, username, permissions, panchestrator } = await remoteHostInfo(client, host);
@@ -599,7 +600,6 @@ async function remoteTui(host: string, config: Config) {
       store: { categorized: false, categories: {} },
       saveStore: async () => Promise.resolve(),
     };
-    const { runTui } = await import("../tui/app.ts");
     await runTui(client, init, SELF);
   } finally {
     client.close();
@@ -1151,10 +1151,13 @@ export const COMMANDS: Record<string, Command> = {
 const HELP_FLAGS = new Set(["--help", "-h"]);
 const VERSION_FLAGS = new Set(["--version", "-v"]);
 
-/** `--help` or `-h` among a command's options (before a `--`). */
-function wantsHelp(argv: string[]) {
+function beforeSeparator(argv: string[]) {
   const end = argv.indexOf("--");
-  return (end === -1 ? argv : argv.slice(0, end)).some((arg) => HELP_FLAGS.has(arg));
+  return end === -1 ? argv : argv.slice(0, end);
+}
+
+function wantsHelp(argv: string[]) {
+  return beforeSeparator(argv).some((arg) => HELP_FLAGS.has(arg));
 }
 
 function withUsage(error: unknown, name: string, command: Command) {
@@ -1164,9 +1167,12 @@ function withUsage(error: unknown, name: string, command: Command) {
   return new Error(`${error.message}\n${usageLine(name, command)}`, { cause: error });
 }
 
+const FREE_TEXT = new Set(["rename", "run", "answer", "handoff", "consult"]);
+
 function commandArgs(argv: string[]) {
   const [arg = "tui", ...rest] = hostFlag(argv[0] ?? "") ? ["tui", ...argv] : argv;
-  if (arg !== "tui" && rest.some(hostFlag)) {
+  const options = FREE_TEXT.has(arg) ? rest.slice(0, 1) : beforeSeparator(rest);
+  if (arg !== "tui" && options.some(hostFlag)) {
     throw new UsageError(TUI_ONLY);
   }
   return { arg, rest };

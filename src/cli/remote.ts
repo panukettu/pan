@@ -23,8 +23,7 @@ interface Discovery {
   token: string;
 }
 
-const DISCOVER_CMD =
-  'PATH="$HOME/.pan/bin:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" exec pan discover';
+const DISCOVER_CMD = `sh -c 'PATH="$HOME/.pan/bin:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" exec pan discover'`;
 const BATCH = ["-T", "-o", "BatchMode=yes"];
 const PRIVATE = ["-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"];
 const TIMEOUT = ["-o", "ConnectTimeout=10"];
@@ -164,21 +163,50 @@ function localPort() {
   return port;
 }
 
+const forwards = new Set<() => void>();
+
+function killForwards() {
+  for (const kill of forwards) {
+    kill();
+  }
+}
+
+function onSignal(signal: NodeJS.Signals) {
+  killForwards();
+  if (process.listenerCount(signal) === 1) {
+    process.off(signal, onSignal);
+    process.kill(process.pid, signal);
+  }
+}
+
+function trackForward(kill: () => void) {
+  if (forwards.size === 0) {
+    process.on("exit", killForwards);
+    process.on("SIGTERM", onSignal);
+    process.on("SIGHUP", onSignal);
+  }
+  forwards.add(kill);
+}
+
+function untrackForward(kill: () => void) {
+  const removed = forwards.delete(kill);
+  if (forwards.size === 0) {
+    process.off("exit", killForwards);
+    process.off("SIGTERM", onSignal);
+    process.off("SIGHUP", onSignal);
+  }
+  return removed;
+}
+
 function ownForward(proc: Subprocess) {
   const kill = () => {
     if (!proc.killed) {
       proc.kill("SIGKILL");
     }
   };
-  process.once("exit", kill);
-  let closed = false;
+  trackForward(kill);
   return () => {
-    if (closed) {
-      return;
-    }
-    closed = true;
-    process.off("exit", kill);
-    if (!proc.killed) {
+    if (untrackForward(kill) && !proc.killed) {
       proc.kill("SIGTERM");
       setTimeout(kill, 300).unref();
     }

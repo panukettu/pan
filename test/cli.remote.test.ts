@@ -12,8 +12,7 @@ import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const ALIAS = "home-macbook";
 const TOKEN = "private-test-token";
-const DISCOVER =
-  'PATH="$HOME/.pan/bin:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" exec pan discover';
+const DISCOVER = `sh -c 'PATH="$HOME/.pan/bin:$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" exec pan discover'`;
 
 const PRIVATE_SSH = ["-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"];
 const FORWARD = [
@@ -463,6 +462,37 @@ test("process exit without client.close terminates the owned forward", async () 
   expect(await child.exited).toBe(0);
   await stopped(ssh, 1);
 });
+
+test.each(["SIGTERM", "SIGHUP"] as const)(
+  "%s without a TUI stops the owned forward and terminates the client",
+  async (signal) => {
+    await using host = daemon();
+    const ssh = await fakeSsh(host.reply);
+    const script = `
+    import { connectRemote } from "./src/cli/remote.ts";
+    await connectRemote("${ALIAS}");
+    console.log("ready");
+  `;
+    const child = Bun.spawn([process.execPath, "-e", script], {
+      env: { ...process.env, PATH: path.dirname(ssh) },
+      stdout: "pipe",
+      timeout: 4000,
+      killSignal: "SIGKILL",
+    });
+    try {
+      const { value } = await child.stdout.getReader().read();
+      expect(new TextDecoder().decode(value)).toContain("ready");
+      child.kill(signal);
+      await child.exited;
+      expect(child.signalCode).toBe(signal);
+      await stopped(ssh, 1);
+    } finally {
+      if (!child.killed) child.kill("SIGKILL");
+      const forward = calls(ssh).find((call) => call.args.includes("-N"));
+      if (forward && alive(forward.pid)) process.kill(forward.pid, "SIGKILL");
+    }
+  },
+);
 
 const RUN_TUI = `
 import { mock } from "bun:test";

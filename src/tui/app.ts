@@ -556,6 +556,7 @@ export class TuiApp {
   private submitting = false;
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
+  private reloads = 0;
   private title = "";
   private hostVersion: string | null = null;
   /** a native CLI or editor has the terminal */
@@ -746,28 +747,52 @@ export class TuiApp {
 
   /** The version first, then the snapshots and the open transcript unless it is loaded. */
   private async reload() {
+    this.reloads += 1;
+    const run = this.reloads;
     this.hostVersion = null;
     try {
-      if (!(await this.checkHostVersion())) {
-        return;
-      }
-      await this.refresh();
-      await this.refreshGit();
-      await this.reloadTranscript();
-      if (!this.hostVersion || this.hostVersion === VERSION) {
+      const loaded = await this.reloadHost(run);
+      if (
+        run === this.reloads &&
+        loaded &&
+        this.state.connection === "open" &&
+        this.versionMatches()
+      ) {
         this.state.notice = "reconnected";
       }
+    } catch (error) {
+      if (run === this.reloads) {
+        throw error;
+      }
     } finally {
-      this.state.syncing = false;
-      this.scheduleRedraw();
+      if (run === this.reloads) {
+        this.state.syncing = false;
+        this.scheduleRedraw();
+      }
     }
   }
 
-  private async reloadTranscript() {
-    const id = this.state.selected;
-    if (id && categoryOf(id) === null && !this.state.timelines.has(id)) {
-      await this.loadTimeline(id);
+  private async reloadHost(run: number) {
+    if (!(await this.checkHostVersion()) || run !== this.reloads) {
+      return false;
     }
+    await this.refresh();
+    if (run !== this.reloads) {
+      return false;
+    }
+    await this.refreshGit();
+    if (run !== this.reloads || this.state.connection !== "open") {
+      return false;
+    }
+    return this.reloadTranscript();
+  }
+
+  private async reloadTranscript(): Promise<boolean> {
+    const id = this.state.selected;
+    if (id && categoryOf(id) === null && !this.state.timelines.get(id)?.loaded) {
+      return this.loadTimeline(id);
+    }
+    return true;
   }
 
   /**
@@ -849,18 +874,27 @@ export class TuiApp {
 
   /** Checked once per connection; false when a remote host runs another version. */
   private async checkHostVersion() {
+    const run = this.reloads;
     if (this.hostVersion !== null) {
       return this.state.connection === "open";
     }
     try {
-      this.hostVersion = await this.client.version();
+      const version = await this.client.version();
+      if (run !== this.reloads) {
+        return false;
+      }
+      this.hostVersion = version;
     } catch {
       return true;
     }
-    if (!this.hostVersion || this.hostVersion === VERSION) {
+    if (this.versionMatches()) {
       return true;
     }
     return this.versionMismatch(this.hostVersion);
+  }
+
+  private versionMatches() {
+    return !this.hostVersion || this.hostVersion === VERSION;
   }
 
   /** A local host can be restarted; a remote one disconnects: only upgrading pan on a side fixes it. */
@@ -870,12 +904,22 @@ export class TuiApp {
       this.state.notice ||= `host ${version} ≠ tui ${VERSION} — pan kill to restart`;
       return true;
     }
-    this.client.close();
-    this.state.connection = "disconnected";
-    this.state.connectionReason = `${remote.alias}: remote pan is ${version}, local is ${VERSION}; upgrade pan so both match`;
-    this.state.notice = `${this.state.connectionReason} · r retries`;
-    this.state.syncing = false;
+    this.disconnectRemote(
+      `${remote.alias}: remote pan is ${version}, local is ${VERSION}; upgrade pan so both match`,
+    );
     return false;
+  }
+
+  private disconnectRemote(reason: string) {
+    if (this.client.disconnect) {
+      this.client.disconnect(reason);
+    } else {
+      this.client.close();
+      this.state.connection = "closed";
+      this.state.connectionReason = reason;
+      this.state.notice = reason;
+    }
+    this.state.syncing = false;
   }
 
   /** Host-changing actions wait while the host is lost or reloading; the notice says why. */
@@ -990,11 +1034,13 @@ export class TuiApp {
   private async ensureTimeline(id: string) {
     const timeline = this.state.timelines.get(id);
     const session = this.state.sessions.find((s) => s.id === id);
-    if (timeline?.loaded && session?.attached) {
+    if (timeline?.loaded && (!hostReady(this.state) || session?.attached)) {
       setTimeline(this.state, id, timeline);
       return;
     }
-    await this.loadTimeline(id);
+    if (hostReady(this.state)) {
+      await this.loadTimeline(id);
+    }
   }
 
   /**
@@ -1002,22 +1048,23 @@ export class TuiApp {
    * A response is dropped when a newer load (re-selection, resync) has replaced its loading timeline; a failed load
    * leaves no timeline, so the next selection or reconnect fetches it again.
    */
-  private async loadTimeline(id: string) {
+  private async loadTimeline(id: string): Promise<boolean> {
     const loading = loadingTimeline();
     setTimeline(this.state, id, loading);
     const fetched = await this.fetchDetail(id);
     if (this.state.timelines.get(id) !== loading) {
-      return;
+      return false;
     }
     this.applyFetched(id, loading, fetched);
     this.scheduleRedraw();
+    return fetched.detail !== null;
   }
 
   private async fetchDetail(id: string) {
     try {
       return { detail: await this.client.detail(id), error: null };
     } catch (error) {
-      return { detail: null, error: error instanceof Error ? error.message : String(error) };
+      return { detail: null, error: failureNotice(error) };
     }
   }
 
@@ -1893,11 +1940,11 @@ export class TuiApp {
       this.submitting = false;
       this.emit({ type: "submitted" });
     }
-    this.afterSubmit(text);
   }
 
   private async sendComposer(text: string) {
     const ids = targets(this.state);
+    const owner = this.state.marked.size === 0 ? this.state.selected : null;
     let result: CommandResult;
     try {
       result = await runComposer(this.client, this.state, text);
@@ -1905,13 +1952,17 @@ export class TuiApp {
       this.sendFailed(error, ids);
       return;
     }
-    this.clearSent(text);
+    this.clearSent(text, owner);
     await this.useResult(result);
+    this.afterSubmit(text);
   }
 
   /** Before the result changes the selection, so the cleared draft is the one sent. */
-  private clearSent(text: string) {
-    if (this.w.composer.plainText.trim() === text) {
+  private clearSent(text: string, owner: string | null) {
+    if (owner && this.state.drafts.get(owner)?.trim() === text) {
+      this.state.drafts.delete(owner);
+    }
+    if ((!owner || owner === this.state.selected) && this.w.composer.plainText.trim() === text) {
       this.setDraft("");
     }
     this.state.enhanced = null;

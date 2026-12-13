@@ -1,6 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 
-import { connect, NotSentError, PermanentConnectError } from "../src/client/client.ts";
+import {
+  connect,
+  DeliveryUnknownError,
+  NotSentError,
+  PermanentConnectError,
+} from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
 import { serve } from "../src/server/server.ts";
 import type { PanApi, PanEvent } from "../src/types.ts";
@@ -102,6 +107,31 @@ describe("ephemeral sessions", () => {
 });
 
 describe("reconnect", () => {
+  test("disconnect releases the socket and pending calls, then manual retry restores RPCs", async () => {
+    const peer = await connect(endpoint);
+    const seen: PanEvent[] = [];
+    peer.subscribe((event) => seen.push(event));
+    const before = closed.length;
+    try {
+      const pending = peer.version();
+      peer.disconnect?.("upgrade pan");
+      await expect(pending).rejects.toBeInstanceOf(DeliveryUnknownError);
+      expect(closed.slice(before)).toEqual([url]);
+      expect(seen).toEqual([{ type: "connection", state: "disconnected", reason: "upgrade pan" }]);
+      await expect(peer.version()).rejects.toBeInstanceOf(NotSentError);
+      peer.reconnect?.();
+      await until(() => seen.length === 3, "the new socket");
+      expect(seen.slice(1)).toEqual([
+        { type: "connection", state: "reconnecting" },
+        { type: "connection", state: "open", resync: false },
+      ]);
+      expect(await peer.version()).toBe(await pan.version());
+    } finally {
+      peer.close();
+    }
+    expect(closed.slice(before)).toEqual([url, url]);
+  });
+
   test("events emitted while the server was down are replayed, in order, after reconnecting", async () => {
     await server.stop(true);
     await until(() => lastConnection()?.state === "reconnecting", "reconnecting");
@@ -169,6 +199,22 @@ async function failingPeer(stage: string) {
   await host.stop(true);
   return { peer, counts, seen };
 }
+
+test("late subscribers immediately see a drop and the reason retries stopped", async () => {
+  const { peer, seen } = await failingPeer("resolve");
+  try {
+    await until(() => seen.length > 0, "the drop");
+    const during: PanEvent[] = [];
+    peer.subscribe((event) => during.push(event));
+    expect(during).toEqual([{ type: "connection", state: "reconnecting" }]);
+    await until(() => seen.length === 2, "the permanent failure");
+    const after: PanEvent[] = [];
+    peer.subscribe((event) => after.push(event));
+    expect(after).toEqual([{ type: "connection", state: "disconnected", reason: "resolve" }]);
+  } finally {
+    peer.close();
+  }
+});
 
 test.each(["resolve", "verify"])(
   "permanent %s failure waits for manual reconnect",

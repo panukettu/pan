@@ -6,10 +6,10 @@ import {
   STATE_MARK,
   ago,
   contextPercent,
+  homed,
   modelName,
   sessionMark,
   shortId,
-  tildify,
   twoDigits,
   until,
 } from "../shared/format.ts";
@@ -21,6 +21,7 @@ import type {
   MdBlock,
   NoticeItem,
   ProviderId,
+  RemoteHost,
   SessionInfo,
   TextItem,
   UsageReport,
@@ -111,9 +112,14 @@ function showsModel(session: SessionInfo, columns: Columns) {
 }
 
 /** The folder flush against the model, or against the row's end when there is no model to show. */
-function folderCell(session: SessionInfo, columns: Columns, model: boolean) {
+function folderCell(
+  session: SessionInfo,
+  columns: Columns,
+  model: boolean,
+  remote: RemoteHost | null,
+) {
   const room = columns.cwd + columns.spare + (model ? 0 : columns.model);
-  const folder = columns.cwd > 0 ? clipStart(tildify(session.cwd), columns.cwd - 1) : "";
+  const folder = columns.cwd > 0 ? clipStart(homed(session.cwd, remote), columns.cwd - 1) : "";
   return room > 0 ? `${" ".repeat(Math.max(0, room - 1 - cells(folder)))}${folder} ` : "";
 }
 
@@ -221,7 +227,7 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, mar
     painted(cell(session.profile, columns.profile), PROVIDER_COLOR[session.provider]),
     TONE.subtle.fg(idCell(state, session, columns.id)),
     ...titleChunks(session, columns.title, marks),
-    TONE.subtle.fg(folderCell(session, columns, model)),
+    TONE.subtle.fg(folderCell(session, columns, model, state.remote)),
     ...(model ? modelCell(session, columns.model) : []),
     chunk(NL),
   ];

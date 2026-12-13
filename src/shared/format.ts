@@ -4,6 +4,7 @@ import type {
   Hex,
   NoticeItem,
   ProviderId,
+  RemoteHost,
   Segment,
   SessionInfo,
   SessionState,
@@ -56,6 +57,17 @@ const HOME_DIR = /^\/(?:Users|home)\/[^/]+(?=\/|$)/u;
 /** `~` for a home-directory prefix; plain string work, since a browser can't know the host's home dir. */
 export function tildify(path: string) {
   return path.replace(HOME_DIR, "~");
+}
+
+export function homed(path: string, remote: RemoteHost | null) {
+  if (!remote) {
+    return tildify(path);
+  }
+  const { homeDir } = remote;
+  if (path === homeDir) {
+    return "~";
+  }
+  return path.startsWith(`${homeDir}/`) ? `~${path.slice(homeDir.length)}` : path;
 }
 
 export function bar(percent: number, width = BAR_WIDTH) {

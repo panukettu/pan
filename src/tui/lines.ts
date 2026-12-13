@@ -5,8 +5,8 @@ import {
   PROVIDER_COLOR,
   STATE_MARK,
   contextPercent,
+  homed,
   modelName,
-  tildify,
   twoDigits,
 } from "../shared/format.ts";
 import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.ts";
@@ -92,18 +92,6 @@ function spread(segments: Segment[], width: number): Row {
 const WORKTREE = /^(?<repo>.+)\/(?:\.claude\/worktrees|\.worktrees)\/(?<tree>.+)$/u;
 const FOLDER_CELLS = 40;
 const BRANCH_CELLS = 40;
-
-/** `path` under the remote user's home as `~`. */
-function remoteTildify(path: string, home: string) {
-  if (path === home) {
-    return "~";
-  }
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
-}
-
-function homed(cwd: string, remote: RemoteHost | null) {
-  return remote ? remoteTildify(cwd, remote.homeDir) : tildify(cwd);
-}
 
 /** Where new sessions start: `repo/worktree` inside a worktree, else the path under `~`. */
 function pathChunks(cwd: string, remote: RemoteHost | null): TextChunk[] {

@@ -64,7 +64,8 @@ const client = await connect({ url: "ws://127.0.0.1:7433/ws", token }, { events:
 - The WebSocket client emits local `{type: "connection", state, resync?, reason?}` events; `ConnectionState` is `open`, `reconnecting`, `disconnected` or `closed`.
   - `reconnecting` follows a dropped socket or three missed heartbeats. Transient failures retry with backoff from 200 ms to 5 s.
   - `open` follows a successful reconnect. Subscribers receive buffered events in order after this event. With `resync: true`, the host restarted or the replay buffer overflowed and the UI must refetch its state.
-  - `disconnected` reports the `reason` when resolution or verification throws `PermanentConnectError` on a retry. Automatic retries stop until `client.reconnect?.()`, which dials again (emitting `reconnecting`) and does nothing in other states.
+  - `disconnected` reports the reason for a permanent retry failure or a call to `client.disconnect?.(reason)`. Disconnecting releases the socket and endpoint and stops retries. `client.reconnect?.()` dials again from this state and emits `reconnecting`.
+  - New subscribers immediately receive the current state and any saved reason while `reconnecting` or `disconnected`. Opening a connection clears the reason.
   - `closed` ends the connection when the caller invokes `client.close()`.
 - A call that could not be sent, including any call while the state isn't `open`, rejects with `NotSentError`. A call sent before the connection closed without a reply rejects with `DeliveryUnknownError`. The client never resends calls automatically.
 

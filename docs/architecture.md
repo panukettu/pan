@@ -7,7 +7,7 @@
  (agents)                                                 └─ ~/.pan/pan.db (profiles, groups, parent links, names, archived, last seen)
 ```
 
-- `src/types.ts`: every shared type. `PanApi` is the full UI surface. `PanClient` adds `subscribe`, `close`, and optional `reconnect`.
+- `src/types.ts`: every shared type. `PanApi` is the full UI surface. `PanClient` adds `subscribe`, `close`, and optional `disconnect` and `reconnect`.
 - `src/core/`: the service (`Pan`), live-session state (`LiveSession`), orchestrator policy and wait (`orchestrate.ts`), worker settlement notifications (`notify.ts`), usage board, prompts for handoff/consult/orchestrate/curate/enhance, image generation, and store. Imports nothing from `server/`, `mcp/`, `cli/`, or `tui/` (lint-enforced).
 - `src/providers/<name>/`: one `Driver` per provider: list native sessions, read native history, open/resume a live session (`Handle`: send, interrupt, answer, close), read usage, build native resume command, and delete a saved session (`null` for agy, which can't).
 - `src/shared/`: pure helpers shared across layers: formatting plus the glyph, color, and usage-level tables used by both terminal UIs (`format.ts`), markdown parsing and layout into styled segments (`markdown.ts`), ANSI rendering with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), session list filter parsing and matching (`filter.ts`), provider image types (`images.ts`), transcript text, Git status parsing, connection errors, RPC method list, and `wire`.
@@ -45,14 +45,14 @@ To remove the mascot, delete the `mountMascot` import and call in `app.ts`, then
 
 ```
  laptop                                                         ALIAS (system ssh)
- pan --host ALIAS ── ssh -T … ALIAS 'exec pan discover' ───────▶ {port, version, token} of the running daemon
+ pan --host ALIAS ── ssh -T … ALIAS "sh -c 'PATH=… exec pan discover'" ──▶ {port, version, token} of the running daemon
  TUI ─ PanClient ─ ws://127.0.0.1:<free>/ws ═ ssh -N -L 127.0.0.1:<free>:127.0.0.1:<port> ═▶ pan serve (127.0.0.1)
 ```
 
 - `src/cli/commands.ts` branches on `--host` before `ensureHost()`: no local daemon, `daemon.json` or process control. The TUI gets `remote: {alias, homeDir, username}` and the host's `permissions` and `panchestrator` from `hostInfo()`; `saveConfig` keeps only `composerStyle`, `panLocation` and `filter`, and `tui.json` is neither read nor written.
 - `src/cli/remote.ts` (`connectRemote`) passes `connect` an `EndpointResolver` that runs on every dial:
-  - Discovery: `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o ControlPersist=no -- ALIAS 'PATH=… exec pan discover'` (killed after 15 s); the reported version must equal the local one.
-  - Forward: a client-owned `ssh -N` with the same private-connection options plus `ExitOnForwardFailure=yes` and `ServerAliveInterval=10`, on a free loopback port, ready once `/health` answers through it. The endpoint's `close()` kills it (`SIGTERM`, `SIGKILL` after 300 ms, and on process exit), so every drop, failed dial or `client.close()` releases its forward.
+  - Discovery runs `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o ControlPersist=no -- ALIAS "sh -c 'PATH=… exec pan discover'"` with a 15 s timeout. The reported version must match the local one.
+  - The client owns an `ssh -N` forward with the same private-connection options plus `ExitOnForwardFailure=yes` and `ServerAliveInterval=10`. It listens on a free loopback port and is ready once `/health` answers through it. Closing the endpoint sends `SIGTERM`, then `SIGKILL` after 300 ms if needed. Process exit, `SIGTERM` and `SIGHUP` kill all active forwards immediately.
   - `verify`: `version()` over the new socket must match before any call, on the first connection and after every reconnect.
   - Failures: SSH host-key or auth rejection, missing remote pan or `discover`, and a version mismatch throw `PermanentConnectError` (the client goes `disconnected`); a stopped daemon and network errors retry. Only known causes are reported, prefixed with the alias; SSH output, the token and `pan kill` never reach messages. The alias is validated before ssh runs; the token stays out of arguments, environment and saved files.
 - `src/tui/` remote mode resolves `/cd` (`resolveDir`) and `folder@branch` (`gitStatus`) on the host, blocks host-changing actions unless `hostReady` (open and synced), checks the host version before reloading after a reconnect, and refuses file drops, clipboard images, native CLI, Rex panes and `/editor`.

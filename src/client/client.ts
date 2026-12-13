@@ -55,6 +55,8 @@ interface Connection extends Caller {
   listeners: Set<Listener>;
   delay: number;
   retry: ReturnType<typeof setTimeout> | undefined;
+  reason?: string;
+  dialing?: AbortController;
   shutdown: AbortController;
 }
 
@@ -229,7 +231,21 @@ function emit(conn: Connection, event: PanEvent) {
 
 function notify(conn: Connection, event: ConnectionEvent) {
   conn.state = event.state;
+  if (event.state === "open") {
+    delete conn.reason;
+  } else if (event.reason) {
+    conn.reason = event.reason;
+  }
   emit(conn, event);
+}
+
+function subscribe(conn: Connection, listener: Listener) {
+  conn.listeners.add(listener);
+  const { state, reason } = conn;
+  if (state === "reconnecting" || state === "disconnected") {
+    listener({ type: "connection", state, ...(reason ? { reason } : {}) });
+  }
+  return () => conn.listeners.delete(listener);
 }
 
 function deliver(conn: Connection, frame: StreamFrame) {
@@ -252,10 +268,10 @@ function replay(conn: Connection, dialed: Dialed) {
 }
 
 function scheduleRetry(conn: Connection) {
-  if (conn.state === "closed") {
+  if (conn.state !== "reconnecting") {
     return;
   }
-  conn.retry = setTimeout(() => void retry(conn), conn.delay);
+  conn.retry = setTimeout(() => retry(conn), conn.delay);
   conn.delay = Math.min(conn.delay * 2, MAX_RETRY_MS);
 }
 
@@ -293,23 +309,43 @@ function promote(conn: Connection, dialed: Dialed) {
   replay(conn, dialed);
 }
 
-async function retry(conn: Connection) {
+function retry(conn: Connection) {
+  if (conn.state !== "reconnecting") {
+    return;
+  }
   conn.retry = undefined;
+  conn.dialing = new AbortController();
+  void redial(conn, AbortSignal.any([conn.shutdown.signal, conn.dialing.signal]));
+}
+
+async function redial(conn: Connection, signal: AbortSignal) {
   let dialed: Dialed;
   try {
-    dialed = await dial(conn.target, conn.options, conn.hello, conn.shutdown.signal);
+    dialed = await dial(conn.target, conn.options, conn.hello, signal);
   } catch (error) {
-    if (conn.state === "closed") {
+    if (signal.aborted) {
       return;
     }
     return error instanceof PermanentConnectError
-      ? notify(conn, { type: "connection", state: "disconnected", reason: error.message })
+      ? disconnect(conn, error.message)
       : scheduleRetry(conn);
   }
-  if (conn.state === "closed") {
+  if (signal.aborted) {
     return release(dialed.socket);
   }
+  delete conn.dialing;
   promote(conn, dialed);
+}
+
+function disconnect(conn: Connection, reason?: string) {
+  if (conn.state === "closed" || conn.state === "disconnected") {
+    return;
+  }
+  clearTimeout(conn.retry);
+  conn.retry = undefined;
+  conn.dialing?.abort();
+  release(conn.socket);
+  notify(conn, { type: "connection", state: "disconnected", ...(reason ? { reason } : {}) });
 }
 
 function reconnect(conn: Connection) {
@@ -318,9 +354,7 @@ function reconnect(conn: Connection) {
   }
   conn.delay = FIRST_RETRY_MS;
   notify(conn, { type: "connection", state: "reconnecting" });
-  if (!conn.shutdown.signal.aborted) {
-    void retry(conn);
-  }
+  retry(conn);
 }
 
 async function call(conn: Caller, method: PanMethod, params: unknown[]) {
@@ -387,10 +421,8 @@ export async function connect(
   }
   return {
     ...apiFor(conn),
-    subscribe: (listener) => {
-      conn.listeners.add(listener);
-      return () => conn.listeners.delete(listener);
-    },
+    subscribe: (listener) => subscribe(conn, listener),
+    disconnect: (reason) => disconnect(conn, reason),
     reconnect: () => reconnect(conn),
     close: () => close(conn),
   };

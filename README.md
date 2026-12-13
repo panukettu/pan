@@ -195,7 +195,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 ### Remote host
 
-`pan --host ALIAS` (or `pan tui --host ALIAS`, `--host=ALIAS`) runs the TUI here and the host and agents on `ALIAS`, an existing alias of the system `ssh` (batch mode: keys or an agent, no password prompts). Other commands reject `--host`.
+`pan --host ALIAS` (or `pan tui --host ALIAS`, `--host=ALIAS`) runs the TUI here and the host and agents on `ALIAS`, an existing alias of the system `ssh` (batch mode: keys or an agent, no password prompts). Only the TUI accepts `--host` as an option. To include it in a prompt, use `pan new -- document --host`.
 
 - The remote machine needs a running pan host (`pan serve`, or a session command there) of the same pan version, with `pan` in `~/.pan/bin`, `~/.local/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or the login `PATH`.
 - `pan discover` over SSH returns the host's port, version and token; the TUI then talks to it through its own loopback forward (`ControlMaster=no`, `ControlPath=none`, `ControlPersist=no`, so a shared connection can't keep it alive). The token stays in memory. Quitting closes the forward; remote sessions keep running. A failed connection never starts a local host.

@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync } from "node:fs";
 import path from "node:path";
 
+import { writeDaemonInfo } from "../src/cli/daemon.ts";
 import { saveConfig } from "../src/core/config.ts";
-import { tempHome } from "./fake-driver.ts";
+import { Pan } from "../src/core/pan.ts";
+import { serve } from "../src/server/server.ts";
+import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const CLI = path.join(import.meta.dir, "..", "src", "cli", "cli.ts");
 const SCHEMA = path.join(import.meta.dir, "..", "schemas", "config.schema.json");
@@ -57,6 +60,28 @@ describe("pan CLI", () => {
       expect(run.code).toBe(1);
       expect(run.stderr).toContain("--host is only supported with the TUI");
       expect(existsSync(path.join(run.home, "launch.db"))).toBe(false);
+    }
+  });
+
+  test("--host is literal after -- and in a session name", async () => {
+    const home = tempHome();
+    const pan = new Pan({ config: testConfig(home), drivers: fakeDrivers().drivers });
+    const token = "cli-text";
+    const server = serve(pan, 0, { token });
+    writeDaemonInfo({ port: server.port ?? 0, pid: process.pid, token, home });
+    try {
+      const start = await cli(["new", "--", "document", "--host"], home);
+      expect(start.code).toBe(0);
+      const id = start.stdout.trim().split("\t")[1]!;
+      expect((await pan.detail(id)).items).toContainEqual(
+        expect.objectContaining({ kind: "user", text: "document --host" }),
+      );
+      const rename = await cli(["rename", id, "test", "--host"], home);
+      expect(rename.code).toBe(0);
+      expect((await pan.detail(id)).session.name).toBe("test --host");
+    } finally {
+      await server.stop(true);
+      await pan.dispose();
     }
   });
 
