@@ -57,19 +57,51 @@ test("rejects blank commands, missing directories and files as cwd", async () =>
   );
 });
 
-test("keeps streaming both pipes after reaching the combined 256 KiB UTF-8 limit", async () => {
+test("caps live and captured output together at 256 KiB while draining both pipes", async () => {
   const command = `bun -e 'process.stdout.write("é".repeat(90000)); process.stderr.write("ö".repeat(90000))'`;
-  let streamed = 0;
+  const chunks: string[] = [];
   const off = pan.subscribe((event) => {
-    if (event.type === "shell") streamed += Buffer.byteLength(event.chunk);
+    if (event.type === "shell") chunks.push(event.chunk);
   });
   const result = await pan.shell({ cwd, command });
   off();
-  expect(streamed).toBe(360_000);
+  const live = chunks.join("");
+  expect(Buffer.byteLength(live)).toBe(256 * 1024);
+  expect(Math.max(...chunks.map((chunk) => Buffer.byteLength(chunk)))).toBeLessThanOrEqual(
+    16 * 1024,
+  );
+  expect(live.replaceAll("ö", "") === result.stdout).toBe(true);
+  expect(live.replaceAll("é", "") === result.stderr).toBe(true);
   expect(result).toMatchObject({ truncated: true, exitCode: 0 });
   expect(result.stdout).toMatch(/^é+$/u);
   expect(result.stderr).toMatch(/^ö+$/u);
   expect(Buffer.byteLength(result.stdout + result.stderr)).toBe(256 * 1024);
+});
+
+test("the last live chunk stops before a partial UTF-8 character and excess output drains", async () => {
+  const command = `bun -e 'process.stdout.write("a".repeat(262143) + "🙂" + "b".repeat(1000000))'`;
+  let live = "";
+  const off = pan.subscribe((event) => {
+    if (event.type === "shell") live += event.chunk;
+  });
+  const result = await pan.shell({ cwd, command });
+  off();
+  expect(result).toMatchObject({ truncated: true, exitCode: 0 });
+  expect(live.length).toBe(256 * 1024 - 1);
+  expect(live).toMatch(/^a+$/u);
+  expect(live === result.stdout).toBe(true);
+});
+
+test("rejects a duplicate active ID and accepts it again after cancellation before spawn", async () => {
+  const id = "early";
+  const pending = pan.shell({ id, cwd, command: "touch unexpected" });
+  const duplicate = pan.shell({ id, cwd, command: "true" });
+  const cancelled = pan.cancelShell(id);
+  await expect(duplicate).rejects.toThrow("shell already running: early");
+  expect(await cancelled).toBe(true);
+  expect(await pending).toMatchObject({ cancelled: true, exitCode: null, signal: null });
+  expect(await Bun.file(`${cwd}/unexpected`).exists()).toBe(false);
+  expect((await pan.shell({ id, cwd, command: "true" })).exitCode).toBe(0);
 });
 
 test("cancels a process group even when it ignores SIGTERM and forgets finished IDs", async () => {
@@ -88,11 +120,13 @@ test("dispose stops every active shell and prevents new ones from starting", asy
   const host = new Pan({ config: testConfig(tempHome()), drivers: fakeDrivers().drivers });
   const ids = ["one", "two"];
   const ready = ids.map((id) => nextOutput(host, id));
-  const pending = ids.map((id) => host.shell({ id, cwd, command: "printf ready; sleep 10" }));
+  const command = `exec /bin/sh -c "trap '' TERM; sleep 10 & printf ready; wait"`;
+  const pending = ids.map((id) => host.shell({ id, cwd, command }));
   await Promise.all(ready);
   await host.dispose();
-  for (const result of await Promise.all(pending)) {
-    expect(result).toMatchObject({ cancelled: true, signal: "SIGTERM" });
+  for (const shell of pending) {
+    const result = await Promise.race([shell, Promise.resolve(null)]);
+    expect(result).toMatchObject({ cancelled: true, signal: "SIGKILL" });
   }
   await expect(host.shell({ cwd, command: "pwd" })).rejects.toThrow("pan is shutting down");
 });

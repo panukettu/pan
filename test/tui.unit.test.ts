@@ -33,6 +33,7 @@ import {
   applyCurated,
   applyEvent,
   initialState,
+  newShell,
   nextWaiting,
   selectedPrompt,
   setSessions,
@@ -146,6 +147,36 @@ const allow = (options: { id: string; kind: string }[]) =>
 function plain(text: StyledText) {
   return text.chunks.map((c) => c.text).join("");
 }
+
+describe("shell panel", () => {
+  test.each([44, 20])("fits every remote row in %i cells even with a long status", (width) => {
+    const state = stateWith("a", []);
+    state.remote = { alias: "home-macbook", homeDir: "/work", username: "remote" };
+    state.shell = {
+      ...newShell("echo 界", state.cwd),
+      running: false,
+      signal: "SIGKILL",
+      output: "界".repeat(300),
+      truncated: true,
+    };
+    const bar = promptBar(state, { ...TALL, width });
+    const rows = plain(bar.content).split("\n");
+    expect(rows[0]).toContain("[home-macbook]");
+    for (const row of rows) expect(cells(row)).toBe(width);
+  });
+
+  test.each([2, 8])("empty commands show only the header and keys with %i rows", (rows) => {
+    const state = stateWith("a", []);
+    const room = { ...TALL, width: 80, rows };
+    for (const running of [true, false]) {
+      state.shell = { ...newShell(running ? "sleep 1" : "true", state.cwd), running, exitCode: 0 };
+      const bar = promptBar(state, room);
+      expect(bar.lines).toBe(2);
+      expect(plain(bar.content)).not.toContain("earlier");
+      expect(plain(bar.content)).not.toContain("expand");
+    }
+  });
+});
 
 describe("answers apply only to the selected session", () => {
   test("a background session's prompt is not answered", async () => {

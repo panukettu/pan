@@ -6,6 +6,7 @@ import { EscapeFilter } from "../shared/ansi.ts";
 import type { ShellRequest, ShellResult } from "../types.ts";
 
 const CAPTURE_BYTES = 256 * 1024;
+const FLUSH_BYTES = 16 * 1024;
 const FLUSH_MS = 60;
 const KILL_MS = 300;
 const DETACHED = process.platform !== "win32";
@@ -47,10 +48,15 @@ function terminate(proc: ShellProcess, signal: NodeJS.Signals) {
   }
 }
 
+function utf8Prefix(text: string, limit: number) {
+  const { read } = new TextEncoder().encodeInto(text, new Uint8Array(limit));
+  return text.slice(0, read);
+}
+
 export class Shell {
   private readonly result: ShellResult;
   private readonly onChunk: (chunk: string) => void;
-  private proc?: ShellProcess;
+  private proc: ShellProcess | undefined;
   private escalation?: ReturnType<typeof setTimeout>;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending = "";
@@ -83,10 +89,13 @@ export class Shell {
         this.drain(proc.stderr, "stderr"),
         proc.exited,
       ]);
-      this.result.exitCode = proc.exitCode;
-      this.result.signal = proc.signalCode === null ? null : String(proc.signalCode);
-      return this.result;
+      return {
+        ...this.result,
+        exitCode: proc.exitCode,
+        signal: proc.signalCode === null ? null : String(proc.signalCode),
+      };
     } finally {
+      this.proc = undefined;
       clearTimeout(this.escalation);
       this.flush();
     }
@@ -108,32 +117,37 @@ export class Shell {
     const filter = new EscapeFilter();
     const decoder = new TextDecoder();
     for await (const bytes of stream) {
-      this.append(pipe, filter.push(decoder.decode(bytes, { stream: true })));
+      if (!this.result.truncated) {
+        this.append(pipe, filter.push(decoder.decode(bytes, { stream: true })));
+      }
     }
     this.append(pipe, filter.push(decoder.decode()));
   }
 
   private append(pipe: Pipe, text: string) {
-    if (!text) {
+    if (!text || this.result.truncated) {
       return;
     }
-    this.pending += text;
-    this.timer ??= setTimeout(() => this.flush(), FLUSH_MS);
-    if (!this.result.truncated) {
-      this.capture(pipe, text);
-    }
+    const bytes = Buffer.byteLength(text);
+    this.result.truncated = bytes > this.remaining;
+    const captured = this.result.truncated ? utf8Prefix(text, this.remaining) : text;
+    this.remaining -= Math.min(bytes, this.remaining);
+    this.result[pipe] += captured;
+    this.pending += captured;
+    this.sendPending();
   }
 
-  private capture(pipe: Pipe, text: string) {
-    const bytes = Buffer.byteLength(text);
-    if (bytes > this.remaining) {
-      const { read } = new TextEncoder().encodeInto(text, new Uint8Array(this.remaining));
-      this.result[pipe] += text.slice(0, read);
-      this.result.truncated = true;
-      return;
+  private sendPending() {
+    while (Buffer.byteLength(this.pending) >= FLUSH_BYTES) {
+      const chunk = utf8Prefix(this.pending, FLUSH_BYTES);
+      this.pending = this.pending.slice(chunk.length);
+      this.onChunk(chunk);
     }
-    this.result[pipe] += text;
-    this.remaining -= bytes;
+    if (this.remaining === 0 || !this.pending) {
+      this.flush();
+    } else {
+      this.timer ??= setTimeout(() => this.flush(), FLUSH_MS);
+    }
   }
 
   private flush() {

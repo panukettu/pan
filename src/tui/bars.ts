@@ -20,7 +20,7 @@ import {
   waitingElsewhere,
   waitingIds,
 } from "./state.ts";
-import { TONE, type Tone, chunk, over, painted } from "./theme.ts";
+import { TONE, type Tone, chunk, clipRow, over, painted } from "./theme.ts";
 import { spinner } from "./view.ts";
 
 /** One terminal row of chunks, no newline. */
@@ -222,10 +222,16 @@ function shellTone(run: ShellRun) {
   return run.exitCode === 0 && !run.error ? TONE.green : TONE.red;
 }
 
+export function shellBody(run: ShellRun) {
+  return [run.output.replace(/\n$/u, ""), run.error].filter(Boolean).join(NL);
+}
+
 /** The whole run as opt+o opens it: the command, its folder, how it ended, then its output. */
 export function shellText(run: ShellRun) {
   const truncated = run.truncated ? " · truncated" : "";
-  return [`$ ${run.command}`, run.cwd, `${shellStatus(run)}${truncated}`, "", run.output].join(NL);
+  return [`$ ${run.command}`, run.cwd, `${shellStatus(run)}${truncated}`, "", shellBody(run)].join(
+    NL,
+  );
 }
 
 /** `$ command` (a spinner while it runs) and how it ended, the command clipped so all fits `width`. */
@@ -245,11 +251,19 @@ function shellHead(state: TuiState, run: ShellRun, aside: string, width: number)
 }
 
 function outputRows(text: string, width: number) {
+  if (!text) {
+    return [];
+  }
   return text
-    .replace(/\n$/u, "")
     .replaceAll("\t", GAP)
     .split(NL)
     .flatMap((line) => wrapCells(line, Math.max(1, width)));
+}
+
+function shellKeys(run: ShellRun, hasBody: boolean, inner: number): Row {
+  const expand = hasBody ? SHELL_KEYS.expand : "";
+  const keys = run.running ? SHELL_KEYS.running : SHELL_KEYS.done + expand;
+  return [chunk(INDENT), TONE.subtle.fg(clipCells(keys, Math.max(0, inner - INDENT.length)))];
 }
 
 /**
@@ -261,20 +275,18 @@ function shellBlock(state: TuiState, width: number, rows: number): Row[] {
   if (!run) {
     return [];
   }
-  const inner = width - cells(RAIL);
-  const all = outputRows(run.output || run.error || "", inner - INDENT.length);
+  const inner = Math.max(0, width - cells(RAIL));
+  const all = outputRows(shellBody(run), inner - INDENT.length);
   // the head and the keys take a row each
   const shown = Math.max(0, Math.min(SHELL_ROWS, rows - 2));
   const body = all.slice(all.length - shown);
   const earlier = all.length > body.length ? `  (+${all.length - body.length} earlier)` : "";
   const aside = earlier + (run.truncated ? "  truncated" : "");
-  const expand = run.output ? SHELL_KEYS.expand : "";
-  const keys = run.running ? SHELL_KEYS.running : SHELL_KEYS.done + expand;
   return [
     shellHead(state, run, aside, inner),
     ...body.map((line) => [chunk(INDENT + line)]),
-    [chunk(INDENT), TONE.subtle.fg(keys)],
-  ].map((row) => [shellTone(run).fg(RAIL), ...tinted(row, inner)]);
+    shellKeys(run, all.length > 0, inner),
+  ].map((row) => [shellTone(run).fg(RAIL), ...tinted(clipRow(row, inner), inner)]);
 }
 
 /** A `!command` waits until dismissed, like an /ask answer, and shows before it. */

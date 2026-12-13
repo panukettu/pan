@@ -16,6 +16,7 @@ import type {
   PanClient,
   PanEvent,
   RemoteHost,
+  ShellRequest,
 } from "../src/types.ts";
 import { fakePan, tempHome } from "./tui-harness.ts";
 
@@ -86,6 +87,7 @@ class Remote {
 
 interface Rig {
   home: string;
+  done: Promise<void>;
   t: TestRendererSetup;
   pan: Fake["pan"];
   remote: Remote;
@@ -157,7 +159,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     },
     saveStore: async () => Promise.resolve(),
   };
-  void new TuiApp(remote.wrap(pan), t.renderer, init, terminal).run();
+  const done = new TuiApp(remote.wrap(pan), t.renderer, init, terminal).run();
   const frame = async () => {
     await Bun.sleep(50);
     await t.renderOnce();
@@ -174,6 +176,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   };
   const r: Rig = {
     home,
+    done,
     t,
     pan,
     remote,
@@ -614,7 +617,179 @@ describe("remote mode", () => {
   });
 });
 
+const branch = { branch: "old", dirty: false, upstream: true, ahead: 0, behind: 0 };
+
+describe("folder changes", () => {
+  test("/cd drops the old branch and later git replies win for both folders", async () => {
+    const r = await rig(160);
+    const [seed] = await r.pan.sessions();
+    const ended = { type: "turn", sessionId: seed!.id, phase: "ended", error: null } as const;
+    r.remote.overrides.set("gitStatus", async () => branch);
+    r.remote.emit(ended);
+    await r.until((f) => listHead(f).includes("~@old"), "initial branch");
+    const held = gate();
+    r.remote.overrides.set("gitStatus", async () => {
+      await held.opened;
+      return branch;
+    });
+    mkdirSync(nodePath.join(r.home, "projects"));
+    r.t.mockInput.pressTab();
+    await submit(r, "/cd projects");
+    const moved = await r.until((f) => listHead(f).includes("~/projects"), "new cwd");
+    expect(listHead(moved)).not.toContain("@old");
+    r.remote.overrides.set("gitStatus", async (cwd: string) => ({
+      ...branch,
+      branch: cwd === r.home ? "session" : "launch",
+    }));
+    r.remote.emit(ended);
+    await r.until(
+      (f) => listHead(f).includes("@launch") && infoRow(f).includes("@session"),
+      "new branches",
+    );
+    held.open();
+    const settled = await r.frame();
+    expect(listHead(settled)).toContain("@launch");
+    expect(infoRow(settled)).toContain("@session");
+  });
+
+  test("leaving orchestrate reloads the session branch changed by a completed shell", async () => {
+    const r = await rig(160);
+    mkdirSync(nodePath.join(r.home, "projects"));
+    r.remote.overrides.set("gitStatus", async () => branch);
+    r.t.mockInput.pressTab();
+    await submit(r, "/cd projects");
+    await r.until((f) => infoRow(f).includes("~@old"), "cached session branch");
+    const held = gate();
+    r.remote.overrides.set("shell", async (req: ShellRequest) => {
+      await held.opened;
+      return r.pan.shell(req);
+    });
+    await submit(r, "!true");
+    await r.until((f) => f.includes("esc cancel"), "shell running");
+    r.t.mockInput.pressKey("p", { meta: true });
+    await r.until((f) => f.includes("◈ panchestrator"), "orchestrate");
+    r.remote.overrides.set("gitStatus", async () => ({ ...branch, branch: "updated" }));
+    held.open();
+    await r.until((f) => f.includes("exit 0") && listHead(f).includes("@updated"), "finished");
+    r.t.mockInput.pressEscape();
+    const back = await r.until((f) => infoRow(f).includes("~@updated"), "fresh session branch");
+    expect(back).toContain("$ true  exit 0");
+  });
+});
+
+async function loseShell(r: Rig) {
+  const held = gate();
+  r.remote.overrides.set("shell", async ({ id }: ShellRequest) => {
+    r.remote.emit({ type: "shell", id: id!, chunk: "partial output\n" });
+    await held.opened;
+    throw new DeliveryUnknownError();
+  });
+  r.t.mockInput.pressTab();
+  await submit(r, "!deploy");
+  await r.until((f) => f.includes("partial output"), "live output");
+  return held;
+}
+
 describe("!command", () => {
+  test("a disconnect keeps partial output and shows the failure in the panel, notice and expansion", async () => {
+    const r = await rig(160);
+    const held = await loseShell(r);
+    r.remote.emit({ type: "connection", state: "reconnecting" });
+    held.open();
+    const failed = await r.until((f) => f.includes("$ deploy  error"), "failed shell");
+    expect(failed).toMatch(/▌ +partial output *\n▌ +Delivery unknown/u);
+    expect(
+      failed.split("\n").find((line) => line.includes("╰") && line.includes("Delivery unknown")),
+    ).toBeDefined();
+    r.t.mockInput.pressKey("o", { meta: true });
+    const expanded = await r.frame();
+    expect(expanded.match(/partial output/gu)).toHaveLength(2);
+    expect(expanded.match(/Delivery unknown/gu)).toHaveLength(3);
+  });
+
+  test("a lost command cannot fill another session's draft in the same folder", async () => {
+    const r = await rig(140);
+    await r.pan.start({ agents: [{ profile: "claude" }], cwd: r.home, text: "second" });
+    await r.until((f) => f.includes("sessions (2)"), "second session");
+    const held = await loseShell(r);
+    r.t.mockInput.pressKey("k", { meta: true });
+    await r.until((f) => infoRow(f).includes("claude"), "another session");
+    held.open();
+    const failed = await r.until((f) => f.includes("$ deploy  error"), "lost command");
+    expect(composerRow(failed)).not.toContain("!deploy");
+  });
+
+  test("a lost command cannot fill the orchestrate draft", async () => {
+    const r = await rig(140);
+    const held = await loseShell(r);
+    r.t.mockInput.pressKey("p", { meta: true });
+    await r.until((f) => f.includes("◈ panchestrator"), "orchestrate");
+    held.open();
+    const failed = await r.until((f) => f.includes("$ deploy  error"), "lost command");
+    expect(composerRow(failed)).not.toContain("!deploy");
+  });
+
+  test("quit waits for the cancel RPC even when it fails", async () => {
+    const r = await rig(120);
+    const held = gate();
+    const started = gate();
+    r.remote.overrides.set("cancelShell", async () => {
+      started.open();
+      await held.opened;
+      throw new DeliveryUnknownError();
+    });
+    r.t.mockInput.pressTab();
+    await submit(r, "!sleep 5");
+    await r.until((f) => f.includes("esc cancel"), "running");
+    r.t.mockInput.pressCtrlC();
+    await started.opened;
+    await Bun.sleep(0);
+    const premature = r.t.renderer.isDestroyed;
+    held.open();
+    await r.done;
+    expect(premature).toBe(false);
+    expect(r.t.renderer.isDestroyed).toBe(true);
+  });
+
+  test.each(["enhanced", "prompt"])(
+    "esc and opt+o leave the shell behind the %s panel alone",
+    async (panel) => {
+      const r = await rig(140);
+      const [seed] = await r.pan.sessions();
+      r.t.mockInput.pressTab();
+      await submit(r, "!echo hidden");
+      await r.until((f) => f.includes("exit 0"), "finished");
+      if (panel === "enhanced") {
+        r.remote.overrides.set("enhance", async () => "updated");
+        await type(r, "draft");
+        r.t.mockInput.pressKey("e", { meta: true, shift: true });
+      } else {
+        r.remote.emit({
+          type: "prompt",
+          prompt: {
+            id: "p",
+            sessionId: seed!.id,
+            kind: "permission",
+            title: "Bash",
+            detail: "ls",
+            options: [],
+            at: Date.now(),
+          },
+        });
+      }
+      await r.until(
+        (f) => f.includes(panel === "enhanced" ? "enhanced prompt" : "run Bash"),
+        panel,
+      );
+      r.t.mockInput.pressKey("o", { meta: true });
+      expect(await r.frame()).toContain("cached answer");
+      await toList(r);
+      if (panel === "enhanced") r.t.mockInput.pressKey("y", { ctrl: true });
+      else r.remote.emit({ type: "prompt_resolved", sessionId: seed!.id, promptId: "p" });
+      expect(await r.frame()).toContain("$ echo hidden  exit 0");
+    },
+  );
+
   test("names the host; offline keeps the draft while ctrl+y and opt+o work; a lost call gives the draft back", async () => {
     const r = await rig(120);
     r.t.mockInput.pressTab();

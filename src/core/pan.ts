@@ -549,6 +549,11 @@ async function emitWorktreeNotices(live: LiveSession, tree: Worktree) {
   }
 }
 
+interface ActiveShell {
+  cancel: () => void;
+  done: Promise<unknown>;
+}
+
 /** The core service. Every UI talks to this, in-process or through the server. */
 export class Pan implements PanClient {
   readonly config: Config;
@@ -573,7 +578,7 @@ export class Pan implements PanClient {
   private readonly restoring = new Set<string>();
   private readonly notifier: WorkerNotifier;
   private readonly listeners = new Set<Listener>();
-  private readonly shells = new Map<string, () => void>();
+  private readonly shells = new Map<string, ActiveShell>();
   private readonly board: UsageBoard;
   private readonly modelCatalog: ModelCatalog;
   private readonly awake: Amphetamine;
@@ -1110,18 +1115,19 @@ export class Pan implements PanClient {
       throw new Error(`shell already running: ${id}`);
     }
     const shell = new Shell(req, (chunk) => this.emit({ type: "shell", id, chunk }));
-    this.shells.set(id, () => shell.cancel());
+    const done = shell.run();
+    this.shells.set(id, { cancel: () => shell.cancel(), done });
     try {
-      return await shell.run();
+      return await done;
     } finally {
       this.shells.delete(id);
     }
   }
 
   async cancelShell(id: string) {
-    const cancel = this.shells.get(id);
-    cancel?.();
-    return cancel !== undefined;
+    const shell = this.shells.get(id);
+    shell?.cancel();
+    return shell !== undefined;
   }
 
   async hostInfo(): Promise<HostInfo> {
@@ -1188,9 +1194,10 @@ export class Pan implements PanClient {
 
   async dispose() {
     this.disposed = true;
-    for (const cancel of this.shells.values()) {
-      cancel();
+    for (const shell of this.shells.values()) {
+      shell.cancel();
     }
+    await Promise.allSettled([...this.shells.values()].map(async (shell) => shell.done));
     this.notifier.dispose();
     await Promise.allSettled([this.awake.disable()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));

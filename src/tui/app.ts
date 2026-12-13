@@ -36,7 +36,7 @@ import type {
   TerminalCommand,
 } from "../types.ts";
 import { clipboardImage, pastedImages } from "./attach.ts";
-import { composerPlaceholder, promptBar, shellText, terminalTitle } from "./bars.ts";
+import { composerPlaceholder, promptBar, shellBody, shellText, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
 import {
   answerPrompt,
@@ -559,6 +559,8 @@ export class TuiApp {
   private submitting = false;
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
+  private launchGitSeq = 0;
+  private sessionGitSeq = 0;
   private reloads = 0;
   private title = "";
   private hostVersion: string | null = null;
@@ -688,9 +690,11 @@ export class TuiApp {
 
   /** A result for a cwd `/cd` has left since is dropped. */
   private async refreshLaunchGit() {
+    this.launchGitSeq += 1;
+    const seq = this.launchGitSeq;
     const { cwd } = this.state;
     const git = await this.client.gitStatus(cwd);
-    if (cwd === this.state.cwd) {
+    if (seq === this.launchGitSeq && cwd === this.state.cwd) {
       this.state.git = git;
       this.scheduleRedraw();
     }
@@ -698,12 +702,14 @@ export class TuiApp {
 
   /** The composer's folder's, when it is not the cwd; a result for a folder the composer has left is dropped. */
   private async refreshSessionGit() {
+    this.sessionGitSeq += 1;
+    const seq = this.sessionGitSeq;
     const cwd = composerCwd(this.state);
     if (cwd === this.state.cwd) {
       return;
     }
     const info = await this.client.gitStatus(cwd);
-    if (cwd === composerCwd(this.state)) {
+    if (seq === this.sessionGitSeq && cwd === composerCwd(this.state)) {
       this.state.sessionGit = { cwd, info };
       this.scheduleRedraw();
     }
@@ -1314,9 +1320,14 @@ export class TuiApp {
 
   /** opt+o: the shown `!command`'s output in the transcript's place, else the /ask answer's session joins the list. */
   private async expandOrKeep() {
+    if (this.state.enhanced || selectedPrompt(this.state)) {
+      return;
+    }
     const { shell } = this.state;
-    if (!selectedPrompt(this.state) && shell && shell.output.length > 0) {
-      this.state.output = { text: shellText(shell), raw: true };
+    if (shell) {
+      if (!shell.running && shellBody(shell).length > 0) {
+        this.state.output = { text: shellText(shell), raw: true };
+      }
       return;
     }
     if (!this.blocked()) {
@@ -1684,23 +1695,23 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
-  /**
-   * esc closes the output (and goes on to what esc does where the keys are); else it cancels a running `!command` or
-   * dismisses a finished one, and stops there.
-   */
+  /** Closing expanded shell output consumes esc. Closing help also lets the focused pane handle it. */
   private escape() {
-    if (this.state.output !== null) {
+    const { output, shell, focus, enhanced } = this.state;
+    if (output) {
       this.closeOutput();
+      return output.raw === true;
+    }
+    if (!shell || focus === "orchestrate" || enhanced || selectedPrompt(this.state)) {
       return false;
     }
-    const { shell } = this.state;
-    if (shell?.running) {
+    if (shell.running) {
       this.guard(this.client.cancelShell(shell.id));
-    } else if (shell) {
+    } else {
       this.state.shell = null;
       this.scheduleRedraw();
     }
-    return shell !== null;
+    return true;
   }
 
   private closeOutput() {
@@ -2016,6 +2027,7 @@ export class TuiApp {
     }
     remember(this.state.history, draft);
     this.setDraft("");
+    this.state.notice = "";
     this.state.enhanced = null;
     this.closeOutput();
     const run = newShell(command, composerCwd(this.state));
@@ -2035,27 +2047,35 @@ export class TuiApp {
   }
 
   private async runShell(run: ShellRun, draft: string) {
+    const owner = this.state.selected;
     try {
       const { id, command, cwd } = run;
       finishShell(this.state, id, await this.client.shell({ id, command, cwd }));
       this.guard(this.refreshGit());
     } catch (error) {
-      this.shellFailed(run, draft, error);
+      this.shellFailed(run, draft, owner, error);
     } finally {
       this.syncTick();
       this.scheduleRedraw();
     }
   }
 
-  /** A command never sent, or sent with no reply, gives its draft back to an empty composer. */
-  private shellFailed(run: ShellRun, draft: string, error: unknown) {
+  /** A lost command gives its draft back only to the same empty composer. */
+  private shellFailed(run: ShellRun, draft: string, owner: string | null, error: unknown) {
     if (this.state.shell !== run) {
       return;
     }
     run.running = false;
     run.error = failureNotice(error);
+    this.state.notice = run.error;
     const lost = error instanceof NotSentError || error instanceof DeliveryUnknownError;
-    if (lost && this.w.composer.plainText === "") {
+    if (
+      lost &&
+      this.state.focus !== "orchestrate" &&
+      this.state.selected === owner &&
+      composerCwd(this.state) === run.cwd &&
+      this.w.composer.plainText === ""
+    ) {
       this.setDraft(draft);
     }
   }
@@ -2319,16 +2339,14 @@ export class TuiApp {
     this.closeSearch();
     this.state.timelinePanel = null;
     const prev = this.state.focus;
+    this.state.focus = focus;
     if (prev !== focus && (prev === "orchestrate" || focus === "orchestrate")) {
-      const next = swapOrchestrateDraft(
-        this.state,
-        this.w.composer.plainText,
-        focus === "orchestrate",
+      this.setDraft(
+        swapOrchestrateDraft(this.state, this.w.composer.plainText, focus === "orchestrate"),
       );
-      this.state.focus = focus;
-      this.setDraft(next);
-    } else {
-      this.state.focus = focus;
+      if (prev === "orchestrate") {
+        this.syncSessionGit();
+      }
     }
     if (focus === "composer" || focus === "orchestrate") {
       this.w.composer.focus();
@@ -2667,7 +2685,7 @@ export class TuiApp {
 
   private async close() {
     if (this.state.shell?.running) {
-      this.guard(this.client.cancelShell(this.state.shell.id));
+      await Promise.allSettled([this.client.cancelShell(this.state.shell.id)]);
     }
     await this.discardAnswers();
     this.unsubscribe?.();

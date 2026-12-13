@@ -128,7 +128,7 @@ const COMPOSER_HELP: HelpRow[] = [
   ],
   [
     "folders",
-    "the composer's top border: the selected session's; the list's top border: where new sessions start",
+    "the composer bar: the selected session's; the list's top border: where new sessions start",
   ],
 ];
 
@@ -294,7 +294,11 @@ const imgCmd: Handler = async (client, state, arg) => {
 
 /** The host resolves the folder; a missing one leaves the cwd as it was. */
 const cdCmd: Handler = async (client, state, arg) => {
-  state.cwd = await client.resolveDir({ path: arg || "~", base: state.cwd });
+  const next = await client.resolveDir({ path: arg || "~", base: state.cwd });
+  if (next !== state.cwd) {
+    state.cwd = next;
+    state.git = state.sessionGit?.cwd === next ? state.sessionGit.info : null;
+  }
   return { notice: `cwd ${state.cwd}` };
 };
 

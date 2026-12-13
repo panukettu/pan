@@ -2772,7 +2772,8 @@ describe("!command", () => {
     r.t.mockInput.pressKey("o", { meta: true });
     await r.until((f) => outputLines(f, "oops") === 2, "expanded");
     r.t.mockInput.pressEscape();
-    await r.until((f) => outputLines(f, "oops") === 1, "closed");
+    const closed = await r.until((f) => outputLines(f, "oops") === 1, "closed");
+    expect(statusRow(closed)).toContain("enter send");
     r.t.mockInput.pressKey("y", { ctrl: true });
     await r.until((f) => !f.includes("ctrl+y ok"), "dismissed");
   });
@@ -2783,7 +2784,9 @@ describe("!command", () => {
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText(String.raw`!printf 'tick\n'; sleep 5`);
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes("tick") && f.includes("running"), "live output");
+    await r.until((f) => outputLines(f, "tick") === 1 && f.includes("running"), "live output");
+    r.t.mockInput.pressKey("o", { meta: true });
+    expect(outputLines(await r.frame(), "tick")).toBe(1);
     await r.t.mockInput.typeText("!echo next; exit 3");
     r.t.mockInput.pressEnter();
     const busy = await r.until((f) => f.includes("shell already running (esc cancels)"), "busy");
@@ -2795,6 +2798,7 @@ describe("!command", () => {
     expect(statusRow(cancelled)).toContain("enter send");
     r.t.mockInput.pressEnter();
     const failed = await r.until((f) => f.includes("exit 3"), "the failure");
+    expect(failed).not.toContain("shell already running");
     expect(failed).toContain("next");
     expect(spanColor(r, "  exit 3")).toEqual(TONE.red.color);
     r.t.mockInput.pressEscape();

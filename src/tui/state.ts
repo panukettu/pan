@@ -816,6 +816,9 @@ export function finishShell(state: TuiState, id: string, result: ShellResult) {
   run.signal = result.signal;
   run.truncated ||= result.truncated;
   run.cancelled = result.cancelled;
+  if (state.sessionGit?.cwd === run.cwd) {
+    state.sessionGit = null;
+  }
 }
 
 /** The composer's folder: the selected session's, else (and while orchestrating) where new sessions start. */
