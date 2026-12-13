@@ -31,6 +31,7 @@ export interface CommandResult {
   notice?: string;
   output?: Output;
   editorDir?: string;
+  clipboard?: string;
   select?: string;
   /** reveal a session across views/filters and select it */
   reveal?: string;
@@ -64,6 +65,8 @@ const LIST_HELP: HelpRow[] = [
   ["e", "expand / collapse every tool call and thought"],
   ["-  opt+-", "expand / collapse a session's sub-agents (opt+-: composer too)"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
+  ["f  ctrl+t", "find in transcript (ctrl+t in composer too), enter / ↑ older, ↓ newer, esc close"],
+  ["y", "copy the latest assistant reply as Markdown"],
   ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],
   ["r", "refresh list, usage and git state"],
@@ -92,6 +95,7 @@ const COMPOSER_HELP: HelpRow[] = [
   ["alt+enter", "new line (a pasted text keeps its lines)"],
   ["esc  ←  tab", "back to the list (← and tab in an empty composer)"],
   ["↑ ↓", "recall lines sent this run (on the first / last line)"],
+  ["ctrl+r", "search sent lines, ctrl+r / ↑ older, ↓ newer, enter edit, esc cancel"],
   ["opt+a", "select the whole draft: opt+c copies it, backspace clears it"],
   ["shift+opt+e", "enhance drafted prompt with handyman (ctrl+y keep, ctrl+n undo)"],
   [
@@ -374,6 +378,21 @@ const filterCmd: Handler = async (_client, state, arg) => {
 
 const helpCmd: Handler = async () => Promise.resolve({ output: { text: HELP } });
 
+function copyReply(state: TuiState, arg: string): CommandResult {
+  const timeline = state.timelines.get(selectedOrThrow(state));
+  if (arg && !/^[1-9]\d*$/u.test(arg)) {
+    return { notice: usage("copy") };
+  }
+  if (!timeline?.loaded) {
+    return { notice: "transcript unavailable" };
+  }
+  const replies = timeline.items.flatMap((item) =>
+    item.kind === "assistant" && item.text.trim() ? [item.text] : [],
+  );
+  const clipboard = replies.at(-Number(arg || 1));
+  return clipboard ? { clipboard } : { notice: "no such reply" };
+}
+
 const settingsCmd: Handler = async (client) => ({ settings: await client.settings() });
 
 const versionCmd: Handler = async (client) => ({
@@ -460,6 +479,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   version: versionCmd,
   help: helpCmd,
   answer: answerCmd,
+  copy: async (_, state, arg) => Promise.resolve(copyReply(state, arg)),
   model: settingCmd("model"),
   effort: settingCmd("effort"),
 };

@@ -3,6 +3,7 @@ import {
   type CliRenderer,
   CliRenderEvents,
   createCliRenderer,
+  InputRenderableEvents,
   type KeyBinding,
   decodePasteBytes,
   type KeyEvent,
@@ -65,6 +66,7 @@ import {
 import { infoBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
+import { Search, type SearchMode, searchPane } from "./search.ts";
 import { type SettingsPanel, movedPanel, steppedSetting } from "./settings.ts";
 import { completeSlash } from "./slash.ts";
 import {
@@ -79,6 +81,7 @@ import {
   nextWaiting,
   type Output,
   recall,
+  recallMatch,
   remember,
   type QuickKey,
   quickOption,
@@ -147,6 +150,7 @@ interface Widgets {
   scroll: ScrollBoxRenderable;
   log: TextRenderable;
   prompt: TextRenderable;
+  search: ReturnType<typeof searchPane>;
   info: TextRenderable;
   composerRow: BoxRenderable;
   foot: BoxRenderable;
@@ -469,12 +473,13 @@ function layout(renderer: CliRenderer, spec: FrameSpec | null, pan: PanLocation)
   const top = topPane(ctx);
   const log = transcriptPane(ctx);
   const lines = linePanes(ctx);
-  for (const child of [top.top, log.scroll, lines.prompt]) {
+  const search = searchPane(ctx);
+  for (const child of [top.top, log.scroll, lines.prompt, search.bar]) {
     root.add(child);
   }
   const input = composerArea(ctx, root, lines.status, spec, pan);
   renderer.root.add(root);
-  return { root, ...top, ...log, ...lines, ...composerWidgets(input), pan };
+  return { root, ...top, ...log, ...lines, search, ...composerWidgets(input), pan };
 }
 
 /** The composer's row at the root's foot, the status line under it; a framed style's sits under its frame. */
@@ -565,9 +570,7 @@ export class TuiApp {
 
   private focusComposer() {
     this.emit({ type: "interact" });
-    if (this.state.focus !== "orchestrate") {
-      this.setFocus("composer");
-    }
+    this.setFocus(this.state.focus === "orchestrate" ? "orchestrate" : "composer");
   }
 
   async run() {
@@ -586,6 +589,7 @@ export class TuiApp {
   }
 
   private listen() {
+    this.w.search.input.on(InputRenderableEvents.INPUT, () => this.updateSearch());
     this.unsubscribe = this.client.subscribe((event) => this.onEvent(event));
     this.renderer.keyInput.on("keypress", (key: KeyEvent) => this.guard(this.onKey(key)));
     this.renderer.on(CliRenderEvents.RESIZE, () => this.redraw());
@@ -760,6 +764,9 @@ export class TuiApp {
   }
 
   private async select(id: string | null) {
+    if (this.state.search && id !== this.state.selected) {
+      this.setFocus(this.state.focus);
+    }
     this.state.enhanced = null;
     this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
     this.state.output = null;
@@ -1029,6 +1036,9 @@ export class TuiApp {
   /** Global keys first (they work while the composer has focus), then focus-specific ones. */
   private async onKey(key: KeyEvent) {
     this.emit({ type: "interact" });
+    if (this.state.search) {
+      return this.onSearchKey(key, this.state.search);
+    }
     const action = this.globalAction(key);
     if (!action) {
       return this.onPlainKey(key);
@@ -1066,6 +1076,8 @@ export class TuiApp {
     y: async () => this.okKey(),
     n: async () => this.denyKey(),
     f: () => this.startFilter(),
+    r: () => this.openSearch("history"),
+    t: () => this.openSearch("find"),
     v: async () => this.pasteImage(),
   };
 
@@ -1333,7 +1345,10 @@ export class TuiApp {
   /** A new prompt the user may not be looking at: another session's, or the composer isn't in use. */
   private wantsBell(prompt: PendingPrompt) {
     const known = this.state.prompts.some((p) => samePrompt(p, prompt.sessionId, prompt.id));
-    const seen = prompt.sessionId === this.state.selected && this.state.focus === "composer";
+    const seen =
+      prompt.sessionId === this.state.selected &&
+      this.state.focus === "composer" &&
+      !this.state.search;
     return !known && !seen;
   }
 
@@ -1357,6 +1372,8 @@ export class TuiApp {
       space: () => this.toggleMark(),
       "-": async () => this.toggleChildren(),
       e: () => this.toggleToolOutput(),
+      f: () => this.openSearch("find"),
+      y: async () => this.apply(runComposer(this.client, this.state, "/copy")),
       g: () => this.markGroup(),
       G: () => this.setView(this.state.view === "groups" ? "sessions" : "groups"),
       A: () => this.setView(this.state.view === "archived" ? "sessions" : "archived"),
@@ -1417,6 +1434,81 @@ export class TuiApp {
       this.state.notice = error instanceof Error ? error.message : String(error);
     }
     this.scheduleRedraw();
+  }
+
+  private openSearch(mode: SearchMode) {
+    if (this.state.settings || (mode === "find" && !this.state.selected)) {
+      return;
+    }
+    this.closeOutput();
+    this.redraw();
+    this.w.composer.blur();
+    const { bar, label, input } = this.w.search;
+    bar.visible = true;
+    label.content = ` ${mode} › `;
+    input.value = "";
+    this.state.search = new Search(mode, this.w.log.content);
+    this.updateSearch();
+    input.focus();
+  }
+
+  private updateSearch() {
+    const { search } = this.state;
+    if (search) {
+      search.update(this.w.search.input.value, this.state.history.lines);
+      this.showMatch(search);
+    }
+  }
+
+  private showMatch(search: Search) {
+    if (search.mode === "find") {
+      search.draw(this.w.log, this.w.scroll);
+    } else {
+      this.scheduleRedraw();
+    }
+    this.w.search.count.content = search.counter;
+  }
+
+  private onSearchKey(key: KeyEvent, search: Search) {
+    const actions: Actions = {
+      escape: () => this.setFocus(this.state.focus),
+      up: () => search.step(-1),
+      down: () => search.step(1),
+      return: () => this.acceptSearch(search, key.shift),
+      kpenter: () => this.acceptSearch(search, key.shift),
+      linefeed: () => this.acceptSearch(search, key.shift),
+      ...(key.ctrl ? { r: () => search.step(-1), c: () => this.setFocus(this.state.focus) } : {}),
+    };
+    const action = actions[key.name];
+    if (action) {
+      key.preventDefault();
+      action();
+      if (this.state.search) {
+        this.showMatch(search);
+      }
+    }
+  }
+
+  private acceptSearch(search: Search, reverse: boolean) {
+    if (search.mode === "find") {
+      search.step(reverse ? 1 : -1);
+      return;
+    }
+    const index = search.historyIndex;
+    if (index !== undefined) {
+      this.setFocus(this.state.focus === "list" ? "composer" : this.state.focus);
+      this.state.enhanced = null;
+      this.setDraft(recallMatch(this.state.history, this.w.composer.plainText, index));
+    }
+  }
+
+  private closeSearch() {
+    if (this.state.search) {
+      this.state.search.close(this.w.log);
+      this.state.search = null;
+      this.w.search.input.blur();
+      this.w.search.bar.visible = false;
+    }
   }
 
   private startFilter() {
@@ -1587,7 +1679,9 @@ export class TuiApp {
     await this.reveal(session.id);
     this.state.focus = "composer";
     this.setDraft("");
-    this.w.composer.focus();
+    if (!this.state.search) {
+      this.w.composer.focus();
+    }
   }
 
   private async applyResult(result: CommandResult) {
@@ -1595,6 +1689,7 @@ export class TuiApp {
       ? await this.openEditor(result.editorDir)
       : (result.notice ?? "");
     if (result.output !== undefined) {
+      this.setFocus(this.state.focus);
       this.state.output = result.output;
     }
     if (result.reveal) {
@@ -1674,7 +1769,12 @@ export class TuiApp {
 
   private async apply(pending: Promise<CommandResult>) {
     try {
-      await this.applyResult(await pending);
+      const result = await pending;
+      if (result.clipboard) {
+        this.copy(result.clipboard);
+      } else {
+        await this.applyResult(result);
+      }
     } catch (error) {
       this.state.notice = error instanceof Error ? error.message : String(error);
     }
@@ -1682,6 +1782,7 @@ export class TuiApp {
   }
 
   private setFocus(focus: Focus) {
+    this.closeSearch();
     const prev = this.state.focus;
     if (prev !== focus && (prev === "orchestrate" || focus === "orchestrate")) {
       const next = swapOrchestrateDraft(
@@ -1809,6 +1910,12 @@ export class TuiApp {
 
   /** The prompt bar under a top pane `pane` tall, and the composer's placeholder; returns the bar's rows. */
   private drawBar(layout: Layout, pane: number, foot: FootGeometry) {
+    if (this.state.search) {
+      const { search, history } = this.state;
+      this.w.prompt.content = search.preview(history.lines, layout.width);
+      this.w.prompt.height = search.mode === "history" ? 1 : 0;
+      return search.mode === "history" ? 2 : 1;
+    }
     const room = { width: layout.width, ...barRows(this.renderer.height, pane, foot.shape) };
     const bar = promptBar(this.state, room);
     this.w.prompt.content = bar.content;
@@ -1842,8 +1949,14 @@ export class TuiApp {
       return;
     }
     this.drawn = key;
-    this.w.log.content = transcript(this.state, width);
-    this.scrollForOutput();
+    const content = transcript(this.state, width);
+    if (this.state.search?.mode === "find") {
+      this.state.search.refresh(content);
+      this.showMatch(this.state.search);
+    } else {
+      this.w.log.content = content;
+      this.scrollForOutput();
+    }
   }
 
   /** Help opens at its top; the transcript goes back to its latest output when it closes. */
@@ -1854,7 +1967,11 @@ export class TuiApp {
     }
     this.drawnOutput = output;
     if (output) {
-      this.w.scroll.scrollTo(0);
+      this.w.scroll.afterLayout(() => {
+        if (this.state.output === output) {
+          this.w.scroll.scrollTo(0);
+        }
+      });
     } else {
       this.toBottom();
     }

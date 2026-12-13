@@ -246,6 +246,281 @@ function call(id: string, name: string, action: ToolAction, target: string): Too
   };
 }
 
+describe("keyboard transcript and history tools", () => {
+  test("y and /copy N copy complete Markdown replies, skipping work and blank replies", async () => {
+    const markdown = "**Result**\n\n```ts\nconst value = 42;\n```";
+    const r = await rig(70, {
+      items: [
+        assistant(numbered("earlier", 50)),
+        { id: "a2", kind: "assistant", text: markdown, at: 2 },
+        call("t", "Read", "read", "a.ts"),
+        { id: "a3", kind: "assistant", text: " ", at: 3 },
+      ],
+    });
+    const copy = spyOn(r.t.renderer, "copyToClipboardOSC52").mockReturnValue(true);
+    r.t.mockInput.pressKey("y");
+    expect(await r.frame()).toContain(`copied ${markdown.length} chars`);
+    expect(copy).toHaveBeenLastCalledWith(markdown);
+    r.t.mockInput.pressTab();
+    for (const [n, notice] of [
+      [2, "copied"],
+      [3, "no such reply"],
+      [0, "usage: /copy"],
+    ] as const) {
+      await r.t.mockInput.typeText(`/copy ${n}`);
+      r.t.mockInput.pressEnter();
+      await r.until((f) => f.includes(notice), notice);
+    }
+    expect(copy).toHaveBeenCalledTimes(2);
+    expect(copy).toHaveBeenLastCalledWith(numbered("earlier", 50));
+  });
+
+  test("ctrl+r previews older matches, recalls for editing and keeps the unsent draft", async () => {
+    const r = await rig(90);
+    const input = r.t.mockInput;
+    input.pressTab();
+    for (const text of ["old prompt\nNote two", "unrelated", "new note"]) {
+      await input.pasteBracketedText(text);
+      input.pressEnter();
+      await r.until((f) => f.includes(`codex heard: ${text.split("\n")[0]}`), "reply");
+    }
+    await input.typeText("my draft");
+    input.pressKey("r", { ctrl: true });
+    await input.typeText("note");
+    expect(await r.frame()).toContain("1/2");
+    input.pressKey("r", { ctrl: true });
+    const preview = await r.frame();
+    expect(preview).toContain("2/2");
+    expect(preview).toContain("› old prompt Note two");
+    input.pressEnter();
+    const recalled = await r.frame();
+    expect(composerRow(recalled)).toContain("old prompt");
+    expect(recalled).toContain("│  Note two");
+    for (let i = 0; i < 3; i++) input.pressArrow("down");
+    expect(composerRow(await r.frame())).toContain("my draft");
+    input.pressKey("r", { ctrl: true });
+    await input.pasteBracketedText("prompt\nNote");
+    expect(await r.frame()).toContain("1/1");
+    await input.typeText("absent");
+    input.pressEnter();
+    expect(await r.frame()).toContain("0/0");
+    input.pressEscape();
+    await r.until((f) => !f.includes("0/0"), "closed history");
+    await input.typeText("!");
+    expect(composerRow(await r.frame())).toContain("my draft!");
+  });
+
+  test("a permission request during search rings and stays pending until search closes", async () => {
+    const r = await rig(100);
+    const input = r.t.mockInput;
+    input.pressTab();
+    input.pressKey("t", { ctrl: true });
+    const [session] = await r.pan.sessions();
+    await r.pan.send({ ids: [session!.id], text: "PERMIT example" });
+    await r.until((f) => f.includes("1 waiting"), "permission alert");
+    input.pressKey("y", { ctrl: true });
+    input.pressEscape();
+    await r.until((f) => f.includes("⚠ run Bash"), "permission request");
+    expect(await r.pan.pending()).toHaveLength(1);
+    expect(r.bells()).toBe(1);
+  });
+
+  test("history can restore the original of an edited recall and return to the edit", async () => {
+    const r = await rig(80);
+    const input = r.t.mockInput;
+    input.pressTab();
+    await input.typeText("review patch");
+    input.pressEnter();
+    await r.until((f) => f.includes("codex heard: review patch"), "reply");
+    input.pressArrow("up");
+    await input.typeText(" later");
+    input.pressKey("r", { ctrl: true });
+    await input.typeText("patch");
+    input.pressEnter();
+    expect(composerRow(await r.frame())).not.toContain("later");
+    input.pressArrow("down");
+    expect(composerRow(await r.frame())).toContain("review patch later");
+  });
+
+  test("closing find and jumping to the end supersedes a pending scroll", async () => {
+    const r = await rig(80, { items: [assistant(`zebra\n${numbered("line", 80)}\nzoo`)] });
+    const input = r.t.mockInput;
+    input.pressKey("f");
+    input.pressKey("z");
+    await r.until((f) => f.includes("1/2"), "first match");
+    input.pressEnter();
+    input.pressKey("c", { ctrl: true });
+    input.pressKey("END");
+    const cleared = await r.frame();
+    expect(cleared).not.toContain("find ›");
+    expect(cleared).toContain("line-80");
+  });
+
+  test("streaming does not undo scrolling to read around a search match", async () => {
+    const spy = new Spy();
+    const r = await rig(100, { wrap: spy.wrap, items: [assistant(numbered("line", 90))] });
+    const input = r.t.mockInput;
+    input.pressKey("f");
+    await input.typeText("line-44");
+    const centered = await r.until((f) => f.includes("1/1") && f.includes("line-44"), "match");
+    const row = rowOf(centered, "line-44");
+    await r.t.mockMouse.scroll(4, row, "down");
+    const moved = rowOf(await r.frame(), "line-44");
+    expect(moved).toBeLessThan(row);
+    const [session] = await r.pan.sessions();
+    spy.emit({ type: "delta", sessionId: session!.id, itemId: "a1", text: "\nline-91" });
+    const streamed = await r.until((f) => f.includes("↓ new output"), "new output");
+    expect(rowOf(streamed, "line-44")).toBe(moved);
+  });
+
+  test("find immediately after help steps through the session transcript", async () => {
+    const r = await rig(100, { items: [assistant("zebra\nzoo")] });
+    const input = r.t.mockInput;
+    input.pressKey("?");
+    await r.until((f) => f.includes("closes this"), "help");
+    input.pressKey("f");
+    input.pressKey("z");
+    input.pressEnter();
+    expect(await r.frame()).toContain("2/2");
+  });
+
+  test("find keeps an older match below a rewrapped user message", async () => {
+    const spy = new Spy();
+    const r = await rig(120, {
+      wrap: spy.wrap,
+      items: [
+        { kind: "user", id: "question", text: "question ".repeat(30), at: 1 },
+        assistant(`earlier marker\n${numbered("line", 60)}\nlater marker`),
+      ],
+    });
+    const input = r.t.mockInput;
+    input.pressKey("f");
+    await input.typeText("marker");
+    input.pressEnter();
+    await r.until((f) => f.includes("earlier marker"), "older hit");
+    r.t.resize(68, 25);
+    const resized = await r.frame();
+    expect(resized).toContain("2/2");
+    expect(resized).toContain("earlier marker");
+    spy.down = true;
+    spy.emit({ type: "connection", state: "open", resync: true });
+    await r.until((f) => f.includes("0/0"), "unavailable transcript");
+    spy.down = false;
+    spy.emit({ type: "connection", state: "open", resync: true });
+    const reloaded = await r.until((f) => !f.includes("0/0"), "restored transcript");
+    expect(reloaded).toContain("2/2");
+    expect(reloaded).toContain("earlier marker");
+  });
+
+  test("find scrolls past tabbed, colored tool output to the actual match", async () => {
+    const output = `\u001b[31m\tdata\t\u001b[0m\n`.repeat(50) + "marker\n" + numbered("line", 40);
+    const r = await rig(90, { items: [{ ...call("t", "Bash", "run", "make"), output }] });
+    const input = r.t.mockInput;
+    input.pressKey("e");
+    await r.until((f) => f.includes("line-40"), "expanded tool output");
+    input.pressKey("f");
+    await input.typeText("marker");
+    expect(await r.frame()).toContain("  marker");
+  });
+
+  test("a launch finishing during history search leaves typing in the query", async () => {
+    const spy = new Spy("events-first");
+    const r = await rig(105, {
+      filter: "absent",
+      ready: (f) => f.includes("0/1"),
+      wrap: (client) => spy.wrap(recordingOrchestrate([])(client)),
+    });
+    const input = r.t.mockInput;
+    input.pressKey("p", { meta: true });
+    await input.typeText("inspect");
+    input.pressEnter();
+    await r.until((f) => f.includes("loading…"), "loading orchestrator");
+    input.pressKey("r", { ctrl: true });
+    await r.until((f) => f.includes("history ›"), "opened history");
+    spy.release();
+    await r.until((f) => !f.includes("loading…"), "loaded");
+    await input.typeText("spect");
+    expect(await r.frame()).toContain("history › spect");
+  });
+
+  test("clicking the launch composer closes search and resumes the same draft", async () => {
+    const r = await rig(90);
+    const input = r.t.mockInput;
+    input.pressKey("p", { meta: true });
+    await input.typeText("task");
+    input.pressKey("r", { ctrl: true });
+    const search = await r.until((f) => f.includes("history ›"), "history");
+    await r.t.mockMouse.click(MASCOT_SLOT + 12, rowOf(search, "◈ task"));
+    await input.typeText("!");
+    const frame = await r.frame();
+    expect(frame).not.toContain("history ›");
+    expect(frame).toContain("◈ task!");
+  });
+
+  test("ctrl+t keeps a literal match in view through reflow and streaming, then resumes editing", async () => {
+    const spy = new Spy();
+    const text = `${"日🚀 abc ".repeat(160)}[a.b] here\n${numbered("after", 35)}`;
+    const r = await rig(110, { items: [assistant(text)], wrap: spy.wrap, composerStyle: "docked" });
+    const input = r.t.mockInput;
+    input.pressTab();
+    await input.typeText("ac");
+    input.pressArrow("left");
+    input.pressKey("t", { ctrl: true });
+    await input.pasteBracketedText("[A.B]");
+    await r.until((f) => f.includes("1/1") && f.includes("[a.b]"), "literal match");
+    r.t.resize(58, 22);
+    await r.until((f) => f.includes("[a.b]"), "reflowed match");
+    const [session] = await r.pan.sessions();
+    spy.emit({ type: "delta", sessionId: session!.id, itemId: "a1", text: "\nlatest [a.b]" });
+    const streamed = await r.until((f) => f.includes("2/2"), "retained match");
+    expect(streamed).toContain("[a.b]");
+    expect(streamed).not.toContain("latest");
+    input.pressArrow("down");
+    await r.until((f) => f.includes("latest [a.b]"), "newer match");
+    input.pressEscape();
+    await r.until((f) => !f.includes("1/2"), "closed find");
+    await input.typeText("b");
+    expect(composerRow(await r.frame())).toContain("abc");
+  });
+
+  test("f finds highlighted text across styles, wraps through hits and leaves the draft alone", async () => {
+    const text = [
+      "first **Need**le",
+      numbered("middle", 45),
+      "last needle",
+      numbered("tail", 45),
+    ].join("\n");
+    const r = await rig(80, { items: [assistant(text)] });
+    const input = r.t.mockInput;
+    input.pressTab();
+    await input.typeText("unsent");
+    input.pressEscape();
+    await r.frame();
+    input.pressKey("f");
+    await input.typeText("needle");
+    const found = await r.until((f) => f.includes("1/2"), "find counter", 500);
+    expect(found).toContain("last needle");
+    const highlight = r.t
+      .captureSpans()
+      .lines.flatMap((l) => l.spans)
+      .filter((s) => s.bg.equals(TONE.yellow.color))
+      .map((s) => s.text)
+      .join("");
+    expect(highlight).toContain("needle");
+    input.pressEnter();
+    expect(await r.until((f) => f.includes("2/2"), "previous match")).toContain("first Needle");
+    input.pressEnter();
+    await r.until((f) => f.includes("last needle"), "wrapped");
+    input.pressEscape();
+    const closed = await r.frame();
+    expect(closed).not.toContain("1/2");
+    expect(closed).toContain("last needle");
+    expect(composerRow(closed)).toContain("unsent");
+    input.pressKey("END");
+    await r.until((f) => f.includes("tail-45"), "bottom");
+  });
+});
+
 const WORK: Item[] = [
   { id: "u1", kind: "user", text: "tidy up", at: 1 },
   { id: "r1", kind: "reasoning", text: "first idea", at: 1 },

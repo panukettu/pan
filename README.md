@@ -150,6 +150,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - Pasted text keeps its lines, `alt+enter` adds a line, and the composer supports at most 4 rows.
 - Images: `ctrl+v` attaches the clipboard's image (a screenshot on macOS); image files dropped on the terminal (or their absolute paths pasted) attach instead of inserting text. They show as `▣ name.png` above the composer and send with the next message, `/new`, or `/ask`; `⌫` in an empty composer drops the last attachment. Other dropped files stay as paths in the text for the agent to read.
 - `↑` on the first line / `↓` on the last line recall sent lines.
+- `ctrl+r` from the composer or list searches prompts and commands sent during this TUI run, newest first. Type to filter, then use `ctrl+r` or `↑` for older matches and `↓` for newer ones. `enter` recalls the full text for editing. `esc` returns to your draft.
 - Typing `/` suggests commands with descriptions (`pan`'s own first, then the selected session's).
 - `tab` completes commands, and after `/model ` or `/effort ` completes the selected session's models or its model's efforts (listed as you type).
 - `opt+a` selects the whole draft (`opt+c` copies it, backspace clears it).
@@ -167,11 +168,13 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 #### Copy
 
+- `y` in the list or `/copy` in the composer copies the selected session's latest nonempty assistant reply as original Markdown via OSC 52, including text off screen. `/copy 2` copies the previous reply, and so on. Use `//copy` for a provider's own command.
 - Dragging over text (e.g. the transcript) selects it and copies on release via OSC 52 (some terminals require enabling clipboard writes). `opt+c` copies a selection again.
 - Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+-` `–`, `opt+space` NBSP).
 
 #### Output / thinking
 
+- `f` in the list or `ctrl+t` from either pane finds literal text in the displayed transcript, ignoring case. `enter` or `↑` goes to the next older match, `↓` or `shift+enter` goes newer, and `esc` closes search at the match. `end` in the list returns to live output. Expand with `e` before searching for hidden tool output.
 - Work between messages collapses to the latest thought and one row per run of similar calls (`✓ Explored 3 files, 1 search  a.ts · b.ts · TODO`, `✓ Ran 2 commands  make · ls`, `✓ Edited 1 file  plan.md`). A failed call shows its input and first + last lines. `e` expands / collapses every call and thought for the selected session.
 - Groups: `G` toggles group view (`space` marks a group for input; `enter` marks and opens the composer). In the sessions view, `g` marks the selected session's group.
 

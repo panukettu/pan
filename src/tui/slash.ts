@@ -14,6 +14,7 @@ export const COMMANDS = {
     about: "read-only answers above the composer; askProfile unless named",
   },
   answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
+  copy: { usage: "[N]", about: "copy a reply as Markdown, counting from the latest (1)" },
   model: { usage: "NAME", about: "the selected session's model from its next turn" },
   effort: { usage: "LEVEL", about: "the selected session's reasoning effort from its next turn" },
   img: { usage: "PROMPT", about: "generate an image (OpenRouter or agy)" },
