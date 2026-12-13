@@ -235,7 +235,7 @@ export class LiveSession {
       ...this.info,
       ...(title ? { title } : {}),
       ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
+      ...(effort === undefined ? {} : { effort }),
       context: context ?? this.contextAfter(model),
       ...(permissions ? { permissions } : {}),
     };

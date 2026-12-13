@@ -187,13 +187,27 @@ function collectDescendants(roots: string[], sessions: SessionInfo[]) {
   return [...seen];
 }
 
-function cleanCuratedName(raw: string) {
-  const line =
-    raw
-      .split("\n")
-      .map((l) => l.trim())
-      .find(Boolean) ?? "";
-  return line.replace(/^["'`]+|["'`]+$/gu, "").trim();
+const CATEGORY_LINE = /^category:\s*(?<name>.*)$/iu;
+
+function unquoted(text: string) {
+  return text.replace(/^["'`*_]+|["'`*_.]+$/gu, "").trim();
+}
+
+/**
+ * The reply's first line is the name. Asked for a category (`categorized`), its last `category:` line (markdown and
+ * quotes aside) names it and no `category:` line is the name.
+ */
+function parseCurated(raw: string, categorized: boolean) {
+  const lines = raw
+    .split("\n")
+    .map((l) => unquoted(l.trim()))
+    .filter(Boolean);
+  if (!categorized) {
+    return { name: lines[0] ?? "", category: null };
+  }
+  const category = lines.map((l) => CATEGORY_LINE.exec(l)?.groups?.["name"]).findLast(Boolean);
+  const name = lines.find((l) => !CATEGORY_LINE.test(l)) ?? "";
+  return { name, category: category ? unquoted(category) || null : null };
 }
 
 async function mapConcurrent<T, R>(
@@ -773,14 +787,17 @@ export class Pan implements PanClient {
 
   async curate(req: CurateRequest): Promise<CurateResult> {
     const raw = req.filter.trim();
-    if (!raw) {
+    if (!raw && !req.ids) {
       throw new Error("usage: curate <filter|all>");
     }
     const listed = await this.allSessionInfos();
     const all = listed.filter((s) => !s.ephemeral && !s.archived && !s.transcriptOnly);
-    const matched = this.matchCurate(raw, all);
+    const matched = req.ids
+      ? all.filter((s) => req.ids?.includes(s.id))
+      : this.matchCurate(raw, all);
+    const categories = req.categories ?? null;
     const entries = await mapConcurrent(matched, CURATE_CONCURRENCY, async (s) =>
-      this.curateOne(s),
+      this.curateOne(s, categories),
     );
     return { entries };
   }
@@ -807,18 +824,21 @@ export class Pan implements PanClient {
     return parsed.limit === null ? hits : newestTrees(hits, parsed.limit);
   }
 
-  private async curateOne(session: SessionInfo): Promise<CurateEntry> {
+  private async curateOne(session: SessionInfo, categories: string[] | null): Promise<CurateEntry> {
+    const failed = { id: session.id, name: null, category: null };
     try {
       const { items } = await this.detail(session.id);
-      const reply = await this.runHandyman(curatePrompt(session, items), homedir());
-      const name = cleanCuratedName(reply);
+      const instructions = this.config.instructions.curator;
+      const prompt = curatePrompt({ session, items, instructions, categories });
+      const reply = await this.runHandyman(prompt, homedir());
+      const { name, category } = parseCurated(reply, categories !== null);
       if (!name) {
-        return { id: session.id, name: null, error: "empty name from handyman" };
+        return { ...failed, error: "empty name from handyman" };
       }
       await this.rename({ id: session.id, name });
-      return { id: session.id, name, error: null };
+      return { id: session.id, name, category, error: null };
     } catch (error) {
-      return { id: session.id, name: null, error: errorText(error) };
+      return { ...failed, error: errorText(error) };
     }
   }
 

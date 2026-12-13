@@ -85,16 +85,20 @@ describe("pan CLI", () => {
     expect(JSON.parse((await cli(["config"], home)).stdout)).not.toHaveProperty("filter");
   });
 
-  test("when defaults change, the config file gets the changed and missing ones and keeps the rest", async () => {
+  test("when defaults change, the config file gets the changed and missing ones and keeps the rest, a newly tracked key set by hand too", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");
     await Bun.write(file, JSON.stringify({ askProfile: "mine", handoffChars: 1 }));
     expect(JSON.parse((await cli(["config"], home)).stdout)).toMatchObject({ askProfile: "mine" });
     const seen = path.join(home, "defaults.json");
-    await Bun.write(seen, JSON.stringify({ ...(await Bun.file(seen).json()), askProfile: "old" }));
+    const { instructions: _new, ...before } = await Bun.file(seen).json();
+    await Bun.write(seen, JSON.stringify({ ...before, askProfile: "old" }));
+    const configured = await Bun.file(file).json();
+    await Bun.write(file, JSON.stringify({ ...configured, instructions: { curator: "mine" } }));
     expect(JSON.parse((await cli(["config"], home)).stdout)).toMatchObject({
       askProfile: "codex",
       handoffChars: 1,
+      instructions: { curator: "mine" },
     });
     expect(await Bun.file(file).json()).toMatchObject({
       askProfile: "codex",

@@ -34,6 +34,8 @@ const init = {
   filter: "",
   panchestrator: pan.config.panchestrator,
   saveConfig: async (patch: ConfigPatch) => saveConfig(home, patch),
+  store: { categorized: false, categories: {} },
+  saveStore: async () => {},
 };
 await runTui(pan, init, PAN_CLI);
 await pan.dispose();

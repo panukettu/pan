@@ -37,6 +37,8 @@ import {
   type Output,
   type TreeRow,
   type TuiState,
+  categoryOf,
+  categoryText,
   cursorGroup,
   groupMarked,
   sessionChildrenInfo,
@@ -229,6 +231,32 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, mar
   return isWorking(session, waiting) ? over(row, TONE.active) : row;
 }
 
+const CATEGORY_MARK = "≡";
+
+function categoryMark(state: TuiState, info: ChildSummary | undefined) {
+  if (info?.waiting) {
+    return WAITING;
+  }
+  return info?.running ? TONE.cyan.fg(spinner(state.spin)) : TONE.accent.fg(CATEGORY_MARK);
+}
+
+/** A category's row: its mark, newest activity, open/closed badge with the count, and name. */
+function categoryRow(state: TuiState, row: SessionInfo, layout: Layout, marks: RowMarks) {
+  const selected = row.id === state.selected;
+  const meta = TONE.subtle.fg(` ${cell(ago(row.updatedAt), layout.columns.meta)}`);
+  const room = Math.max(1, layout.list - 2 - widthOf([meta]));
+  const badge = badgeChunk(row.id, room, marks);
+  const line = [
+    leadChunk(state, false, selected),
+    categoryMark(state, marks.groups.get(row.id)),
+    meta,
+    ...badge,
+    bold(fit(row.title, Math.max(0, room - widthOf(badge)))),
+    chunk(NL),
+  ];
+  return selected ? over(line, TONE.select) : line;
+}
+
 /** The slice of `count` rows that keeps `index` in view. */
 export function windowStart(index: number, count: number, height: number) {
   return Math.max(0, Math.min(Math.max(0, index) - Math.floor(height / 2), count - height));
@@ -280,7 +308,9 @@ export function sessionList(state: TuiState, layout: Layout, height: number) {
     expanded: state.expandedParents,
   };
   const rows = shown(sessions, state.selected, height).flatMap((s) =>
-    sessionRow(state, s, layout.columns, marks),
+    categoryOf(s.id) === null
+      ? sessionRow(state, s, layout.columns, marks)
+      : categoryRow(state, s, layout, marks),
   );
   return new StyledText(rows);
 }
@@ -607,7 +637,9 @@ export function transcriptKey(state: TuiState, width: number): unknown[] {
   const id = state.selected ?? "";
   const timeline = state.timelines.get(id);
   const provider = selectedSession(state)?.provider;
+  const category = categoryOf(id);
   return [
+    category === null ? null : categoryText(state, category),
     state.output,
     state.settings,
     state.timelinePanel,
@@ -643,7 +675,15 @@ export function transcript(state: TuiState, width: number) {
   if (state.settings !== null) {
     return settingsText(state.settings);
   }
-  return state.output === null ? sessionTranscript(state, width) : outputText(state.output);
+  return state.output === null ? selectedTranscript(state, width) : outputText(state.output);
+}
+
+/** A selected category shows its sessions. */
+function selectedTranscript(state: TuiState, width: number) {
+  const category = categoryOf(state.selected);
+  return category === null
+    ? sessionTranscript(state, width)
+    : outputText({ text: categoryText(state, category) });
 }
 
 function sessionTranscript(state: TuiState, width: number) {

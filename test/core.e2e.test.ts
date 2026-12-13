@@ -1203,6 +1203,8 @@ describe("pan core over the websocket API", () => {
         });
         if (input.text.includes("<draft>")) {
           reply("Fix the OAuth token refresh bug in src/auth.ts");
+        } else if (input.text.includes("Existing categories: auth")) {
+          reply('"OAuth refresh"\ncategory: auth');
         } else {
           reply("Fix OAuth token refresh");
         }
@@ -1217,7 +1219,7 @@ describe("pan core over the websocket API", () => {
       await core.archive({ ids: ["codex:s2"], archived: true });
       const curated = await core.curate({ filter: "all" });
       expect(curated.entries).toEqual([
-        { id: "codex:s1", name: "Fix OAuth token refresh", error: null },
+        { id: "codex:s1", name: "Fix OAuth token refresh", category: null, error: null },
       ]);
       const sessions = await core.sessions();
       expect(sessions.find((s) => s.id === "codex:s1")?.name).toBe("Fix OAuth token refresh");
@@ -1230,6 +1232,16 @@ describe("pan core over the websocket API", () => {
         cwd: homedir(),
       });
       expect(configured).toContainEqual({ effort: "low" });
+
+      const categorized = await core.curate({
+        filter: "",
+        ids: ["codex:s1"],
+        categories: ["auth"],
+      });
+      expect(categorized.entries).toEqual([
+        { id: "codex:s1", name: "OAuth refresh", category: "auth", error: null },
+      ]);
+      expect(fakes.world.sent.at(-1)?.text).toStartWith("Name this session.");
 
       const rewritten = await core.enhance({ draft: "fix auth", cwd: "/repo/app" });
       expect(rewritten).toBe("Fix the OAuth token refresh bug in src/auth.ts");

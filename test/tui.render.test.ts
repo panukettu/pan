@@ -9,6 +9,7 @@ import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { TuiApp } from "../src/tui/app.ts";
 import { cells } from "../src/tui/cells.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
+import type { TuiStore } from "../src/tui/state.ts";
 import { TONE } from "../src/tui/theme.ts";
 import type {
   ConfigPatch,
@@ -62,6 +63,7 @@ interface RigOptions {
   filter?: string;
   /** overrides config persistence; defaults to recording into `rig.saved` and `rig.patches` */
   saveConfig?: (patch: ConfigPatch) => Promise<void>;
+  saveStore?: (store: TuiStore) => Promise<void>;
   composerStyle?: ComposerStyle;
   panLocation?: PanLocation;
 }
@@ -161,6 +163,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       patches.push(patch);
       if (patch.filter !== undefined) saved.push(patch.filter);
     },
+    saveStore = async () => {},
   } = options;
   const saved: (string | null)[] = [];
   const patches: ConfigPatch[] = [];
@@ -195,6 +198,8 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       panLocation,
       panchestrator: pan.config.panchestrator,
       saveConfig,
+      store: { categorized: false, categories: {} },
+      saveStore,
     },
     terminal,
   );
@@ -2085,6 +2090,43 @@ describe("transcript", () => {
     const typed = await r.until((f) => !f.includes("Subagent Alpha"), "opt+- (–) collapses");
     expect(typed).not.toContain("› –");
     expect(typed).toContain("enter send");
+  });
+
+  test("c lists categories: /category files the selection, `-` opens it, /rename renames it, all kept for the next run", async () => {
+    const stores: TuiStore[] = [];
+    const r = await rig(100, {
+      saveStore: async (store) => {
+        stores.push(store);
+      },
+    });
+    const [only] = await r.pan.sessions();
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/category release");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('1 in category "release"'), "filed in the category");
+    r.t.mockInput.pressEscape();
+    await r.until((f) => !statusRow(f).includes("enter send"), "the list focused");
+    r.t.mockInput.pressKey("c");
+    const filed = await r.until(
+      (f) => f.includes("sessions (2) · categorized"),
+      "the category opened onto the selected session",
+    );
+    expect(filed).toMatch(/≡ .*▾1 release/u);
+    expect(filed).toContain("└─ ");
+
+    r.t.mockInput.pressKey("-");
+    const closed = await r.until((f) => f.includes("sessions (1) · categorized"), "closed");
+    expect(closed).toMatch(/▌≡ .*▸1 release/u);
+    expect(closed).toContain("release · 1 sessions");
+
+    r.t.mockInput.pressKey("-");
+    await r.until((f) => f.includes("sessions (2) · categorized"), "opened again");
+
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/rename shipping");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("▾1 shipping"), "the category renamed");
+    expect(stores.at(-1)).toEqual({ categorized: true, categories: { [only!.id]: "shipping" } });
   });
 
   test("a host with a different version shows a mismatch notice on connect", async () => {

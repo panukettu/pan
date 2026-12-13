@@ -8,6 +8,7 @@ import { VERSION } from "../shared/version.ts";
 import type {
   AmphetamineState,
   AskRequest,
+  CurateRequest,
   HostSettings,
   PanClient,
   PermissionMode,
@@ -19,7 +20,13 @@ import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slas
 import {
   type Output,
   type TuiState,
+  applyCurated,
   applyEvent,
+  categoryId,
+  categoryNames,
+  categoryOf,
+  renameCategory,
+  setCategory,
   selectedPrompt,
   shownPermissions,
   targets,
@@ -40,6 +47,8 @@ export interface CommandResult {
   defaultFilter?: string | null;
   /** open the `/settings` panel: the host's settings, the TUI adds its own */
   settings?: HostSettings;
+  /** categories or the categorized view changed: keep them for the next run */
+  store?: true;
 }
 
 type Handler = (client: PanClient, state: TuiState, arg: string) => Promise<CommandResult>;
@@ -55,6 +64,8 @@ const LIST_HELP: HelpRow[] = [
   ["space  opt+space", "mark / unmark for a shared message (opt+space: composer too)"],
   ["g  u", "mark the selected session's group; clear marks"],
   ["G", "groups view: space marks a group, → writes to it"],
+  ["c", "categorized view: sessions under their /category, opt+- opens one"],
+  ["opt+0", "curate the selection (marked, category or session): rename and categorize"],
   ["A", "archived view (A or esc returns to sessions)"],
   ["opt+d", "archive marked / selected session (unarchives in archived view; composer too)"],
   ["w  ctrl+g", "jump to the next session waiting for an answer (? in the list)"],
@@ -138,6 +149,9 @@ function selectedOrThrow(state: TuiState) {
   if (!state.selected) {
     throw new Error("select a session first");
   }
+  if (categoryOf(state.selected) !== null) {
+    throw new Error("select a session, not a category");
+  }
   return state.selected;
 }
 
@@ -210,9 +224,11 @@ const handoffCmd: Handler = async (client, state, arg) => {
 const consultCmd: Handler = async (client, state, arg) => {
   const { head, rest } = splitFirst(arg);
   const id = selectedOrThrow(state);
+  const profiles = head.split(",");
+  state.notice = `consulting ${profiles.join(", ")}…`;
   const results = await client.consult({
     id,
-    profiles: head.split(","),
+    profiles,
     question: rest,
     deliver: true,
   });
@@ -314,9 +330,19 @@ function showPermissions(state: TuiState, id: string, mode: PermissionMode | nul
   state.sessions = state.sessions.map((s) => (s.id === id ? { ...s, permissions: mode } : s));
 }
 
+/** A selected category is renamed (an existing name merges them); a session gets its name in the list. */
 const renameCmd: Handler = async (client, state, arg) => {
-  await client.rename({ id: selectedOrThrow(state), name: arg });
-  return {};
+  const category = categoryOf(state.selected);
+  if (category === null) {
+    await client.rename({ id: selectedOrThrow(state), name: arg });
+    return {};
+  }
+  const name = arg.trim();
+  if (!name) {
+    throw new Error("a category needs a name; /category --clear removes it");
+  }
+  renameCategory(state, category, name);
+  return { store: true, select: categoryId(name), notice: `category "${name}"` };
 };
 
 const curateCmd: Handler = async (client, state, arg) => {
@@ -324,16 +350,54 @@ const curateCmd: Handler = async (client, state, arg) => {
   if (!filter) {
     return { notice: usage("curate") };
   }
+  return curate(client, state, { filter });
+};
+
+/** The marked sessions, the selected category's or the selected session: curated, and placed in categories. */
+export async function curateTargets(client: PanClient, state: TuiState): Promise<CommandResult> {
+  const ids = targets(state);
+  if (ids.length === 0) {
+    return { notice: "select a session first" };
+  }
+  return curate(client, state, { filter: "", ids });
+}
+
+async function curate(client: PanClient, state: TuiState, req: CurateRequest) {
   state.notice = "curating…";
   state.handymanBusy += 1;
   try {
-    const { entries } = await client.curate({ filter });
+    const { entries } = await client.curate({ ...req, categories: categoryNames(state) });
     const ok = entries.filter((e) => e.error === null).length;
     const failed = entries.length - ok;
-    return { notice: failed > 0 ? `curated ${ok} (${failed} failed)` : `curated ${ok}` };
+    const { placed, created } = applyCurated(state, entries);
+    const notice = [
+      failed > 0 ? `curated ${ok} (${failed} failed)` : `curated ${ok}`,
+      ...(placed > 0 ? [`${placed} categorized`] : []),
+      ...created.map((name) => `new category "${name}"`),
+    ].join(" · ");
+    return { notice, ...(placed > 0 ? { store: true as const } : {}) };
   } finally {
     state.handymanBusy -= 1;
   }
+}
+
+/** `/category NAME` puts the targets in it; `--clear` takes them out (all of a selected category's: deletes it). */
+const categoryCmd: Handler = async (_client, state, arg) => {
+  const name = arg.trim();
+  const ids = targets(state);
+  if (!name) {
+    throw new Error(usage("category"));
+  }
+  if (ids.length === 0) {
+    throw new Error("select a session first");
+  }
+  const count = setCategory(state, ids, name === "--clear" ? null : name);
+  if (count === 0) {
+    throw new Error("sub-sessions stay under their root session");
+  }
+  state.marked.clear();
+  const notice = name === "--clear" ? `uncategorized ${count}` : `${count} in category "${name}"`;
+  return Promise.resolve({ store: true, notice });
 };
 
 /** What `/filter` changes: the list's filter, the saved default, or both. */
@@ -484,6 +548,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   perm: permCmd,
   rename: renameCmd,
   curate: curateCmd,
+  category: categoryCmd,
   filter: filterCmd,
   amphetamine: amphetamineCmd,
   settings: settingsCmd,

@@ -214,6 +214,10 @@ export class ClaudeSession implements Handle {
   private context: ContextUse | null = null;
   private blockIds = new Map<number, string>();
   private requestSeq = 0;
+  /** set once the process ends or is closed: no control request gets an answer after it */
+  private exited = false;
+  /** counts model and effort changes, so a settings read started before one doesn't undo it */
+  private effortEpoch = 0;
   /** what the CLI's `initialize` reply offers; none when it never replied */
   private readonly models: Promise<SessionModel[]>;
 
@@ -267,11 +271,17 @@ export class ClaudeSession implements Handle {
   }
 
   private async applyModelAndEffort({ model, effort }: SessionSettings) {
+    if (model || effort) {
+      this.effortEpoch += 1;
+    }
     if (model) {
       const response = await this.request({ subtype: "set_model", model });
       const resolved = typeof response["model"] === "string" ? response["model"] : model;
       this.currentModel = resolved;
       this.sink({ type: "meta", model: resolved });
+    }
+    if (model && !effort) {
+      await this.reportEffort();
     }
     if (effort) {
       await this.request({ subtype: "apply_flag_settings", settings: { effortLevel: effort } });
@@ -302,6 +312,7 @@ export class ClaudeSession implements Handle {
   }
 
   async close() {
+    this.exited = true;
     this.proc.end();
     const timer = setTimeout(() => this.proc.proc.kill(), 3000);
     try {
@@ -353,10 +364,26 @@ export class ClaudeSession implements Handle {
       this.offer(wire<SlashCommand[]>(response["commands"] ?? []));
       const models = wire<ModelInfo[]>(response["models"] ?? []).map((m) => sessionModel(m));
       this.sink({ type: "models", models });
+      void this.reportEffort();
       return models;
     } catch {
       // the exit event carries the failure
       return [];
+    }
+  }
+
+  /** The effort the next turn runs at, as the CLI applied it; its init frame names it only under Remote Control. */
+  private async reportEffort() {
+    const epoch = this.effortEpoch;
+    try {
+      const response = await this.request({ subtype: "get_settings" });
+      const effort = wire<{ effort?: unknown } | undefined>(response["applied"])?.effort;
+      const current = epoch === this.effortEpoch && !this.exited;
+      if (current && (typeof effort === "string" || effort === null)) {
+        this.sink({ type: "meta", effort });
+      }
+    } catch {
+      // a CLI without get_settings, or one that exited
     }
   }
 
@@ -401,6 +428,9 @@ export class ClaudeSession implements Handle {
   }
 
   private async request(request: Record<string, unknown>) {
+    if (this.exited) {
+      throw new Error("claude exited");
+    }
     const id = this.control(request);
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       this.controls.set(id, { resolve, reject });
@@ -418,6 +448,7 @@ export class ClaudeSession implements Handle {
   }
 
   private onExit(code: number | null, stderr: string) {
+    this.exited = true;
     this.removeMcpConfig();
     const error = code ? clip(stderr || `claude exited with ${code}`, 400) : null;
     for (const wait of this.controls.values()) {
@@ -618,6 +649,7 @@ export class ClaudeSession implements Handle {
       this.setContext({ ...this.context, windowTokens });
     }
     this.sink({ type: "turn", phase: "ended", error });
+    void this.reportEffort();
   }
 
   private onControl(message: SDKControlRequest) {

@@ -30,6 +30,7 @@ import {
 } from "../src/tui/mascot.ts";
 import { choiceMatches, completeSlash } from "../src/tui/slash.ts";
 import {
+  applyCurated,
   applyEvent,
   initialState,
   nextWaiting,
@@ -115,6 +116,7 @@ const usage: UsageReport = {
 };
 
 const PANCHESTRATOR = { profile: "claude", maxAgents: 4, worktree: "worktree" as const };
+const EMPTY_STORE = { categorized: false, categories: {} };
 
 function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState {
   const state = initialState({
@@ -122,6 +124,7 @@ function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState 
     permissions: "ask",
     filter: "",
     panchestrator: PANCHESTRATOR,
+    store: EMPTY_STORE,
   });
   state.sessions = [session("a", "alpha", 3), session("b", "beta", 2), session("c", "gamma", 1)];
   state.selected = selected;
@@ -874,6 +877,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter,
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     state.sessions = [
       aged("codex-12h", "codex", 12.5),
@@ -905,6 +909,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "1",
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     state.sessions = [
       { ...aged("child", "claude", 0.5), parentId: "root" },
@@ -923,6 +928,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "",
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     state.sessions = [
       aged("codex-12h", "codex", 12.5, "fix --json output"),
@@ -948,6 +954,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "",
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     const now = Date.now();
     state.sessions = [aged("codex-new", "codex", 2), aged("claude-old", "claude", 5 * 24)];
@@ -978,6 +985,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "",
       panchestrator: PANCHESTRATOR,
+      store: EMPTY_STORE,
     });
     expect(await runComposer(client, state, "/filter --set-default agy 12h")).toMatchObject({
       defaultFilter: "agy 12h",
@@ -1389,4 +1397,38 @@ test("handyman mood takes priority over idle moods while handymanBusy > 0", () =
   expect(deriveMascotMood(state, mascot, START + SLEEPY_MS + 1000)).toBe("handyman");
   state.handymanBusy = 0;
   expect(deriveMascotMood(state, mascot, START)).toBe("inspecting");
+});
+
+describe("curated categories", () => {
+  function curated(id: string, category: string | null) {
+    return { id, name: id, category, error: null };
+  }
+
+  test("existing categories win, a new one needs more than 3 proposals, placed sessions stay", () => {
+    const state = stateWith(null, []);
+    state.categories = new Map([
+      ["a", "Auth"],
+      ["b", "Auth"],
+    ]);
+    const result = applyCurated(state, [
+      curated("a", "infra"),
+      curated("b", "billing"),
+      curated("c", "auth"),
+      ...["d", "e", "f", "g"].map((id) => curated(id, id === "d" ? "Docs" : "docs")),
+      ...["h", "i", "j"].map((id) => curated(id, "infra")),
+    ]);
+    expect(result).toEqual({ placed: 8, created: ["infra", "Docs"] });
+    expect(Object.fromEntries(state.categories)).toEqual({
+      a: "Auth",
+      b: "Auth",
+      c: "Auth",
+      d: "Docs",
+      e: "Docs",
+      f: "Docs",
+      g: "Docs",
+      h: "infra",
+      i: "infra",
+      j: "infra",
+    });
+  });
 });

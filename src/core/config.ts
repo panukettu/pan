@@ -14,10 +14,14 @@ import type {
   ConfigPatch,
   HandymanConfig,
   ImgConfig,
+  InstructionsConfig,
   ImgProvider,
   PanchestratorConfig,
   Profile,
 } from "../types.ts";
+
+/** The keys whose value is an object of its own, filled in key by key. */
+type Nested = "home" | "profiles" | "img" | "panchestrator" | "handyman" | "instructions";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
 
@@ -137,7 +141,7 @@ const DEFAULTS = {
   worktreeCleanup: "keep",
   composerStyle: "classic",
   panLocation: "left",
-} satisfies Omit<Config, "home" | "profiles" | "img" | "panchestrator" | "handyman">;
+} satisfies Omit<Config, Nested>;
 
 const IMG_PROVIDER: ImgProvider = "openrouter";
 const IMG_MODEL = "google/gemini-3.1-flash-image";
@@ -153,22 +157,32 @@ const HANDYMAN_DEFAULTS: HandymanConfig = {
   model: "haiku",
 };
 
+const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
+  curator:
+    "Name this coding session in at most 6 words, plain text, no quotes or punctuation. Reply with ONLY the short name.",
+};
+
 /** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */
 const TRACKED_DEFAULTS = {
   ...DEFAULTS,
   img: { provider: IMG_PROVIDER, model: IMG_MODEL },
   panchestrator: PANCHESTRATOR_DEFAULTS,
   handyman: HANDYMAN_DEFAULTS,
+  instructions: INSTRUCTIONS_DEFAULTS,
 };
 
 type Json = Record<string, unknown>;
 
-function defaults(): Omit<Config, "home" | "profiles" | "img" | "panchestrator" | "handyman"> {
+function defaults(): Omit<Config, Nested> {
   return { ...DEFAULTS, port: Number(process.env["PAN_PORT"] ?? DEFAULTS.port) };
 }
 
 function handymanDefaults(raw: Partial<HandymanConfig> | undefined): HandymanConfig {
   return { ...HANDYMAN_DEFAULTS, ...raw };
+}
+
+function instructionsDefaults(raw: Partial<InstructionsConfig> | undefined): InstructionsConfig {
+  return { ...INSTRUCTIONS_DEFAULTS, ...raw };
 }
 
 function panchestratorDefaults(raw: Partial<PanchestratorConfig> | undefined): PanchestratorConfig {
@@ -203,7 +217,7 @@ function withDefaults(file: Json, seen: Json, current: Json): Json {
     const own = file[key];
     if (isJson(value)) {
       next[key] = withDefaults(isJson(own) ? own : {}, isJson(seen[key]) ? seen[key] : {}, value);
-    } else if (!(key in file) || seen[key] !== value) {
+    } else if (!(key in file) || (key in seen && seen[key] !== value)) {
       next[key] = value;
     }
   }
@@ -288,6 +302,7 @@ export async function filledConfigFile() {
     img: imgDefaults(home, raw.img),
     panchestrator: panchestratorDefaults(raw.panchestrator),
     handyman: handymanDefaults(raw.handyman),
+    instructions: instructionsDefaults(raw.instructions),
     profiles: raw.profiles ?? [],
   });
   return { path, exists, content };
@@ -297,7 +312,7 @@ export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
   checkChoices(raw);
-  const { profiles, img, panchestrator, handyman, filter, ...rest } = raw;
+  const { profiles, img, panchestrator, handyman, instructions, filter, ...rest } = raw;
   return {
     ...defaults(),
     ...rest,
@@ -307,6 +322,7 @@ export async function loadConfig(): Promise<Config> {
     img: imgConfig(home, img),
     panchestrator: panchestratorDefaults(panchestrator),
     handyman: handymanDefaults(handyman),
+    instructions: instructionsDefaults(instructions),
   };
 }
 

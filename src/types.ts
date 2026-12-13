@@ -313,12 +313,18 @@ export interface ArchiveRequest {
 }
 
 export interface CurateRequest {
+  /** the sessions, as `/filter` matches them (`all`: every unarchived one); ignored when `ids` is given */
   filter: string;
+  ids?: string[];
+  /** names to choose from; given, the curator also says which category each session fits, or proposes one */
+  categories?: string[];
 }
 
 export interface CurateEntry {
   id: string;
   name: string | null;
+  /** an existing category or a proposed one; null unless the request named categories */
+  category: string | null;
   error: string | null;
 }
 
@@ -579,7 +585,8 @@ export type DriverEvent =
       type: "meta";
       title?: string;
       model?: string;
-      effort?: string;
+      /** null: the model runs with no effort setting */
+      effort?: string | null;
       context?: ContextUse;
       permissions?: PermissionMode;
     }
@@ -703,6 +710,12 @@ export interface HandymanConfig {
   effort?: string;
 }
 
+/** Prompt text pan's own model runs follow; the context it adds stays out of it. */
+export interface InstructionsConfig {
+  /** how `curate` names a session: its reply's first line (bar a `category:` line) is the name */
+  curator: string;
+}
+
 export interface Config {
   home: string;
   port: number;
@@ -715,6 +728,7 @@ export interface Config {
   img: ImgConfig;
   panchestrator: PanchestratorConfig;
   handyman: HandymanConfig;
+  instructions: InstructionsConfig;
   handoffChars: number;
   worktree: WorktreeMode;
   worktreeCleanup: WorktreeCleanup;

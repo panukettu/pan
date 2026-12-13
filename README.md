@@ -116,7 +116,8 @@ Plain `pan` opens the host TUI (OpenTUI).
   if that folder is missing, it opens the TUI's current folder (set by `/cd`). Pan uses `$VISUAL`, then `$EDITOR`,
   then `vi`. The TUI resumes when you quit a terminal editor or as soon as a GUI launcher returns.
 - `/rename [NAME]`: sets the selected session's name (shown in the list instead of its latest message); omit `NAME` to clear it.
-- `/curate FILTER|all`: asks the `handyman` model for a short name for each matching (non-archived) session using the same syntax as `/filter` (`all` targets every unarchived session) and applies it via `rename`. CLI: `pan curate FILTER|all`.
+- `/curate FILTER|all`: asks the `handyman` model for a short name for each matching (non-archived) session using the same syntax as `/filter` (`all` targets every unarchived session) and applies it via `rename`; `instructions.curator` in `config.json` sets the naming instructions. In the TUI the curator also files uncategorized sessions: into an existing category when one fits, else into a new one when more than 3 curated sessions propose the same name. `opt+0` (`≈`) curates the marked sessions, the selected category's, or the selected session. CLI: `pan curate FILTER|all` (names only).
+- `/category NAME|--clear`: puts the marked sessions (else the selected category's or session) in category `NAME`; `--clear` takes them out, which deletes a category once empty. `/rename NAME` on a selected category renames it (an existing name merges them). `c` in the sessions list toggles the categorized view: categories first, collapsed with a count (`-` / `opt+-` opens one), their sessions under them, uncategorized sessions after. Selecting a category lists its sessions; enter writes to all of them, space marks them. Categories and the view are TUI-only, kept in `~/.pan/tui.json`.
 - `/filter` (`ctrl+f`): combines terms (`/filter` alone clears the list's filter):
   - Profile or provider (`codex`, `work,agy`): keeps matching sessions.
   - Age (`m`, `h`, `d`, `w`): keeps sessions active within it, including its last unit (`12h`: under 13 hours; `2d`: under 3 days).
@@ -170,7 +171,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 - `y` in the list or `/copy` in the composer copies the selected session's latest nonempty assistant reply as original Markdown via OSC 52, including text off screen. During streaming it copies the text received so far. `/copy 2` copies the previous reply, and so on. Use `//copy` for a provider's own command.
 - Dragging over text (e.g. the transcript) selects it and copies on release via OSC 52 (some terminals require enabling clipboard writes). `opt+c` copies a selection again.
-- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+t` `†`, `opt+-` `–`, `opt+space` NBSP).
+- Option shortcuts work whether the terminal sends Option as meta or types the Finnish Mac layout character (`opt+a` ``, `opt+c` `ç`, `opt+d` `∂`, `shift+opt+e` `É`, `opt+u` `ü`, `opt+j` `√`, `opt+k` `ª`, `opt+h` `˛`, `opt+l` `ﬁ`, `opt+o` `œ`, `opt+shift+o` `Œ`, `opt+p` `π`, `opt+t` `†`, `opt+-` `–`, `opt+0` `≈`, `opt+space` NBSP).
 
 #### Output / thinking
 

@@ -36,7 +36,13 @@ import type {
 import { clipboardImage, pastedImages } from "./attach.ts";
 import { composerPlaceholder, promptBar, terminalTitle } from "./bars.ts";
 import { clipCells } from "./cells.ts";
-import { answerPrompt, type CommandResult, runComposer, setPermissions } from "./commands.ts";
+import {
+  answerPrompt,
+  type CommandResult,
+  curateTargets,
+  runComposer,
+  setPermissions,
+} from "./commands.ts";
 import {
   type FootGeometry,
   type FrameSpec,
@@ -110,6 +116,9 @@ import {
   selectedPrompt,
   stepTrail,
   visit,
+  categoryOf,
+  storeOf,
+  toggleCategoryMarks,
 } from "./state.ts";
 import { TONE, type Tone } from "./theme.ts";
 import { TimelinePanel } from "./timeline.ts";
@@ -533,7 +542,7 @@ export class TuiApp {
   private unsubscribe: (() => void) | null = null;
   private readonly terminal: Terminal;
   /** the list refresh interval and the default filter's store */
-  private readonly host: Pick<TuiInit, "listRefreshMs" | "saveConfig">;
+  private readonly host: Pick<TuiInit, "listRefreshMs" | "saveConfig" | "saveStore">;
   private quitting: Promise<void> | null = null;
   private launching = false;
   /** refreshes started, so one that a later one overtook drops its list */
@@ -716,7 +725,7 @@ export class TuiApp {
     this.hostVersion = null;
     await this.refresh();
     const id = this.state.selected;
-    if (id && !this.state.timelines.has(id)) {
+    if (id && categoryOf(id) === null && !this.state.timelines.has(id)) {
       await this.loadTimeline(id);
     }
     if (!this.hostVersion || this.hostVersion === VERSION) {
@@ -737,13 +746,20 @@ export class TuiApp {
       return;
     }
     setSessions(this.state, sessions);
-    const current = sessions.find((s) => s.id === this.state.selected);
-    const wrongArchive =
-      current !== undefined && current.archived !== (this.state.view === "archived");
-    if (!current || wrongArchive) {
+    if (this.selectionGone(sessions)) {
       await this.select(visibleSessions(this.state)[0]?.id ?? null);
     }
     this.scheduleRedraw();
+  }
+
+  /** The selected session left the host's list or the view; a selected category, the list. */
+  private selectionGone(sessions: SessionInfo[]) {
+    const id = this.state.selected;
+    if (categoryOf(id) !== null) {
+      return !this.listed(id ?? "");
+    }
+    const current = sessions.find((s) => s.id === id);
+    return !current || current.archived !== (this.state.view === "archived");
   }
 
   private async refreshMeta() {
@@ -806,7 +822,44 @@ export class TuiApp {
       return;
     }
     visit(this.state.trail, id);
-    await this.ensureTimeline(id);
+    await this.show(id);
+  }
+
+  /** A session's transcript; a category's row shows its sessions, drawn from the list. */
+  private async show(id: string) {
+    if (categoryOf(id) === null) {
+      await this.ensureTimeline(id);
+    }
+  }
+
+  /** A selection the list stops showing: a session filed in a closed category opens it, else the top row is picked. */
+  private async keepSelectionVisible() {
+    const id = this.state.selected;
+    if (id && !this.listed(id)) {
+      expandAncestors(this.state, id);
+    }
+    if (!id || !this.listed(id)) {
+      await this.select(visibleSessions(this.state)[0]?.id ?? null);
+    }
+  }
+
+  private listed(id: string) {
+    return visibleSessions(this.state).some((s) => s.id === id);
+  }
+
+  /** opt+0: "curating…" shows while the handyman works. */
+  private async curateSelection() {
+    const pending = curateTargets(this.client, this.state);
+    this.scheduleRedraw();
+    await this.apply(pending);
+  }
+
+  /** The categorized view on or off; the selection stays when it is still listed. */
+  private async toggleCategorized() {
+    this.state.categorized = !this.state.categorized;
+    await this.keepSelectionVisible();
+    this.state.notice = this.state.categorized ? "categorized view" : "all sessions";
+    await this.host.saveStore(storeOf(this.state));
   }
 
   private async ensureTimeline(id: string) {
@@ -895,7 +948,10 @@ export class TuiApp {
     if (!id) {
       return;
     }
-    if (this.state.marked.has(id)) {
+    const category = categoryOf(id);
+    if (category !== null) {
+      toggleCategoryMarks(this.state, category);
+    } else if (this.state.marked.has(id)) {
       this.state.marked.delete(id);
     } else {
       this.state.marked.add(id);
@@ -1184,6 +1240,7 @@ export class TuiApp {
     O: async () => this.openAnswer(),
     p: () => this.toggleOrchestrate(),
     "-": async () => this.toggleChildren(),
+    "0": async () => this.curateSelection(),
     space: () => this.toggleMark(),
     u: () => {
       this.state.usageView = NEXT_USAGE_VIEW[this.state.usageView];
@@ -1225,6 +1282,7 @@ export class TuiApp {
     if (prevSelected && hidden.has(prevSelected)) {
       await this.select(neighbourAfter(before, prevSelected, hidden));
     }
+    await this.keepSelectionVisible();
     this.state.notice = `${archived ? "archived" : "unarchived"} ${affected.length}`;
   }
 
@@ -1465,7 +1523,7 @@ export class TuiApp {
     if (this.state.view === "archived") {
       return { escape: () => this.setView("sessions") };
     }
-    return {};
+    return { c: async () => this.toggleCategorized() };
   }
 
   private async onListKey(key: KeyEvent) {
@@ -1480,7 +1538,7 @@ export class TuiApp {
     if (this.state.timelinePanel) {
       return this.setFocus(this.state.focus);
     }
-    if (this.state.settings || !this.state.selected) {
+    if (this.state.settings || !this.hasTranscript()) {
       return;
     }
     this.closeOutput();
@@ -1514,8 +1572,12 @@ export class TuiApp {
     this.drawTimeline();
   }
 
+  private hasTranscript() {
+    return Boolean(this.state.selected) && categoryOf(this.state.selected) === null;
+  }
+
   private openSearch(mode: SearchMode) {
-    if (this.state.settings || (mode === "find" && !this.state.selected)) {
+    if (this.state.settings || (mode === "find" && !this.hasTranscript())) {
       return;
     }
     this.closeOutput();
@@ -1601,14 +1663,14 @@ export class TuiApp {
   }
 
   private async withSelected(fn: (id: string) => Promise<unknown>) {
-    if (this.state.selected) {
+    if (this.state.selected && categoryOf(this.state.selected) === null) {
       await fn(this.state.selected);
     }
   }
 
   private async openNative() {
     const id = this.state.selected;
-    if (!id) {
+    if (!id || categoryOf(id) !== null) {
       return;
     }
     await this.suspendFor(await this.client.terminal(id));
@@ -1629,7 +1691,7 @@ export class TuiApp {
 
   private async openBeside() {
     const id = this.state.selected;
-    if (!id) {
+    if (!id || categoryOf(id) !== null) {
       return;
     }
     if (!this.terminal.beside) {
@@ -1675,9 +1737,7 @@ export class TuiApp {
     this.beforeSubmit(text);
     const pending = runComposer(this.client, this.state, text);
     this.emit({ type: "submit", text, focus: "composer" });
-    if (this.state.handymanBusy > 0) {
-      this.scheduleRedraw();
-    }
+    this.scheduleRedraw();
     try {
       await this.apply(pending);
     } finally {
@@ -1775,6 +1835,10 @@ export class TuiApp {
     }
     if (result.defaultFilter !== undefined) {
       await this.host.saveConfig({ filter: result.defaultFilter });
+    }
+    if (result.store) {
+      await this.keepSelectionVisible();
+      await this.host.saveStore(storeOf(this.state));
     }
   }
 
@@ -2247,10 +2311,11 @@ function listTitle(state: TuiState, width: number) {
     return clipCells(` groups (${count})${filter} · G sessions `, width);
   }
   const count = listCount(visibleSessions(state).length, totalSessions(state), filtered);
+  const categorized = state.categorized ? " · categorized" : "";
   const title =
     state.view === "archived"
       ? ` archived (${count})${filter} · A sessions `
-      : ` sessions (${count})${filter} `;
+      : ` sessions (${count})${filter}${categorized} `;
   return clipCells(title, width);
 }
 

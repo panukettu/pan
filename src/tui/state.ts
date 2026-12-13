@@ -13,6 +13,7 @@ import type {
   Config,
   ConfigPatch,
   ConnectionState,
+  CurateEntry,
   Group,
   Item,
   PanchestratorConfig,
@@ -170,13 +171,26 @@ export interface TuiState {
   handymanBusy: number;
   /** pending keep/undo prompt for an enhanced composer draft */
   enhanced: EnhancedDraft | null;
+  /** session id → the category it is in; a category exists while a session is in it */
+  categories: Map<string, string>;
+  /** the sessions view lists categories, their sessions under them */
+  categorized: boolean;
 }
 
-type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator">;
+/** What the TUI keeps between runs in `tui.json`. */
+export interface TuiStore {
+  categorized: boolean;
+  categories: Record<string, string>;
+}
+
+type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator"> & {
+  store: TuiStore;
+};
 export type TuiInit = TuiStart &
   Pick<Config, "listRefreshMs" | "composerStyle" | "panLocation"> & {
     /** writes keys to the config file: the filter the TUI starts with (null drops it), `/settings`' values */
     saveConfig: (patch: ConfigPatch) => Promise<void>;
+    saveStore: (store: TuiStore) => Promise<void>;
   };
 
 function initialCollections() {
@@ -199,20 +213,17 @@ function initialCollections() {
   };
 }
 
-export function initialState({ cwd, permissions, filter, panchestrator }: TuiStart): TuiState {
+export function initialState({ store, ...start }: TuiStart): TuiState {
   return {
     sessions: [],
     selected: null,
     view: "sessions",
     groupCursor: null,
     connection: "open",
-    filter,
     prompts: [],
     usage: [],
     profiles: [],
     groups: [],
-    cwd,
-    permissions,
     notice: "",
     output: null,
     settings: null,
@@ -229,9 +240,18 @@ export function initialState({ cwd, permissions, filter, panchestrator }: TuiSta
     git: null,
     unseen: false,
     amphetamine: { active: false, lidClosed: false },
-    panchestrator,
+    ...start,
     ...initialCollections(),
+    ...fromStore(store),
   };
+}
+
+function fromStore(store: TuiStore) {
+  return { categories: new Map(Object.entries(store.categories)), categorized: store.categorized };
+}
+
+export function storeOf(state: TuiState): TuiStore {
+  return { categorized: state.categorized, categories: Object.fromEntries(state.categories) };
 }
 
 /** Records a selection; one made by stepping the trail is already at its place. */
@@ -279,7 +299,180 @@ function filteredSessions(state: TuiState) {
   const matched = state.sessions.filter(
     (s) => !s.ephemeral && inViewArchive(state, s) && sessionMatches(filter, s, now),
   );
-  return filter.limit === null ? matched : newestTrees(matched, filter.limit);
+  return categorizedView(
+    state,
+    filter.limit === null ? matched : newestTrees(matched, filter.limit),
+  );
+}
+
+const CATEGORY_PREFIX = "category:";
+
+/** A category's row id; never a session's, whose ids start with a provider. */
+export function categoryId(name: string) {
+  return `${CATEGORY_PREFIX}${name}`;
+}
+
+/** The category a list row stands for; null on a session's row. */
+export function categoryOf(id: string | null) {
+  return id?.startsWith(CATEGORY_PREFIX) ? id.slice(CATEGORY_PREFIX.length) : null;
+}
+
+/** Category names, each once, as sessions joined them. */
+export function categoryNames(state: TuiState) {
+  return [...new Set(state.categories.values())];
+}
+
+/** The category's sessions the list shows under its row: what acting on the category acts on. */
+export function categoryMembers(state: TuiState, name: string) {
+  const id = categoryId(name);
+  return filteredSessions(state).filter((s) => s.parentId === id);
+}
+
+/** Only sessions with no listed parent go in categories; sub-sessions stay under their root. */
+function isRoot(state: TuiState, id: string) {
+  const parentId = state.sessions.find((s) => s.id === id)?.parentId;
+  return !parentId || !state.sessions.some((s) => s.id === parentId);
+}
+
+/** A row for the category, as recent as its newest session. */
+function categoryRow(name: string, members: SessionInfo[]): SessionInfo {
+  return {
+    id: categoryId(name),
+    provider: members[0]?.provider ?? "claude",
+    profile: "",
+    nativeId: name,
+    title: name,
+    name,
+    lastMessage: "",
+    cwd: "",
+    updatedAt: Math.max(...members.map((m) => m.updatedAt)),
+    state: "idle",
+    attached: false,
+    busyElsewhere: false,
+    groupId: null,
+    parentId: null,
+    model: null,
+    effort: null,
+    context: null,
+    permissions: null,
+    ephemeral: false,
+    transcriptOnly: false,
+    orchestrator: false,
+    archived: false,
+    status: "",
+  };
+}
+
+/** In the categorized sessions view: category rows first, each the parent of its sessions' trees. */
+function categorizedView(state: TuiState, sessions: SessionInfo[]) {
+  if (!state.categorized || state.view !== "sessions") {
+    return sessions;
+  }
+  const roots = new Set(rootsOf(sessions).map((s) => s.id));
+  const placed = sessions.filter((s) => roots.has(s.id) && state.categories.has(s.id));
+  const byName = Map.groupBy(placed, (s) => state.categories.get(s.id) ?? "");
+  const heads = [...byName].map(([name, members]) => categoryRow(name, members));
+  const nested = sessions.map((s) => {
+    const name = roots.has(s.id) ? state.categories.get(s.id) : undefined;
+    return name === undefined ? s : { ...s, parentId: categoryId(name) };
+  });
+  return [...heads.toSorted((a, b) => b.updatedAt - a.updatedAt), ...nested];
+}
+
+/** Puts the sessions in category `name`; null takes them out of theirs. */
+export function setCategory(state: TuiState, ids: string[], name: string | null) {
+  const roots = ids.filter((id) => isRoot(state, id));
+  for (const id of roots) {
+    if (name) {
+      state.categories.set(id, name);
+    } else {
+      state.categories.delete(id);
+    }
+  }
+  return roots.length;
+}
+
+/** More sessions than this must fit a category nobody made yet before the curator makes it. */
+const NEW_CATEGORY_OVER = 3;
+
+/** What curating did to the categories. */
+export interface Categorized {
+  placed: number;
+  created: string[];
+}
+
+/** Adds to `known` (lower-cased → name) each category more than `NEW_CATEGORY_OVER` entries proposed. */
+function newCategories(known: Map<string, string>, entries: CurateEntry[]) {
+  const proposed = Map.groupBy(entries, (e) => e.category?.toLowerCase() ?? "");
+  const created: string[] = [];
+  for (const [key, group] of proposed) {
+    if (!known.has(key) && group.length > NEW_CATEGORY_OVER) {
+      const name = group[0]?.category ?? key;
+      known.set(key, name);
+      created.push(name);
+    }
+  }
+  return created;
+}
+
+/**
+ * Uncategorized curated sessions join the category the curator picked: an existing one (any case), or a new one more
+ * than `NEW_CATEGORY_OVER` curated sessions proposed; sessions already in a category stay there.
+ */
+export function applyCurated(state: TuiState, entries: CurateEntry[]): Categorized {
+  const known = new Map(categoryNames(state).map((n) => [n.toLowerCase(), n]));
+  const created = newCategories(
+    known,
+    entries.filter((e) => e.category && isRoot(state, e.id)),
+  );
+  const open = entries.filter(
+    (e) => e.category && !state.categories.has(e.id) && isRoot(state, e.id),
+  );
+  const placed = open.flatMap((e) => {
+    const name = known.get(e.category?.toLowerCase() ?? "");
+    return name ? [{ id: e.id, name }] : [];
+  });
+  for (const { id, name } of placed) {
+    state.categories.set(id, name);
+  }
+  return { placed: placed.length, created };
+}
+
+/** Mark the category's unarchived sessions; a fully marked category is unmarked instead. */
+export function toggleCategoryMarks(state: TuiState, name: string) {
+  const ids = categoryMembers(state, name).map((s) => s.id);
+  const all = ids.length > 0 && ids.every((id) => state.marked.has(id));
+  for (const id of ids) {
+    if (all) {
+      state.marked.delete(id);
+    } else {
+      state.marked.add(id);
+    }
+  }
+}
+
+/** Shown in the transcript's place while a category is selected: its sessions. */
+export function categoryText(state: TuiState, name: string) {
+  const members = categoryMembers(state, name);
+  const rows = members.map((s) => `  ${s.profile} · ${s.name || s.title || s.nativeId}`);
+  return [`${name} · ${members.length} sessions`, ...rows].join("\n");
+}
+
+/** Renames a category; joining one that exists merges the two. */
+export function renameCategory(state: TuiState, from: string, to: string) {
+  if (state.expandedParents.delete(categoryId(from))) {
+    state.expandedParents.add(categoryId(to));
+  }
+  const draft = state.drafts.get(categoryId(from));
+  if (draft !== undefined) {
+    state.drafts.delete(categoryId(from));
+    state.drafts.set(categoryId(to), draft);
+  }
+  for (const [id, name] of state.categories) {
+    if (name === from) {
+      state.categories.set(id, to);
+    }
+  }
 }
 
 interface WalkSpec {
@@ -333,7 +526,10 @@ export function visibleSessions(state: TuiState) {
 /** Total non-ephemeral sessions in the active view without the filter (respecting collapsed sub-agents). */
 export function totalSessions(state: TuiState) {
   return treeRows(
-    state.sessions.filter((s) => !s.ephemeral && inViewArchive(state, s)),
+    categorizedView(
+      state,
+      state.sessions.filter((s) => !s.ephemeral && inViewArchive(state, s)),
+    ),
     state.expandedParents,
   ).length;
 }
@@ -382,6 +578,18 @@ export function expandAncestors(state: TuiState, id: string) {
     seen.add(parentId);
     state.expandedParents.add(parentId);
     parentId = byId.get(parentId)?.parentId ?? null;
+  }
+  if (state.categorized) {
+    expandCategories(state, seen);
+  }
+}
+
+function expandCategories(state: TuiState, ids: Set<string>) {
+  for (const id of ids) {
+    const name = state.categories.get(id);
+    if (name !== undefined) {
+      state.expandedParents.add(categoryId(name));
+    }
   }
 }
 
@@ -613,6 +821,10 @@ export function targets(state: TuiState) {
   if (state.marked.size > 0) {
     return [...state.marked];
   }
+  const category = categoryOf(state.selected);
+  if (category !== null) {
+    return categoryMembers(state, category).map((s) => s.id);
+  }
   return state.selected ? [state.selected] : [];
 }
 
@@ -742,7 +954,8 @@ function storeDraft(drafts: Map<string, string>, id: string, text: string) {
 
 /** The session the composer's text belongs to; none while nothing listed is selected or sessions are marked. */
 function draftOwner(state: TuiState) {
-  const listed = state.sessions.some((s) => s.id === state.selected);
+  const listed =
+    categoryOf(state.selected) !== null || state.sessions.some((s) => s.id === state.selected);
   return listed && state.marked.size === 0 ? state.selected : null;
 }
 
@@ -805,6 +1018,10 @@ export function recall(history: History, current: string, delta: number) {
 
 /** "profile · title" of a session; the id when it is not listed. */
 export function sessionLabel(state: TuiState, id: string) {
+  const category = categoryOf(id);
+  if (category !== null) {
+    return `category · ${category}`;
+  }
   const session = state.sessions.find((s) => s.id === id);
   return session ? `${session.profile} · ${session.name || session.title || session.nativeId}` : id;
 }

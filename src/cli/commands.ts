@@ -8,6 +8,7 @@ import { editorArgv, maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
 import { isImgProvider, isPermissionMode, isProvider, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
+import type { TuiStore } from "../tui/state.ts";
 import type {
   Group,
   Config,
@@ -545,6 +546,7 @@ const tui: Command = {
   about: "the terminal UI (the default)",
   run: async (_argv, config) => {
     const { runTui } = await import("../tui/app.ts");
+    const { loadTuiStore, saveTuiStore } = await import("../tui/persist.ts");
     const client = await ensureHost(config);
     try {
       const {
@@ -566,6 +568,8 @@ const tui: Command = {
         composerStyle,
         panLocation,
         saveConfig: save,
+        store: await loadTuiStore(home),
+        saveStore: async (store: TuiStore) => saveTuiStore(home, store),
       };
       await runTui(client, init, SELF);
     } finally {
