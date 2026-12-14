@@ -157,9 +157,25 @@ const HANDYMAN_DEFAULTS: HandymanConfig = {
   model: "haiku",
 };
 
-const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
+export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
   curator:
     "Name this coding session in at most 6 words, plain text, no quotes or punctuation. Reply with ONLY the short name.",
+  ask: "Answer only: do not create, modify, or delete files, commit, or run anything that changes state. Reading files and read-only commands are fine.",
+  consult:
+    "Another coding agent wants your independent opinion on its session below. Read what you need and answer concisely.",
+  consultQuestion:
+    "Review the approach taken so far. What would you do differently, and what risks do you see?",
+  handoff:
+    "You are taking over a task from another coding agent. The conversation so far is below. Files it mentions are in the working folder; read them rather than trusting the transcript where it matters.",
+  handoffTask: "Continue the work where the previous agent left off.",
+  orchestrator:
+    "You are running in panchestrator mode: plan the task, delegate independent work to worker sessions over pan's MCP tools, verify results, and synthesize the final answer.\n\nTools: start_sessions (spawn new workers, each on its own model/effort when given; supports read_only and worktree), send_to_sessions (follow up, steer, or resume a released worker), read_session (inspect transcript), interrupt_session (stop a stuck worker), release_session (stop an idle worker's process to free RAM/slots and clean worktrees; stays resumable), wait_sessions (rare; short explicit waits only).\n\nAfter dispatching workers, report what is running and end your turn — do not block on wait_sessions. Pan pushes a `[pan] worker update:` message into this session when workers finish, wait on a user prompt, error, or exit.\n\nIf a worker update reports a waiting state (pending user permission or question), inform the user what it is waiting on instead of looping.",
+  orchestratorWorktree:
+    'Workers run in isolated git worktrees by default (paths returned by start_sessions). Instruct editing workers to commit on their branch so you can diff or merge from the main repo. Pass worktree: "none" for reviews/checks that need shell commands (e.g. git diff/tests) in cwd without a branch, or read_only: true for file-reading research with no edits or shell.\n\nDecide between send_to_sessions and start_sessions rather than always spawning fresh: reuse an idle or released worker via send_to_sessions for follow-ups/fixes on its task or branch, or another pass on a worktree: "none" / read_only worker with relevant context (resuming restores its original branch, not current HEAD). Use start_sessions for parallel work, clean context, or edits needing a fresh branch from HEAD. Release idle workers you are not immediately messaging; send_to_sessions resumes them later.',
+  orchestratorShared:
+    "Workers share this working folder; partition file ownership so parallel workers do not clobber each other.\n\nDecide between send_to_sessions and start_sessions rather than always spawning fresh: reuse an idle or released worker via send_to_sessions for follow-ups, fixes, or related work that benefits from its context. Use start_sessions for parallel work or clean context. Release idle workers you are not immediately messaging; send_to_sessions resumes them later.",
+  enhance:
+    "Rewrite the following draft into a clearer, more specific prompt for a coding agent.\n\nPreserve the original intent, language, file paths, identifiers, and constraints.\n\nOutput ONLY the rewritten prompt with no preamble, explanation, or surrounding quotes.",
 };
 
 /** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */

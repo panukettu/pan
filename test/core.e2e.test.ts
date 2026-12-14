@@ -202,7 +202,7 @@ describe("pan core over the websocket API", () => {
     expect(brief).toContain("Your task now: implement it");
   });
 
-  test("consult asks peers read-only with context and delivers the answers back", async () => {
+  test("consult asks peers with full permissions and a no-edit prompt and delivers the answers back", async () => {
     const source = await startOne("pick a database");
     const results = await client.consult({
       id: source,
@@ -214,9 +214,16 @@ describe("pan core over the websocket API", () => {
       ["codex", true],
       ["agy", true],
     ]);
-    expect(results[0]?.text).toContain("codex heard: Another coding agent (claude)");
+    expect(results[0]?.text).toContain("codex heard: Another coding agent wants");
     const asks = world.opened.slice(-2);
-    expect(asks.every((o) => o.ephemeral && o.readOnly && o.bridge === null)).toBe(true);
+    expect(
+      asks.every(
+        (o) => o.ephemeral && !o.readOnly && o.permissions === "full" && o.bridge === null,
+      ),
+    ).toBe(true);
+    expect(world.sent.findLast((s) => s.provider === "agy")?.text).toContain(
+      "Answer only: do not create",
+    );
     const delivered = world.sent.findLast((s) => s.provider === "claude")?.text ?? "";
     expect(delivered).toContain("Opinions from other agents on: sqlite ok?");
     expect((await client.sessions()).some((s) => s.ephemeral)).toBe(false);
@@ -1292,6 +1299,7 @@ describe("pan core over the websocket API", () => {
       expect(sessions.map((s) => s.id).sort()).toEqual(["claude:sub-1", "codex:s1", "codex:s2"]);
       expect(fakes.world.opened.at(-1)).toMatchObject({
         ephemeral: true,
+        readOnly: true,
         model: "haiku",
         cwd: homedir(),
       });

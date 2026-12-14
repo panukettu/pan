@@ -771,6 +771,24 @@ export interface HandymanConfig {
 export interface InstructionsConfig {
   /** how `curate` names a session: its reply's first line (bar a `category:` line) is the name */
   curator: string;
+  /** appended to every `ask` and `consult` prompt; those run with full permissions, so this is all that keeps them from editing */
+  ask: string;
+  /** opens a `consult` prompt, before the source session's transcript */
+  consult: string;
+  /** the `consult` question when none is given */
+  consultQuestion: string;
+  /** opens a `handoff` prompt, before the source session's transcript */
+  handoff: string;
+  /** the `handoff` task when none is given */
+  handoffTask: string;
+  /** the panchestrator instructions sent before the task */
+  orchestrator: string;
+  /** added to `orchestrator` when workers run in worktrees */
+  orchestratorWorktree: string;
+  /** added to `orchestrator` when workers share the working folder */
+  orchestratorShared: string;
+  /** how `enhance` rewrites a draft; the draft follows it */
+  enhance: string;
 }
 
 export interface Config {

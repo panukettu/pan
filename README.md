@@ -47,7 +47,7 @@ pan curate codex 2d                   # rename matching sessions via handyman (`
 pan config --write                    # then "worktree": "worktree" runs each new session in its own git worktree
 pan run 6fac96 compact                # a session's own command / skill as a turn
 pan handoff 6fac96 agy "execute this plan"               # handoff to another agent
-pan consult 6fac96 codex,agy "is this design sound?"      # claude uses codex/agy as read-only consult
+pan consult 6fac96 codex,agy "is this design sound?"      # claude consults codex/agy
 pan chestrator "split and implement feature X"            # orchestrator session coordinating workers (-p, -m, --max-agents, --no-wait)
 pan usage                             # check usages
 pan ask -p codex,claude "why is the sky blue"             # 1shots
@@ -107,10 +107,10 @@ Plain `pan` opens the host TUI (OpenTUI).
   (its worktree, if it has one). The first message carries the transcript (up to `handoffChars`), `git status`, and
   `TEXT` as the task (default: continue where the previous agent left off). The new session starts in the `/perm` mode,
   lists indented under its source, and gets selected.
-- `/consult P1,P2 [QUESTION]`: asks the named profiles read-only, with the selected session's transcript (up to `handoffChars`), then sends
+- `/consult P1,P2 [QUESTION]`: asks the named profiles, with the selected session's transcript (up to `handoffChars`), then sends
   their answers back to that session as a message (`N/M peers answered`). Without `QUESTION` they review the approach
   so far. CLI: `pan consult ID P1,P2 "QUESTION"`.
-- `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else `askProfile`, rendered as markdown above the composer while the transcript stays visible. `ctrl+y` dismisses it and deletes its session (also when `pan` quits); `opt+o` (`œ`) continues (lists its session); `opt+shift+o` (`Œ`) opens (lists and selects it). `opt+shift+o` sent as meta is `ESC O`, which terminals use as a key prefix, so type `Œ` or use the kitty protocol.
+- `/ask [P1,P2] QUESTION`: answers from the named profiles, else `askProfile`, rendered as markdown above the composer while the transcript stays visible. `ctrl+y` dismisses it and deletes its session (also when `pan` quits); `opt+o` (`œ`) continues (lists its session); `opt+shift+o` (`Œ`) opens (lists and selects it). `opt+shift+o` sent as meta is `ESC O`, which terminals use as a key prefix, so type `Œ` or use the kitty protocol.
 - `/img PROMPT`: generates an image into `img.dir` via `img.provider` (`openrouter` or `agy`'s `image-generator` subagent).
 - `/cd [DIR]`: sets the folder new sessions start in (`/new`, `/ask`, `/chestrator`), relative to the current one; `~`
   works, and no `DIR` means home. The list's top border `folder@branch` follows it.

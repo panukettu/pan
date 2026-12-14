@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 
+import { INSTRUCTIONS_DEFAULTS } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import { mcpHttpHandler } from "../src/mcp/server.ts";
 import { codexDriver } from "../src/providers/codex/index.ts";
@@ -234,8 +235,8 @@ describe("MCP Streamable HTTP server", () => {
   });
 
   // its own core: the peer message above starts a turn on the source whose end would cancel the consult
-  test("ask_agents without context sends the bare question", async () => {
-    const { token, handle } = await rig();
+  test("ask_agents without context sends the question with only instructions.ask", async () => {
+    const { token, handle, world } = await rig();
     const { replies } = await send(
       handle,
       token,
@@ -246,6 +247,8 @@ describe("MCP Streamable HTTP server", () => {
         `## ${agent}\n\n${agent} heard: opinions?`,
       );
     }
+    const asked = world.sent.slice(-3).map((s) => s.text);
+    expect(asked).toEqual(Array(3).fill(`opinions?\n\n${INSTRUCTIONS_DEFAULTS.ask}`));
   });
 
   test("initialize negotiates to the supported protocol version instead of echoing unsupported ones", async () => {

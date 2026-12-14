@@ -1,7 +1,7 @@
 import nodePath from "node:path";
 
 import { renderTranscript, renderTranscriptHead } from "../shared/text.ts";
-import type { AskResult, Item, SessionInfo, WorktreeMode } from "../types.ts";
+import type { AskResult, InstructionsConfig, Item, SessionInfo, WorktreeMode } from "../types.ts";
 
 export interface ContextSource {
   session: SessionInfo;
@@ -48,27 +48,37 @@ function header(source: ContextSource) {
   return `Session: ${session.title} (${session.profile}, ${session.id})\nWorking folder: ${session.cwd}`;
 }
 
-export function handoffPrompt(source: ContextSource, targetProfile: string, instruction: string) {
+export function handoffPrompt(
+  inst: InstructionsConfig,
+  source: ContextSource,
+  targetProfile: string,
+  instruction: string,
+) {
   return [
-    `You are taking over a task from another coding agent (${source.session.profile}). You are ${targetProfile}.`,
-    "The conversation so far is below. Files it mentions are in the working folder; read them rather than trusting the transcript where it matters.",
+    inst.handoff,
+    `Previous agent: ${source.session.profile}. You are ${targetProfile}.`,
     header(source),
     ...gitBlock(source),
     "<previous_conversation>",
     renderTranscript(source.items, source.budget),
     "</previous_conversation>",
-    `Your task now: ${instruction || "Continue the work where the previous agent left off."}`,
+    `Your task now: ${instruction || inst.handoffTask}`,
   ].join("\n\n");
 }
 
-export function consultPrompt(source: ContextSource, question: string) {
+/** Asks and consults run with full permissions, so `instructions.ask` is all that keeps them from editing. */
+export function askPrompt(inst: InstructionsConfig, text: string) {
+  return `${text}\n\n${inst.ask}`;
+}
+
+export function consultPrompt(inst: InstructionsConfig, source: ContextSource, question: string) {
   return [
-    `Another coding agent (${source.session.profile}) wants your independent opinion. Do not modify any files; read what you need and answer concisely.`,
+    inst.consult,
     header(source),
     "<their_conversation>",
     renderTranscript(source.items, source.budget),
     "</their_conversation>",
-    `Question: ${question || "Review the approach taken so far. What would you do differently, and what risks do you see?"}`,
+    `Question: ${question || inst.consultQuestion}`,
   ].join("\n\n");
 }
 
@@ -86,24 +96,12 @@ export interface OrchestratePromptSpec {
   worktree: WorktreeMode;
 }
 
-export function orchestratePrompt(spec: OrchestratePromptSpec) {
-  const worktreeLine =
-    spec.worktree === "worktree"
-      ? 'Workers run in isolated git worktrees by default (paths returned by start_sessions). Instruct editing workers to commit on their branch so you can diff or merge from the main repo. Pass worktree: "none" for reviews/checks that need shell commands (e.g. git diff/tests) in cwd without a branch, or read_only: true for file-reading research with no edits or shell.'
-      : "Workers share this working folder; partition file ownership so parallel workers do not clobber each other.";
-  const reuseLine =
-    spec.worktree === "worktree"
-      ? 'Decide between send_to_sessions and start_sessions rather than always spawning fresh: reuse an idle or released worker via send_to_sessions for follow-ups/fixes on its task or branch, or another pass on a worktree: "none" / read_only worker with relevant context (resuming restores its original branch, not current HEAD). Use start_sessions for parallel work, clean context, or edits needing a fresh branch from HEAD. Release idle workers you are not immediately messaging; send_to_sessions resumes them later.'
-      : "Decide between send_to_sessions and start_sessions rather than always spawning fresh: reuse an idle or released worker via send_to_sessions for follow-ups, fixes, or related work that benefits from its context. Use start_sessions for parallel work or clean context. Release idle workers you are not immediately messaging; send_to_sessions resumes them later.";
+export function orchestratePrompt(inst: InstructionsConfig, spec: OrchestratePromptSpec) {
   return [
     "<orchestrator>",
-    "You are running in panchestrator mode: plan the task, delegate independent work to worker sessions over pan's MCP tools, verify results, and synthesize the final answer.",
-    "Tools: start_sessions (spawn new workers, each on its own model/effort when given; supports read_only and worktree), send_to_sessions (follow up, steer, or resume a released worker), read_session (inspect transcript), interrupt_session (stop a stuck worker), release_session (stop an idle worker's process to free RAM/slots and clean worktrees; stays resumable), wait_sessions (rare; short explicit waits only).",
-    "After dispatching workers, report what is running and end your turn — do not block on wait_sessions. Pan pushes a `[pan] worker update:` message into this session when workers finish, wait on a user prompt, error, or exit.",
+    inst.orchestrator,
     `Limits: at most ${spec.maxAgents} live worker(s) at once; allowed profiles: ${spec.profiles.join(", ")}.`,
-    worktreeLine,
-    reuseLine,
-    "If a worker update reports a waiting state (pending user permission or question), inform the user what it is waiting on instead of looping.",
+    spec.worktree === "worktree" ? inst.orchestratorWorktree : inst.orchestratorShared,
     "</orchestrator>",
     spec.task,
   ].join("\n\n");
@@ -164,11 +162,6 @@ export function curatePrompt({ session, items, instructions, categories }: Curat
   ].join("\n\n");
 }
 
-export function enhancePrompt(draft: string) {
-  return [
-    "Rewrite the following draft into a clearer, more specific prompt for a coding agent.",
-    "Preserve the original intent, language, file paths, identifiers, and constraints.",
-    "Output ONLY the rewritten prompt with no preamble, explanation, or surrounding quotes.",
-    `<draft>\n${draft}\n</draft>`,
-  ].join("\n\n");
+export function enhancePrompt(inst: InstructionsConfig, draft: string) {
+  return [inst.enhance, `<draft>\n${draft}\n</draft>`].join("\n\n");
 }

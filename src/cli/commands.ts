@@ -429,7 +429,7 @@ const usage: Command = {
 const ask: Command = {
   group: "one-shot",
   args: "[-p profile,…] [-f file] [-i image] [-C dir] PROMPT",
-  about: "one read-only answer per agent",
+  about: "one answer per agent",
   run: async (argv, config) => {
     const { values, positionals } = parse(argv, {
       p: { type: "string", multiple: true },

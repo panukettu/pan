@@ -252,7 +252,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "ask_agents",
     description:
-      "Ask other coding agents (Claude Code, Codex, Antigravity…) for their opinion. They run read-only in your working folder and, by default, see your conversation so far. Returns each agent's answer.",
+      "Ask other coding agents (Claude Code, Codex, Antigravity…) for their opinion. They run in your working folder, told not to change anything (`instructions.ask`), and, by default, see your conversation so far. Returns each agent's answer.",
     inputSchema: {
       type: "object",
       properties: {
