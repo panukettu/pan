@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
 
+import { lastReply } from "../src/core/items.ts";
 import { Pan } from "../src/core/pan.ts";
 import { runningConversations } from "../src/providers/agy/busy.ts";
 import { collector } from "../src/providers/agy/history.ts";
@@ -392,5 +393,205 @@ test("agy listing reads conversation_summaries.db (including sub-agents and NULL
       context: null,
       busyElsewhere: false,
     },
+  ]);
+});
+
+const GENERIC_400 = "INVALID_ARGUMENT (code 400): Request contains an invalid argument.";
+
+function chunkNotification(sessionId: string, text: string): SessionNotification {
+  return {
+    sessionId,
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+  } as SessionNotification;
+}
+
+function usageNotification(sessionId: string): SessionNotification {
+  return {
+    sessionId,
+    update: { sessionUpdate: "usage_update", used: 430_000, size: 1_000_000 },
+  } as SessionNotification;
+}
+
+function promptText(params: Record<string, unknown>) {
+  const blocks = params["prompt"] as { type: string; text?: string }[];
+  return blocks.find((b) => b.type === "text")?.text ?? "";
+}
+
+async function waitForTurnEnd(events: DriverEvent[]) {
+  const deadline = Date.now() + 2000;
+  while (!events.some((e) => e.type === "turn" && e.phase === "ended") && Date.now() < deadline) {
+    await Bun.sleep(5);
+  }
+}
+
+test("agy auto-continues once on generic mid-stream 400 and keeps error out of lastReply", async () => {
+  let attempt = 0;
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost((method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    attempt += 1;
+    const listener = hostRef.current?.listeners.get("s1");
+    if (attempt === 1) {
+      listener?.update(chunkNotification("s1", "Working on it."));
+      listener?.update(chunkNotification("s1", `\n⚠ ${GENERIC_400}\n`));
+      listener?.update(usageNotification("s1"));
+      return { stopReason: "end_turn" };
+    }
+    listener?.update(chunkNotification("s1", "Recovered cleanly."));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const { collect, items } = collector();
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) => {
+    events.push(e);
+    collect(e);
+  });
+  await handle.send({ text: "dispatch wave 2" });
+  await waitForTurnEnd(events);
+
+  const prompts = hostRef.current.calls
+    .filter((c) => c.method === "session/prompt")
+    .map((c) => promptText(c.params));
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).toBe("dispatch wave 2");
+  expect(prompts[1]).toContain("INVALID_ARGUMENT");
+  expect(prompts[1]).not.toContain("dispatch wave 2");
+
+  const turns = events.filter((e) => e.type === "turn");
+  expect(turns).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: null },
+  ]);
+  expect(items().filter((i) => i.kind === "user")).toHaveLength(1);
+  expect(
+    items().some((i) => i.kind === "notice" && i.level === "error" && i.text === GENERIC_400),
+  ).toBe(true);
+  expect(lastReply(items())).toBe("Working on it.\n\nRecovered cleanly.");
+});
+
+test("agy caps generic 400 continuations at 2 and ends the turn with an error", async () => {
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost((method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", `\n⚠ ${GENERIC_400}\n`));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const { collect, items } = collector();
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) => {
+    events.push(e);
+    collect(e);
+  });
+  await handle.send({ text: "go" });
+  await waitForTurnEnd(events);
+
+  const prompts = hostRef.current.calls.filter((c) => c.method === "session/prompt");
+  expect(prompts).toHaveLength(3);
+  expect(events.filter((e) => e.type === "turn")).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: GENERIC_400 },
+  ]);
+  expect(items().filter((i) => i.kind === "notice" && i.level === "error")).toHaveLength(3);
+});
+
+test("agy surfaces non-retryable executor errors without retrying", async () => {
+  const forbidden = "PERMISSION_DENIED (code 403): Account suspended.";
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost((method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", `\n⚠ ${forbidden}\n`));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) =>
+    events.push(e),
+  );
+  await handle.send({ text: "go" });
+  await waitForTurnEnd(events);
+
+  expect(hostRef.current.calls.filter((c) => c.method === "session/prompt")).toHaveLength(1);
+  expect(events.filter((e) => e.type === "turn")).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: forbidden },
+  ]);
+});
+
+test("agy skips continuation when interrupted during a failing prompt", async () => {
+  let releasePrompt = () => {};
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost(async (method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    await new Promise<void>((resolve) => {
+      releasePrompt = resolve;
+    });
+    hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", `\n⚠ ${GENERIC_400}\n`));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) =>
+    events.push(e),
+  );
+  await handle.send({ text: "go" });
+  await Bun.sleep(10);
+  await handle.interrupt();
+  releasePrompt();
+  await waitForTurnEnd(events);
+
+  expect(hostRef.current.calls.filter((c) => c.method === "session/prompt")).toHaveLength(1);
+  expect(events.filter((e) => e.type === "turn")).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: null },
+  ]);
+});
+
+test("agy skips continuation when user already queued a follow-up message", async () => {
+  let releaseFirst = () => {};
+  let attempt = 0;
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost(async (method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    attempt += 1;
+    if (attempt === 1) {
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", `\n⚠ ${GENERIC_400}\n`));
+      return { stopReason: "end_turn" };
+    }
+    hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", "Handled follow-up."));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) =>
+    events.push(e),
+  );
+  await handle.send({ text: "first" });
+  await Bun.sleep(10);
+  await handle.send({ text: "second" });
+  releaseFirst();
+  await waitForTurnEnd(events);
+
+  const prompts = hostRef.current.calls
+    .filter((c) => c.method === "session/prompt")
+    .map((c) => promptText(c.params));
+  expect(prompts).toEqual(["first", "second"]);
+  expect(events.filter((e) => e.type === "turn")).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: null },
   ]);
 });
