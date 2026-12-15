@@ -89,9 +89,18 @@ describe("host defaults and paths over the websocket API", () => {
       username: userInfo().username,
       permissions: config.permissions,
       panchestrator: config.panchestrator,
-      worktree: config.worktree,
-      worktreeCleanup: config.worktreeCleanup,
     });
+  });
+
+  test("settings changes the host's defaults for this run, a nested one beside its siblings; an unknown profile fails", async () => {
+    const before = await client.settings();
+    expect(before).toMatchObject({ askProfile: "codex", "img.provider": "openrouter" });
+    const after = await client.settings({ "img.provider": "agy", askProfile: "work" });
+    expect(after).toEqual({ ...before, "img.provider": "agy", askProfile: "work" });
+    expect(config.img).toEqual({ provider: "agy", model: "x", dir: home });
+    await expect(client.settings({ askProfile: "nobody" })).rejects.toThrow("nobody");
+    await expect(client.settings({ "panchestrator.maxAgents": 0 })).rejects.toThrow("maxAgents");
+    expect(await client.settings(before)).toEqual(before);
   });
 
   test("resolves directories on the host and names invalid paths", async () => {

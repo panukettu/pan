@@ -565,10 +565,16 @@ const discover: Command = {
   },
 };
 
-function laptopPatch({ composerStyle, panLocation, filter }: ConfigPatch): ConfigPatch {
+function laptopPatch({
+  composerStyle,
+  panLocation,
+  listRefreshMs,
+  filter,
+}: ConfigPatch): ConfigPatch {
   return {
     ...(composerStyle === undefined ? {} : { composerStyle }),
     ...(panLocation === undefined ? {} : { panLocation }),
+    ...(listRefreshMs === undefined ? {} : { listRefreshMs }),
     ...(filter === undefined ? {} : { filter }),
   };
 }

@@ -5,7 +5,9 @@ import nodePath from "node:path";
 import { isEnvRef } from "../shared/env.ts";
 import {
   COMPOSER_STYLES,
+  IMG_PROVIDERS,
   PAN_LOCATIONS,
+  PERMISSION_MODES,
   WORKTREE_CLEANUPS,
   WORKTREE_MODES,
 } from "../shared/modes.ts";
@@ -13,11 +15,13 @@ import type {
   Config,
   ConfigPatch,
   HandymanConfig,
+  HostSettings,
   ImgConfig,
   InstructionsConfig,
   ImgProvider,
   PanchestratorConfig,
   Profile,
+  Settings,
 } from "../types.ts";
 
 /** The keys whose value is an object of its own, filled in key by key. */
@@ -202,11 +206,7 @@ function instructionsDefaults(raw: Partial<InstructionsConfig> | undefined): Ins
 }
 
 function panchestratorDefaults(raw: Partial<PanchestratorConfig> | undefined): PanchestratorConfig {
-  const merged = { ...PANCHESTRATOR_DEFAULTS, ...raw };
-  if (!Number.isInteger(merged.maxAgents) || merged.maxAgents < 1) {
-    throw new Error(`panchestrator.maxAgents must be an integer >= 1, got ${merged.maxAgents}`);
-  }
-  return merged;
+  return { ...PANCHESTRATOR_DEFAULTS, ...raw };
 }
 
 function imgDefaults(home: string, raw: Partial<ImgConfig> | undefined): ImgConfig {
@@ -275,6 +275,17 @@ function withSchema<T extends Json>(config: T) {
   return { $schema: SCHEMA_URL, ...config };
 }
 
+/** The file with the patch's keys set, a `parent.key` one inside its parent beside the parent's other keys. */
+function patched(raw: Json, patch: ConfigPatch) {
+  const next = { ...raw };
+  for (const [key, value] of Object.entries(patch)) {
+    const [parent = key, child] = key.split(".");
+    const own = next[parent];
+    next[parent] = child ? { ...(isJson(own) ? own : {}), [child]: value } : value;
+  }
+  return next;
+}
+
 /** Sets the patch's keys in the config file (null removes one), keeping the rest of it as it is. */
 export async function saveConfig(home: string, patch: ConfigPatch) {
   const file = Bun.file(configPath(home));
@@ -283,26 +294,86 @@ export async function saveConfig(home: string, patch: ConfigPatch) {
     return;
   }
   const raw: Json = exists ? await file.json() : {};
-  const next = Object.entries({ ...raw, ...patch }).filter(([, value]) => value !== null);
+  const next = Object.entries(patched(raw, patch)).filter(([, value]) => value !== null);
   await Bun.write(file, jsonText(withSchema(Object.fromEntries(next))));
 }
 
 /** Keys whose value is one of a few names. */
-const CHOICES: [keyof ConfigFile, readonly unknown[]][] = [
+const CHOICES: [keyof Settings, readonly unknown[]][] = [
   ["composerStyle", COMPOSER_STYLES],
   ["panLocation", PAN_LOCATIONS],
   ["worktree", WORKTREE_MODES],
   ["worktreeCleanup", WORKTREE_CLEANUPS],
+  ["permissions", PERMISSION_MODES],
+  ["img.provider", IMG_PROVIDERS],
+  ["panchestrator.worktree", WORKTREE_MODES],
 ];
 
-/** Each of those the config (or a change to it) has must name one of its choices. */
-export function checkChoices(raw: ConfigFile) {
+/** Keys whose value is a whole number of at least 1. */
+const COUNTS: (keyof Settings)[] = ["handoffChars", "panchestrator.maxAgents"];
+
+/** The config's value at `key`, a `parent.key` one inside its parent. */
+function valueAt(config: object, key: string): unknown {
+  const [parent = key, child] = key.split(".");
+  const value: unknown = Reflect.get(config, parent);
+  if (child === undefined) {
+    return value;
+  }
+  return isJson(value) ? value[child] : undefined;
+}
+
+function isCount(value: unknown) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
+/** Each of those the config (or a change to it) has must name one of its choices, or be a count. */
+export function checkConfig(config: object) {
   for (const [key, choices] of CHOICES) {
-    const value: unknown = raw[key];
+    const value = valueAt(config, key);
     if (value !== undefined && !choices.includes(value)) {
       throw new Error(`${key} must be one of ${choices.join(", ")}, got ${JSON.stringify(value)}`);
     }
   }
+  for (const key of COUNTS) {
+    const value = valueAt(config, key);
+    if (value !== undefined && !isCount(value)) {
+      throw new Error(`${key} must be an integer >= 1, got ${JSON.stringify(value)}`);
+    }
+  }
+}
+
+/** The host's `/settings` values in the config. */
+export function hostSettings(config: Config): HostSettings {
+  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars } = config;
+  return {
+    worktree,
+    worktreeCleanup,
+    permissions,
+    askProfile,
+    handoffChars,
+    "img.provider": config.img.provider,
+    "panchestrator.maxAgents": config.panchestrator.maxAgents,
+    "panchestrator.worktree": config.panchestrator.worktree,
+  };
+}
+
+/** The config with the host's `/settings` values in, a nested one beside its parent's other keys. */
+export function withHostSettings(config: Config, settings: HostSettings): Config {
+  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars } = settings;
+  return {
+    ...config,
+    worktree,
+    worktreeCleanup,
+    permissions,
+    askProfile,
+    handoffChars,
+    img: { ...config.img, provider: settings["img.provider"] },
+    panchestrator: {
+      ...config.panchestrator,
+      maxAgents: settings["panchestrator.maxAgents"],
+      worktree: settings["panchestrator.worktree"],
+    },
+  };
 }
 
 /** The config file with every default filled in; built-in and keyed profiles stay out. */
@@ -311,7 +382,7 @@ export async function filledConfigFile() {
   const path = configPath(home);
   const exists = await Bun.file(path).exists();
   const raw = await readConfigFile(home);
-  checkChoices(raw);
+  checkConfig(raw);
   const content = withSchema({
     ...defaults(),
     ...raw,
@@ -327,7 +398,7 @@ export async function filledConfigFile() {
 export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
-  checkChoices(raw);
+  checkConfig(raw);
   const { profiles, img, panchestrator, handyman, instructions, filter, ...rest } = raw;
   return {
     ...defaults(),

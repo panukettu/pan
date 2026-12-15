@@ -61,12 +61,14 @@ import type {
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
 import {
-  checkChoices,
+  checkConfig,
   claudeDir,
   claudeDirs,
   expandHome,
+  hostSettings,
   profileEnv,
   scrubbedPrefixes,
+  withHostSettings,
 } from "./config.ts";
 import { gitStatus } from "./git.ts";
 import {
@@ -1143,15 +1145,8 @@ export class Pan implements PanClient {
   }
 
   async hostInfo(): Promise<HostInfo> {
-    const { permissions, panchestrator, worktree, worktreeCleanup } = this.config;
-    return {
-      homeDir: homedir(),
-      username: userInfo().username,
-      permissions,
-      panchestrator,
-      worktree,
-      worktreeCleanup,
-    };
+    const { permissions, panchestrator } = this.config;
+    return { homeDir: homedir(), username: userInfo().username, permissions, panchestrator };
   }
 
   // oxlint-disable-next-line class-methods-use-this -- PanApi method; the version is this process's
@@ -1159,14 +1154,13 @@ export class Pan implements PanClient {
     return Promise.resolve(VERSION);
   }
 
-  /** Only the two keys are read from `patch`: it may come over the wire. */
+  /** Only the host's keys are read from `patch`: it may come over the wire. */
   async settings(patch: Partial<HostSettings> = {}) {
-    const { worktree = this.config.worktree, worktreeCleanup = this.config.worktreeCleanup } =
-      patch;
-    checkChoices({ worktree, worktreeCleanup });
-    this.config.worktree = worktree;
-    this.config.worktreeCleanup = worktreeCleanup;
-    return Promise.resolve({ worktree, worktreeCleanup });
+    const next = withHostSettings(this.config, { ...hostSettings(this.config), ...patch });
+    checkConfig(next);
+    this.profile(next.askProfile);
+    Object.assign(this.config, next);
+    return Promise.resolve(hostSettings(this.config));
   }
 
   async pruneWorktrees(): Promise<PruneResult> {

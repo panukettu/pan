@@ -10,7 +10,6 @@ import type {
   AnswerRequest,
   AskRequest,
   CurateRequest,
-  HostInfo,
   HostSettings,
   PanClient,
   PermissionMode,
@@ -51,8 +50,6 @@ export interface CommandResult {
   defaultFilter?: string | null;
   /** open the `/settings` panel: the host's settings, the TUI adds its own */
   settings?: HostSettings;
-  /** remote mode: the host's defaults, shown read-only in `/settings` */
-  host?: HostInfo;
   /** categories or the categorized view changed: keep them for the next run */
   store?: true;
 }
@@ -481,13 +478,7 @@ function copyReply(state: TuiState, arg: string): CommandResult {
   return clipboard ? { clipboard } : { notice: "no such reply" };
 }
 
-const settingsCmd: Handler = async (client, state) => {
-  if (!state.remote) {
-    return { settings: await client.settings() };
-  }
-  const host = await client.hostInfo();
-  return { settings: host, host };
-};
+const settingsCmd: Handler = async (client) => ({ settings: await client.settings() });
 
 const pruneCmd: Handler = async (client) => {
   const { removed, kept } = await client.pruneWorktrees();

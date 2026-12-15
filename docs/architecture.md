@@ -28,7 +28,7 @@
   - `lines.ts` renders the list's top border (title, and `folder@branch` of `state.cwd`) and the info line in the composer’s top border, and selects status line key hints by focus and list view. Its segment groups (target, state, `folder@branch` of `composerCwd`, alerts, hints) and its border and plain line renderers serve `frame.ts` too.
   - `frame.ts`: the non-classic `composerStyle` layouts. Each `FrameSpec` says where the mascot sits (beside or docked inside the frame) and what the header, top border, rows under the draft, bottom border and status line show. `footGeometry` gives the footer's cells and its `FootShape`.
   - `slash.ts`: slash command table and completion.
-  - `settings.ts`: the `/settings` panel: its rows, value stepping and text. A style or side change rebuilds the composer area in place (`relayout`, the mascot re-docked); worktree changes go to the host's `settings`. On a remote host only the layout rows change; the host's `hostInfo` defaults show read-only.
+  - `settings.ts`: the `/settings` panel: its rows (the TUI's own, then the host's), value stepping and text. A style or side change rebuilds the composer area in place (`relayout`, the mascot re-docked), a `listRefreshMs` one restarts the list poll; host rows go to the host's `settings` (the core swaps them into its live `config`, nested ones beside their siblings) and update the TUI's `permissions` / `panchestrator`. On a remote host only the TUI's rows change; the host's `settings()` values show read-only.
   - `attach.ts`: clipboard images (`osascript`) and dropped paths.
   - `md.ts`: markdown layout as rows.
   - `commands.ts`: composer commands and help.
@@ -49,7 +49,7 @@ To remove the mascot, delete the `mountMascot` import and call in `app.ts`, then
  TUI ─ PanClient ─ ws://127.0.0.1:<free>/ws ═ ssh -N -L 127.0.0.1:<free>:127.0.0.1:<port> ═▶ pan serve (127.0.0.1)
 ```
 
-- `src/cli/commands.ts` branches on `--host` before `ensureHost()`: no local daemon, `daemon.json` or process control. The TUI gets `remote: {alias, homeDir, username}` and the host's `permissions` and `panchestrator` from `hostInfo()`; `saveConfig` keeps only `composerStyle`, `panLocation` and `filter`, and `tui.json` is neither read nor written.
+- `src/cli/commands.ts` branches on `--host` before `ensureHost()`: no local daemon, `daemon.json` or process control. The TUI gets `remote: {alias, homeDir, username}` and the host's `permissions` and `panchestrator` from `hostInfo()`; `saveConfig` keeps only `composerStyle`, `panLocation`, `listRefreshMs` and `filter`, and `tui.json` is neither read nor written.
 - `src/cli/remote.ts` (`connectRemote`) passes `connect` an `EndpointResolver` that runs on every dial:
   - Discovery runs `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o ControlPersist=no -- ALIAS "sh -c 'PATH=… exec pan discover'"` with a 15 s timeout. The reported version must match the local one.
   - The client owns an `ssh -N` forward with the same private-connection options plus `ExitOnForwardFailure=yes` and `ServerAliveInterval=10`. It listens on a free loopback port and is ready once `/health` answers through it. Closing the endpoint sends `SIGTERM`, then `SIGKILL` after 300 ms if needed. Process exit, `SIGTERM` and `SIGHUP` kill all active forwards immediately.

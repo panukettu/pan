@@ -461,7 +461,7 @@ export interface GitInfo {
   behind: number;
 }
 
-export interface HostInfo extends HostSettings {
+export interface HostInfo {
   homeDir: string;
   username: string;
   permissions: PermissionMode;
@@ -532,7 +532,7 @@ export interface PanApi {
   pending: () => Promise<PendingPrompt[]>;
   terminal: (id: string) => Promise<TerminalCommand>;
   amphetamine: (active?: boolean) => Promise<AmphetamineState>;
-  /** the host's worktree settings, the given ones changed first (for this run; the config file is the caller's) */
+  /** the host's `/settings` values, the given ones changed first (for this run; the config file is the caller's) */
   settings: (patch?: Partial<HostSettings>) => Promise<HostSettings>;
   /** removes clean, unused pan worktrees and branches already merged into their base */
   pruneWorktrees: () => Promise<PruneResult>;
@@ -815,14 +815,21 @@ export interface Config {
   panLocation: PanLocation;
 }
 
-/** The config values the TUI's `/settings` shows and changes. */
-export type Settings = Pick<
-  Config,
-  "composerStyle" | "panLocation" | "worktree" | "worktreeCleanup"
->;
+/** The config values `/settings` changes that only the TUI reads: they are this machine's. */
+export type LocalSettings = Pick<Config, "composerStyle" | "panLocation" | "listRefreshMs">;
 
-/** Those the host applies: new sessions' worktree mode, and what `release` does with a worktree. */
-export type HostSettings = Pick<Settings, "worktree" | "worktreeCleanup">;
+/** Those the host applies as it runs; a nested key is written `parent.key`. */
+export type HostSettings = Pick<
+  Config,
+  "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars"
+> & {
+  "img.provider": ImgProvider;
+  "panchestrator.maxAgents": number;
+  "panchestrator.worktree": WorktreeMode;
+};
+
+/** The config values the TUI's `/settings` shows and changes. */
+export type Settings = LocalSettings & HostSettings;
 
 /** Keys the TUI writes to the config file; null removes the key (the default filter, say). */
 export type ConfigPatch = Partial<Settings> & { filter?: string | null };

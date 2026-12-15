@@ -157,6 +157,17 @@ describe("pan CLI", () => {
     expect(JSON.parse((await cli(["config"], home)).stdout)).not.toHaveProperty("filter");
   });
 
+  test("a /settings `parent.key` lands inside its parent, the parent's other keys kept", async () => {
+    const home = tempHome();
+    const file = path.join(home, "config.json");
+    await Bun.write(file, JSON.stringify({ panchestrator: { profile: "codex", maxAgents: 2 } }));
+    await saveConfig(home, { "panchestrator.maxAgents": 6, "img.provider": "agy" });
+    expect(await Bun.file(file).json()).toMatchObject({
+      panchestrator: { profile: "codex", maxAgents: 6 },
+      img: { provider: "agy" },
+    });
+  });
+
   test("when defaults change, the config file gets the changed and missing ones and keeps the rest, a newly tracked key set by hand too", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");
