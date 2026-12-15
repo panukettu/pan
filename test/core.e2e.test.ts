@@ -99,6 +99,14 @@ describe("host defaults and paths over the websocket API", () => {
     expect(after).toEqual({ ...before, "img.provider": "agy", askProfile: "work" });
     expect(config.img).toEqual({ provider: "agy", model: "x", dir: home });
     await expect(client.settings({ askProfile: "nobody" })).rejects.toThrow("nobody");
+    await expect(client.settings({ "panchestrator.profile": "nobody" })).rejects.toThrow("nobody");
+    const picked = { "panchestrator.model": "fake-opus", "panchestrator.effort": "max" };
+    expect(await client.settings(picked)).toMatchObject(picked);
+    expect(config.panchestrator).toMatchObject({ model: "fake-opus", effort: "max" });
+    const unset = { "panchestrator.model": null, "panchestrator.effort": null };
+    expect(await client.settings(unset)).toMatchObject(unset);
+    expect(config.panchestrator).not.toHaveProperty("model");
+    await expect(client.settings({ "panchestrator.model": 5 as never })).rejects.toThrow("a name");
     await expect(client.settings({ "panchestrator.maxAgents": 0 })).rejects.toThrow("maxAgents");
     expect(await client.settings(before)).toEqual(before);
   });
@@ -1126,6 +1134,7 @@ describe("pan core over the websocket API", () => {
     try {
       const detached = await core2.detail(id);
       expect(detached.session.attached).toBe(false);
+      expect(await core2.catalog()).toHaveProperty("claude.0.name", "m1");
       expect(detached.models.map((m) => m.name)).toEqual(["m1", "m2"]);
 
       // updated models on a newly opened session overwrite the file

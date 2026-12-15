@@ -163,7 +163,8 @@ export function targetSession(state: TuiState) {
 function orchestrateSummary(state: TuiState) {
   const config = state.panchestrator;
   const who = config.model ? `${config.profile}/${modelName(config.model)}` : config.profile;
-  return `panchestrator · ${who} · max ${launchMaxAgents(state)}`;
+  const effort = config.effort ? `@${config.effort}` : "";
+  return `panchestrator · ${who}${effort} · max ${launchMaxAgents(state)}`;
 }
 
 /** The selected session's profile in its provider's color, leading the line. */

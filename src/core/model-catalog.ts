@@ -1,9 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import nodePath from "node:path";
 
-import type { SessionModel } from "../types.ts";
-
-type CatalogMap = Record<string, SessionModel[]>;
+import type { ModelCatalogMap as CatalogMap, SessionModel } from "../types.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -56,6 +54,10 @@ export class ModelCatalog {
 
   get(profile: string): SessionModel[] {
     return this.entries[profile] ?? [];
+  }
+
+  all(): CatalogMap {
+    return { ...this.entries };
   }
 
   update(profile: string, models: SessionModel[]) {

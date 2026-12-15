@@ -8,7 +8,7 @@ import {
   WORKTREE_CLEANUPS,
   WORKTREE_MODES,
 } from "../shared/modes.ts";
-import type { Settings } from "../types.ts";
+import type { ModelCatalogMap, SessionModel, Settings } from "../types.ts";
 import { TONE, chunk } from "./theme.ts";
 
 /** The `/settings` panel: the values it shows, the row its cursor is on, the profiles a profile row cycles through. */
@@ -16,6 +16,8 @@ export interface SettingsPanel {
   values: Settings;
   row: number;
   profiles: string[];
+  /** the models each profile last offered: the panchestrator's model and effort rows cycle through them */
+  models: ModelCatalogMap;
   /** a remote host's alias: its rows are shown, never changed or saved from the TUI */
   host: string | null;
 }
@@ -29,6 +31,7 @@ interface SettingRow<K extends keyof Settings> {
 
 type AnyRow = { [K in keyof Settings]: SettingRow<K> }[keyof Settings];
 
+const DEFAULT = "default";
 const LIST_REFRESHES = [0, 5000, 10_000, 30_000, 60_000];
 const HANDOFF_CHARS = [24_000, 48_000, 96_000, 192_000];
 const MAX_AGENTS = [1, 2, 3, 4, 6, 8];
@@ -36,6 +39,22 @@ const MAX_AGENTS = [1, 2, 3, 4, 6, 8];
 /** The counts, `value` among them. */
 function counts(list: number[], value: number) {
   return [...new Set([...list, value])].toSorted((a, b) => a - b);
+}
+
+/** null (the default), then `names`, `value` among them; a name "default" would read as null, so it's left out. */
+function named(names: string[], value: string | null) {
+  return [...new Set([null, ...names.filter((n) => n !== DEFAULT), value])];
+}
+
+function orchestratorModels({ models, values }: SettingsPanel) {
+  return models[values["panchestrator.profile"]] ?? [];
+}
+
+/** The efforts the panchestrator's model takes; with the default model, those any of the profile's models take. */
+function orchestratorEfforts(panel: SettingsPanel, model: string | null) {
+  const models = orchestratorModels(panel);
+  const picked = models.filter((m) => m.name === model || m.id === model);
+  return [...new Set((model === null ? models : picked).flatMap((m: SessionModel) => m.efforts))];
 }
 
 /** The laptop's own: the TUI applies them, this machine's config file keeps them. */
@@ -73,6 +92,29 @@ const HOST_ROWS: AnyRow[] = [
     about: "the transcript a handoff carries, in characters",
   },
   { key: "img.provider", choices: () => IMG_PROVIDERS, about: "what /img generates with" },
+  {
+    key: "panchestrator.profile",
+    choices: ({ profiles }) => profiles,
+    about: "the profile opt+p launches; its model and effort go back to the default",
+  },
+  {
+    key: "panchestrator.model",
+    choices: (panel) =>
+      named(
+        orchestratorModels(panel).map((m) => m.name),
+        panel.values["panchestrator.model"],
+      ),
+    about: "the panchestrator's model, from the profile's last-seen models",
+  },
+  {
+    key: "panchestrator.effort",
+    choices: (panel) =>
+      named(
+        orchestratorEfforts(panel, panel.values["panchestrator.model"]),
+        panel.values["panchestrator.effort"],
+      ),
+    about: "the panchestrator's effort, among those its model takes",
+  },
   {
     key: "panchestrator.maxAgents",
     choices: ({ values }) => counts(MAX_AGENTS, values["panchestrator.maxAgents"]),
@@ -116,22 +158,41 @@ function stepped<K extends keyof Settings>(
   const at = choices.indexOf(panel.values[row.key]);
   const next = choices[(at + delta + length) % length];
   const patch: Partial<Settings> = {};
-  if (next !== undefined) {
+  if (next !== undefined && next !== panel.values[row.key]) {
     patch[row.key] = next;
   }
   return patch;
 }
 
-/** The change that steps the cursor row's value `delta` choices on, around. */
+/** The change that steps the cursor row's value `delta` choices on, around, and what it leaves invalid. */
 export function steppedSetting(panel: SettingsPanel, delta: number): Partial<Settings> {
   const row = ROWS[panel.row];
-  return row ? stepped(row, panel, delta) : {};
+  const patch = row ? stepped(row, panel, delta) : {};
+  return { ...patch, ...orchestratorFollow(panel, patch) };
+}
+
+/** A new panchestrator profile resets its model and effort; a new model drops an effort it doesn't take. */
+function orchestratorFollow(panel: SettingsPanel, patch: Partial<Settings>): Partial<Settings> {
+  if (patch["panchestrator.profile"] !== undefined) {
+    return { "panchestrator.model": null, "panchestrator.effort": null };
+  }
+  const model = patch["panchestrator.model"];
+  const effort = panel.values["panchestrator.effort"];
+  if (model === undefined || effort === null) {
+    return {};
+  }
+  return orchestratorEfforts(panel, model).includes(effort) ? {} : { "panchestrator.effort": null };
+}
+
+/** A value as the panel shows it; null is the default. */
+function shownValue(value: Settings[keyof Settings]) {
+  return value === null ? DEFAULT : String(value);
 }
 
 /** Cells for the widest value any row shows, picked. */
 function valueCells(panel: SettingsPanel) {
   const shown = ROWS.flatMap((r) => [...r.choices(panel), panel.values[r.key]]);
-  return Math.max(...shown.map((value) => String(value).length)) + 6;
+  return Math.max(...shown.map((value) => shownValue(value).length)) + 6;
 }
 
 interface RowView {
@@ -146,7 +207,7 @@ function keyCell({ row, picked }: RowView) {
 
 function rowChunks(view: RowView): TextChunk[] {
   const { row, panel, picked } = view;
-  const value = String(panel.values[row.key]);
+  const value = shownValue(panel.values[row.key]);
   const shown = (picked ? `‹ ${value} ›` : `  ${value}`).padEnd(valueCells(panel));
   return [
     picked ? bold(TONE.accent.fg(keyCell(view))) : TONE.cream.fg(keyCell(view)),
@@ -161,7 +222,7 @@ function fixedChunks(view: RowView, alias: string): TextChunk[] {
   const key = keyCell(view);
   return [
     picked ? bold(TONE.subtle.fg(key)) : TONE.subtle.fg(key),
-    TONE.cream.fg(`  ${panel.values[row.key]}`.padEnd(valueCells(panel))),
+    TONE.cream.fg(`  ${shownValue(panel.values[row.key])}`.padEnd(valueCells(panel))),
     TONE.yellow.fg(`read-only on ${alias}`),
     TONE.subtle.fg(` · ${row.about}`),
     chunk(NL),

@@ -22,6 +22,7 @@ import {
 import { editorArgv, terminalEnv } from "../shared/env.ts";
 import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
+import { panchestratorWith } from "../shared/panchestrator.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type {
@@ -41,6 +42,7 @@ import { clipCells } from "./cells.ts";
 import {
   answerPrompt,
   type CommandResult,
+  type SettingsOpen,
   curateTargets,
   DRAFT_FAILURE,
   failureNotice,
@@ -559,6 +561,8 @@ export class TuiApp {
   private launching = false;
   /** a composer send waits for the host's reply; enter again does nothing */
   private submitting = false;
+  /** a `/settings` change is on its way to the host and the config file */
+  private settingBusy = false;
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
   private launchGitSeq = 0;
@@ -2263,7 +2267,7 @@ export class TuiApp {
   }
 
   /** The panel takes the list's keys; the TUI's own values join the host's, a remote host's shown read-only. */
-  private openSettings(values: HostSettings) {
+  private openSettings({ values, models }: SettingsOpen) {
     const { remote, profileProviders } = this.state;
     const profiles = [...profileProviders.keys()];
     this.state.output = null;
@@ -2271,6 +2275,7 @@ export class TuiApp {
       values: { ...this.local, ...values },
       row: 0,
       profiles,
+      models,
       host: remote?.alias ?? null,
     };
     this.setFocus("list");
@@ -2307,16 +2312,28 @@ export class TuiApp {
    * host's rows are read-only: only the TUI's changes reach the laptop's config.
    */
   private async changeSetting(panel: SettingsPanel, delta: number) {
-    if (this.settingBlocked(panel)) {
+    const patch = steppedSetting(panel, delta);
+    if (this.settingBusy || this.settingBlocked(panel) || Object.keys(patch).length === 0) {
       return;
     }
-    const patch = steppedSetting(panel, delta);
     const values = { ...panel.values, ...patch };
-    // shown before the host answers, so a quick second step starts from it and a close stays closed
     this.state.settings = { ...panel, values };
+    this.settingBusy = true;
+    try {
+      await this.applySetting(panel, patch, values);
+    } catch (error) {
+      this.state.settings &&= { ...this.state.settings, values: panel.values };
+      throw error;
+    } finally {
+      this.settingBusy = false;
+    }
+  }
+
+  /** One change at a time: the host and the config file never see two overlap. */
+  private async applySetting(panel: SettingsPanel, patch: Partial<Settings>, values: Settings) {
     if (onHostRow(panel)) {
       await this.client.settings(patch);
-      this.useHostSettings(patch);
+      this.useHostSettings(patch, values);
     } else {
       this.useLocalSettings(patch, values);
     }
@@ -2336,14 +2353,9 @@ export class TuiApp {
   }
 
   /** New sessions and panchestrators the TUI starts take the host's changed defaults. */
-  private useHostSettings(patch: Partial<HostSettings>) {
-    const { panchestrator } = this.state;
+  private useHostSettings(patch: Partial<HostSettings>, values: HostSettings) {
     this.state.permissions = patch.permissions ?? this.state.permissions;
-    this.state.panchestrator = {
-      ...panchestrator,
-      maxAgents: patch["panchestrator.maxAgents"] ?? panchestrator.maxAgents,
-      worktree: patch["panchestrator.worktree"] ?? panchestrator.worktree,
-    };
+    this.state.panchestrator = panchestratorWith(this.state.panchestrator, values);
   }
 
   private useLocalSettings(patch: Partial<Settings>, values: Settings) {

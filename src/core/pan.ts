@@ -1158,11 +1158,17 @@ export class Pan implements PanClient {
   async settings(patch: Partial<HostSettings> = {}) {
     const next = withHostSettings(this.config, { ...hostSettings(this.config), ...patch });
     checkConfig(next);
-    if (patch.askProfile !== undefined) {
-      this.profile(patch.askProfile);
+    for (const id of [patch.askProfile, patch["panchestrator.profile"]]) {
+      if (id !== undefined) {
+        this.profile(id);
+      }
     }
     Object.assign(this.config, next);
     return Promise.resolve(hostSettings(this.config));
+  }
+
+  async catalog() {
+    return Promise.resolve(this.modelCatalog.all());
   }
 
   async pruneWorktrees(): Promise<PruneResult> {

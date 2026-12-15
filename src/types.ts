@@ -536,6 +536,8 @@ export interface PanApi {
   settings: (patch?: Partial<HostSettings>) => Promise<HostSettings>;
   /** removes clean, unused pan worktrees and branches already merged into their base */
   pruneWorktrees: () => Promise<PruneResult>;
+  /** the models each profile offered when it last ran */
+  catalog: () => Promise<ModelCatalogMap>;
   version: () => Promise<string>;
 }
 
@@ -824,9 +826,17 @@ export type HostSettings = Pick<
   "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars"
 > & {
   "img.provider": ImgProvider;
+  "panchestrator.profile": string;
+  /** null: the profile's default model */
+  "panchestrator.model": string | null;
+  /** null: the model's default effort */
+  "panchestrator.effort": string | null;
   "panchestrator.maxAgents": number;
   "panchestrator.worktree": WorktreeMode;
 };
+
+/** The models each profile last offered, by profile id. */
+export type ModelCatalogMap = Record<string, SessionModel[]>;
 
 /** The config values the TUI's `/settings` shows and changes. */
 export type Settings = LocalSettings & HostSettings;

@@ -11,6 +11,7 @@ import type {
   AskRequest,
   CurateRequest,
   HostSettings,
+  ModelCatalogMap,
   PanClient,
   PermissionMode,
   SessionInfo,
@@ -37,6 +38,12 @@ import {
   waitingElsewhere,
 } from "./state.ts";
 
+/** What `/settings` opens with: the host's values and the models each profile last offered. */
+export interface SettingsOpen {
+  values: HostSettings;
+  models: ModelCatalogMap;
+}
+
 export interface CommandResult {
   notice?: string;
   output?: Output;
@@ -49,7 +56,7 @@ export interface CommandResult {
   /** the filter the TUI starts with from now on; null: none */
   defaultFilter?: string | null;
   /** open the `/settings` panel: the host's settings, the TUI adds its own */
-  settings?: HostSettings;
+  settings?: SettingsOpen;
   /** categories or the categorized view changed: keep them for the next run */
   store?: true;
 }
@@ -478,7 +485,19 @@ function copyReply(state: TuiState, arg: string): CommandResult {
   return clipboard ? { clipboard } : { notice: "no such reply" };
 }
 
-const settingsCmd: Handler = async (client) => ({ settings: await client.settings() });
+const settingsCmd: Handler = async (client) => {
+  const [values, models] = await Promise.all([client.settings(), catalogOf(client)]);
+  return { settings: { values, models } };
+};
+
+/** The host's model catalog; an older host without one offers no models. */
+async function catalogOf(client: PanClient) {
+  try {
+    return await client.catalog();
+  } catch {
+    return {};
+  }
+}
 
 const pruneCmd: Handler = async (client) => {
   const { removed, kept } = await client.pruneWorktrees();

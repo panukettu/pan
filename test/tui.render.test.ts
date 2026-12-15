@@ -2496,7 +2496,7 @@ test("/settings rows for the host's defaults take effect in the running host and
   await pick(1, "agy");
   await pick(1, "24000");
   await pick(1, "agy");
-  await pick(1, "6");
+  await pick(4, "6");
   expect(r.pan.config).toMatchObject({
     permissions: "auto",
     askProfile: "agy",
@@ -2516,6 +2516,48 @@ test("/settings rows for the host's defaults take effect in the running host and
   await r.until((f) => !f.includes("panchestrator.worktree"), "the panel closed");
   r.t.mockInput.pressKey("p", { meta: true });
   await r.until((f) => f.includes(" panchestrator ") && f.includes("max 6"), "the launch's max");
+});
+
+test("/settings picks the panchestrator's profile, then a model and effort from that profile's saved catalog", async () => {
+  const r = await rig(120, { height: 34 });
+  await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "FAST models" });
+  const step = async (downs: number, arrow: "left" | "right", shown: string) => {
+    for (let i = 0; i < downs; i++) r.t.mockInput.pressArrow(downs > 0 ? "down" : "up");
+    r.t.mockInput.pressArrow(arrow);
+    return r.until((f) => f.includes(`‹ ${shown} ›`), shown);
+  };
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("panchestrator.effort"), "the panel");
+  await step(10, "right", "fake-opus");
+  await step(1, "right", "low");
+  r.t.mockInput.pressArrow("up");
+  const haiku = await step(0, "right", "fake-haiku");
+  expect(haiku).toMatch(/panchestrator\.effort +default/u);
+  expect(r.pan.config.panchestrator).toMatchObject({ profile: "claude", model: "fake-haiku" });
+  expect(r.pan.config.panchestrator.effort).toBeUndefined();
+  r.t.mockInput.pressArrow("up");
+  const codex = await step(0, "right", "codex");
+  expect(codex).toMatch(/panchestrator\.model +default/u);
+  expect(r.pan.config.panchestrator).toEqual({
+    profile: "codex",
+    maxAgents: 4,
+    worktree: "worktree",
+  });
+  expect(r.patches).toEqual([
+    { "panchestrator.model": "fake-opus" },
+    { "panchestrator.effort": "low" },
+    { "panchestrator.model": "fake-haiku", "panchestrator.effort": null },
+    { "panchestrator.profile": "codex", "panchestrator.model": null, "panchestrator.effort": null },
+  ]);
+  r.t.mockInput.pressEscape();
+  await r.until((f) => !f.includes("panchestrator.effort"), "the panel closed");
+  r.t.mockInput.pressKey("p", { meta: true });
+  await r.until(
+    (f) => f.includes(" panchestrator ") && f.includes("codex"),
+    "opt+p launches codex",
+  );
 });
 
 test("panLocation right: the mascot sits right of the composer, and at the right end of a docked panel", async () => {

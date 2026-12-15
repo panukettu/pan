@@ -11,6 +11,7 @@ import {
   WORKTREE_CLEANUPS,
   WORKTREE_MODES,
 } from "../shared/modes.ts";
+import { panchestratorWith } from "../shared/panchestrator.ts";
 import type {
   Config,
   ConfigPatch,
@@ -281,9 +282,16 @@ function patched(raw: Json, patch: ConfigPatch) {
   for (const [key, value] of Object.entries(patch)) {
     const [parent = key, child] = key.split(".");
     const own = next[parent];
-    next[parent] = child ? { ...(isJson(own) ? own : {}), [child]: value } : value;
+    next[parent] = child ? childPatched(isJson(own) ? own : {}, child, value) : value;
   }
   return next;
+}
+
+/** `own` with `child` set; null removes it, and the parent with its last child. */
+function childPatched(own: Json, child: string, value: unknown) {
+  const kept = Object.entries(own).filter(([key]) => key !== child);
+  const next = value === null ? kept : [...kept, [child, value]];
+  return next.length > 0 ? Object.fromEntries(next) : null;
 }
 
 /** Sets the patch's keys in the config file (null removes one), keeping the rest of it as it is. */
@@ -312,6 +320,9 @@ const CHOICES: [keyof Settings, readonly unknown[]][] = [
 /** Keys whose value is a whole number of at least 1. */
 const COUNTS: (keyof Settings)[] = ["handoffChars", "panchestrator.maxAgents"];
 
+/** Keys that are a name when set. */
+const NAMES: (keyof Settings)[] = ["panchestrator.model", "panchestrator.effort"];
+
 /** The config's value at `key`, a `parent.key` one inside its parent. */
 function valueAt(config: object, key: string): unknown {
   const [parent = key, child] = key.split(".");
@@ -326,18 +337,33 @@ function isCount(value: unknown) {
   return typeof value === "number" && Number.isInteger(value) && value >= 1;
 }
 
-/** Each of those the config (or a change to it) has must name one of its choices, or be a count. */
+/** What a key's value must be: `ok` tells, `must` says it. */
+interface KeyRule {
+  key: keyof Settings;
+  ok: (value: unknown) => boolean;
+  must: string;
+}
+
+const RULES: KeyRule[] = [
+  ...CHOICES.map(([key, choices]) => ({
+    key,
+    ok: (value: unknown) => choices.includes(value),
+    must: `one of ${choices.join(", ")}`,
+  })),
+  ...COUNTS.map((key) => ({ key, ok: isCount, must: "an integer >= 1" })),
+  ...NAMES.map((key) => ({ key, ok: isName, must: "a name" })),
+];
+
+function isName(value: unknown) {
+  return value === null || typeof value === "string";
+}
+
+/** Each of those the config (or a change to it) has must name one of its choices, be a count, or a name. */
 export function checkConfig(config: object) {
-  for (const [key, choices] of CHOICES) {
+  for (const { key, ok, must } of RULES) {
     const value = valueAt(config, key);
-    if (value !== undefined && !choices.includes(value)) {
-      throw new Error(`${key} must be one of ${choices.join(", ")}, got ${JSON.stringify(value)}`);
-    }
-  }
-  for (const key of COUNTS) {
-    const value = valueAt(config, key);
-    if (value !== undefined && !isCount(value)) {
-      throw new Error(`${key} must be an integer >= 1, got ${JSON.stringify(value)}`);
+    if (value !== undefined && !ok(value)) {
+      throw new Error(`${key} must be ${must}, got ${JSON.stringify(value)}`);
     }
   }
 }
@@ -352,6 +378,9 @@ export function hostSettings(config: Config): HostSettings {
     askProfile,
     handoffChars,
     "img.provider": config.img.provider,
+    "panchestrator.profile": config.panchestrator.profile,
+    "panchestrator.model": config.panchestrator.model ?? null,
+    "panchestrator.effort": config.panchestrator.effort ?? null,
     "panchestrator.maxAgents": config.panchestrator.maxAgents,
     "panchestrator.worktree": config.panchestrator.worktree,
   };
@@ -368,11 +397,7 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
     askProfile,
     handoffChars,
     img: { ...config.img, provider: settings["img.provider"] },
-    panchestrator: {
-      ...config.panchestrator,
-      maxAgents: settings["panchestrator.maxAgents"],
-      worktree: settings["panchestrator.worktree"],
-    },
+    panchestrator: panchestratorWith(config.panchestrator, settings),
   };
 }
 
