@@ -43,7 +43,7 @@ function Toggle({ name, checked, disabled, change, report }: ToggleProps) {
 }
 
 export function Host({ desk }: Props) {
-  const { host, remote, awake, connection } = desk.snapshot();
+  const { hostSettings, remote, awake, connection } = desk.snapshot();
   const [error, setError] = useState("");
   const disabled = connection !== "connected";
   const lock = disabled || Boolean(remote);
@@ -52,14 +52,14 @@ export function Host({ desk }: Props) {
       <Versions desk={desk} />
       <Toggle
         name="new worktrees"
-        checked={host?.worktree === "worktree"}
+        checked={hostSettings?.worktree === "worktree"}
         disabled={lock}
         report={setError}
         change={async (value) => desk.settings({ worktree: value ? "worktree" : "none" })}
       />
       <Toggle
         name="clean up merged worktrees"
-        checked={host?.worktreeCleanup === "delete"}
+        checked={hostSettings?.worktreeCleanup === "delete"}
         disabled={lock}
         report={setError}
         change={async (value) => desk.settings({ worktreeCleanup: value ? "delete" : "keep" })}

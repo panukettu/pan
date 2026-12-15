@@ -10,8 +10,8 @@ import type {
 } from "../types.ts";
 
 const PROVIDERS: readonly ProviderId[] = ["claude", "codex", "agy"];
-const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
-const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
+export const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
+export const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
 export const COMPOSER_STYLES: readonly ComposerStyle[] = [
   "classic",
   "docked",

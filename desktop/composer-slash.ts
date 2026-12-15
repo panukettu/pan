@@ -10,8 +10,11 @@ export const SUGGESTIONS_ID = "composer-suggestions";
 /** pan's composer commands as the desktop offers them: what each takes and does. */
 export const COMMANDS = {
   new: { usage: "p1,p2/model@effort text", about: "start sessions in the folder with one prompt" },
-  ask: { usage: "[p1,p2] question", about: "read-only answers from agents" },
-  consult: { usage: "p1,p2 question", about: "peer opinions, sent back to the session" },
+  ask: { usage: "[p1,p2] question", about: "ask agents with full permissions" },
+  consult: {
+    usage: "p1,p2 question",
+    about: "ask peers with full permissions and send replies to the session",
+  },
   handoff: { usage: "profile text", about: "continue this session's task in another agent" },
   chestrator: { usage: "prompt", about: "launch a panchestrator session in the folder" },
   img: { usage: "prompt", about: "generate an image" },

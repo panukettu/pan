@@ -1,4 +1,9 @@
-type Json = Record<string, unknown>;
+export type Json = Record<string, unknown>;
+
+export function isJson(value: unknown): value is Json {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export function jsonText(value: unknown) {
   return `${JSON.stringify(value, null, 2)}\n`;
 }

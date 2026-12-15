@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync } from "node:fs";
 import path from "node:path";
 
+import { INSTRUCTIONS_DEFAULTS } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import type { Config, Item, NativeSession } from "../src/types.ts";
 import { fakeDrivers } from "./fake-driver.ts";
@@ -30,7 +31,7 @@ export function testConfig(home: string): Config {
     img: { provider: "openrouter", model: "x", dir: home },
     panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     handyman: { profile: "claude", model: "haiku" },
-    instructions: { curator: "Name this session." },
+    instructions: { ...INSTRUCTIONS_DEFAULTS, curator: "Name this session." },
     handoffChars: 10_000,
     worktree: "none",
     worktreeCleanup: "keep",

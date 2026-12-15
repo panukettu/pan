@@ -61,12 +61,14 @@ import type {
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
 import {
-  checkChoices,
+  checkConfig,
   claudeDir,
   claudeDirs,
   expandHome,
+  hostSettings,
   profileEnv,
   scrubbedPrefixes,
+  withHostSettings,
 } from "./config.ts";
 import { gitStatus } from "./git.ts";
 import {
@@ -94,6 +96,7 @@ import {
 } from "./orchestrate.ts";
 import {
   type ContextSource,
+  askPrompt,
   consultPrompt,
   curatePrompt,
   deliveryMessage,
@@ -180,6 +183,8 @@ interface AskSpec {
   profileId: string;
   cwd: string;
   keep: boolean;
+  /** handyman runs need no tools, so they stay read-only */
+  readOnly?: boolean;
   model?: string;
   effort?: string;
 }
@@ -842,7 +847,7 @@ export class Pan implements PanClient {
     if (!draft) {
       return "";
     }
-    return this.runHandyman(enhancePrompt(draft), req.cwd);
+    return this.runHandyman(enhancePrompt(this.config.instructions, draft), req.cwd);
   }
 
   private matchCurate(raw: string, all: SessionInfo[]) {
@@ -883,6 +888,7 @@ export class Pan implements PanClient {
       profileId: profile,
       cwd,
       keep: false,
+      readOnly: true,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
     };
@@ -944,7 +950,9 @@ export class Pan implements PanClient {
     const target = this.profile(req.to);
     const live = await this.openHandoffReserved(source, target, req.permissions);
     const git = await gitSnapshot(source.session.cwd);
-    await live.send({ text: handoffPrompt({ ...source, git }, target.id, req.instruction) });
+    await live.send({
+      text: handoffPrompt(this.config.instructions, { ...source, git }, target.id, req.instruction),
+    });
     return live.info;
   }
 
@@ -1010,7 +1018,7 @@ export class Pan implements PanClient {
     const profiles = this.consulted(req.profiles);
     const source = await this.contextOf(req.id);
     const { id, cwd } = source.session;
-    const text = req.context === false ? req.question : consultPrompt(source, req.question);
+    const text = this.consultText(req, source);
     const turn = req.withTurn ? this.joinTurn(id) : null;
     try {
       const results = await Promise.all(
@@ -1029,8 +1037,14 @@ export class Pan implements PanClient {
     }
   }
 
+  private consultText(req: ConsultRequest, source: ContextSource) {
+    const inst = this.config.instructions;
+    const body = req.context === false ? req.question : consultPrompt(inst, source, req.question);
+    return askPrompt(inst, body);
+  }
+
   async ask(req: AskRequest) {
-    const text = await withFiles(req.text, req.files ?? []);
+    const text = askPrompt(this.config.instructions, await withFiles(req.text, req.files ?? []));
     const spec = {
       profileId: req.profile ?? this.config.askProfile,
       cwd: req.cwd,
@@ -1040,7 +1054,7 @@ export class Pan implements PanClient {
   }
 
   async keep(id: string) {
-    this.store.putMeta({ ...this.keptAsk(id), ephemeral: false, readOnly: false });
+    this.store.putMeta({ ...this.keptAsk(id), ephemeral: false });
     this.listCache = null;
     return Promise.resolve();
   }
@@ -1131,15 +1145,8 @@ export class Pan implements PanClient {
   }
 
   async hostInfo(): Promise<HostInfo> {
-    const { permissions, panchestrator, worktree, worktreeCleanup } = this.config;
-    return {
-      homeDir: homedir(),
-      username: userInfo().username,
-      permissions,
-      panchestrator,
-      worktree,
-      worktreeCleanup,
-    };
+    const { permissions, panchestrator } = this.config;
+    return { homeDir: homedir(), username: userInfo().username, permissions, panchestrator };
   }
 
   // oxlint-disable-next-line class-methods-use-this -- PanApi method; the version is this process's
@@ -1147,14 +1154,21 @@ export class Pan implements PanClient {
     return Promise.resolve(VERSION);
   }
 
-  /** Only the two keys are read from `patch`: it may come over the wire. */
+  /** Only the host's keys are read from `patch`: it may come over the wire. */
   async settings(patch: Partial<HostSettings> = {}) {
-    const { worktree = this.config.worktree, worktreeCleanup = this.config.worktreeCleanup } =
-      patch;
-    checkChoices({ worktree, worktreeCleanup });
-    this.config.worktree = worktree;
-    this.config.worktreeCleanup = worktreeCleanup;
-    return Promise.resolve({ worktree, worktreeCleanup });
+    const next = withHostSettings(this.config, { ...hostSettings(this.config), ...patch });
+    checkConfig(next);
+    for (const id of [patch.askProfile, patch["panchestrator.profile"]]) {
+      if (id !== undefined) {
+        this.profile(id);
+      }
+    }
+    Object.assign(this.config, next);
+    return Promise.resolve(hostSettings(this.config));
+  }
+
+  async catalog() {
+    return Promise.resolve(this.modelCatalog.all());
   }
 
   async pruneWorktrees(): Promise<PruneResult> {
@@ -1603,7 +1617,8 @@ export class Pan implements PanClient {
       parentId: spec.parentId,
       ephemeral: spec.ephemeral,
       createdAt: Date.now(),
-      permissions: spec.readOnly ? null : spec.permissions,
+      // an ask's full permissions are for its one answer; kept, it resumes on the configured mode
+      permissions: spec.readOnly || spec.ephemeral ? null : spec.permissions,
       orchestrator: Boolean(spec.orchestrator),
       readOnly: spec.readOnly,
     });
@@ -1744,22 +1759,22 @@ export class Pan implements PanClient {
     }
   }
 
-  private async openAsk({ profileId, cwd, keep, model }: AskSpec) {
+  private async openAsk({ profileId, cwd, keep, model, readOnly = false }: AskSpec) {
     return this.open({
       profile: this.profile(profileId),
       cwd,
       kept: keep,
       resume: null,
-      permissions: "auto",
+      permissions: "full",
       model: model ?? null,
       ephemeral: true,
-      readOnly: true,
+      readOnly,
       groupId: null,
       parentId: null,
     });
   }
 
-  /** An abort releases the ephemeral session at once: the race keeps a send or turn wait in flight from holding it. */
+  /** Asks and consults run with full permissions; `instructions.ask` alone keeps them from editing. An abort releases the ephemeral session at once: the race keeps a send or turn wait in flight from holding it. */
   private async askOne(spec: AskSpec, input: Input, signal?: AbortSignal): Promise<AskResult> {
     let live: LiveSession | null = null;
     try {
@@ -1892,7 +1907,7 @@ export class Pan implements PanClient {
       if (spec.effort) {
         await live.handle?.configure({ effort: spec.effort });
       }
-      const prompt = orchestratePrompt({
+      const prompt = orchestratePrompt(this.config.instructions, {
         task: req.text,
         maxAgents: spec.policy.maxAgents,
         profiles: spec.profiles,

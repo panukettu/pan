@@ -430,7 +430,7 @@ const usage: Command = {
 const ask: Command = {
   group: "one-shot",
   args: "[-p profile,…] [-f file] [-i image] [-C dir] PROMPT",
-  about: "one read-only answer per agent",
+  about: "one answer per agent",
   run: async (argv, config) => {
     const { values, positionals } = parse(argv, {
       p: { type: "string", multiple: true },
@@ -566,10 +566,16 @@ const discover: Command = {
   },
 };
 
-function laptopPatch({ composerStyle, panLocation, filter }: ConfigPatch): ConfigPatch {
+function laptopPatch({
+  composerStyle,
+  panLocation,
+  listRefreshMs,
+  filter,
+}: ConfigPatch): ConfigPatch {
   return {
     ...(composerStyle === undefined ? {} : { composerStyle }),
     ...(panLocation === undefined ? {} : { panLocation }),
+    ...(listRefreshMs === undefined ? {} : { listRefreshMs }),
     ...(filter === undefined ? {} : { filter }),
   };
 }

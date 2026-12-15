@@ -75,6 +75,7 @@ const api: DesktopApi = {
   openTarget: async (input) => rpc.request.openTarget(input),
   hostInfo: async () => rpc.request.hostInfo(),
   groups: async () => rpc.request.groups(),
+  catalog: async () => rpc.request.catalog(),
   pending: async () => rpc.request.pending(),
   pruneWorktrees: async () => rpc.request.pruneWorktrees(),
   version: async () => rpc.request.version(),

@@ -22,11 +22,12 @@ import {
 import { editorArgv, terminalEnv } from "../shared/env.ts";
 import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
+import { panchestratorWith } from "../shared/panchestrator.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type {
-  HostInfo,
   HostSettings,
+  LocalSettings,
   PanClient,
   PanEvent,
   PanLocation,
@@ -41,6 +42,7 @@ import { clipCells } from "./cells.ts";
 import {
   answerPrompt,
   type CommandResult,
+  type SettingsOpen,
   curateTargets,
   DRAFT_FAILURE,
   failureNotice,
@@ -86,6 +88,7 @@ import {
   newShell,
   type ShellRun,
   cursorGroup,
+  draftOwner,
   hostLabel,
   hostReady,
   type Focus,
@@ -540,8 +543,8 @@ export class TuiApp {
   private readonly client: PanClient;
   private readonly renderer: CliRenderer;
   private w: Widgets;
-  /** the composer's style and the mascot's side, which `/settings` changes */
-  private style: Pick<Settings, "composerStyle" | "panLocation">;
+  /** the composer's style, the mascot's side and the list's refresh, which `/settings` changes */
+  private local: LocalSettings;
   private readonly state: TuiState;
   private redrawTimer: ReturnType<typeof setTimeout> | null = null;
   /** counts animation frames while a session runs a turn */
@@ -551,12 +554,15 @@ export class TuiApp {
   private closed: (() => void) | null = null;
   private unsubscribe: (() => void) | null = null;
   private readonly terminal: Terminal;
-  /** the list refresh interval and the default filter's store */
-  private readonly host: Pick<TuiInit, "listRefreshMs" | "saveConfig" | "saveStore">;
+  /** the config file and the categories' store */
+  private readonly host: Pick<TuiInit, "saveConfig" | "saveStore">;
+  private listPoll: ReturnType<typeof setInterval> | null = null;
   private quitting: Promise<void> | null = null;
   private launching = false;
   /** a composer send waits for the host's reply; enter again does nothing */
   private submitting = false;
+  /** a `/settings` change is on its way to the host and the config file */
+  private settingBusy = false;
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
   private launchGitSeq = 0;
@@ -581,8 +587,8 @@ export class TuiApp {
     this.host = init;
     this.state = initialState(init);
     this.status = programStatus(this.state, "idle");
-    const { composerStyle, panLocation } = init;
-    this.style = { composerStyle, panLocation };
+    const { composerStyle, panLocation, listRefreshMs } = init;
+    this.local = { composerStyle, panLocation, listRefreshMs };
     this.w = layout(renderer, frameOf(composerStyle), panLocation);
     this.wirePanes();
     this.wireComposer();
@@ -631,6 +637,9 @@ export class TuiApp {
     for (const timer of timers) {
       clearInterval(timer);
     }
+    if (this.listPoll) {
+      clearInterval(this.listPoll);
+    }
   }
 
   private listen() {
@@ -667,13 +676,20 @@ export class TuiApp {
   private poll() {
     this.guard(this.refreshUsage(false));
     this.guard(this.refreshGit());
+    this.pollList(this.local.listRefreshMs);
     return [
       setInterval(() => this.polled(async () => this.refreshUsage(false)), USAGE_REFRESH_MS),
       setInterval(() => this.polled(async () => this.refreshGit()), GIT_REFRESH_MS),
-      ...(this.host.listRefreshMs > 0
-        ? [setInterval(() => this.polled(async () => this.refresh()), this.host.listRefreshMs)]
-        : []),
     ];
+  }
+
+  /** The session list is re-read every `ms` from now on; 0 never. */
+  private pollList(ms: number) {
+    if (this.listPoll) {
+      clearInterval(this.listPoll);
+    }
+    this.listPoll = ms > 0 ? setInterval(() => this.polled(async () => this.refresh()), ms) : null;
+    this.local = { ...this.local, listRefreshMs: ms };
   }
 
   /** Polls skip while the host is lost or its state is reloading. */
@@ -1243,7 +1259,20 @@ export class TuiApp {
       this.state.notice = "no session is waiting for an answer";
       return;
     }
+    this.parkOwnerlessDraft();
     await this.reveal(id);
+  }
+
+  /** A jump never takes along text written for no session: it goes to the history, where ↑ recalls it. */
+  private parkOwnerlessDraft() {
+    const unsent = this.w.composer.plainText;
+    const kept = this.state.focus === "orchestrate" || this.state.marked.size > 0;
+    if (!unsent.trim() || kept || draftOwner(this.state) !== null) {
+      return;
+    }
+    remember(this.state.history, unsent);
+    this.setDraft("");
+    this.state.notice = "unsent text kept in history (↑ recalls it)";
   }
 
   /** Selects `id` in the session list, expanding collapsed parents and dropping a filter only if needed. */
@@ -2233,16 +2262,22 @@ export class TuiApp {
       this.toggleTimeline();
     }
     if (result.settings) {
-      this.openSettings(result.settings, result.host);
+      this.openSettings(result.settings);
     }
   }
 
   /** The panel takes the list's keys; the TUI's own values join the host's, a remote host's shown read-only. */
-  private openSettings(values: HostSettings, info: HostInfo | undefined) {
-    const { remote } = this.state;
-    const host = remote && info ? { alias: remote.alias, info } : null;
+  private openSettings({ values, models }: SettingsOpen) {
+    const { remote, profileProviders } = this.state;
+    const profiles = [...profileProviders.keys()];
     this.state.output = null;
-    this.state.settings = { values: { ...this.style, ...values }, row: 0, host };
+    this.state.settings = {
+      values: { ...this.local, ...values },
+      row: 0,
+      profiles,
+      models,
+      host: remote?.alias ?? null,
+    };
     this.setFocus("list");
   }
 
@@ -2273,26 +2308,62 @@ export class TuiApp {
   }
 
   /**
-   * The host takes a worktree change for this run, the composer a style or side one; the config file keeps both. A
-   * remote host's rows are read-only: only layout changes reach the laptop's config.
+   * The host takes a change to its rows for this run, the TUI one to its own; the config file keeps both. A remote
+   * host's rows are read-only: only the TUI's changes reach the laptop's config.
    */
   private async changeSetting(panel: SettingsPanel, delta: number) {
-    if (panel.host && onHostRow(panel)) {
-      this.state.notice = `host setting is read-only on ${panel.host.alias}`;
+    const patch = steppedSetting(panel, delta);
+    if (this.settingBusy || this.settingBlocked(panel) || Object.keys(patch).length === 0) {
       return;
     }
-    const patch = steppedSetting(panel, delta);
     const values = { ...panel.values, ...patch };
-    if (patch.worktree || patch.worktreeCleanup) {
-      if (this.blocked()) {
-        return;
-      }
-      await this.client.settings(patch);
-    } else {
-      this.relayout(values);
-    }
     this.state.settings = { ...panel, values };
+    this.settingBusy = true;
+    try {
+      await this.applySetting(panel, patch, values);
+    } catch (error) {
+      this.state.settings &&= { ...this.state.settings, values: panel.values };
+      throw error;
+    } finally {
+      this.settingBusy = false;
+    }
+  }
+
+  /** One change at a time: the host and the config file never see two overlap. */
+  private async applySetting(panel: SettingsPanel, patch: Partial<Settings>, values: Settings) {
+    if (onHostRow(panel)) {
+      await this.client.settings(patch);
+      this.useHostSettings(patch, values);
+    } else {
+      this.useLocalSettings(patch, values);
+    }
     await this.host.saveConfig(patch);
+  }
+
+  /** A host row changes only on a reachable host, never on a remote one. */
+  private settingBlocked(panel: SettingsPanel) {
+    if (!onHostRow(panel)) {
+      return false;
+    }
+    if (panel.host) {
+      this.state.notice = `host setting is read-only on ${panel.host}`;
+      return true;
+    }
+    return this.blocked();
+  }
+
+  /** New sessions and panchestrators the TUI starts take the host's changed defaults. */
+  private useHostSettings(patch: Partial<HostSettings>, values: HostSettings) {
+    this.state.permissions = patch.permissions ?? this.state.permissions;
+    this.state.panchestrator = panchestratorWith(this.state.panchestrator, values);
+  }
+
+  private useLocalSettings(patch: Partial<Settings>, values: Settings) {
+    if (patch.listRefreshMs === undefined) {
+      this.relayout(values);
+    } else {
+      this.pollList(patch.listRefreshMs);
+    }
   }
 
   /** A new composer area in the old one's place, the draft and the mascot carried over. */
@@ -2305,7 +2376,7 @@ export class TuiApp {
     this.mascot?.dock(input.slot, panLocation);
     w.composerRow.destroyRecursively();
     this.w = { ...w, ...composerWidgets(input), pan: panLocation };
-    this.style = { composerStyle, panLocation };
+    this.local = { ...this.local, composerStyle, panLocation };
     this.wireComposer();
     this.w.composer.setText(this.state.draft);
   }

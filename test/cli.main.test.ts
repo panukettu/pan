@@ -157,6 +157,29 @@ describe("pan CLI", () => {
     expect(JSON.parse((await cli(["config"], home)).stdout)).not.toHaveProperty("filter");
   });
 
+  test("a /settings `parent.key` lands inside its parent, the parent's other keys kept; null removes it", async () => {
+    const home = tempHome();
+    const file = path.join(home, "config.json");
+    const panchestrator = { profile: "codex", model: "gpt", effort: "high", maxAgents: 2 };
+    await Bun.write(file, JSON.stringify({ panchestrator }));
+    await saveConfig(home, {
+      "panchestrator.maxAgents": 6,
+      "panchestrator.model": null,
+      "panchestrator.effort": null,
+      "img.provider": "agy",
+    });
+    const saved = await Bun.file(file).json();
+    expect(saved).toMatchObject({
+      panchestrator: { profile: "codex", maxAgents: 6 },
+      img: { provider: "agy" },
+    });
+    expect(saved.panchestrator).not.toHaveProperty("model");
+    expect(saved.panchestrator).not.toHaveProperty("effort");
+    await Bun.write(file, JSON.stringify({ panchestrator: { model: "gpt" } }));
+    await saveConfig(home, { "panchestrator.model": null });
+    expect(await Bun.file(file).json()).not.toHaveProperty("panchestrator");
+  });
+
   test("when defaults change, the config file gets the changed and missing ones and keeps the rest, a newly tracked key set by hand too", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");

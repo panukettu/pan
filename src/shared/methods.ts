@@ -36,6 +36,7 @@ const METHOD_SET = {
   amphetamine: true,
   settings: true,
   pruneWorktrees: true,
+  catalog: true,
   version: true,
 } satisfies Record<PanMethod, true>;
 

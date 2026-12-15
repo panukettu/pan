@@ -697,12 +697,16 @@ describe("panchestrator core and MCP", () => {
     expect(world.opened.at(-1)?.bridge).toBeNull();
     await pan.release(roId);
 
-    // Kept /ask resumes writable (keep() clears readOnly)
+    // Kept /ask resumes writable
     const asked = await pan.ask({ cwd: repo, text: "FAST quick answer", keep: true });
     expect(asked.id).toBeTruthy();
     await pan.keep(asked.id!);
+    expect(world.opened.at(-1)).toMatchObject({ readOnly: false, permissions: "full" });
     await pan.send({ ids: [asked.id!], text: "FAST continue kept ask" });
-    expect(world.opened.at(-1)?.readOnly).toBe(false);
+    expect(world.opened.at(-1)).toMatchObject({
+      readOnly: false,
+      permissions: pan.config.permissions,
+    });
     await pan.release(asked.id!);
 
     // terminal() on a clean orchestrator worker keeps its worktree for the native CLI

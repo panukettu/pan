@@ -47,7 +47,7 @@ pan curate codex 2d                   # rename matching sessions via handyman (`
 pan config --write                    # then "worktree": "worktree" runs each new session in its own git worktree
 pan run 6fac96 compact                # a session's own command / skill as a turn
 pan handoff 6fac96 agy "execute this plan"               # handoff to another agent
-pan consult 6fac96 codex,agy "is this design sound?"      # claude uses codex/agy as read-only consult
+pan consult 6fac96 codex,agy "is this design sound?"      # claude consults codex/agy
 pan chestrator "split and implement feature X"            # orchestrator session coordinating workers (-p, -m, --max-agents, --no-wait)
 pan usage                             # check usages
 pan ask -p codex,claude "why is the sky blue"             # 1shots
@@ -107,10 +107,10 @@ Plain `pan` opens the host TUI (OpenTUI).
   (its worktree, if it has one). The first message carries the transcript (up to `handoffChars`), `git status`, and
   `TEXT` as the task (default: continue where the previous agent left off). The new session starts in the `/perm` mode,
   lists indented under its source, and gets selected.
-- `/consult P1,P2 [QUESTION]`: asks the named profiles read-only, with the selected session's transcript (up to `handoffChars`), then sends
+- `/consult P1,P2 [QUESTION]`: asks the named profiles, with the selected session's transcript (up to `handoffChars`), then sends
   their answers back to that session as a message (`N/M peers answered`). Without `QUESTION` they review the approach
   so far. CLI: `pan consult ID P1,P2 "QUESTION"`.
-- `/ask [P1,P2] QUESTION`: read-only answers from the named profiles, else `askProfile`, rendered as markdown above the composer while the transcript stays visible. `ctrl+y` dismisses it and deletes its session (also when `pan` quits); `opt+o` (`œ`) continues (lists its session); `opt+shift+o` (`Œ`) opens (lists and selects it). `opt+shift+o` sent as meta is `ESC O`, which terminals use as a key prefix, so type `Œ` or use the kitty protocol.
+- `/ask [P1,P2] QUESTION`: answers from the named profiles, else `askProfile`, rendered as markdown above the composer while the transcript stays visible. `ctrl+y` dismisses it and deletes its session (also when `pan` quits); `opt+o` (`œ`) continues (lists its session); `opt+shift+o` (`Œ`) opens (lists and selects it). `opt+shift+o` sent as meta is `ESC O`, which terminals use as a key prefix, so type `Œ` or use the kitty protocol.
 - `/img PROMPT`: generates an image into `img.dir` via `img.provider` (`openrouter` or `agy`'s `image-generator` subagent).
 - `/cd [DIR]`: sets the folder new sessions start in (`/new`, `/ask`, `/chestrator`), relative to the current one; `~`
   works, and no `DIR` means home. The list's top border `folder@branch` follows it.
@@ -133,7 +133,7 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `/perm ask|auto|full`: sets the selected session's permission mode (running or not; kept on resume) and the mode new sessions start in.
 - `/NAME ARGS`: runs one of the selected session's own commands or skills (claude slash commands, codex skills + `/compact`, agy commands) as a turn; suggested after `pan`'s own. `//NAME` sends it even when `pan` has a command of that name or the session doesn't list it.
 - `/amphetamine [on|off]`: toggles keeping macOS awake via `caffeinate -dimsu`, and blocks lid-closed sleep via `pmset -a disablesleep 1/0` when a passwordless sudoers rule is configured. Sleep restores automatically on toggle-off or daemon exit/crash. Shows `⚡ awake` / `⚡ awake+lid` in the status line (CLI: `pan amphetamine [on|off|status]`).
-- `/settings`: a panel in the transcript's place for `composerStyle`, `panLocation`, `worktree` and `worktreeCleanup`: ↑↓ picks, ←→ changes, esc closes. A change applies at once (the composer re-lays out; the host takes the worktree ones) and is saved to `config.json`. On a remote host only the layout rows change; see [Remote host](#remote-host).
+- `/settings`: a panel in the transcript's place: ↑↓ picks, ←→ changes, esc closes. The TUI's own rows are `composerStyle`, `panLocation` and `listRefreshMs`; the host's are `worktree`, `worktreeCleanup`, `permissions`, `askProfile` (cycles the configured profiles), `handoffChars`, `img.provider`, `panchestrator.profile`, `panchestrator.model`, `panchestrator.effort`, `panchestrator.maxAgents` and `panchestrator.worktree`. `panchestrator.model` cycles the models the profile offered when it last ran (`default` leaves it to the profile), `panchestrator.effort` the efforts that model takes; a new profile resets both and a new model drops an effort it doesn't take. A change applies at once (the composer re-lays out, the list re-reads on the new interval, the host uses the new default from its next request, and the TUI's new sessions and opt+p launches take `permissions` and the panchestrator's) and is saved to `config.json`, a nested key inside its parent. On a remote host only the TUI's rows change; see [Remote host](#remote-host).
 - `/version`: shows TUI and host version.
 
 #### Prompts
@@ -238,7 +238,7 @@ For a local development build, run `bun run --cwd desktop build`. This prepares 
 - The remote machine needs a running pan host (`pan serve`, or a session command there) of the same pan version, with `pan` in `~/.pan/bin`, `~/.local/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or the login `PATH`.
 - `pan discover` over SSH returns the host's port, version and token; the TUI then talks to it through its own loopback forward (`ControlMaster=no`, `ControlPath=none`, `ControlPersist=no`, so a shared connection can't keep it alive). The token stays in memory. Quitting closes the forward; remote sessions keep running. A failed connection never starts a local host.
 - Folders and Git are the host's: the TUI starts in the remote home, `/cd` resolves there (a missing folder keeps the current one), and `folder@branch` shows the remote branch. `!COMMAND` runs on the host; its panel names the alias (`[ALIAS] $ …`).
-- Settings: `worktree`, `worktreeCleanup`, `permissions` and `panchestrator` come from the host; `/settings` shows them read-only. Only `composerStyle`, `panLocation` and `filter` are saved to this machine's `config.json`. Categories aren't saved.
+- Settings: `permissions` and `panchestrator` come from the host; `/settings` shows the host's rows read-only. Only `composerStyle`, `panLocation`, `listRefreshMs` and `filter` are saved to this machine's `config.json`. Categories aren't saved.
 - Not supported (each says so): file drops, clipboard images, `o` native CLI, `O` Rex panes, `/editor`.
 - Connection, in the status line (the terminal title names the alias): `⇄ ALIAS · connected`, `⚠ ALIAS · syncing…` while a reconnect reloads, `⚠ ALIAS · reconnecting…`, `✗ ALIAS · disconnected`. Until connected and synced, sends, approvals and other host actions are blocked and the draft stays.
   - Reconnecting: transient failures retry with backoff (200 ms to 5 s), rediscovering the port and token, so a restarted host is found again; the version is checked, then sessions, prompts and the open transcript reload.

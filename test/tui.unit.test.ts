@@ -28,6 +28,7 @@ import {
   TURN_ANGRY_MS,
   TURN_CONFUSED_MS,
 } from "../src/tui/mascot.ts";
+import { type SettingsPanel, steppedSetting } from "../src/tui/settings.ts";
 import { choiceMatches, completeSlash } from "../src/tui/slash.ts";
 import {
   applyCurated,
@@ -147,6 +148,48 @@ const allow = (options: { id: string; kind: string }[]) =>
 function plain(text: StyledText) {
   return text.chunks.map((c) => c.text).join("");
 }
+
+describe("/settings steps", () => {
+  const values: SettingsPanel["values"] = {
+    composerStyle: "classic",
+    panLocation: "left",
+    listRefreshMs: 0,
+    worktree: "none",
+    worktreeCleanup: "keep",
+    permissions: "ask",
+    askProfile: "claude",
+    handoffChars: 48_000,
+    "img.provider": "agy",
+    "panchestrator.profile": "claude",
+    "panchestrator.model": null,
+    "panchestrator.effort": "high",
+    "panchestrator.maxAgents": 4,
+    "panchestrator.worktree": "worktree",
+  };
+  const model = (name: string, efforts: string[]) => ({ name, label: name, id: name, efforts });
+  const panel = (
+    row: number,
+    models: SettingsPanel["models"],
+    profiles = ["claude"],
+  ): SettingsPanel => ({
+    values,
+    row,
+    profiles,
+    models,
+    host: null,
+  });
+  const MODEL_ROW = 10;
+
+  test("a catalog model named default is left out: null already is the default", () => {
+    const models = { claude: [model("default", ["high"]), model("opus", ["high", "max"])] };
+    expect(steppedSetting(panel(MODEL_ROW, models), 1)).toEqual({ "panchestrator.model": "opus" });
+  });
+
+  test("a row with one choice changes nothing, so it resets nothing", () => {
+    expect(steppedSetting(panel(MODEL_ROW, {}), 1)).toEqual({});
+    expect(steppedSetting(panel(MODEL_ROW - 1, {}), 1)).toEqual({});
+  });
+});
 
 describe("shell panel", () => {
   test.each([44, 20])("fits every remote row in %i cells even with a long status", (width) => {

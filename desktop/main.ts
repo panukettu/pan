@@ -95,7 +95,8 @@ async function settings(patch?: Partial<HostSettings>) {
   }
   local();
   const next = await current().settings(patch);
-  await saveConfig(home, next);
+  const changed = Object.entries(next).filter(([key]) => Object.hasOwn(patch, key));
+  await saveConfig(home, Object.fromEntries(changed));
   return next;
 }
 
@@ -200,6 +201,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
       amphetamine: async (input) => current().amphetamine(input),
       hostInfo: async () => current().hostInfo(),
       groups: async () => current().groups(),
+      catalog: async () => current().catalog(),
       pending: async () => current().pending(),
       pruneWorktrees: async () => current().pruneWorktrees(),
       version: async () => current().version(),

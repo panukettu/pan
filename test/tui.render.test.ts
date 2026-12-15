@@ -984,6 +984,26 @@ describe("prompts", () => {
     expect((await r.pan.detail(claude)).items.at(-1)).toMatchObject({ kind: "assistant" });
   });
 
+  test("ctrl+g never carries text written for no session to the one it jumps to; ↑ recalls it", async () => {
+    const r = await rig(100);
+    const claude = await startPermit(r);
+    r.t.mockInput.pressKey("A", { shift: true });
+    await r.until((f) => f.includes("archived"), "archived view, nothing selected");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("for a new session");
+    await r.until((f) => composerRow(f).includes("for a new session"), "the draft");
+    r.t.mockInput.pressKey("g", { ctrl: true });
+    const jumped = await r.until((f) => f.includes("/1  Allow ctrl+y"), "jumped");
+    expect(composerRow(jumped)).not.toContain("for a new session");
+    r.t.mockInput.pressEnter();
+    r.t.mockInput.pressArrow("up");
+    await r.until((f) => composerRow(f).includes("for a new session"), "recalled");
+    const sent = (await r.pan.detail(claude)).items.flatMap((i) =>
+      i.kind === "user" ? [i.text] : [],
+    );
+    expect(sent).not.toContain("for a new session");
+  });
+
   test("prompts with the same id in two sessions each ring and resolve apart", async () => {
     const r = await rig(100);
     await r.pan.start({
@@ -2448,8 +2468,7 @@ test("/settings changes the composer's style live, the host's worktree mode, and
   await r.until((f) => f.includes("› composerStyle") && f.includes("worktreeCleanup"), "the panel");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ docked ›") && f.includes("├"), "the docked composer");
-  r.t.mockInput.pressArrow("down");
-  r.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 3; i++) r.t.mockInput.pressArrow("down");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ worktree ›"), "worktree picked");
   expect(r.pan.config.worktree).toBe("worktree");
@@ -2459,6 +2478,86 @@ test("/settings changes the composer's style live, the host's worktree mode, and
   r.t.mockInput.pressEnter();
   await r.t.mockInput.typeText("after");
   await r.until((f) => f.includes("› after"), "the new composer takes typing");
+});
+
+test("/settings rows for the host's defaults take effect in the running host and the TUI", async () => {
+  const r = await rig(120, { height: 34 });
+  const pick = async (downs: number, shown: string) => {
+    for (let i = 0; i < downs; i++) r.t.mockInput.pressArrow("down");
+    r.t.mockInput.pressArrow("right");
+    await r.until((f) => f.includes(`‹ ${shown} ›`), shown);
+  };
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
+  await pick(2, "0");
+  await pick(3, "auto");
+  await pick(1, "agy");
+  await pick(1, "24000");
+  await pick(1, "agy");
+  await pick(4, "6");
+  expect(r.pan.config).toMatchObject({
+    permissions: "auto",
+    askProfile: "agy",
+    handoffChars: 24_000,
+    img: { provider: "agy", model: "x" },
+    panchestrator: { profile: "claude", maxAgents: 6, worktree: "worktree" },
+  });
+  expect(r.patches).toEqual([
+    { listRefreshMs: 0 },
+    { permissions: "auto" },
+    { askProfile: "agy" },
+    { handoffChars: 24_000 },
+    { "img.provider": "agy" },
+    { "panchestrator.maxAgents": 6 },
+  ]);
+  r.t.mockInput.pressEscape();
+  await r.until((f) => !f.includes("panchestrator.worktree"), "the panel closed");
+  r.t.mockInput.pressKey("p", { meta: true });
+  await r.until((f) => f.includes(" panchestrator ") && f.includes("max 6"), "the launch's max");
+});
+
+test("/settings picks the panchestrator's profile, then a model and effort from that profile's saved catalog", async () => {
+  const r = await rig(120, { height: 34 });
+  await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "FAST models" });
+  const step = async (downs: number, arrow: "left" | "right", shown: string) => {
+    for (let i = 0; i < downs; i++) r.t.mockInput.pressArrow(downs > 0 ? "down" : "up");
+    r.t.mockInput.pressArrow(arrow);
+    return r.until((f) => f.includes(`‹ ${shown} ›`), shown);
+  };
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("panchestrator.effort"), "the panel");
+  await step(10, "right", "fake-opus");
+  await step(1, "right", "low");
+  r.t.mockInput.pressArrow("up");
+  const haiku = await step(0, "right", "fake-haiku");
+  expect(haiku).toMatch(/panchestrator\.effort +default/u);
+  expect(r.pan.config.panchestrator).toMatchObject({ profile: "claude", model: "fake-haiku" });
+  expect(r.pan.config.panchestrator.effort).toBeUndefined();
+  r.t.mockInput.pressArrow("up");
+  const codex = await step(0, "right", "codex");
+  expect(codex).toMatch(/panchestrator\.model +default/u);
+  expect(r.pan.config.panchestrator).toEqual({
+    profile: "codex",
+    maxAgents: 4,
+    worktree: "worktree",
+  });
+  expect(r.patches).toEqual([
+    { "panchestrator.model": "fake-opus" },
+    { "panchestrator.effort": "low" },
+    { "panchestrator.model": "fake-haiku", "panchestrator.effort": null },
+    { "panchestrator.profile": "codex", "panchestrator.model": null, "panchestrator.effort": null },
+  ]);
+  r.t.mockInput.pressEscape();
+  await r.until((f) => !f.includes("panchestrator.effort"), "the panel closed");
+  r.t.mockInput.pressKey("p", { meta: true });
+  await r.until(
+    (f) => f.includes(" panchestrator ") && f.includes("codex"),
+    "opt+p launches codex",
+  );
 });
 
 test("panLocation right: the mascot sits right of the composer, and at the right end of a docked panel", async () => {

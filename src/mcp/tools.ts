@@ -252,7 +252,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "ask_agents",
     description:
-      "Ask other coding agents (Claude Code, Codex, Antigravity…) for their opinion. They run read-only in your working folder and, by default, see your conversation so far. Returns each agent's answer.",
+      "Ask other coding agents (Claude Code, Codex, Antigravity…) for their opinion. They run in your working folder, told not to change anything (`instructions.ask`), and, by default, see your conversation so far. Returns each agent's answer. Use this, or start_sessions for reviews, instead of running the claude, codex or agy CLIs yourself: sessions pan starts are tracked as yours.",
     inputSchema: {
       type: "object",
       properties: {
@@ -281,7 +281,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "start_sessions",
     description:
-      "Start new agent sessions with a prompt, without your context. Defaults to your working folder.",
+      'Start new agent sessions with a prompt, without your context. Defaults to your working folder. They are listed under your session and you can read, wait for, message and release them. For a code review, start the reviewers here with worktree: "none" (a new worktree lacks your uncommitted changes), name what to review (e.g. `git diff`, `git diff main...HEAD`) and tell them not to edit; never run `codex review` or another agent CLI from your shell.',
     inputSchema: {
       type: "object",
       properties: {
@@ -298,7 +298,7 @@ export const TOOLS: ToolDef[] = [
         read_only: {
           type: "boolean",
           description:
-            'Run workers read-only (no edits); defaults worktree to "none" unless explicitly set.',
+            'Run workers read-only (no edits); defaults worktree to "none" unless explicitly set. Read-only claude workers have no shell, so they cannot run git diff; leave it off for reviews.',
         },
       },
       required: ["agents", "prompt"],

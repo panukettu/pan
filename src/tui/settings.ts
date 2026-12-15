@@ -2,169 +2,251 @@ import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import {
   COMPOSER_STYLES,
+  IMG_PROVIDERS,
   PAN_LOCATIONS,
+  PERMISSION_MODES,
   WORKTREE_CLEANUPS,
   WORKTREE_MODES,
 } from "../shared/modes.ts";
-import type { HostInfo, PanchestratorConfig, Settings } from "../types.ts";
+import type { ModelCatalogMap, SessionModel, Settings } from "../types.ts";
 import { TONE, chunk } from "./theme.ts";
+
+/** The `/settings` panel: the values it shows, the row its cursor is on, the profiles a profile row cycles through. */
+export interface SettingsPanel {
+  values: Settings;
+  row: number;
+  profiles: string[];
+  /** the models each profile last offered: the panchestrator's model and effort rows cycle through them */
+  models: ModelCatalogMap;
+  /** a remote host's alias: its rows are shown, never changed or saved from the TUI */
+  host: string | null;
+}
 
 /** One `/settings` row: a config key, the values it cycles through, and what it sets. */
 interface SettingRow<K extends keyof Settings> {
   key: K;
-  choices: readonly Settings[K][];
+  choices: (panel: SettingsPanel) => readonly Settings[K][];
   about: string;
 }
 
 type AnyRow = { [K in keyof Settings]: SettingRow<K> }[keyof Settings];
 
-/** A remote host's defaults: shown under its alias, never changed or saved from the TUI. */
-export interface HostRows {
-  alias: string;
-  info: HostInfo;
+const DEFAULT = "default";
+const LIST_REFRESHES = [0, 5000, 10_000, 30_000, 60_000];
+const HANDOFF_CHARS = [24_000, 48_000, 96_000, 192_000];
+const MAX_AGENTS = [1, 2, 3, 4, 6, 8];
+
+/** The counts, `value` among them. */
+function counts(list: number[], value: number) {
+  return [...new Set([...list, value])].toSorted((a, b) => a - b);
 }
 
-/** The `/settings` panel: the values it shows, the row its cursor is on, a remote host's read-only rows. */
-export interface SettingsPanel {
-  values: Settings;
-  row: number;
-  host: HostRows | null;
+/** null (the default), then `names`, `value` among them; a name "default" would read as null, so it's left out. */
+function named(names: string[], value: string | null) {
+  return [...new Set([null, ...names.filter((n) => n !== DEFAULT), value])];
 }
 
-/** The laptop's layout preferences; the config file keeps them. */
-const LAYOUT_ROWS: AnyRow[] = [
-  { key: "composerStyle", choices: COMPOSER_STYLES, about: "the composer's layout" },
+function orchestratorModels({ models, values }: SettingsPanel) {
+  return models[values["panchestrator.profile"]] ?? [];
+}
+
+/** The efforts the panchestrator's model takes; with the default model, those any of the profile's models take. */
+function orchestratorEfforts(panel: SettingsPanel, model: string | null) {
+  const models = orchestratorModels(panel);
+  const picked = models.filter((m) => m.name === model || m.id === model);
+  return [...new Set((model === null ? models : picked).flatMap((m: SessionModel) => m.efforts))];
+}
+
+/** The laptop's own: the TUI applies them, this machine's config file keeps them. */
+const LOCAL_ROWS: AnyRow[] = [
+  { key: "composerStyle", choices: () => COMPOSER_STYLES, about: "the composer's layout" },
   {
     key: "panLocation",
-    choices: PAN_LOCATIONS,
+    choices: () => PAN_LOCATIONS,
     about: "the side of the composer the mascot is on",
+  },
+  {
+    key: "listRefreshMs",
+    choices: ({ values }) => counts(LIST_REFRESHES, values.listRefreshMs),
+    about: "how often the session list is re-read",
   },
 ];
 
-const ROWS: AnyRow[] = [
-  ...LAYOUT_ROWS,
+/** The host's defaults: it applies them as it runs. */
+const HOST_ROWS: AnyRow[] = [
   {
     key: "worktree",
-    choices: WORKTREE_MODES,
+    choices: () => WORKTREE_MODES,
     about: "new sessions run in the folder (none) or each in a worktree",
   },
   {
     key: "worktreeCleanup",
-    choices: WORKTREE_CLEANUPS,
+    choices: () => WORKTREE_CLEANUPS,
     about: "release keeps a session's worktree, or deletes it when clean",
+  },
+  { key: "permissions", choices: () => PERMISSION_MODES, about: "the mode new sessions start in" },
+  { key: "askProfile", choices: ({ profiles }) => profiles, about: "/ask's profile unless named" },
+  {
+    key: "handoffChars",
+    choices: ({ values }) => counts(HANDOFF_CHARS, values.handoffChars),
+    about: "the transcript a handoff carries, in characters",
+  },
+  { key: "img.provider", choices: () => IMG_PROVIDERS, about: "what /img generates with" },
+  {
+    key: "panchestrator.profile",
+    choices: ({ profiles }) => profiles,
+    about: "the profile opt+p launches; its model and effort go back to the default",
+  },
+  {
+    key: "panchestrator.model",
+    choices: (panel) =>
+      named(
+        orchestratorModels(panel).map((m) => m.name),
+        panel.values["panchestrator.model"],
+      ),
+    about: "the panchestrator's model, from the profile's last-seen models",
+  },
+  {
+    key: "panchestrator.effort",
+    choices: (panel) =>
+      named(
+        orchestratorEfforts(panel, panel.values["panchestrator.model"]),
+        panel.values["panchestrator.effort"],
+      ),
+    about: "the panchestrator's effort, among those its model takes",
+  },
+  {
+    key: "panchestrator.maxAgents",
+    choices: ({ values }) => counts(MAX_AGENTS, values["panchestrator.maxAgents"]),
+    about: "the workers a panchestrator may run",
+  },
+  {
+    key: "panchestrator.worktree",
+    choices: () => WORKTREE_MODES,
+    about: "a panchestrator's workers share the folder, or each get a worktree",
   },
 ];
 
-/** A row shown, not changed: a remote host's default. */
-interface FixedRow {
-  key: string;
-  value: string;
-  about: string;
-}
+const ROWS: AnyRow[] = [...LOCAL_ROWS, ...HOST_ROWS];
 
 const NL = "\n";
 const CURSOR = "› ";
 const INDENT = "  ";
 const KEY_CELLS = Math.max(...ROWS.map((r) => r.key.length)) + INDENT.length;
-const VALUE_CELLS = Math.max(...ROWS.flatMap((r) => r.choices.map((c) => c.length))) + 6;
 const TITLE = "settings · ↑↓ pick · ←→ change · esc closes · each change is saved to config.json";
 const REMOTE_TITLE =
-  "settings · ↑↓ pick · ←→ change · esc closes · layout is saved to this laptop's config.json";
+  "settings · ↑↓ pick · ←→ change · esc closes · this laptop's rows are saved to its config.json";
 
-function panchestratorText({ profile, model, maxAgents, worktree }: PanchestratorConfig) {
-  return `${model ? `${profile}/${model}` : profile} · max ${maxAgents} · ${worktree}`;
-}
-
-function fixedRows({ info }: HostRows): FixedRow[] {
-  return [
-    { key: "worktree", value: info.worktree, about: "new sessions' folder or worktree" },
-    { key: "worktreeCleanup", value: info.worktreeCleanup, about: "what release does" },
-    { key: "permissions", value: info.permissions, about: "the mode new sessions start in" },
-    {
-      key: "panchestrator",
-      value: panchestratorText(info.panchestrator),
-      about: "what opt+p launches",
-    },
-  ];
-}
-
-/** Rows the panel changes: only the layout ones on a remote host. */
-function editable(panel: SettingsPanel) {
-  return panel.host ? LAYOUT_ROWS : ROWS;
-}
-
-function rowCount(panel: SettingsPanel) {
-  return editable(panel).length + (panel.host ? fixedRows(panel.host).length : 0);
-}
-
-/** The cursor is on one of a remote host's rows. */
+/** The cursor is on one of the host's rows. */
 export function onHostRow(panel: SettingsPanel) {
-  return panel.row >= editable(panel).length;
+  return panel.row >= LOCAL_ROWS.length;
 }
 
 /** The panel with its cursor `delta` rows on, around. */
 export function movedPanel(panel: SettingsPanel, delta: number): SettingsPanel {
-  const count = rowCount(panel);
+  const count = ROWS.length;
   return { ...panel, row: (panel.row + delta + count) % count };
 }
 
-function stepped<K extends keyof Settings>(row: SettingRow<K>, values: Settings, delta: number) {
-  const { length } = row.choices;
-  const at = row.choices.indexOf(values[row.key]);
-  const next = row.choices[(at + delta + length) % length];
+function stepped<K extends keyof Settings>(
+  row: SettingRow<K>,
+  panel: SettingsPanel,
+  delta: number,
+) {
+  const choices = row.choices(panel);
+  const { length } = choices;
+  const at = choices.indexOf(panel.values[row.key]);
+  const next = choices[(at + delta + length) % length];
   const patch: Partial<Settings> = {};
-  if (next !== undefined) {
+  if (next !== undefined && next !== panel.values[row.key]) {
     patch[row.key] = next;
   }
   return patch;
 }
 
-/** The change that steps the cursor row's value `delta` choices on, around. */
+/** The change that steps the cursor row's value `delta` choices on, around, and what it leaves invalid. */
 export function steppedSetting(panel: SettingsPanel, delta: number): Partial<Settings> {
-  const row = editable(panel)[panel.row];
-  return row ? stepped(row, panel.values, delta) : {};
+  const row = ROWS[panel.row];
+  const patch = row ? stepped(row, panel, delta) : {};
+  return { ...patch, ...orchestratorFollow(panel, patch) };
 }
 
-function rowChunks(row: AnyRow, values: Settings, picked: boolean): TextChunk[] {
-  const value = values[row.key];
-  const shown = picked ? `‹ ${value} ›` : `  ${value}`;
-  const key = `${picked ? CURSOR : INDENT}${row.key}`.padEnd(KEY_CELLS + INDENT.length);
+/** A new panchestrator profile resets its model and effort; a new model drops an effort it doesn't take. */
+function orchestratorFollow(panel: SettingsPanel, patch: Partial<Settings>): Partial<Settings> {
+  if (patch["panchestrator.profile"] !== undefined) {
+    return { "panchestrator.model": null, "panchestrator.effort": null };
+  }
+  const model = patch["panchestrator.model"];
+  const effort = panel.values["panchestrator.effort"];
+  if (model === undefined || effort === null) {
+    return {};
+  }
+  return orchestratorEfforts(panel, model).includes(effort) ? {} : { "panchestrator.effort": null };
+}
+
+/** A value as the panel shows it; null is the default. */
+function shownValue(value: Settings[keyof Settings]) {
+  return value === null ? DEFAULT : String(value);
+}
+
+/** Cells for the widest value any row shows, picked. */
+function valueCells(panel: SettingsPanel) {
+  const shown = ROWS.flatMap((r) => [...r.choices(panel), panel.values[r.key]]);
+  return Math.max(...shown.map((value) => shownValue(value).length)) + 6;
+}
+
+interface RowView {
+  row: AnyRow;
+  panel: SettingsPanel;
+  picked: boolean;
+}
+
+function keyCell({ row, picked }: RowView) {
+  return `${picked ? CURSOR : INDENT}${row.key}`.padEnd(KEY_CELLS + INDENT.length);
+}
+
+function rowChunks(view: RowView): TextChunk[] {
+  const { row, panel, picked } = view;
+  const value = shownValue(panel.values[row.key]);
+  const shown = (picked ? `‹ ${value} ›` : `  ${value}`).padEnd(valueCells(panel));
   return [
-    picked ? bold(TONE.accent.fg(key)) : TONE.cream.fg(key),
-    picked ? bold(TONE.accent.fg(shown.padEnd(VALUE_CELLS))) : chunk(shown.padEnd(VALUE_CELLS)),
+    picked ? bold(TONE.accent.fg(keyCell(view))) : TONE.cream.fg(keyCell(view)),
+    picked ? bold(TONE.accent.fg(shown)) : chunk(shown),
     TONE.subtle.fg(row.about),
     chunk(NL),
   ];
 }
 
-function fixedChunks(row: FixedRow, alias: string, picked: boolean): TextChunk[] {
-  const key = `${picked ? CURSOR : INDENT}${row.key}`.padEnd(KEY_CELLS + INDENT.length);
+function fixedChunks(view: RowView, alias: string): TextChunk[] {
+  const { row, panel, picked } = view;
+  const key = keyCell(view);
   return [
     picked ? bold(TONE.subtle.fg(key)) : TONE.subtle.fg(key),
-    TONE.cream.fg(`  ${row.value}`.padEnd(VALUE_CELLS)),
+    TONE.cream.fg(`  ${shownValue(panel.values[row.key])}`.padEnd(valueCells(panel))),
     TONE.yellow.fg(`read-only on ${alias}`),
     TONE.subtle.fg(` · ${row.about}`),
     chunk(NL),
   ];
 }
 
+function rowView(panel: SettingsPanel, row: AnyRow, at: number): RowView {
+  return { row, panel, picked: at === panel.row };
+}
+
 function hostChunks(panel: SettingsPanel): TextChunk[] {
+  const views = HOST_ROWS.map((r, i) => rowView(panel, r, LOCAL_ROWS.length + i));
   const { host } = panel;
   if (!host) {
-    return [];
+    return views.flatMap((view) => rowChunks(view));
   }
-  const first = editable(panel).length;
-  const rows = fixedRows(host).flatMap((r, i) =>
-    fixedChunks(r, host.alias, first + i === panel.row),
-  );
-  const head = `${host.alias} · the host's defaults, read-only here`;
+  const head = `${host} · the host's defaults, read-only here`;
+  const rows = views.flatMap((view) => fixedChunks(view, host));
   return [chunk(NL), TONE.subtle.fg(head), chunk(NL), ...rows];
 }
 
-/** The panel as the transcript shows it: a title line, then a row per setting, then a remote host's rows. */
+/** The panel as the transcript shows it: a title line, then a row per setting, a remote host's read-only. */
 export function settingsText(panel: SettingsPanel) {
-  const { values, row } = panel;
-  const rows = editable(panel).flatMap((r, i) => rowChunks(r, values, i === row));
+  const rows = LOCAL_ROWS.flatMap((r, i) => rowChunks(rowView(panel, r, i)));
   const title = bold(TONE.cream.fg(panel.host ? REMOTE_TITLE : TITLE));
   return new StyledText([title, chunk(NL + NL), ...rows, ...hostChunks(panel)]);
 }

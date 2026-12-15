@@ -598,22 +598,19 @@ describe("remote mode", () => {
     r.t.mockInput.pressKey("/");
     await r.t.mockInput.typeText("settings");
     r.t.mockInput.pressEnter();
-    const panel = await r.until((f) => f.includes("panchestrator"), "the panel");
+    const panel = await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
     expect(panel).toContain(`read-only on ${ALIAS}`);
     expect(panel).toMatch(/permissions +ask/u);
-    expect(panel).toContain("claude · max 4 · worktree");
-    r.t.mockInput.pressArrow("down");
-    r.t.mockInput.pressArrow("down");
+    expect(panel).toMatch(/panchestrator\.maxAgents +4/u);
+    for (let i = 0; i < 4; i++) r.t.mockInput.pressArrow("down");
     r.t.mockInput.pressArrow("right");
     await r.until((f) => f.includes(`host setting is read-only on ${ALIAS}`), "read-only");
-    expect(r.remote.count("settings")).toBe(0);
     expect(r.patches).toEqual([]);
-    r.t.mockInput.pressArrow("up");
-    r.t.mockInput.pressArrow("up");
+    for (let i = 0; i < 4; i++) r.t.mockInput.pressArrow("up");
     r.t.mockInput.pressArrow("right");
     await r.until((f) => f.includes("‹ docked ›"), "the layout change");
     expect(r.patches).toEqual([{ composerStyle: "docked" }]);
-    expect(r.remote.count("settings")).toBe(0);
+    expect(r.remote.calls.get("settings")).toEqual([[]]);
   });
 });
 

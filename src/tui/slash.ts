@@ -8,10 +8,10 @@ export const COMMANDS = {
     usage: "PROFILE TEXT",
     about: "continue the selected session's task in another agent",
   },
-  consult: { usage: "P1,P2 QUESTION", about: "read-only peer opinions, sent back to the session" },
+  consult: { usage: "P1,P2 QUESTION", about: "peer opinions, sent back to the session" },
   ask: {
     usage: "[P1,P2] QUESTION",
-    about: "read-only answers above the composer; askProfile unless named",
+    about: "answers above the composer; askProfile unless named",
   },
   answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
   timeline: { usage: "", about: "browse the selected session one step per row" },

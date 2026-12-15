@@ -22,6 +22,7 @@ interface State {
   marked: string[];
   pending: PendingPrompt[];
   host: HostInfo | null;
+  hostSettings: HostSettings | null;
   remote: string;
   cwd: string;
   awake: AmphetamineState;
@@ -133,6 +134,7 @@ class Desk {
   private state: State = {
     sessions: [],
     host: null,
+    hostSettings: null,
     remote: "",
     cwd: "",
     marked: [],
@@ -165,10 +167,7 @@ class Desk {
   setCwd = (cwd: string) => this.patch({ cwd });
 
   settings = async (patch: Partial<HostSettings>) => {
-    const settings = await this.api.settings(patch);
-    if (this.state.host) {
-      this.patch({ host: { ...this.state.host, ...settings } });
-    }
+    this.patch({ hostSettings: await this.api.settings(patch) });
   };
   snapshot = () => this.state;
   subscribe = (notify: () => void) => {
@@ -192,8 +191,9 @@ class Desk {
   };
 
   private async synchronize(epoch: number) {
-    const [host, version, awake] = await Promise.all([
+    const [host, hostSettings, version, awake] = await Promise.all([
       this.api.hostInfo(),
+      this.api.settings(),
       this.api.version(),
       this.api.amphetamine(),
     ]);
@@ -201,7 +201,7 @@ class Desk {
       return;
     }
     const cwd = this.state.cwd || host.homeDir;
-    this.patch({ host, version, cwd, awake });
+    this.patch({ host, hostSettings, version, cwd, awake });
     const { selected } = this.state;
     const ok = await this.loadSessions();
     if (ok && selected && selected === this.state.selected) {

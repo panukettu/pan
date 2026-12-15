@@ -30,7 +30,13 @@ test("host settings change how the daemon starts worktrees", async () => {
     await page.waitForFunction(() =>
       document.querySelector("input[aria-label='clean up merged worktrees']:enabled:checked"),
     );
-    expect(await pan.settings()).toEqual({ worktree: "worktree", worktreeCleanup: "delete" });
+    expect(await pan.settings()).toMatchObject({ worktree: "worktree", worktreeCleanup: "delete" });
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    expect(await page.getByLabel("new worktrees").isChecked()).toBe(true);
+    expect(await page.getByLabel("clean up merged worktrees").isChecked()).toBe(true);
   });
 }, 15000);
 

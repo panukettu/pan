@@ -461,7 +461,7 @@ export interface GitInfo {
   behind: number;
 }
 
-export interface HostInfo extends HostSettings {
+export interface HostInfo {
   homeDir: string;
   username: string;
   permissions: PermissionMode;
@@ -532,10 +532,12 @@ export interface PanApi {
   pending: () => Promise<PendingPrompt[]>;
   terminal: (id: string) => Promise<TerminalCommand>;
   amphetamine: (active?: boolean) => Promise<AmphetamineState>;
-  /** the host's worktree settings, the given ones changed first (for this run; the config file is the caller's) */
+  /** the host's `/settings` values, the given ones changed first (for this run; the config file is the caller's) */
   settings: (patch?: Partial<HostSettings>) => Promise<HostSettings>;
   /** removes clean, unused pan worktrees and branches already merged into their base */
   pruneWorktrees: () => Promise<PruneResult>;
+  /** the models each profile offered when it last ran */
+  catalog: () => Promise<ModelCatalogMap>;
   version: () => Promise<string>;
 }
 
@@ -771,6 +773,24 @@ export interface HandymanConfig {
 export interface InstructionsConfig {
   /** how `curate` names a session: its reply's first line (bar a `category:` line) is the name */
   curator: string;
+  /** appended to every `ask` and `consult` prompt; those run with full permissions, so this is all that keeps them from editing */
+  ask: string;
+  /** opens a `consult` prompt, before the source session's transcript */
+  consult: string;
+  /** the `consult` question when none is given */
+  consultQuestion: string;
+  /** opens a `handoff` prompt, before the source session's transcript */
+  handoff: string;
+  /** the `handoff` task when none is given */
+  handoffTask: string;
+  /** the panchestrator instructions sent before the task */
+  orchestrator: string;
+  /** added to `orchestrator` when workers run in worktrees */
+  orchestratorWorktree: string;
+  /** added to `orchestrator` when workers share the working folder */
+  orchestratorShared: string;
+  /** how `enhance` rewrites a draft; the draft follows it */
+  enhance: string;
 }
 
 export interface Config {
@@ -797,14 +817,29 @@ export interface Config {
   panLocation: PanLocation;
 }
 
-/** The config values the TUI's `/settings` shows and changes. */
-export type Settings = Pick<
-  Config,
-  "composerStyle" | "panLocation" | "worktree" | "worktreeCleanup"
->;
+/** The config values `/settings` changes that only the TUI reads: they are this machine's. */
+export type LocalSettings = Pick<Config, "composerStyle" | "panLocation" | "listRefreshMs">;
 
-/** Those the host applies: new sessions' worktree mode, and what `release` does with a worktree. */
-export type HostSettings = Pick<Settings, "worktree" | "worktreeCleanup">;
+/** Those the host applies as it runs; a nested key is written `parent.key`. */
+export type HostSettings = Pick<
+  Config,
+  "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars"
+> & {
+  "img.provider": ImgProvider;
+  "panchestrator.profile": string;
+  /** null: the profile's default model */
+  "panchestrator.model": string | null;
+  /** null: the model's default effort */
+  "panchestrator.effort": string | null;
+  "panchestrator.maxAgents": number;
+  "panchestrator.worktree": WorktreeMode;
+};
+
+/** The models each profile last offered, by profile id. */
+export type ModelCatalogMap = Record<string, SessionModel[]>;
+
+/** The config values the TUI's `/settings` shows and changes. */
+export type Settings = LocalSettings & HostSettings;
 
 /** Keys the TUI writes to the config file; null removes the key (the default filter, say). */
 export type ConfigPatch = Partial<Settings> & { filter?: string | null };

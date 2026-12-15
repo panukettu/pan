@@ -89,9 +89,39 @@ describe("host defaults and paths over the websocket API", () => {
       username: userInfo().username,
       permissions: config.permissions,
       panchestrator: config.panchestrator,
-      worktree: config.worktree,
-      worktreeCleanup: config.worktreeCleanup,
     });
+  });
+
+  test("settings changes the host's defaults for this run, a nested one beside its siblings; an unknown profile fails", async () => {
+    const before = await client.settings();
+    expect(before).toMatchObject({ askProfile: "codex", "img.provider": "openrouter" });
+    const after = await client.settings({ "img.provider": "agy", askProfile: "work" });
+    expect(after).toEqual({ ...before, "img.provider": "agy", askProfile: "work" });
+    expect(config.img).toEqual({ provider: "agy", model: "x", dir: home });
+    await expect(client.settings({ askProfile: "nobody" })).rejects.toThrow("nobody");
+    await expect(client.settings({ "panchestrator.profile": "nobody" })).rejects.toThrow("nobody");
+    const picked = { "panchestrator.model": "fake-opus", "panchestrator.effort": "max" };
+    expect(await client.settings(picked)).toMatchObject(picked);
+    expect(config.panchestrator).toMatchObject({ model: "fake-opus", effort: "max" });
+    const unset = { "panchestrator.model": null, "panchestrator.effort": null };
+    expect(await client.settings(unset)).toMatchObject(unset);
+    expect(config.panchestrator).not.toHaveProperty("model");
+    await expect(client.settings({ "panchestrator.model": 5 as never })).rejects.toThrow("a name");
+    await expect(client.settings({ "panchestrator.maxAgents": 0 })).rejects.toThrow("maxAgents");
+    expect(await client.settings(before)).toEqual(before);
+  });
+
+  test("settings reads and changes other keys while askProfile names a profile that isn't loaded", async () => {
+    const asked = config.askProfile;
+    config.askProfile = "zai";
+    try {
+      expect(await client.settings()).toMatchObject({ askProfile: "zai" });
+      expect(await client.settings({ worktree: config.worktree })).toMatchObject({
+        askProfile: "zai",
+      });
+    } finally {
+      config.askProfile = asked;
+    }
   });
 
   test("resolves directories on the host and names invalid paths", async () => {
@@ -202,7 +232,7 @@ describe("pan core over the websocket API", () => {
     expect(brief).toContain("Your task now: implement it");
   });
 
-  test("consult asks peers read-only with context and delivers the answers back", async () => {
+  test("consult asks peers with full permissions and a no-edit prompt and delivers the answers back", async () => {
     const source = await startOne("pick a database");
     const results = await client.consult({
       id: source,
@@ -214,9 +244,16 @@ describe("pan core over the websocket API", () => {
       ["codex", true],
       ["agy", true],
     ]);
-    expect(results[0]?.text).toContain("codex heard: Another coding agent (claude)");
+    expect(results[0]?.text).toContain("codex heard: Another coding agent wants");
     const asks = world.opened.slice(-2);
-    expect(asks.every((o) => o.ephemeral && o.readOnly && o.bridge === null)).toBe(true);
+    expect(
+      asks.every(
+        (o) => o.ephemeral && !o.readOnly && o.permissions === "full" && o.bridge === null,
+      ),
+    ).toBe(true);
+    expect(world.sent.findLast((s) => s.provider === "agy")?.text).toContain(
+      "Answer only: do not create",
+    );
     const delivered = world.sent.findLast((s) => s.provider === "claude")?.text ?? "";
     expect(delivered).toContain("Opinions from other agents on: sqlite ok?");
     expect((await client.sessions()).some((s) => s.ephemeral)).toBe(false);
@@ -1097,6 +1134,7 @@ describe("pan core over the websocket API", () => {
     try {
       const detached = await core2.detail(id);
       expect(detached.session.attached).toBe(false);
+      expect(await core2.catalog()).toHaveProperty("claude.0.name", "m1");
       expect(detached.models.map((m) => m.name)).toEqual(["m1", "m2"]);
 
       // updated models on a newly opened session overwrite the file
@@ -1292,6 +1330,7 @@ describe("pan core over the websocket API", () => {
       expect(sessions.map((s) => s.id).sort()).toEqual(["claude:sub-1", "codex:s1", "codex:s2"]);
       expect(fakes.world.opened.at(-1)).toMatchObject({
         ephemeral: true,
+        readOnly: true,
         model: "haiku",
         cwd: homedir(),
       });
