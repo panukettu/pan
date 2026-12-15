@@ -284,8 +284,9 @@ export function initialState({ store, remote = null, ...start }: TuiStart): TuiS
 }
 
 function fromStore(store: TuiStore) {
+  const names = new Set(Object.values(store.categories));
   const colors = Object.entries(store.categoryColors).flatMap(([name, color]) =>
-    isCategoryColor(color) ? [[name, color] as const] : [],
+    isCategoryColor(color) && names.has(name) ? [[name, color] as const] : [],
   );
   return {
     categories: new Map(Object.entries(store.categories)),
@@ -298,9 +299,7 @@ export function storeOf(state: TuiState): TuiStore {
   return {
     categorized: state.categorized,
     categories: Object.fromEntries(state.categories),
-    categoryColors: Object.fromEntries(
-      [...state.categoryColors].filter(([name]) => categoryNames(state).includes(name)),
-    ),
+    categoryColors: Object.fromEntries(state.categoryColors),
   };
 }
 
@@ -444,7 +443,18 @@ export function setCategory(state: TuiState, ids: string[], name: string | null)
       state.categories.delete(id);
     }
   }
+  pruneColors(state);
   return roots.length;
+}
+
+/** An emptied category's color goes with it. */
+function pruneColors(state: TuiState) {
+  const names = categoryNames(state);
+  for (const name of state.categoryColors.keys()) {
+    if (!names.includes(name)) {
+      state.categoryColors.delete(name);
+    }
+  }
 }
 
 /** More sessions than this must fit a category nobody made yet before the curator makes it. */
@@ -523,20 +533,23 @@ export function renameCategory(state: TuiState, from: string, to: string) {
     state.drafts.delete(categoryId(from));
     state.drafts.set(categoryId(to), draft);
   }
+  moveColor(state, from, to);
   for (const [id, name] of state.categories) {
     if (name === from) {
       state.categories.set(id, to);
     }
   }
-  keepColor(state.categoryColors, from, to);
 }
 
 /** A merge keeps the color of the category it joins. */
-function keepColor(colors: Map<string, CategoryColor>, from: string, to: string) {
-  const color = colors.get(from);
-  colors.delete(from);
-  if (color && !colors.has(to)) {
-    colors.set(to, color);
+function moveColor(state: TuiState, from: string, to: string) {
+  const color = state.categoryColors.get(from);
+  if (from === to || !color) {
+    return;
+  }
+  state.categoryColors.delete(from);
+  if (!categoryNames(state).includes(to)) {
+    state.categoryColors.set(to, color);
   }
 }
 

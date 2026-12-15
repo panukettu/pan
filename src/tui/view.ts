@@ -262,7 +262,10 @@ function categoryRow(state: TuiState, row: SessionInfo, layout: Layout, marks: R
     bold(fit(row.title, Math.max(0, room - widthOf(badge)))),
     chunk(NL),
   ];
-  const tint = selected ? TONE.select : CATEGORY_TINT[categoryColor(state, row.title)];
+  const tint =
+    selected && state.focus === "list"
+      ? TONE.select
+      : CATEGORY_TINT[categoryColor(state, row.title)];
   return tint ? over(line, tint) : line;
 }
 

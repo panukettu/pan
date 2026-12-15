@@ -38,7 +38,9 @@ import {
   initialState,
   newShell,
   nextWaiting,
+  renameCategory,
   selectedPrompt,
+  setCategory,
   setSessions,
   setTimeline,
   toggleGroupMarks,
@@ -1599,6 +1601,26 @@ test("handyman mood takes priority over idle moods while handymanBusy > 0", () =
   expect(deriveMascotMood(state, mascot, START + SLEEPY_MS + 1000)).toBe("handyman");
   state.handymanBusy = 0;
   expect(deriveMascotMood(state, mascot, START)).toBe("inspecting");
+});
+
+describe("category colors", () => {
+  test("a rename carries the color, a merge keeps the joined category's, an emptied category drops it", () => {
+    const state = stateWith(null, []);
+    setCategory(state, ["a"], "red");
+    setCategory(state, ["b"], "plain");
+    state.categoryColors.set("red", "red");
+    renameCategory(state, "red", "hot");
+    expect(Object.fromEntries(state.categoryColors)).toEqual({ hot: "red" });
+    renameCategory(state, "hot", "hot");
+    expect(Object.fromEntries(state.categoryColors)).toEqual({ hot: "red" });
+    renameCategory(state, "hot", "plain");
+    expect(Object.fromEntries(state.categoryColors)).toEqual({});
+
+    state.categoryColors.set("plain", "blue");
+    setCategory(state, ["a", "b"], null);
+    setCategory(state, ["c"], "plain");
+    expect(Object.fromEntries(state.categoryColors)).toEqual({});
+  });
 });
 
 describe("curated categories", () => {
