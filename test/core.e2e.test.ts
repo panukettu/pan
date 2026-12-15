@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { mkdirSync, utimesSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
@@ -6,6 +7,7 @@ import path from "node:path";
 import { connect, NotSentError } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
 import { Store } from "../src/core/store.ts";
+import { UsageBoard } from "../src/core/usage.ts";
 import { serve } from "../src/server/server.ts";
 import type { PanClient, PanEvent } from "../src/types.ts";
 import { FAKE_CONTEXT, fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
@@ -1350,6 +1352,163 @@ describe("pan core over the websocket API", () => {
       expect(rewritten).toBe("Fix the OAuth token refresh bug in src/auth.ts");
     } finally {
       await core.dispose();
+    }
+  });
+
+  test("parallel detail() calls for detached sessions of one provider share a single provider list scan", async () => {
+    const fakes = fakeDrivers();
+    for (const [nativeId, title, updatedAt] of [
+      ["s1", "First", 100],
+      ["s2", "Second", 200],
+    ] as const) {
+      fakes.world.saved.set(`codex:${nativeId}`, {
+        session: {
+          nativeId,
+          title,
+          lastMessage: "",
+          cwd: "/work",
+          updatedAt,
+          model: null,
+          effort: null,
+          context: null,
+          busyElsewhere: false,
+        },
+        items: [],
+      });
+    }
+    let codexLists = 0;
+    const origList = fakes.drivers.codex.list;
+    fakes.drivers.codex.list = async () => {
+      codexLists += 1;
+      await Bun.sleep(20);
+      return origList();
+    };
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    try {
+      const [d1, d2] = await Promise.all([core.detail("codex:s1"), core.detail("codex:s2")]);
+      expect(codexLists).toBe(1);
+      expect(d1.session.title).toBe("First");
+      expect(d2.session.title).toBe("Second");
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("UsageBoard prevents stale in-flight fetches from overwriting newer refresh or live merge", async () => {
+    const fakes = fakeDrivers();
+    let resolveSlow = () => {};
+    let calls = 0;
+    const reportOf = (usedPercent: number) => ({
+      source: "claude",
+      label: "claude",
+      windows: [{ label: "5h", usedPercent, resetsAt: null }],
+      note: null,
+      fetchedAt: Date.now(),
+      error: null,
+    });
+    fakes.drivers.claude.usage = async (_profile, refresh) => {
+      calls += 1;
+      const n = calls;
+      if (!refresh && n === 1) {
+        await new Promise<void>((resolve) => {
+          resolveSlow = resolve;
+        });
+        return reportOf(10);
+      }
+      return reportOf(80);
+    };
+    const board = new UsageBoard(testConfig(tempHome()).profiles, fakes.drivers);
+
+    // Case 1: slow refresh=false vs fast refresh=true
+    const slow = board.all(false);
+    await Bun.sleep(10);
+    const fast = await board.all(true);
+    expect(fast.find((r) => r.source === "claude")?.windows[0]?.usedPercent).toBe(80);
+    resolveSlow();
+    await slow;
+    const cached = await board.all(false);
+    expect(cached.find((r) => r.source === "claude")?.windows[0]?.usedPercent).toBe(80);
+
+    // Case 2: slow refresh=true returning multiple windows vs live single-window merge()
+    let resolveSecondSlow = () => {};
+    fakes.drivers.claude.usage = async () => {
+      await new Promise<void>((resolve) => {
+        resolveSecondSlow = resolve;
+      });
+      return {
+        ...reportOf(30),
+        windows: [
+          { label: "5h", usedPercent: 30, resetsAt: null },
+          { label: "week", usedPercent: 60, resetsAt: null },
+        ],
+      };
+    };
+    const slowRefresh = board.all(true);
+    await Bun.sleep(10);
+    board.merge(reportOf(95));
+    resolveSecondSlow();
+    const refreshed = await slowRefresh;
+    expect(refreshed.find((r) => r.source === "claude")?.windows).toEqual([
+      { label: "5h", usedPercent: 95, resetsAt: null },
+      { label: "week", usedPercent: 60, resetsAt: null },
+    ]);
+    const afterMerge = await board.all(false);
+    expect(afterMerge.find((r) => r.source === "claude")?.windows).toEqual([
+      { label: "5h", usedPercent: 95, resetsAt: null },
+      { label: "week", usedPercent: 60, resetsAt: null },
+    ]);
+  });
+
+  test("Store skips unchanged putSeen and putWindow upserts while still clearing effort on model change", () => {
+    const dir = tempHome();
+    const store = new Store(dir);
+    const observer = new Database(path.join(dir, "pan.db"));
+    const dataVersion = () =>
+      (observer.query("pragma data_version").get() as { data_version: number }).data_version;
+    try {
+      store.putWindow("gpt-5", 200_000);
+      const v1 = dataVersion();
+      store.putWindow("gpt-5", 200_000);
+      expect(dataVersion()).toBe(v1);
+      store.putWindow("gpt-5", 400_000);
+      expect(dataVersion()).toBeGreaterThan(v1);
+      expect(store.allWindows().get("gpt-5")).toBe(400_000);
+
+      store.putSeen("codex:s1", {
+        lastMessage: "hello",
+        context: { usedTokens: 100, windowTokens: 200_000 },
+        model: "gpt-5",
+        effort: "high",
+      });
+      const v2 = dataVersion();
+      // Identical values skip SQLite write.
+      store.putSeen("codex:s1", {
+        lastMessage: "hello",
+        context: { usedTokens: 100, windowTokens: 200_000 },
+        model: "gpt-5",
+        effort: "high",
+      });
+      expect(dataVersion()).toBe(v2);
+      // Empty / null fields keep prior values and also skip SQLite write.
+      store.putSeen("codex:s1", { lastMessage: "", context: null });
+      expect(dataVersion()).toBe(v2);
+
+      // Model change clears effort to null and writes.
+      store.putSeen("codex:s1", {
+        lastMessage: "hello",
+        context: { usedTokens: 100, windowTokens: 200_000 },
+        model: "gpt-6",
+        effort: null,
+      });
+      expect(dataVersion()).toBeGreaterThan(v2);
+      expect(store.allSeen().get("codex:s1")).toMatchObject({
+        lastMessage: "hello",
+        model: "gpt-6",
+        effort: null,
+      });
+    } finally {
+      observer.close();
+      store.close();
     }
   });
 });

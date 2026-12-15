@@ -15,7 +15,7 @@ import type {
 import { isIsolated, panHome, profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
-import { type LineProc, spawnLines } from "../../core/proc.ts";
+import { type LineProc, raceTimeout, spawnLines, stopProc } from "../../core/proc.ts";
 import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
 import type {
@@ -113,6 +113,7 @@ function sessionModel(model: ModelInfo): SessionModel {
 
 const READ_ONLY_FLAGS = ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"];
 const DEFAULT_MCP_TOOL_TIMEOUT = "3600000";
+const EOF_GRACE_MS = 1500;
 
 function findModel(name: string | null, models: SessionModel[]) {
   return name ? models.find((m) => m.name === name || m.id === name) : undefined;
@@ -314,11 +315,11 @@ export class ClaudeSession implements Handle {
   async close() {
     this.exited = true;
     this.proc.end();
-    const timer = setTimeout(() => this.proc.proc.kill(), 3000);
     try {
-      await this.proc.proc.exited;
+      await raceTimeout(this.proc.proc.exited, EOF_GRACE_MS);
+    } catch {
+      await stopProc(this.proc.proc);
     } finally {
-      clearTimeout(timer);
       this.removeMcpConfig();
     }
   }

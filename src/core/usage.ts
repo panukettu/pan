@@ -1,5 +1,5 @@
 import { openRouterUsage, failedReport, zaiUsage } from "../providers/keyed.ts";
-import type { Driver, Profile, ProviderId, UsageReport } from "../types.ts";
+import type { Driver, Profile, ProviderId, UsageReport, UsageWindow } from "../types.ts";
 import { expandEnv, isIsolated, ownClaudeDir } from "./config.ts";
 
 const TTL_MS = 60_000;
@@ -17,6 +17,32 @@ async function fetchReport(source: string, fetcher: Fetcher, refresh: boolean) {
 interface InflightFetch {
   promise: Promise<UsageReport>;
   refresh: boolean;
+  gen: number;
+  merged: Map<string, UsageWindow>;
+  mergedAt: number;
+}
+
+interface LoadSpec {
+  source: string;
+  fetcher: Fetcher;
+  refresh: boolean;
+  gen: number;
+  entry: Omit<InflightFetch, "promise">;
+}
+
+function overlayWindows(report: UsageReport, merged: Map<string, UsageWindow>, mergedAt: number) {
+  if (merged.size === 0 || report.error) {
+    return report;
+  }
+  const windows = new Map(report.windows.map((w) => [w.label, w]));
+  for (const [label, window] of merged) {
+    windows.set(label, window);
+  }
+  return {
+    ...report,
+    windows: [...windows.values()],
+    fetchedAt: Math.max(report.fetchedAt, mergedAt),
+  };
 }
 
 /** Usage per source: one per provider, per claude config dir and per key. Cached briefly. */
@@ -24,6 +50,7 @@ export class UsageBoard {
   private readonly cache = new Map<string, UsageReport>();
   private readonly fetchers = new Map<string, Fetcher>();
   private readonly inflight = new Map<string, InflightFetch>();
+  private readonly generations = new Map<string, number>();
   /** profiles on an Anthropic account by id: their live snapshots update their account's source */
   private readonly accounts = new Map<string, Profile>();
 
@@ -65,8 +92,26 @@ export class UsageBoard {
       fetchedAt: report.fetchedAt,
       error: null,
     };
+    this.recordMerged(source, report);
     this.cache.set(source, merged);
     return merged;
+  }
+
+  private recordMerged(source: string, report: UsageReport) {
+    const running = this.inflight.get(source);
+    if (!running) {
+      return;
+    }
+    for (const window of report.windows) {
+      running.merged.set(window.label, window);
+    }
+    running.mergedAt = Math.max(running.mergedAt, report.fetchedAt);
+  }
+
+  private nextGen(source: string) {
+    const gen = (this.generations.get(source) ?? 0) + 1;
+    this.generations.set(source, gen);
+    return gen;
   }
 
   private freshCache(source: string, refresh: boolean) {
@@ -89,12 +134,14 @@ export class UsageBoard {
     if (!fetcher) {
       throw new Error(`no usage source ${source}`);
     }
-    const promise = this.load(source, fetcher, refresh, () => {
-      if (this.inflight.get(source)?.promise === promise) {
-        this.inflight.delete(source);
-      }
-    });
-    this.inflight.set(source, { promise, refresh });
+    return this.startLoad(source, fetcher, refresh);
+  }
+
+  private async startLoad(source: string, fetcher: Fetcher, refresh: boolean) {
+    const gen = this.nextGen(source);
+    const entry = { refresh, gen, merged: new Map<string, UsageWindow>(), mergedAt: 0 };
+    const promise = this.load({ source, fetcher, refresh, gen, entry });
+    this.inflight.set(source, { ...entry, promise });
     return promise;
   }
 
@@ -106,13 +153,22 @@ export class UsageBoard {
     return { ...prev, error: report.error };
   }
 
-  private async load(source: string, fetcher: Fetcher, refresh: boolean, clear: () => void) {
+  private async load(spec: LoadSpec) {
     try {
-      const report = this.keepWindowsOnError(source, await fetchReport(source, fetcher, refresh));
-      this.cache.set(source, report);
+      const fetched = await fetchReport(spec.source, spec.fetcher, spec.refresh);
+      const report = overlayWindows(
+        this.keepWindowsOnError(spec.source, fetched),
+        spec.entry.merged,
+        spec.entry.mergedAt,
+      );
+      if (this.generations.get(spec.source) === spec.gen) {
+        this.cache.set(spec.source, report);
+      }
       return report;
     } finally {
-      clear();
+      if (this.inflight.get(spec.source)?.gen === spec.gen) {
+        this.inflight.delete(spec.source);
+      }
     }
   }
 }

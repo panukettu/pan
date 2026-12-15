@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import path from "node:path";
 
 import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
@@ -594,4 +594,44 @@ test("agy skips continuation when user already queued a follow-up message", asyn
     { type: "turn", phase: "started", error: null },
     { type: "turn", phase: "ended", error: null },
   ]);
+});
+
+test("AgySession.close clears queued prompts and bounds a hung session/close RPC", async () => {
+  let releaseFirst = () => {};
+  const { host, calls } = fakeHost(async (method) => {
+    if (method === "session/prompt") {
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      return { stopReason: "end_turn" };
+    }
+    if (method === "session/close") {
+      return new Promise(() => undefined);
+    }
+    return { sessionId: "s1" };
+  });
+  const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) =>
+    events.push(e),
+  );
+  await handle.send({ text: "first" });
+  await Bun.sleep(10);
+  await handle.send({ text: "queued-after-close" });
+
+  jest.useFakeTimers();
+  try {
+    const closing = handle.close();
+    jest.advanceTimersByTime(2500);
+    await closing;
+  } finally {
+    jest.useRealTimers();
+  }
+  releaseFirst();
+  await waitForTurnEnd(events);
+
+  const prompts = calls
+    .filter((c) => c.method === "session/prompt")
+    .map((c) => promptText(c.params));
+  expect(prompts).toEqual(["first"]);
 });

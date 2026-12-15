@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { utimesSync } from "node:fs";
 import path from "node:path";
 
@@ -334,4 +334,50 @@ test("codex usage caches while idle and refreshes on reset, live host, or force"
   const live = await driver.usage(profile, false);
   expect(calls).toBe(4);
   expect(live.windows[0]?.usedPercent).toBe(40);
+});
+
+test("CodexSession.close bounds hung turn/interrupt and thread/unsubscribe RPCs", async () => {
+  const ref: { listener: ThreadListener | null } = { listener: null };
+  const methods: string[] = [];
+  const host = {
+    isRunning: () => true,
+    request: async (method: string) => {
+      methods.push(method);
+      if (method === "thread/start") {
+        return { thread: { id: "t-hang" }, model: "gpt-5" };
+      }
+      if (method === "skills/list" || method === "model/list") {
+        return { data: [], nextCursor: null };
+      }
+      if (method === "turn/interrupt" || method === "thread/unsubscribe") {
+        return new Promise(() => undefined);
+      }
+      return {};
+    },
+    listen: (_id: string, l: ThreadListener) => {
+      ref.listener = l;
+      return () => undefined;
+    },
+  } as unknown as CodexHost;
+
+  const session = new CodexSession(host, () => undefined);
+  await session.open(openOptions({ id: "codex", provider: "codex" }));
+  ref.listener?.notify({
+    method: "turn/started",
+    params: { threadId: "t-hang", turn: { id: "turn-1" } },
+  } as unknown as ServerNotification);
+
+  jest.useFakeTimers();
+  try {
+    const closing = session.close();
+    await Promise.resolve();
+    jest.advanceTimersByTime(2500);
+    await Promise.resolve();
+    jest.advanceTimersByTime(2500);
+    await closing;
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(methods).toContain("turn/interrupt");
+  expect(methods).toContain("thread/unsubscribe");
 });

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, jest, test } from "bun:test";
 
 import {
   connect,
@@ -239,3 +239,43 @@ test.each(["resolve", "verify"])(
     }
   },
 );
+
+test("connect fails with handshake timeout when a server accepts WS but never sends hello", async () => {
+  let opened = () => {};
+  const gotOpen = new Promise<void>((resolve) => {
+    opened = resolve;
+  });
+  const silent = Bun.serve({
+    port: 0,
+    fetch(req, srv) {
+      if (srv.upgrade(req)) {
+        return undefined;
+      }
+      return new Response("upgrade required", { status: 426 });
+    },
+    websocket: {
+      open() {
+        opened();
+      },
+      message() {},
+    },
+  });
+  let released = 0;
+  try {
+    jest.useFakeTimers();
+    const pending = connect({
+      url: `ws://127.0.0.1:${silent.port}/ws`,
+      token: "silent",
+      close: () => {
+        released += 1;
+      },
+    });
+    await gotOpen;
+    jest.advanceTimersByTime(16_000);
+    await expect(pending).rejects.toThrow("cannot reach pan");
+    expect(released).toBe(1);
+  } finally {
+    jest.useRealTimers();
+    await silent.stop(true);
+  }
+});

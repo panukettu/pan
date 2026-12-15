@@ -13,6 +13,7 @@ import type {
 
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
+import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
 import type {
   DriverSink,
   Handle,
@@ -218,13 +219,22 @@ export class AgySession implements Handle {
   }
 
   async close() {
+    this.queue.length = 0;
     this.turnAbort?.abort();
     this.unlisten?.();
     for (const waiting of this.waiting.values()) {
       waiting.resolve({ outcome: { outcome: "cancelled" } });
     }
     this.waiting.clear();
-    await Promise.allSettled([this.agent().request("session/close", { sessionId: this.nativeId })]);
+    if (!this.agentRef || !this.nativeId) {
+      return;
+    }
+    await Promise.allSettled([
+      raceTimeout(
+        this.agentRef.request("session/close", { sessionId: this.nativeId }),
+        CLOSE_RPC_TIMEOUT_MS,
+      ),
+    ]);
   }
 
   private async resumeAndConfigure(agent: Agent, base: NewSessionRequest, opts: OpenOptions) {

@@ -218,9 +218,17 @@ export interface SideSlot {
   rows: number;
 }
 
+interface PendingMove {
+  id: string;
+  timer: ReturnType<typeof setTimeout>;
+  placeholder: Timeline | null;
+}
+
 const NO_SLOT: SideSlot = { width: 0, rows: 0 };
 
 const REDRAW_MS = 40;
+const MOVE_REPEAT_MS = 45;
+const MOVE_COALESCE_MS = 60;
 /** the transcript's left margin and scrollbar */
 const LOG_CHROME = 2;
 const USAGE_REFRESH_MS = 120_000;
@@ -547,6 +555,8 @@ export class TuiApp {
   private local: LocalSettings;
   private readonly state: TuiState;
   private redrawTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastMoveAt = 0;
+  private pendingMove: PendingMove | null = null;
   /** counts animation frames while a session runs a turn */
   private tick: ReturnType<typeof setInterval> | null = null;
   private readonly listeners = new Set<TuiListener>();
@@ -692,9 +702,9 @@ export class TuiApp {
     this.local = { ...this.local, listRefreshMs: ms };
   }
 
-  /** Polls skip while the host is lost or its state is reloading. */
+  /** Polls skip while suspended, or while the host is lost or its state is reloading. */
   private polled(task: () => Promise<unknown>) {
-    if (hostReady(this.state)) {
+    if (!this.suspended && hostReady(this.state)) {
       this.guard(task());
     }
   }
@@ -1032,19 +1042,68 @@ export class TuiApp {
     }
   }
 
-  private async select(id: string | null) {
+  private applySelection(id: string | null) {
+    this.cancelPendingMove();
     this.switchTranscript(id);
     this.state.enhanced = null;
     this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
     this.state.output = null;
-    this.syncSessionGit();
     this.toBottom();
+    if (id) {
+      visit(this.state.trail, id);
+    }
+  }
+
+  private async select(id: string | null) {
+    this.applySelection(id);
+    this.syncSessionGit();
     this.scheduleRedraw();
-    if (!id) {
+    if (id) {
+      await this.show(id);
+    }
+  }
+
+  private selectDeferred(id: string) {
+    this.applySelection(id);
+    const placeholder = this.deferLoading(id);
+    const timer = setTimeout(() => this.flushPendingMove(), MOVE_COALESCE_MS);
+    this.pendingMove = { id, timer, placeholder };
+    this.scheduleRedraw();
+  }
+
+  private deferLoading(id: string) {
+    if (categoryOf(id) !== null || this.state.timelines.has(id) || !hostReady(this.state)) {
+      return null;
+    }
+    const placeholder = loadingTimeline();
+    this.state.timelines.set(id, placeholder);
+    return placeholder;
+  }
+
+  private cancelPendingMove() {
+    const pending = this.pendingMove;
+    if (!pending) {
       return;
     }
-    visit(this.state.trail, id);
-    await this.show(id);
+    clearTimeout(pending.timer);
+    if (pending.placeholder && this.state.timelines.get(pending.id) === pending.placeholder) {
+      this.state.timelines.delete(pending.id);
+    }
+    this.pendingMove = null;
+  }
+
+  private flushPendingMove() {
+    const pending = this.pendingMove;
+    if (!pending) {
+      return;
+    }
+    this.cancelPendingMove();
+    if (this.suspended || this.renderer.isDestroyed || this.state.selected !== pending.id) {
+      return;
+    }
+    this.syncSessionGit();
+    this.guard(this.show(pending.id));
+    this.scheduleRedraw();
   }
 
   /** A session's transcript; a category's row shows its sessions, drawn from the list. */
@@ -1156,7 +1215,15 @@ export class TuiApp {
     const sessions = visibleSessions(this.state);
     const index = sessions.findIndex((s) => s.id === this.state.selected);
     const next = sessions[Math.max(0, Math.min(sessions.length - 1, index + delta))];
-    if (next && next.id !== this.state.selected) {
+    if (!next || next.id === this.state.selected) {
+      return;
+    }
+    const now = Date.now();
+    const rapid = this.pendingMove !== null || now - this.lastMoveAt < MOVE_REPEAT_MS;
+    this.lastMoveAt = now;
+    if (rapid) {
+      this.selectDeferred(next.id);
+    } else {
       this.guard(this.select(next.id));
     }
   }
@@ -1983,7 +2050,6 @@ export class TuiApp {
     }
     await this.suspendFor(await this.client.terminal(id));
     this.state.timelines.delete(id);
-    await this.refresh();
     await this.select(id);
   }
 
@@ -2014,9 +2080,12 @@ export class TuiApp {
   /** Restore pan's title after the child exits, even if the child set its own. */
   private async suspendFor(command: TerminalCommand) {
     this.suspended = true;
+    this.cancelPendingMove();
+    this.stopTick();
+    this.clearRedraw();
     this.emit({ type: "suspend", active: true });
-    await this.renderer.suspend();
     try {
+      await this.renderer.suspend();
       const proc = Bun.spawn(command.argv, {
         cwd: command.cwd,
         env: terminalEnv(command, process.env),
@@ -2024,12 +2093,31 @@ export class TuiApp {
       });
       return await proc.exited;
     } finally {
+      await this.resumeAfterSuspend();
+    }
+  }
+
+  private async resumeAfterSuspend() {
+    try {
       await this.renderer.resume();
+    } finally {
       this.suspended = false;
       this.title = "";
       this.reportStatus();
+      this.syncTick();
       this.emit({ type: "suspend", active: false });
+      this.redraw();
     }
+    this.refreshAfterSuspend();
+  }
+
+  private refreshAfterSuspend() {
+    if (this.renderer.isDestroyed || !hostReady(this.state)) {
+      return;
+    }
+    this.guard(this.refresh());
+    this.guard(this.refreshGit());
+    this.guard(this.refreshUsage(false));
   }
 
   private async submit() {
@@ -2428,13 +2516,20 @@ export class TuiApp {
   }
 
   private scheduleRedraw() {
-    if (this.renderer.isDestroyed) {
+    if (this.suspended || this.renderer.isDestroyed) {
       return;
     }
     this.redrawTimer ??= setTimeout(() => {
       this.redrawTimer = null;
       this.redraw();
     }, REDRAW_MS);
+  }
+
+  private clearRedraw() {
+    if (this.redrawTimer) {
+      clearTimeout(this.redrawTimer);
+      this.redrawTimer = null;
+    }
   }
 
   /**
@@ -2480,7 +2575,7 @@ export class TuiApp {
   }
 
   private redraw() {
-    if (!this.renderer.isDestroyed) {
+    if (!this.suspended && !this.renderer.isDestroyed) {
       this.renderLayout(this.renderer.width, this.renderer.height);
     }
   }
@@ -2678,9 +2773,10 @@ export class TuiApp {
   /** Frames tick while a turn or a `!command` runs: the spinners turn and the info line's elapsed time counts. */
   private syncTick() {
     const live =
-      this.state.turns.size > 0 ||
-      this.state.sessions.some(isRunning) ||
-      this.state.shell?.running === true;
+      !this.suspended &&
+      (this.state.turns.size > 0 ||
+        this.state.sessions.some(isRunning) ||
+        this.state.shell?.running === true);
     if (live && !this.tick) {
       this.tick = setInterval(() => this.onTick(), SPIN_MS);
     }
@@ -2690,6 +2786,9 @@ export class TuiApp {
   }
 
   private onTick() {
+    if (this.suspended) {
+      return;
+    }
     this.state.spin += 1;
     this.emit({ type: "spin", count: this.state.spin });
     this.scheduleRedraw();
@@ -2761,11 +2860,9 @@ export class TuiApp {
     await this.discardAnswers();
     this.unsubscribe?.();
     this.stopTick();
+    this.cancelPendingMove();
+    this.clearRedraw();
     this.emit({ type: "close" });
-    if (this.redrawTimer) {
-      clearTimeout(this.redrawTimer);
-      this.redrawTimer = null;
-    }
     if (!this.renderer.isDestroyed) {
       this.renderer.destroy();
     }

@@ -9,6 +9,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 
+import { stopProc } from "../../core/proc.ts";
 import { headlessEnv } from "../../shared/env.ts";
 import { VERSION } from "../../shared/version.ts";
 
@@ -110,8 +111,9 @@ export class AgyHost {
     const { proc } = this;
     this.connection = null;
     this.proc = null;
-    proc?.kill();
-    await proc?.exited;
+    if (proc) {
+      await stopProc(proc);
+    }
   }
 
   private clearIdle() {
@@ -164,7 +166,7 @@ export class AgyHost {
         throw new Error("agy host disposed");
       }
     } catch (error) {
-      await killProc(proc);
+      await stopProc(proc);
       throw error;
     }
   }
@@ -193,11 +195,6 @@ export class AgyHost {
     }
     this.listeners.clear();
   }
-}
-
-async function killProc(proc: Bun.Subprocess) {
-  proc.kill();
-  await proc.exited;
 }
 
 function writableOf(sink: Bun.FileSink) {

@@ -3,6 +3,7 @@ import nodePath from "node:path";
 
 import { twoDigits } from "../shared/format.ts";
 import type { PruneResult, Worktree } from "../types.ts";
+import { mapConcurrent } from "./proc.ts";
 
 /** Where and for whom a new session's worktree is made. */
 export interface WorktreeSpec {
@@ -24,7 +25,14 @@ interface GitRun {
 
 const FETCH_TIMEOUT_MS = 4000;
 const FETCH_TTL_MS = 30_000;
+const SIBLING_CONCURRENCY = 8;
 const fetchTimes = new Map<string, number>();
+
+interface SiblingRef {
+  ref: string;
+  sha: string;
+  time: number;
+}
 
 function gitEnv() {
   return {
@@ -179,7 +187,39 @@ async function upstreamNotice(tree: Worktree) {
   return ahead.ok && n > 0 ? `${upstream.out} is ${n} commit(s) ahead of ${tree.base}` : null;
 }
 
-async function siblingLabel(tree: Worktree, ref: string, baseTime: number) {
+async function taggedShas(repo: string) {
+  const res = await git(repo, [
+    "for-each-ref",
+    "--format=%(objectname)%09%(*objectname)",
+    "refs/tags/v*",
+    "refs/tags/v*/**",
+  ]);
+  const shas = new Set<string>();
+  if (!res.ok || !res.out) {
+    return shas;
+  }
+  for (const line of res.out.split("\n")) {
+    const [direct = "", peeled = ""] = line.split("\t");
+    const target = peeled || direct;
+    if (target) {
+      shas.add(target);
+    }
+  }
+  return shas;
+}
+
+function parseSiblingRefs(out: string, ownBranch: string): SiblingRef[] {
+  const refs: SiblingRef[] = [];
+  for (const line of out.split("\n")) {
+    const [ref = "", sha = "", rawTime = "0"] = line.split("\t");
+    if (ref && ref !== ownBranch) {
+      refs.push({ ref, sha, time: Number(rawTime) });
+    }
+  }
+  return refs;
+}
+
+async function siblingAhead(tree: Worktree, ref: string) {
   const count = await git(tree.repo, [
     "rev-list",
     "--cherry-pick",
@@ -188,32 +228,31 @@ async function siblingLabel(tree: Worktree, ref: string, baseTime: number) {
     `${tree.baseCommit}...${ref}`,
   ]);
   const n = Number(count.out);
-  if (!count.ok || n <= 0) {
-    return null;
-  }
-  const tagged = await git(tree.repo, ["tag", "--points-at", ref, "v*"]);
-  const newer = (await commitTime(tree.repo, ref)) > baseTime;
-  return newer || (tagged.ok && Boolean(tagged.out)) ? `${ref} (+${n})` : null;
+  return count.ok && n > 0 ? `${ref} (+${n})` : null;
 }
 
 async function siblingNotice(tree: Worktree) {
   const refs = await git(tree.repo, [
     "for-each-ref",
-    "--format=%(refname:short)",
+    "--format=%(refname:short)%09%(objectname)%09%(committerdate:unix)",
     `refs/heads/pan/${tree.base}/`,
   ]);
   if (!refs.ok || !refs.out) {
     return null;
   }
-  const baseTime = await commitTime(tree.repo, tree.baseCommit);
-  const siblings = refs.out.split("\n").filter((r) => r && r !== tree.branch);
-  const labels: string[] = [];
-  for (const ref of siblings) {
-    const label = await siblingLabel(tree, ref, baseTime);
-    if (label) {
-      labels.push(label);
-    }
+  const siblings = parseSiblingRefs(refs.out, tree.branch).filter((s) => s.sha !== tree.baseCommit);
+  if (siblings.length === 0) {
+    return null;
   }
+  const [baseTime, tagged] = await Promise.all([
+    commitTime(tree.repo, tree.baseCommit),
+    taggedShas(tree.repo),
+  ]);
+  const candidates = siblings.filter((s) => s.time > baseTime || tagged.has(s.sha));
+  const results = await mapConcurrent(candidates, SIBLING_CONCURRENCY, async (s) =>
+    siblingAhead(tree, s.ref),
+  );
+  const labels = results.filter((label): label is string => label !== null);
   return labels.length > 0 ? `Other worktrees ahead of ${tree.base}: ${labels.join(", ")}` : null;
 }
 

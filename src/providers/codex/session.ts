@@ -1,4 +1,5 @@
 import { notice, textItem } from "../../core/items.ts";
+import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
 import { clip } from "../../shared/text.ts";
 import type {
   DriverPrompt,
@@ -298,11 +299,27 @@ export class CodexSession implements Handle {
       return;
     }
     if (this.turnId) {
-      await Promise.allSettled([this.interrupt()]);
+      await Promise.allSettled([
+        raceTimeout(
+          this.host.request(
+            "turn/interrupt",
+            { threadId: this.nativeId, turnId: this.turnId },
+            CLOSE_RPC_TIMEOUT_MS,
+          ),
+          CLOSE_RPC_TIMEOUT_MS,
+        ),
+      ]);
     }
     if (this.nativeId) {
       await Promise.allSettled([
-        this.host.request("thread/unsubscribe", { threadId: this.nativeId }),
+        raceTimeout(
+          this.host.request(
+            "thread/unsubscribe",
+            { threadId: this.nativeId },
+            CLOSE_RPC_TIMEOUT_MS,
+          ),
+          CLOSE_RPC_TIMEOUT_MS,
+        ),
       ]);
     }
   }

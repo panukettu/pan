@@ -107,7 +107,7 @@ export function wrapWords(line: string, width: number) {
       row = next;
     } else {
       const parts = wrapCells(word, width);
-      rows.push(...(row ? [row] : []), ...parts.slice(0, -1));
+      rows.push(...(row.trim() ? [row] : []), ...parts.slice(0, -1));
       row = parts.at(-1) ?? "";
     }
   }

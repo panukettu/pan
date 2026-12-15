@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { stopProc } from "../src/core/proc.ts";
 import { AgyHost } from "../src/providers/agy/host.ts";
 import { agyDriver } from "../src/providers/agy/index.ts";
 import type { OpenOptions, Profile, SessionCommand } from "../src/types.ts";
@@ -145,4 +146,20 @@ test("AgyHost holds idle shutdown while held and reaps agy acp once idle", async
   }
   expect(isAlive(pid)).toBe(false);
   await host.dispose();
+});
+
+test("stopProc escalates to SIGKILL when a subprocess ignores SIGTERM", async () => {
+  const proc = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      'process.on("SIGTERM", () => {}); console.log("ready"); setInterval(() => {}, 1000);',
+    ],
+    { stdout: "pipe", stderr: "ignore", stdin: "ignore" },
+  );
+  const reader = proc.stdout.getReader();
+  await reader.read();
+  reader.releaseLock();
+  await stopProc(proc, 100);
+  expect(isAlive(proc.pid)).toBe(false);
 });

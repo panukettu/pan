@@ -17,6 +17,59 @@ export interface LineProc {
 }
 
 const STDERR_TAIL = 4000;
+export const SHUTDOWN_GRACE_MS = 2000;
+export const CLOSE_RPC_TIMEOUT_MS = 2000;
+
+/** Races `work` against a timeout and clears its timer on settle. */
+export async function raceTimeout<T>(
+  work: Promise<T>,
+  ms: number,
+  message = "timed out",
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function hasExited(proc: Subprocess) {
+  return proc.exitCode !== null || proc.signalCode !== null;
+}
+
+/** Terminates a subprocess with SIGTERM, escalating to SIGKILL after `graceMs`. */
+export async function stopProc(proc: Subprocess, graceMs = SHUTDOWN_GRACE_MS) {
+  if (hasExited(proc)) {
+    return;
+  }
+  proc.kill("SIGTERM");
+  const timer = setTimeout(() => {
+    if (!hasExited(proc)) {
+      proc.kill("SIGKILL");
+    }
+  }, graceMs);
+  try {
+    await proc.exited;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function mapConcurrent<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += limit) {
+    results.push(...(await Promise.all(items.slice(i, i + limit).map(fn))));
+  }
+  return results;
+}
 
 /** Emit every complete non-empty trimmed line in `text` and return the trailing partial line. */
 function emitLines(text: string, onLine: (line: string) => void) {

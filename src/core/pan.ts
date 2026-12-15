@@ -94,6 +94,7 @@ import {
   resolveOrchestrate,
   waitForSessions,
 } from "./orchestrate.ts";
+import { mapConcurrent, raceTimeout } from "./proc.ts";
 import {
   type ContextSource,
   askPrompt,
@@ -244,18 +245,6 @@ function parseCurated(raw: string, categorized: boolean) {
   return { name, category: category ? unquoted(category) || null : null };
 }
 
-async function mapConcurrent<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = [];
-  for (let i = 0; i < items.length; i += limit) {
-    results.push(...(await Promise.all(items.slice(i, i + limit).map(fn))));
-  }
-  return results;
-}
-
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -283,24 +272,12 @@ async function abortOf(signal: AbortSignal | undefined): Promise<never> {
   });
 }
 
-async function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
-  });
-  try {
-    return await Promise.race([work, deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function interruptOne(live: LiveSession) {
   const { handle } = live;
   if (!handle) {
     return;
   }
-  await withTimeout(
+  await raceTimeout(
     handle.interrupt(),
     INTERRUPT_TIMEOUT_MS,
     `interrupt timed out after ${INTERRUPT_TIMEOUT_MS / 1000}s; press R (or run \`pan release\`) to reset the session`,
@@ -554,6 +531,13 @@ async function emitWorktreeNotices(live: LiveSession, tree: Worktree) {
   }
 }
 
+function isInsideDir(dir: string, candidate: string) {
+  const root = nodePath.resolve(dir);
+  const target = nodePath.resolve(candidate);
+  const prefix = root.endsWith(nodePath.sep) ? root : `${root}${nodePath.sep}`;
+  return target === root || target.startsWith(prefix);
+}
+
 interface ActiveShell {
   cancel: () => void;
   done: Promise<unknown>;
@@ -589,6 +573,7 @@ export class Pan implements PanClient {
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
   private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
+  private readonly providerLoads = new Map<ProviderId, Promise<SessionInfo[]>>();
   private disposed = false;
 
   constructor(options: PanOptions) {
@@ -798,7 +783,7 @@ export class Pan implements PanClient {
     } else {
       this.emit({ type: "session", session: { ...(await this.findInfo(id)), name: name || null } });
     }
-    this.listCache = null;
+    this.invalidateListCache();
   }
 
   /** Archive or unarchive sessions and all of their descendants. */
@@ -811,7 +796,7 @@ export class Pan implements PanClient {
     for (const id of affected) {
       await this.emitArchived(id, req.archived, byId);
     }
-    this.listCache = null;
+    this.invalidateListCache();
     return affected;
   }
 
@@ -941,7 +926,7 @@ export class Pan implements PanClient {
   private inUse(tree: Worktree) {
     return (
       this.restoring.has(tree.path) ||
-      [...this.live.values()].some((l) => l.info.cwd.startsWith(tree.path))
+      [...this.live.values()].some((l) => isInsideDir(tree.path, l.info.cwd))
     );
   }
 
@@ -1055,7 +1040,7 @@ export class Pan implements PanClient {
 
   async keep(id: string) {
     this.store.putMeta({ ...this.keptAsk(id), ephemeral: false });
-    this.listCache = null;
+    this.invalidateListCache();
     return Promise.resolve();
   }
 
@@ -1073,7 +1058,7 @@ export class Pan implements PanClient {
     }
     await driver.remove(nativeId, this.profile(meta.profile));
     this.store.dropMeta(id);
-    this.listCache = null;
+    this.invalidateListCache();
   }
 
   /** Only an ask's saved session, never one the user had listed, may be kept or discarded. */
@@ -1250,16 +1235,49 @@ export class Pan implements PanClient {
     this.emit({ type: "group", group });
   }
 
+  private invalidateListCache() {
+    this.listCache = null;
+    this.providerLoads.clear();
+  }
+
   private async nativeSessions(provider?: ProviderId) {
     const fresh = this.listCache && Date.now() - this.listCache.at <= LIST_TTL_MS;
     if (fresh && this.listCache) {
       return this.listCache.list;
     }
     if (provider) {
-      return this.loadProvider(this.drivers[provider], this.store.allMeta(), this.memory());
+      return this.loadProviderCoalesced(provider);
     }
-    this.listCache = { at: Date.now(), list: this.loadNative() };
-    return this.listCache.list;
+    return this.loadNativeCached();
+  }
+
+  private async loadProviderCoalesced(provider: ProviderId) {
+    const running = this.providerLoads.get(provider);
+    if (running) {
+      return running;
+    }
+    const load = this.loadProvider(this.drivers[provider], this.store.allMeta(), this.memory());
+    this.providerLoads.set(provider, load);
+    try {
+      return await load;
+    } finally {
+      if (this.providerLoads.get(provider) === load) {
+        this.providerLoads.delete(provider);
+      }
+    }
+  }
+
+  private async loadNativeCached() {
+    const entry = { at: Date.now(), list: this.loadNative() };
+    this.listCache = entry;
+    try {
+      return await entry.list;
+    } catch (error) {
+      if (this.listCache === entry) {
+        this.listCache = null;
+      }
+      throw error;
+    }
   }
 
   private async loadProvider(driver: Driver, meta: Map<string, MetaFields>, memory: Memory) {
@@ -1338,7 +1356,7 @@ export class Pan implements PanClient {
     if (found) {
       return found;
     }
-    const meta = this.store.allMeta().get(resolved);
+    const meta = this.store.meta(resolved);
     return nativeInfo(
       provider,
       {
@@ -1606,7 +1624,7 @@ export class Pan implements PanClient {
     this.live.set(live.info.id, live);
     this.byToken.set(live.token, live);
     this.exited.delete(live.info.id);
-    this.listCache = null;
+    this.invalidateListCache();
     if (!spec.ephemeral) {
       this.store.claim(live.info.id);
     }

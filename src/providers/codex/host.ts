@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 
-import { type LineProc, spawnLines } from "../../core/proc.ts";
+import { type LineProc, spawnLines, stopProc } from "../../core/proc.ts";
 import { clip } from "../../shared/text.ts";
 import { VERSION } from "../../shared/version.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
@@ -54,12 +54,16 @@ export class CodexHost {
     return this.proc !== null;
   }
 
-  async request<T, M extends Method = Method>(method: M, params: ParamsOf<M>): Promise<T> {
+  async request<T, M extends Method = Method>(
+    method: M,
+    params: ParamsOf<M>,
+    timeoutMs?: number,
+  ): Promise<T> {
     this.busy += 1;
     this.clearIdle();
     try {
       await this.start();
-      return await this.send<T>(method, params);
+      return await this.send<T>(method, params, timeoutMs);
     } finally {
       this.busy = Math.max(0, this.busy - 1);
       this.touchIdle();
@@ -84,8 +88,7 @@ export class CodexHost {
       return;
     }
     proc.end();
-    proc.proc.kill();
-    await proc.proc.exited;
+    await stopProc(proc.proc);
   }
 
   private clearIdle() {
@@ -130,25 +133,40 @@ export class CodexHost {
     try {
       await this.send("initialize", INITIALIZE);
     } catch (error) {
-      proc.proc.kill();
-      await proc.proc.exited;
+      await stopProc(proc.proc);
       throw error;
     }
     proc.write({ method: "initialized" });
   }
 
-  private async send<T>(method: string, params: unknown): Promise<T> {
+  private armTimeout(id: number, method: string, timeoutMs: number, reject: (err: Error) => void) {
+    return setTimeout(() => {
+      if (this.pending.delete(id)) {
+        reject(new Error(`${method} timed out`));
+      }
+    }, timeoutMs);
+  }
+
+  private async send<T>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
     const { proc } = this;
     if (!proc) {
       throw new Error("codex app-server is not running");
     }
     this.seq += 1;
     const id = this.seq;
-    const result = await new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      proc.write({ id, method, params });
-    });
-    return wire<T>(result);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await new Promise((resolve, reject) => {
+        this.pending.set(id, { resolve, reject });
+        if (timeoutMs !== undefined) {
+          timer = this.armTimeout(id, method, timeoutMs, reject);
+        }
+        proc.write({ id, method, params });
+      });
+      return wire<T>(result);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private onLine(line: string) {

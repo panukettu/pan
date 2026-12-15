@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import nodePath from "node:path";
 
 import { getLinkId, RGBA, type CapturedFrame } from "@opentui/core";
@@ -1949,6 +1949,174 @@ describe("/editor", () => {
       (f) => f.includes("could not start editor") && f.includes("ENOENT"),
       "editor launch failure",
     );
+  });
+
+  test("suspending pauses polls, ticks, and redraws while applying events, then refreshes on resume", async () => {
+    const spy = new Spy();
+    let sessionsCalls = 0;
+    let renameOnRefresh = false;
+    const wrap = (client: PanClient): PanClient => {
+      const spied = spy.wrap(client);
+      return new Proxy(spied, {
+        get: (target, key, receiver) => {
+          if (key === "sessions") {
+            return async (query?: SessionQuery) => {
+              sessionsCalls += 1;
+              const list = await target.sessions(query);
+              return list.map((s) => ({
+                ...s,
+                attached: true,
+                state: "running" as const,
+                ...(renameOnRefresh ? { name: "refreshed-after-editor" } : {}),
+              }));
+            };
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    };
+    const r = await editorRig({ wrap, listRefreshMs: 60 });
+    const session = await seededSession(r);
+    await r.until((f) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u.test(f), "spinner running");
+
+    const started = nodePath.join(r.home, "started");
+    const release = nodePath.join(r.home, "release");
+    await submitEditor(
+      r,
+      `/bin/sh -c 'touch "${started}"; while [ ! -f "${release}" ]; do sleep 0.02; done'`,
+    );
+    await r.until(() => existsSync(started), "editor started");
+
+    const callsAtSuspend = sessionsCalls;
+    renameOnRefresh = true;
+    spy.emit({
+      type: "item",
+      sessionId: session.id,
+      item: { id: "bg-1", kind: "assistant", text: "arrived while suspended", at: Date.now() },
+    });
+    await Bun.sleep(220);
+    await r.t.renderOnce();
+    const whileSuspended = r.t.captureCharFrame();
+    expect(sessionsCalls).toBe(callsAtSuspend);
+    expect(whileSuspended).not.toContain("arrived while suspended");
+
+    await Bun.write(release, "go");
+    const resumed = await r.until(
+      (f) => f.includes("arrived while suspended") && f.includes("refreshed-after-editor"),
+      "resumed with buffered event and refreshed session",
+    );
+    expect(resumed).toContain("arrived while suspended");
+    expect(sessionsCalls).toBeGreaterThan(callsAtSuspend);
+  });
+
+  test("returning from /editor refreshes sessions even when list polling is disabled", async () => {
+    let rename = false;
+    const wrap = (client: PanClient): PanClient =>
+      new Proxy(client, {
+        get: (target, key, receiver) => {
+          if (key !== "sessions") {
+            return Reflect.get(target, key, receiver);
+          }
+          return async (query?: SessionQuery) => {
+            const list = await target.sessions(query);
+            return rename ? list.map((s) => ({ ...s, name: "updated-in-editor" })) : list;
+          };
+        },
+      });
+    const r = await editorRig({ wrap, listRefreshMs: 0 });
+    rename = true;
+    await submitEditor(r, "true");
+    await r.until((f) => f.includes("updated-in-editor"), "refreshed after editor");
+  });
+});
+
+describe("rapid move coalescing", () => {
+  test("single move loads immediately; rapid moves coalesce uncached fetches without flashing empty hint and cancel on click", async () => {
+    const detailCalls: string[] = [];
+    const gitCalls: string[] = [];
+    let holdId: string | null = null;
+    let releaseHold = () => {};
+    const wrap = (client: PanClient): PanClient =>
+      new Proxy(client, {
+        get: (target, key, receiver) => {
+          if (key === "detail") {
+            return async (id: string) => {
+              detailCalls.push(id);
+              if (id === holdId) {
+                await new Promise<void>((resolve) => {
+                  releaseHold = resolve;
+                });
+              }
+              return target.detail(id);
+            };
+          }
+          if (key === "gitStatus") {
+            return async (cwd: string) => {
+              gitCalls.push(cwd);
+              return MAIN;
+            };
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    const r = await rig(120, { height: 34, wrap });
+    const ids: string[] = [];
+    const dirs: string[] = [];
+    for (const label of ["s1", "s2", "s3", "s4"]) {
+      const dir = nodePath.join(r.home, label);
+      mkdirSync(dir);
+      dirs.push(dir);
+      const started = await r.pan.start({
+        agents: [{ profile: "claude" }],
+        cwd: dir,
+        text: `FAST ${label}`,
+      });
+      ids.push(started.sessions[0]!.id);
+      await Bun.sleep(5);
+    }
+    const [s1, s2, s3, s4] = ids as [string, string, string, string];
+    const [d1, d2, d3, d4] = dirs as [string, string, string, string];
+    await r.until(
+      (f) => f.includes("sessions (5)") && f.includes("claude heard: FAST s4"),
+      "five sessions",
+    );
+    detailCalls.length = 0;
+    gitCalls.length = 0;
+
+    // Rapid upward burst from seeded bottom row: s1 (immediate tap) -> s2, s3 (skipped) -> s4 (settled).
+    holdId = s4;
+    r.t.mockInput.pressKey("k");
+    r.t.mockInput.pressKey("k");
+    r.t.mockInput.pressKey("k");
+    r.t.mockInput.pressKey("k");
+    const mid = await r.until(
+      (f) => f.includes("loading…") && !f.includes("↑ ↓ pick a session"),
+      "loading placeholder while coalescing",
+    );
+    expect(mid).toContain("loading…");
+    expect(mid).not.toContain("↑ ↓ pick a session");
+    await r.until(() => detailCalls.includes(s4), "s4 detail requested");
+    holdId = null;
+    releaseHold();
+
+    await r.until((f) => f.includes("● claude heard: FAST s4"), "settled on s4 transcript");
+    expect(detailCalls).toEqual([s1, s4]);
+    expect(gitCalls).toContain(d1);
+    expect(gitCalls).toContain(d4);
+    expect(gitCalls).not.toContain(d2);
+    expect(gitCalls).not.toContain(d3);
+
+    // Rapid downward move followed immediately by a click cancels the deferred fetch for s2.
+    detailCalls.length = 0;
+    await Bun.sleep(80);
+    r.t.mockInput.pressKey("j");
+    r.t.mockInput.pressKey("j");
+    await r.t.renderOnce();
+    const frameNow = r.t.captureCharFrame();
+    await r.t.mockMouse.click(10, rowOf(frameNow, "日本"));
+    await Bun.sleep(100);
+    expect(detailCalls).toContain(s3);
+    expect(detailCalls).not.toContain(s2);
   });
 });
 

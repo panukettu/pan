@@ -64,6 +64,7 @@ const PROTOCOL = "pan";
 const FIRST_RETRY_MS = 200;
 const MAX_RETRY_MS = 5000;
 const MISSED_HEARTBEATS = 3;
+const HELLO_TIMEOUT_MS = 10_000;
 
 function streamUrl(url: string, options: ConnectOptions, cursor: StreamCursor | null) {
   const target = new URL(url);
@@ -180,6 +181,7 @@ async function firstHello(socket: Socket, shutdown: AbortSignal) {
       release(socket);
       reject(new Error(`cannot reach pan at ${socket.endpoint.url}`));
     };
+    socket.watchdog = setTimeout(fail, HELLO_TIMEOUT_MS);
     shutdown.addEventListener("abort", fail, { signal });
     ws.addEventListener("error", fail, { signal });
     ws.addEventListener("close", fail, { signal });
