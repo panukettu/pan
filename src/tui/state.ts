@@ -32,6 +32,7 @@ import type {
 import type { Search } from "./search.ts";
 import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
+import { type CategoryColor, DEFAULT_CATEGORY_COLOR, isCategoryColor } from "./theme.ts";
 import type { TimelinePanel } from "./timeline.ts";
 
 export interface Timeline {
@@ -201,12 +202,15 @@ export interface TuiState {
   categories: Map<string, string>;
   /** the sessions view lists categories, their sessions under them */
   categorized: boolean;
+  /** category name → the tint behind its row; one without its own is DEFAULT_CATEGORY_COLOR */
+  categoryColors: Map<string, CategoryColor>;
 }
 
 /** What the TUI keeps between runs in `tui.json`. */
 export interface TuiStore {
   categorized: boolean;
   categories: Record<string, string>;
+  categoryColors: Record<string, string>;
 }
 
 type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator"> & {
@@ -280,11 +284,29 @@ export function initialState({ store, remote = null, ...start }: TuiStart): TuiS
 }
 
 function fromStore(store: TuiStore) {
-  return { categories: new Map(Object.entries(store.categories)), categorized: store.categorized };
+  const colors = Object.entries(store.categoryColors).flatMap(([name, color]) =>
+    isCategoryColor(color) ? [[name, color] as const] : [],
+  );
+  return {
+    categories: new Map(Object.entries(store.categories)),
+    categorized: store.categorized,
+    categoryColors: new Map(colors),
+  };
 }
 
 export function storeOf(state: TuiState): TuiStore {
-  return { categorized: state.categorized, categories: Object.fromEntries(state.categories) };
+  return {
+    categorized: state.categorized,
+    categories: Object.fromEntries(state.categories),
+    categoryColors: Object.fromEntries(
+      [...state.categoryColors].filter(([name]) => categoryNames(state).includes(name)),
+    ),
+  };
+}
+
+/** The tint behind category `name`'s row. */
+export function categoryColor(state: TuiState, name: string) {
+  return state.categoryColors.get(name) ?? DEFAULT_CATEGORY_COLOR;
 }
 
 /** Records a selection; one made by stepping the trail is already at its place. */
@@ -505,6 +527,16 @@ export function renameCategory(state: TuiState, from: string, to: string) {
     if (name === from) {
       state.categories.set(id, to);
     }
+  }
+  keepColor(state.categoryColors, from, to);
+}
+
+/** A merge keeps the color of the category it joins. */
+function keepColor(colors: Map<string, CategoryColor>, from: string, to: string) {
+  const color = colors.get(from);
+  colors.delete(from);
+  if (color && !colors.has(to)) {
+    colors.set(to, color);
   }
 }
 

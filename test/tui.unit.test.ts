@@ -120,7 +120,7 @@ const usage: UsageReport = {
 };
 
 const PANCHESTRATOR = { profile: "claude", maxAgents: 4, worktree: "worktree" as const };
-const EMPTY_STORE = { categorized: false, categories: {} };
+const EMPTY_STORE = { categorized: false, categories: {}, categoryColors: {} };
 
 function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState {
   const state = initialState({

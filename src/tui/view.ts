@@ -44,6 +44,7 @@ import {
   groupMarked,
   sessionChildrenInfo,
   visibleGroups,
+  categoryColor,
   visibleSessions,
   visibleTree,
   waitingIds,
@@ -53,6 +54,7 @@ import {
   type Tone,
   chunk,
   clipRow,
+  CATEGORY_TINT,
   levelTone,
   meter,
   over,
@@ -260,7 +262,8 @@ function categoryRow(state: TuiState, row: SessionInfo, layout: Layout, marks: R
     bold(fit(row.title, Math.max(0, room - widthOf(badge)))),
     chunk(NL),
   ];
-  return selected ? over(line, TONE.select) : line;
+  const tint = selected ? TONE.select : CATEGORY_TINT[categoryColor(state, row.title)];
+  return tint ? over(line, tint) : line;
 }
 
 /** The slice of `count` rows that keeps `index` in view. */

@@ -24,6 +24,7 @@ import {
   type TuiState,
   applyCurated,
   applyEvent,
+  categoryColor,
   categoryId,
   categoryNames,
   categoryOf,
@@ -37,6 +38,7 @@ import {
   visibleSessions,
   waitingElsewhere,
 } from "./state.ts";
+import { CATEGORY_COLORS, type CategoryColor, isCategoryColor } from "./theme.ts";
 
 /** What `/settings` opens with: the host's values and the models each profile last offered. */
 export interface SettingsOpen {
@@ -426,6 +428,25 @@ const categoryCmd: Handler = async (_client, state, arg) => {
   return Promise.resolve({ store: true, notice });
 };
 
+/** `/color COLOR` tints the selected category's row; alone it steps to the next color. */
+const colorCmd: Handler = async (_client, state, arg) => {
+  const name = categoryOf(state.selected);
+  if (name === null) {
+    throw new Error("select a category first (c lists them)");
+  }
+  const picked = arg.trim() || nextCategoryColor(categoryColor(state, name));
+  if (!isCategoryColor(picked)) {
+    throw new Error(`${usage("color")}: ${CATEGORY_COLORS.join(", ")}`);
+  }
+  state.categoryColors.set(name, picked);
+  return Promise.resolve({ store: true, notice: `category "${name}" · ${picked}` });
+};
+
+function nextCategoryColor(color: CategoryColor) {
+  const at = CATEGORY_COLORS.indexOf(color);
+  return CATEGORY_COLORS[(at + 1) % CATEGORY_COLORS.length] ?? color;
+}
+
 /** What `/filter` changes: the list's filter, the saved default, or both. */
 interface FilterChange {
   filter?: string;
@@ -606,6 +627,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   rename: renameCmd,
   curate: curateCmd,
   category: categoryCmd,
+  color: colorCmd,
   filter: filterCmd,
   amphetamine: amphetamineCmd,
   settings: settingsCmd,

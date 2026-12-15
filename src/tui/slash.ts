@@ -36,6 +36,11 @@ export const COMMANDS = {
     usage: "FILTER|all",
     about: "rename matching sessions using the handyman model and place them in categories",
   },
+  color: {
+    usage: "[COLOR]",
+    about:
+      "the selected category's row tint (slate, none, purple, blue, cyan, green, yellow, orange, red); alone steps to the next",
+  },
   category: {
     usage: "NAME|--clear",
     about: "put the marked sessions, or the selection, in a category; --clear takes them out",

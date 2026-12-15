@@ -3,7 +3,7 @@ import nodePath from "node:path";
 
 import type { TuiStore } from "./state.ts";
 
-const EMPTY: TuiStore = { categorized: false, categories: {} };
+const EMPTY: TuiStore = { categorized: false, categories: {}, categoryColors: {} };
 
 function storePath(home: string) {
   return nodePath.join(home, "tui.json");

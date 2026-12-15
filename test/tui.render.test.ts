@@ -10,7 +10,7 @@ import { TuiApp } from "../src/tui/app.ts";
 import { cells } from "../src/tui/cells.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import type { TuiStore } from "../src/tui/state.ts";
-import { TONE } from "../src/tui/theme.ts";
+import { CATEGORY_TINT, TONE } from "../src/tui/theme.ts";
 import type {
   ConfigPatch,
   ComposerStyle,
@@ -200,7 +200,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       panLocation,
       panchestrator: pan.config.panchestrator,
       saveConfig,
-      store: { categorized: false, categories: {} },
+      store: { categorized: false, categories: {}, categoryColors: {} },
       saveStore,
     },
     terminal,
@@ -2333,7 +2333,64 @@ describe("transcript", () => {
     await r.t.mockInput.typeText("/rename shipping");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("▾1 shipping"), "the category renamed");
-    expect(stores.at(-1)).toEqual({ categorized: true, categories: { [only!.id]: "shipping" } });
+    expect(stores.at(-1)).toEqual({
+      categorized: true,
+      categories: { [only!.id]: "shipping" },
+      categoryColors: {},
+    });
+  });
+
+  test("/color tints the selected category's row, steps without an argument, and follows a rename", async () => {
+    const stores: TuiStore[] = [];
+    const r = await rig(100, {
+      saveStore: async (store) => {
+        stores.push(store);
+      },
+    });
+    const headerBg = () =>
+      r.t
+        .captureSpans()
+        .lines.find((l) => l.spans.some((s) => s.text.includes("release")))
+        ?.spans.find((s) => s.text.includes("release"))?.bg;
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/category release");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('1 in category "release"'), "filed");
+    r.t.mockInput.pressEscape();
+    await r.until((f) => !statusRow(f).includes("enter send"), "the list focused");
+    r.t.mockInput.pressKey("c");
+    await r.until((f) => f.includes("sessions (2) · categorized"), "categorized");
+    expect(headerBg()?.equals(CATEGORY_TINT.slate.color)).toBe(true);
+
+    r.t.mockInput.pressArrow("up");
+    await r.until((f) => /▌≡ .*release/u.test(f), "the category selected");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/color blue");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('category "release" · blue'), "tinted");
+    expect(stores.at(-1)?.categoryColors).toEqual({ release: "blue" });
+    await r.t.mockInput.typeText("/color");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('category "release" · cyan'), "stepped");
+    await r.t.mockInput.typeText("/rename shipping");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("shipping"), "renamed");
+    expect(stores.at(-1)?.categoryColors).toEqual({ shipping: "cyan" });
+
+    r.t.mockInput.pressEscape();
+    await r.until((f) => !statusRow(f).includes("enter send"), "the list focused again");
+    r.t.mockInput.pressArrow("down");
+    await r.until((f) => !/▌≡ .*shipping/u.test(f), "the session selected");
+    const bg = r.t
+      .captureSpans()
+      .lines.find((l) => l.spans.some((s) => s.text.includes("shipping")))
+      ?.spans.find((s) => s.text.includes("shipping"))?.bg;
+    expect(bg?.equals(CATEGORY_TINT.cyan.color)).toBe(true);
+
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/color blue");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("select a category first"), "a session selected");
   });
 
   test("a host with a different version shows a mismatch notice on connect", async () => {

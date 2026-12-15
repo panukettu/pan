@@ -48,6 +48,49 @@ export const TONE = {
 
 export type Tone = (typeof TONE)[keyof typeof TONE];
 
+/** How much of a palette color a row tint takes, over the night background. */
+const TINT = 0.22;
+
+function mix(over: number, under: number) {
+  return under + (over - under) * TINT;
+}
+
+/** `tone` dimmed over the night background, a row tint text stays readable on. */
+function tinted({ color }: Tone) {
+  const { night } = TONE;
+  const rgba = RGBA.fromValues(
+    mix(color.r, night.color.r),
+    mix(color.g, night.color.g),
+    mix(color.b, night.color.b),
+  );
+  return { color: rgba, fg: fg(rgba), bg: bg(rgba) };
+}
+
+/** The tint behind a category's row, by its color's name; "none" leaves it plain. */
+export const CATEGORY_TINT = {
+  slate: TONE.surface,
+  none: null,
+  purple: tinted(TONE.accent),
+  blue: tinted(TONE.blue),
+  cyan: tinted(TONE.cyan),
+  green: tinted(TONE.green),
+  yellow: tinted(TONE.yellow),
+  orange: tinted(TONE.orange),
+  red: tinted(TONE.red),
+} satisfies Record<string, Tone | null>;
+
+export type CategoryColor = keyof typeof CATEGORY_TINT;
+
+/** `/color` cycles through these, in this order. */
+export const CATEGORY_COLORS = Object.keys(CATEGORY_TINT).filter(isCategoryColor);
+
+/** A category without a color of its own. */
+export const DEFAULT_CATEGORY_COLOR: CategoryColor = "slate";
+
+export function isCategoryColor(value: unknown): value is CategoryColor {
+  return typeof value === "string" && Object.hasOwn(CATEGORY_TINT, value);
+}
+
 export function chunk(text: string): TextChunk {
   return { __isChunk: true, text };
 }
