@@ -86,6 +86,7 @@ import {
   newShell,
   type ShellRun,
   cursorGroup,
+  draftOwner,
   hostLabel,
   hostReady,
   type Focus,
@@ -1254,7 +1255,20 @@ export class TuiApp {
       this.state.notice = "no session is waiting for an answer";
       return;
     }
+    this.parkOwnerlessDraft();
     await this.reveal(id);
+  }
+
+  /** A jump never takes along text written for no session: it goes to the history, where ↑ recalls it. */
+  private parkOwnerlessDraft() {
+    const unsent = this.w.composer.plainText;
+    const kept = this.state.focus === "orchestrate" || this.state.marked.size > 0;
+    if (!unsent.trim() || kept || draftOwner(this.state) !== null) {
+      return;
+    }
+    remember(this.state.history, unsent);
+    this.setDraft("");
+    this.state.notice = "unsent text kept in history (↑ recalls it)";
   }
 
   /** Selects `id` in the session list, expanding collapsed parents and dropping a filter only if needed. */
@@ -2298,13 +2312,14 @@ export class TuiApp {
     }
     const patch = steppedSetting(panel, delta);
     const values = { ...panel.values, ...patch };
+    // shown before the host answers, so a quick second step starts from it and a close stays closed
+    this.state.settings = { ...panel, values };
     if (onHostRow(panel)) {
       await this.client.settings(patch);
       this.useHostSettings(patch);
     } else {
       this.useLocalSettings(patch, values);
     }
-    this.state.settings = { ...panel, values };
     await this.host.saveConfig(patch);
   }
 

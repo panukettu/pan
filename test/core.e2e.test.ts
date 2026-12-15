@@ -103,6 +103,19 @@ describe("host defaults and paths over the websocket API", () => {
     expect(await client.settings(before)).toEqual(before);
   });
 
+  test("settings reads and changes other keys while askProfile names a profile that isn't loaded", async () => {
+    const asked = config.askProfile;
+    config.askProfile = "zai";
+    try {
+      expect(await client.settings()).toMatchObject({ askProfile: "zai" });
+      expect(await client.settings({ worktree: config.worktree })).toMatchObject({
+        askProfile: "zai",
+      });
+    } finally {
+      config.askProfile = asked;
+    }
+  });
+
   test("resolves directories on the host and names invalid paths", async () => {
     const base = tempHome();
     const project = path.join(base, "project");

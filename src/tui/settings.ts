@@ -29,7 +29,7 @@ interface SettingRow<K extends keyof Settings> {
 
 type AnyRow = { [K in keyof Settings]: SettingRow<K> }[keyof Settings];
 
-const LIST_REFRESHES = [5000, 10_000, 30_000, 60_000];
+const LIST_REFRESHES = [0, 5000, 10_000, 30_000, 60_000];
 const HANDOFF_CHARS = [24_000, 48_000, 96_000, 192_000];
 const MAX_AGENTS = [1, 2, 3, 4, 6, 8];
 

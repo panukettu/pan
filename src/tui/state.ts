@@ -1094,7 +1094,7 @@ function storeDraft(drafts: Map<string, string>, id: string, text: string) {
 }
 
 /** The session the composer's text belongs to; none while nothing listed is selected or sessions are marked. */
-function draftOwner(state: TuiState) {
+export function draftOwner(state: TuiState) {
   const listed =
     categoryOf(state.selected) !== null || state.sessions.some((s) => s.id === state.selected);
   return listed && state.marked.size === 0 ? state.selected : null;

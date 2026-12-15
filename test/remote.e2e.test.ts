@@ -609,7 +609,7 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
   for (let i = 0; i < 3; i++) tui.t.mockInput.pressArrow("down");
   tui.t.mockInput.pressArrow("right");
   await tui.until((f) => f.includes(`host setting is read-only on ${ALIAS}`), "read-only");
-  const layout = { composerStyle: COMPOSER_STYLES[1]!, panLocation: "right", listRefreshMs: 5000 };
+  const layout = { composerStyle: COMPOSER_STYLES[1]!, panLocation: "right", listRefreshMs: 0 };
   tui.t.mockInput.pressArrow("up");
   tui.t.mockInput.pressArrow("right");
   await tui.until((f) => f.includes(`‹ ${layout.listRefreshMs} ›`), "the list's refresh");

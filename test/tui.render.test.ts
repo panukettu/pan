@@ -984,6 +984,26 @@ describe("prompts", () => {
     expect((await r.pan.detail(claude)).items.at(-1)).toMatchObject({ kind: "assistant" });
   });
 
+  test("ctrl+g never carries text written for no session to the one it jumps to; ↑ recalls it", async () => {
+    const r = await rig(100);
+    const claude = await startPermit(r);
+    r.t.mockInput.pressKey("A", { shift: true });
+    await r.until((f) => f.includes("archived"), "archived view, nothing selected");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("for a new session");
+    await r.until((f) => composerRow(f).includes("for a new session"), "the draft");
+    r.t.mockInput.pressKey("g", { ctrl: true });
+    const jumped = await r.until((f) => f.includes("/1  Allow ctrl+y"), "jumped");
+    expect(composerRow(jumped)).not.toContain("for a new session");
+    r.t.mockInput.pressEnter();
+    r.t.mockInput.pressArrow("up");
+    await r.until((f) => composerRow(f).includes("for a new session"), "recalled");
+    const sent = (await r.pan.detail(claude)).items.flatMap((i) =>
+      i.kind === "user" ? [i.text] : [],
+    );
+    expect(sent).not.toContain("for a new session");
+  });
+
   test("prompts with the same id in two sessions each ring and resolve apart", async () => {
     const r = await rig(100);
     await r.pan.start({
@@ -2471,7 +2491,7 @@ test("/settings rows for the host's defaults take effect in the running host and
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
-  await pick(2, "5000");
+  await pick(2, "0");
   await pick(3, "auto");
   await pick(1, "agy");
   await pick(1, "24000");
@@ -2485,7 +2505,7 @@ test("/settings rows for the host's defaults take effect in the running host and
     panchestrator: { profile: "claude", maxAgents: 6, worktree: "worktree" },
   });
   expect(r.patches).toEqual([
-    { listRefreshMs: 5000 },
+    { listRefreshMs: 0 },
     { permissions: "auto" },
     { askProfile: "agy" },
     { handoffChars: 24_000 },

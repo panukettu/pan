@@ -1158,7 +1158,9 @@ export class Pan implements PanClient {
   async settings(patch: Partial<HostSettings> = {}) {
     const next = withHostSettings(this.config, { ...hostSettings(this.config), ...patch });
     checkConfig(next);
-    this.profile(next.askProfile);
+    if (patch.askProfile !== undefined) {
+      this.profile(patch.askProfile);
+    }
     Object.assign(this.config, next);
     return Promise.resolve(hostSettings(this.config));
   }
