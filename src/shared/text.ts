@@ -14,12 +14,22 @@ export function clip(text: string, max: number) {
 
 /** The last `max` characters of `text`, never splitting a surrogate pair. */
 function sliceEnd(text: string, max: number) {
+  if (max <= 0) {
+    return "";
+  }
   return text.length > max ? DECODER.decode(ENCODER.encode(text.slice(-max))) : text;
+}
+
+/** A rendered item cut to its end within `budget`, its speaker line kept. */
+function itemEnd(line: string, budget: number) {
+  const cut = line.indexOf("\n") + 1;
+  const speaker = line.slice(0, cut);
+  return `${speaker}…${sliceEnd(line.slice(cut), budget - speaker.length - 1)}`;
 }
 
 /**
  * Render items as a compact markdown transcript, newest last, within a character budget; a newest item longer than
- * the budget keeps its end.
+ * the budget keeps its speaker and end.
  */
 export function renderTranscript(items: Item[], budget: number) {
   const parts: string[] = [];
@@ -30,7 +40,7 @@ export function renderTranscript(items: Item[], budget: number) {
     .filter((line) => line.length > 0);
   for (const line of lines) {
     if (used + line.length > budget) {
-      parts.push(...(parts.length === 0 ? [sliceEnd(line, budget)] : []));
+      parts.push(...(parts.length === 0 && budget > 0 ? [itemEnd(line, budget)] : []));
       parts.push("[… earlier conversation omitted …]");
       break;
     }

@@ -594,6 +594,8 @@ export class TuiApp {
   private drawn: unknown[] = [];
   /** the output drawn last, to scroll when it opens or closes */
   private drawnOutput: Output | null = null;
+  /** `/settings` was on screen at the last draw */
+  private settingsShown = false;
   private pendingOutput: string | null = null;
 
   constructor(client: PanClient, renderer: CliRenderer, init: TuiInit, terminal: Terminal) {
@@ -2676,8 +2678,10 @@ export class TuiApp {
     this.w.composerBox.height = BORDER - TOP_BORDER + pad + padBottom + lines;
   }
 
+  /** The timeline, find and `/settings` draw for the pane's height too. */
   private inspectingTranscript() {
-    return this.state.timelinePanel !== null || this.state.search?.mode === "find";
+    const { timelinePanel, search, settings } = this.state;
+    return timelinePanel !== null || search?.mode === "find" || settings !== null;
   }
 
   private transcriptLoaded() {
@@ -2716,21 +2720,31 @@ export class TuiApp {
     }
   }
 
-  /** The picked `/settings` row stays in view; the first shows the title too. */
+  /** The picked `/settings` row stays in view; closing the panel goes back to the transcript's end. */
   private followSetting() {
+    const shown = this.state.settings !== null;
+    if (!shown && this.settingsShown) {
+      this.toBottom();
+    }
+    this.settingsShown = shown;
+    if (shown) {
+      this.w.scroll.afterLayout(() => this.scrollToSetting());
+    }
+  }
+
+  /** Up to the picked row, the title too when both fit; down until it shows. */
+  private scrollToSetting() {
     const panel = this.state.settings;
-    if (!panel) {
+    const { scrollPosition: top, viewportSize: height } = this.w.scroll.verticalScrollBar;
+    if (!panel || height <= 0) {
       return;
     }
-    this.w.scroll.afterLayout(() => {
-      const line = pickedLine(panel);
-      const { scrollPosition: top, viewportSize: height } = this.w.scroll.verticalScrollBar;
-      if (panel.row === 0 || line < top) {
-        this.w.scroll.scrollTo(panel.row === 0 ? 0 : line);
-      } else if (line >= top + height) {
-        this.w.scroll.scrollTo(line - height + 1);
-      }
-    });
+    const line = pickedLine(panel);
+    if (line < top) {
+      this.w.scroll.scrollTo(line < height ? 0 : line);
+    } else if (line >= top + height) {
+      this.w.scroll.scrollTo(line - height + 1);
+    }
   }
 
   private checkOutput(id: string) {

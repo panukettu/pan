@@ -198,14 +198,51 @@ function shownValue(value: Settings[keyof Settings]) {
 /** Cells for the widest value any row shows, picked. */
 function valueCells(panel: SettingsPanel) {
   const shown = ROWS.flatMap((r) => [...r.choices(panel), panel.values[r.key]]);
-  return Math.max(...shown.map((value) => shownValue(value).length)) + 6;
+  return Math.max(...shown.map((value) => cells(shownValue(value)))) + 6;
 }
+
+/** `text` padded with spaces to `width` cells. */
+function padCells(text: string, width: number) {
+  return text + " ".repeat(Math.max(0, width - cells(text)));
+}
+
+type Paint = (text: string) => TextChunk;
+
+/** A stretch of a row; one with fewer cells left than `min` is left out, and so is the rest of the row. */
+interface Part {
+  text: string;
+  paint: Paint;
+  min?: number;
+}
+
+/** A note shorter than this would say nothing. */
+const NOTE_MIN = 6;
+
+/** `parts` as one line of at most `width` cells. */
+function lineOf(parts: Part[], width: number): TextChunk[] {
+  const line: TextChunk[] = [];
+  let room = width;
+  for (const { text, paint, min = 1 } of parts) {
+    if (room < min) {
+      break;
+    }
+    const shown = clipCells(text, room);
+    line.push(paint(shown));
+    room -= cells(shown);
+  }
+  return [...line, chunk(NL)];
+}
+
+const strong =
+  (paint: Paint): Paint =>
+  (text) =>
+    bold(paint(text));
 
 interface RowView {
   row: AnyRow;
   panel: SettingsPanel;
   picked: boolean;
-  /** the transcript's width: a row's note is cut to it, so each row is one line */
+  /** the transcript's width: the row is cut to it, so it is one line */
   width: number;
 }
 
@@ -213,34 +250,33 @@ function keyCell({ row, picked }: RowView) {
   return `${picked ? CURSOR : INDENT}${row.key}`.padEnd(KEY_CELLS + INDENT.length);
 }
 
-/** The cells left on a row after its key and value. */
-function noteRoom(view: RowView) {
-  return Math.max(0, view.width - cells(keyCell(view)) - valueCells(view.panel));
-}
-
 function rowChunks(view: RowView): TextChunk[] {
   const { row, panel, picked } = view;
   const value = shownValue(panel.values[row.key]);
-  const shown = (picked ? `‹ ${value} ›` : `  ${value}`).padEnd(valueCells(panel));
-  return [
-    picked ? bold(TONE.accent.fg(keyCell(view))) : TONE.cream.fg(keyCell(view)),
-    picked ? bold(TONE.accent.fg(shown)) : chunk(shown),
-    TONE.subtle.fg(clipCells(row.about, noteRoom(view))),
-    chunk(NL),
-  ];
+  const shown = padCells(picked ? `‹ ${value} ›` : `  ${value}`, valueCells(panel));
+  const accent = strong(TONE.accent.fg);
+  return lineOf(
+    [
+      { text: keyCell(view), paint: picked ? accent : TONE.cream.fg },
+      { text: shown, paint: picked ? accent : chunk },
+      { text: row.about, paint: TONE.subtle.fg, min: NOTE_MIN },
+    ],
+    view.width,
+  );
 }
 
 function fixedChunks(view: RowView, alias: string): TextChunk[] {
   const { row, panel, picked } = view;
-  const key = keyCell(view);
-  const readOnly = clipCells(`read-only on ${alias}`, noteRoom(view));
-  return [
-    picked ? bold(TONE.subtle.fg(key)) : TONE.subtle.fg(key),
-    TONE.cream.fg(`  ${shownValue(panel.values[row.key])}`.padEnd(valueCells(panel))),
-    TONE.yellow.fg(readOnly),
-    TONE.subtle.fg(clipCells(` · ${row.about}`, noteRoom(view) - cells(readOnly))),
-    chunk(NL),
-  ];
+  const value = padCells(`  ${shownValue(panel.values[row.key])}`, valueCells(panel));
+  return lineOf(
+    [
+      { text: keyCell(view), paint: picked ? strong(TONE.subtle.fg) : TONE.subtle.fg },
+      { text: value, paint: TONE.cream.fg },
+      { text: `read-only on ${alias}`, paint: TONE.yellow.fg, min: NOTE_MIN },
+      { text: ` · ${row.about}`, paint: TONE.subtle.fg, min: NOTE_MIN },
+    ],
+    view.width,
+  );
 }
 
 function rowView(panel: SettingsPanel, width: number, row: AnyRow, at: number): RowView {
@@ -255,7 +291,7 @@ function hostChunks(panel: SettingsPanel, width: number): TextChunk[] {
   }
   const head = `${host} · the host's defaults, read-only here`;
   const rows = views.flatMap((view) => fixedChunks(view, host));
-  return [chunk(NL), TONE.subtle.fg(head), chunk(NL), ...rows];
+  return [chunk(NL), ...lineOf([{ text: head, paint: TONE.subtle.fg }], width), ...rows];
 }
 
 /** Lines above the first row: the title and a blank one. */
@@ -270,8 +306,13 @@ const REMOTE_HEAD_LINES = 2;
  */
 export function settingsText(panel: SettingsPanel, width: number) {
   const rows = LOCAL_ROWS.flatMap((r, i) => rowChunks(rowView(panel, width, r, i)));
-  const title = bold(TONE.cream.fg(panel.host ? REMOTE_TITLE : TITLE));
-  return new StyledText([title, chunk(NL + NL), ...rows, ...hostChunks(panel, width)]);
+  const title = { text: panel.host ? REMOTE_TITLE : TITLE, paint: strong(TONE.cream.fg) };
+  return new StyledText([
+    ...lineOf([title], width),
+    chunk(NL),
+    ...rows,
+    ...hostChunks(panel, width),
+  ]);
 }
 
 /** The line the picked row is drawn on. */

@@ -151,6 +151,20 @@ describe("MCP Streamable HTTP server", () => {
     }
   });
 
+  test("read_session keeps the newest message's speaker and end when it alone is over max_chars", async () => {
+    const { token, source, handle } = await rig();
+    const read = async (max: number) => {
+      const body = call(1, "read_session", { session_id: source, max_chars: max });
+      const { replies } = await send(handle, token, body);
+      return replies[0]?.result?.content?.[0]?.text ?? "";
+    };
+    const tail = await read(20);
+    expect(tail).toStartWith("[… earlier conversation omitted …]\n\n### Assistant\n…");
+    expect(tail).toEndWith(" task");
+    expect(tail.length).toBeLessThan(80);
+    expect(await read(0)).not.toContain("source task");
+  });
+
   test("every tool runs against the core as the calling session", async () => {
     const { world, pan, token, source, self, handle } = await rig();
     const requests = [

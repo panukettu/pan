@@ -2736,6 +2736,25 @@ test("/settings rows for the host's defaults take effect in the running host and
   await r.until((f) => f.includes(" panchestrator ") && f.includes("max 6"), "the launch's max");
 });
 
+test("/settings in a small terminal: each row is one line and the picked one stays in view, the title at the top", async () => {
+  const r = await rig(80, { height: 24 });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("settings · ↑↓"), "the panel at its top");
+  for (let i = 0; i < 14; i++) r.t.mockInput.pressArrow("down");
+  const last = await r.until(
+    (f) => /› panchestrator\.worktree +‹ worktree ›/u.test(f),
+    "the last row",
+  );
+  expect(last).not.toContain("settings · ↑↓");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => f.includes("‹ none ›"), "the last row changed in view");
+  for (let i = 0; i < 14; i++) r.t.mockInput.pressArrow("up");
+  const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
+  expect(first).toContain("settings · ↑↓");
+});
+
 test("/settings picks the panchestrator's profile, then a model and effort from that profile's saved catalog", async () => {
   const r = await rig(120, { height: 34 });
   await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "FAST models" });
