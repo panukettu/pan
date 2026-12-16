@@ -161,7 +161,7 @@ const PANCHESTRATOR_DEFAULTS: PanchestratorConfig = {
 
 const HANDYMAN_DEFAULTS: HandymanConfig = {
   profile: "claude",
-  model: "haiku",
+  model: "claude-sonnet-5-5",
 };
 
 export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {

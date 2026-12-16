@@ -188,7 +188,7 @@
         "model": {
           "type": "string",
           "minLength": 1,
-          "default": "haiku",
+          "default": "claude-sonnet-5-5",
           "description": "Optional model override for handyman runs."
         },
         "effort": {

@@ -386,7 +386,7 @@ describe("pan CLI", () => {
     const shown = await cli(["config"]);
     expect(shown.code).toBe(0);
     const parsed = JSON.parse(shown.stdout);
-    expect(parsed.handyman).toEqual({ profile: "claude", model: "haiku" });
+    expect(parsed.handyman).toEqual({ profile: "claude", model: "claude-sonnet-5-5" });
     const schema = await Bun.file(SCHEMA).json();
     expect(schema.properties).toHaveProperty("handyman");
   });
