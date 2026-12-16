@@ -16,7 +16,6 @@ import { isIsolated, panHome, profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, raceTimeout, spawnLines, stopProc } from "../../core/proc.ts";
-import { BRIDGE_INSTRUCTIONS } from "../../shared/bridge.ts";
 import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
 import type {
@@ -169,10 +168,15 @@ export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: 
   if (opts.ephemeral) {
     args.push("--no-session-persistence");
   }
-  if (mcpConfigPath) {
-    args.push("--mcp-config", mcpConfigPath, "--append-system-prompt", BRIDGE_INSTRUCTIONS);
+  return [...args, ...bridgeArgs(opts, mcpConfigPath), ...(opts.profile.args ?? [])];
+}
+
+/** pan's MCP tools, and what the session is told about them. */
+function bridgeArgs({ bridge }: OpenOptions, mcpConfigPath?: string | null) {
+  if (!bridge || !mcpConfigPath) {
+    return [];
   }
-  return [...args, ...(opts.profile.args ?? [])];
+  return ["--mcp-config", mcpConfigPath, "--append-system-prompt", bridge.instructions];
 }
 
 function bridgeConfig(bridge: NonNullable<OpenOptions["bridge"]>) {

@@ -155,4 +155,5 @@ const client = await connect({ url: "ws://127.0.0.1:7433/ws", token }, { events:
   - `handoff`, `handoffTask`: opens a handoff prompt; the task used when none is given.
   - `orchestrator`, `orchestratorWorktree`, `orchestratorShared`: panchestrator instructions, plus the part for worktree or shared-folder workers.
   - `enhance`: how `enhance` rewrites a draft.
+  - `bridge`: what a session with pan's MCP tools is told about them (use `start_sessions`, `ask_agents`, `handoff`, never agent CLIs): claude's system prompt, codex's developer instructions, a new agy session's first message.
 - Claude `config`: sets a Claude profile's Claude Code config directory (login, settings, sessions), passed as `CLAUDE_CONFIG_DIR` unless it matches the default (`$CLAUDE_CONFIG_DIR` or `~/.claude`). Without it, a profile with `ANTHROPIC_BASE_URL` gets `~/.pan/profiles/<id>`, and any other uses the default. pan lists sessions from every Claude profile's dir under the first profile using that dir; each dir is an account with its own usage row (the default dir's row is `claude`).

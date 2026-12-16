@@ -639,7 +639,7 @@ test("AgySession.close clears queued prompts and bounds a hung session/close RPC
   expect(prompts).toEqual(["first"]);
 });
 
-test("bridged AgySession appends pan-bridge note once on first non-slash turn and strips it from live, history, and summaries", async () => {
+test("bridged AgySession appends pan-bridge note once on a new session's first non-slash turn and strips it from live, history, and summaries", async () => {
   const sent: string[] = [];
   let replayListener: AcpListener | null = null;
   const { host } = fakeHost((method, params) => {
@@ -678,7 +678,11 @@ test("bridged AgySession appends pan-bridge note once on first non-slash turn an
 
   const driver = agyDriver({ host: () => host, summaries: dbPath });
   const events: DriverEvent[] = [];
-  const bridge = { url: "http://127.0.0.1:7433/mcp", headers: { "x-pan-session": "s1" } };
+  const bridge = {
+    url: "http://127.0.0.1:7433/mcp",
+    headers: { "x-pan-session": "s1" },
+    instructions: "use pan's tools, never agent CLIs",
+  };
   const handle = await driver.open(
     { ...openOptions({ id: "agy", provider: "agy" }), bridge },
     (e) => events.push(e),
@@ -694,8 +698,7 @@ test("bridged AgySession appends pan-bridge note once on first non-slash turn an
 
   expect(sent[0]).toBe("/compact");
   expect(sent[1]).toContain("Use codex to review");
-  expect(sent[1]).toContain("<pan-bridge>");
-  expect(sent[1]).toContain("start_sessions");
+  expect(sent[1]).toContain(`<pan-bridge>\n${bridge.instructions}\n</pan-bridge>`);
   expect(sent[2]).toBe("Follow up");
 
   const liveUsers = events.flatMap((e) =>
@@ -713,4 +716,13 @@ test("bridged AgySession appends pan-bridge note once on first non-slash turn an
   db.close();
   const listed = await driver.list();
   expect(listed[0]?.title).toBe("Use codex to review");
+
+  const resumed = await driver.open(
+    { ...openOptions({ id: "agy", provider: "agy" }), bridge, resume: "s1" },
+    (e) => events.push(e),
+  );
+  await resumed.send({ text: "Again" });
+  await waitForTurnEnd(events, 4);
+  await resumed.close();
+  expect(sent[3]).toBe("Again");
 });

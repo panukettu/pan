@@ -123,7 +123,8 @@ export class AgySession implements Handle {
   private agentRef: Agent | null = null;
   private options: SessionConfigOption[] = [];
   private opts: OpenOptions | null = null;
-  private pendingBridgeNote = false;
+  /** `instructions.bridge`, until a new session's first turn carries it */
+  private pendingBridgeNote: string | null = null;
   private running = false;
   private turnAbort: AbortController | null = null;
   private unlisten: (() => void) | null = null;
@@ -161,7 +162,7 @@ export class AgySession implements Handle {
   private async setupOpened(base: NewSessionRequest, opts: OpenOptions) {
     try {
       await this.resumeAndConfigure(this.agent(), base, opts);
-      this.pendingBridgeNote = Boolean(opts.bridge);
+      this.pendingBridgeNote = opts.bridge && !opts.resume ? opts.bridge.instructions : null;
     } catch (error) {
       await this.close();
       throw error;
@@ -178,11 +179,12 @@ export class AgySession implements Handle {
   }
 
   private withBridgeNote(input: Input): Input {
-    if (!this.pendingBridgeNote || input.text.startsWith("/")) {
+    const note = this.pendingBridgeNote;
+    if (note === null || input.text.startsWith("/")) {
       return input;
     }
-    this.pendingBridgeNote = false;
-    return { ...input, text: appendBridgeNote(input.text) };
+    this.pendingBridgeNote = null;
+    return { ...input, text: appendBridgeNote(input.text, note) };
   }
 
   async interrupt() {

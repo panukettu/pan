@@ -67,13 +67,13 @@ test("claude passes MCP bridge config via a 0600 file instead of exposing the be
     const bridge = {
       url: "http://127.0.0.1:7433/mcp",
       headers: { authorization: "Bearer secret-daemon-token", "x-pan-session": "sess-1" },
+      instructions: "use pan's tools, never agent CLIs",
     };
     const { handle, rec } = await open({ bridge });
     await handle.send({ text: "ARGS" });
     const argv = await rec.reply(1);
     expect(argv).not.toContain("secret-daemon-token");
-    expect(argv).toContain("--append-system-prompt");
-    expect(argv).toContain("start_sessions");
+    expect(argv).toContain(`--append-system-prompt ${bridge.instructions}`);
     const match = /--mcp-config\s+(\S+)/u.exec(argv);
     const configPath = match?.[1] ?? "";
     expect(existsSync(configPath)).toBe(true);

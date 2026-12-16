@@ -22,6 +22,7 @@ const pan = new Pan({
   bridge: (token) => ({
     url: "http://127.0.0.1:7433/mcp",
     headers: { "x-pan-session": token },
+    instructions: "use pan",
   }),
 });
 const token = "e2e-token";

@@ -669,6 +669,8 @@ export interface Question {
 export interface McpBridge {
   url: string;
   headers: Record<string, string>;
+  /** `instructions.bridge`, given once through the provider's own channel */
+  instructions: string;
 }
 
 export interface OpenOptions {
@@ -791,6 +793,8 @@ export interface InstructionsConfig {
   orchestratorShared: string;
   /** how `enhance` rewrites a draft; the draft follows it */
   enhance: string;
+  /** what a session with pan's MCP tools is told about them: claude's system prompt, codex's developer instructions, agy's first message */
+  bridge: string;
 }
 
 export interface Config {

@@ -16,6 +16,7 @@ const pan = new Pan({
   bridge: (sessionToken) => ({
     url: `http://127.0.0.1:${port}/mcp`,
     headers: { authorization: `Bearer ${daemonToken}`, "x-pan-session": sessionToken },
+    instructions: "use pan",
   }),
 });
 const server = serve(pan, 0, { token: daemonToken, mcp: mcpHttpHandler(pan) });

@@ -35,6 +35,7 @@ async function rig(real: Partial<Record<ProviderId, Driver>> = {}) {
     bridge: (token) => ({
       url: "http://127.0.0.1:7433/mcp",
       headers: { "x-pan-session": token },
+      instructions: "use pan",
     }),
   });
   // FAST: the source's own turn is over before a tool call starts, so it can't cancel an ask_agents consult.
@@ -116,8 +117,7 @@ describe("MCP Streamable HTTP server", () => {
     expect(plain.replies[0]?.result).toEqual({});
 
     const init = await send(handle, token, rpc(3, "initialize"), "application/json");
-    expect(init.replies[0]?.result?.instructions).toContain("start_sessions");
-    expect(init.replies[0]?.result?.instructions).toContain("ask_agents");
+    expect(init.replies[0]?.result?.instructions).toBeUndefined();
 
     const get = await handle(new Request("http://127.0.0.1:7433/mcp", { method: "GET" }), token);
     expect(get.status).toBe(405);

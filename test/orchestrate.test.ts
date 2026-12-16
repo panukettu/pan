@@ -24,6 +24,7 @@ function rig(extra: Partial<Config> = {}) {
     bridge: (token) => ({
       url: "http://127.0.0.1:7433/mcp",
       headers: { "x-pan-session": token },
+      instructions: "use pan",
     }),
   });
   const handle = mcpHttpHandler(pan);
@@ -424,6 +425,7 @@ describe("panchestrator core and MCP", () => {
       bridge: (token) => ({
         url: "http://127.0.0.1:7433/mcp",
         headers: { "x-pan-session": token },
+        instructions: "use pan",
       }),
     });
     await pan2.send({ ids: [orch.id], text: "FAST resumed" });

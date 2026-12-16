@@ -399,20 +399,24 @@ test("CodexSession passes developerInstructions only when the MCP bridge is atta
     listen: () => () => undefined,
   } as unknown as CodexHost;
 
-  const bridge = { url: "http://127.0.0.1:7433/mcp", headers: { "x-pan-session": "s1" } };
+  const bridge = {
+    url: "http://127.0.0.1:7433/mcp",
+    headers: { "x-pan-session": "s1" },
+    instructions: "use pan's tools, never agent CLIs",
+  };
   const profile = { id: "codex", provider: "codex" as const };
 
   const started = new CodexSession(host, () => undefined);
   await started.open({ ...openOptions(profile), bridge });
-  expect(calls.find(([m]) => m === "thread/start")?.[1]["developerInstructions"]).toContain(
-    "start_sessions",
+  expect(calls.find(([m]) => m === "thread/start")?.[1]["developerInstructions"]).toBe(
+    bridge.instructions,
   );
 
   calls.length = 0;
   const resumed = new CodexSession(host, () => undefined);
   await resumed.open({ ...openOptions(profile), bridge, resume: "t-bridge" });
-  expect(calls.find(([m]) => m === "thread/resume")?.[1]["developerInstructions"]).toContain(
-    "start_sessions",
+  expect(calls.find(([m]) => m === "thread/resume")?.[1]["developerInstructions"]).toBe(
+    bridge.instructions,
   );
 
   calls.length = 0;
