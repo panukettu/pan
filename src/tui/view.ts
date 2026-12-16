@@ -714,7 +714,7 @@ function outputText({ text, raw }: Output) {
 /** The selected session's transcript, `width` cells wide, or the panel or output shown instead. */
 export function transcript(state: TuiState, width: number) {
   if (state.settings !== null) {
-    return settingsText(state.settings);
+    return settingsText(state.settings, width);
   }
   return state.output === null ? selectedTranscript(state, width) : outputText(state.output);
 }

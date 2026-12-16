@@ -45,6 +45,12 @@
       "default": 48000,
       "description": "Most characters of a session's transcript a handoff carries to the next agent."
     },
+    "consultChars": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 192000,
+      "description": "Most characters of a session's transcript a consult (or ask_agents with context) carries to the agents asked."
+    },
     "worktree": {
       "enum": ["none", "worktree"],
       "default": "none",

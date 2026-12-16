@@ -9,6 +9,7 @@ import {
   WORKTREE_MODES,
 } from "../shared/modes.ts";
 import type { ModelCatalogMap, SessionModel, Settings } from "../types.ts";
+import { cells, clipCells } from "./cells.ts";
 import { TONE, chunk } from "./theme.ts";
 
 /** The `/settings` panel: the values it shows, the row its cursor is on, the profiles a profile row cycles through. */
@@ -33,7 +34,7 @@ type AnyRow = { [K in keyof Settings]: SettingRow<K> }[keyof Settings];
 
 const DEFAULT = "default";
 const LIST_REFRESHES = [0, 5000, 10_000, 30_000, 60_000];
-const HANDOFF_CHARS = [24_000, 48_000, 96_000, 192_000];
+const TRANSCRIPT_CHARS = [24_000, 48_000, 96_000, 192_000, 384_000];
 const MAX_AGENTS = [1, 2, 3, 4, 6, 8];
 
 /** The counts, `value` among them. */
@@ -88,8 +89,13 @@ const HOST_ROWS: AnyRow[] = [
   { key: "askProfile", choices: ({ profiles }) => profiles, about: "/ask's profile unless named" },
   {
     key: "handoffChars",
-    choices: ({ values }) => counts(HANDOFF_CHARS, values.handoffChars),
+    choices: ({ values }) => counts(TRANSCRIPT_CHARS, values.handoffChars),
     about: "the transcript a handoff carries, in characters",
+  },
+  {
+    key: "consultChars",
+    choices: ({ values }) => counts(TRANSCRIPT_CHARS, values.consultChars),
+    about: "the transcript a consult carries, in characters",
   },
   { key: "img.provider", choices: () => IMG_PROVIDERS, about: "what /img generates with" },
   {
@@ -199,10 +205,17 @@ interface RowView {
   row: AnyRow;
   panel: SettingsPanel;
   picked: boolean;
+  /** the transcript's width: a row's note is cut to it, so each row is one line */
+  width: number;
 }
 
 function keyCell({ row, picked }: RowView) {
   return `${picked ? CURSOR : INDENT}${row.key}`.padEnd(KEY_CELLS + INDENT.length);
+}
+
+/** The cells left on a row after its key and value. */
+function noteRoom(view: RowView) {
+  return Math.max(0, view.width - cells(keyCell(view)) - valueCells(view.panel));
 }
 
 function rowChunks(view: RowView): TextChunk[] {
@@ -212,7 +225,7 @@ function rowChunks(view: RowView): TextChunk[] {
   return [
     picked ? bold(TONE.accent.fg(keyCell(view))) : TONE.cream.fg(keyCell(view)),
     picked ? bold(TONE.accent.fg(shown)) : chunk(shown),
-    TONE.subtle.fg(row.about),
+    TONE.subtle.fg(clipCells(row.about, noteRoom(view))),
     chunk(NL),
   ];
 }
@@ -220,21 +233,22 @@ function rowChunks(view: RowView): TextChunk[] {
 function fixedChunks(view: RowView, alias: string): TextChunk[] {
   const { row, panel, picked } = view;
   const key = keyCell(view);
+  const readOnly = clipCells(`read-only on ${alias}`, noteRoom(view));
   return [
     picked ? bold(TONE.subtle.fg(key)) : TONE.subtle.fg(key),
     TONE.cream.fg(`  ${shownValue(panel.values[row.key])}`.padEnd(valueCells(panel))),
-    TONE.yellow.fg(`read-only on ${alias}`),
-    TONE.subtle.fg(` · ${row.about}`),
+    TONE.yellow.fg(readOnly),
+    TONE.subtle.fg(clipCells(` · ${row.about}`, noteRoom(view) - cells(readOnly))),
     chunk(NL),
   ];
 }
 
-function rowView(panel: SettingsPanel, row: AnyRow, at: number): RowView {
-  return { row, panel, picked: at === panel.row };
+function rowView(panel: SettingsPanel, width: number, row: AnyRow, at: number): RowView {
+  return { row, panel, picked: at === panel.row, width };
 }
 
-function hostChunks(panel: SettingsPanel): TextChunk[] {
-  const views = HOST_ROWS.map((r, i) => rowView(panel, r, LOCAL_ROWS.length + i));
+function hostChunks(panel: SettingsPanel, width: number): TextChunk[] {
+  const views = HOST_ROWS.map((r, i) => rowView(panel, width, r, LOCAL_ROWS.length + i));
   const { host } = panel;
   if (!host) {
     return views.flatMap((view) => rowChunks(view));
@@ -244,9 +258,24 @@ function hostChunks(panel: SettingsPanel): TextChunk[] {
   return [chunk(NL), TONE.subtle.fg(head), chunk(NL), ...rows];
 }
 
-/** The panel as the transcript shows it: a title line, then a row per setting, a remote host's read-only. */
-export function settingsText(panel: SettingsPanel) {
-  const rows = LOCAL_ROWS.flatMap((r, i) => rowChunks(rowView(panel, r, i)));
+/** Lines above the first row: the title and a blank one. */
+const TITLE_LINES = 2;
+
+/** Lines a remote host's rows start below the TUI's: a blank one and the host's heading. */
+const REMOTE_HEAD_LINES = 2;
+
+/**
+ * The panel as the transcript shows it, `width` cells wide: a title line, then a row per setting, a remote host's
+ * read-only.
+ */
+export function settingsText(panel: SettingsPanel, width: number) {
+  const rows = LOCAL_ROWS.flatMap((r, i) => rowChunks(rowView(panel, width, r, i)));
   const title = bold(TONE.cream.fg(panel.host ? REMOTE_TITLE : TITLE));
-  return new StyledText([title, chunk(NL + NL), ...rows, ...hostChunks(panel)]);
+  return new StyledText([title, chunk(NL + NL), ...rows, ...hostChunks(panel, width)]);
+}
+
+/** The line the picked row is drawn on. */
+export function pickedLine({ row, host }: SettingsPanel) {
+  const below = host && row >= LOCAL_ROWS.length ? REMOTE_HEAD_LINES : 0;
+  return TITLE_LINES + row + below;
 }

@@ -142,6 +142,7 @@ const DEFAULTS = {
   askProfile: "codex",
   listRefreshMs: 10_000,
   handoffChars: 48_000,
+  consultChars: 192_000,
   worktree: "none",
   worktreeCleanup: "keep",
   composerStyle: "classic",
@@ -320,7 +321,7 @@ const CHOICES: [keyof Settings, readonly unknown[]][] = [
 ];
 
 /** Keys whose value is a whole number of at least 1. */
-const COUNTS: (keyof Settings)[] = ["handoffChars", "panchestrator.maxAgents"];
+const COUNTS: (keyof Settings)[] = ["handoffChars", "consultChars", "panchestrator.maxAgents"];
 
 /** Keys that are a name when set. */
 const NAMES: (keyof Settings)[] = ["panchestrator.model", "panchestrator.effort"];
@@ -372,13 +373,14 @@ export function checkConfig(config: object) {
 
 /** The host's `/settings` values in the config. */
 export function hostSettings(config: Config): HostSettings {
-  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars } = config;
+  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars, consultChars } = config;
   return {
     worktree,
     worktreeCleanup,
     permissions,
     askProfile,
     handoffChars,
+    consultChars,
     "img.provider": config.img.provider,
     "panchestrator.profile": config.panchestrator.profile,
     "panchestrator.model": config.panchestrator.model ?? null,
@@ -390,7 +392,8 @@ export function hostSettings(config: Config): HostSettings {
 
 /** The config with the host's `/settings` values in, a nested one beside its parent's other keys. */
 export function withHostSettings(config: Config, settings: HostSettings): Config {
-  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars } = settings;
+  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars, consultChars } =
+    settings;
   return {
     ...config,
     worktree,
@@ -398,6 +401,7 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
     permissions,
     askProfile,
     handoffChars,
+    consultChars,
     img: { ...config.img, provider: settings["img.provider"] },
     panchestrator: panchestratorWith(config.panchestrator, settings),
   };

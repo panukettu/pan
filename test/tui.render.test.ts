@@ -2710,12 +2710,14 @@ test("/settings rows for the host's defaults take effect in the running host and
   await pick(3, "auto");
   await pick(1, "agy");
   await pick(1, "24000");
+  await pick(1, "48000");
   await pick(1, "agy");
   await pick(4, "6");
   expect(r.pan.config).toMatchObject({
     permissions: "auto",
     askProfile: "agy",
     handoffChars: 24_000,
+    consultChars: 48_000,
     img: { provider: "agy", model: "x" },
     panchestrator: { profile: "claude", maxAgents: 6, worktree: "worktree" },
   });
@@ -2724,6 +2726,7 @@ test("/settings rows for the host's defaults take effect in the running host and
     { permissions: "auto" },
     { askProfile: "agy" },
     { handoffChars: 24_000 },
+    { consultChars: 48_000 },
     { "img.provider": "agy" },
     { "panchestrator.maxAgents": 6 },
   ]);
@@ -2745,7 +2748,7 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.effort"), "the panel");
-  await step(10, "right", "fake-opus");
+  await step(11, "right", "fake-opus");
   await step(1, "right", "low");
   r.t.mockInput.pressArrow("up");
   const haiku = await step(0, "right", "fake-haiku");

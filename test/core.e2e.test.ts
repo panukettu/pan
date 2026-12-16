@@ -235,7 +235,7 @@ describe("pan core over the websocket API", () => {
     expect(brief).toContain("Your task now: implement it");
   });
 
-  test("consult asks peers with the whole transcript, full permissions and a no-edit prompt, and delivers the answers back", async () => {
+  test("consult asks peers with up to consultChars of transcript, full permissions and a no-edit prompt, and delivers the answers back", async () => {
     const source = await startOne(`pick a database ${"for the archive ".repeat(1000)}`);
     const results = await client.consult({
       id: source,

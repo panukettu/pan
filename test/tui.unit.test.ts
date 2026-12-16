@@ -163,6 +163,7 @@ describe("/settings steps", () => {
     permissions: "ask",
     askProfile: "claude",
     handoffChars: 48_000,
+    consultChars: 192_000,
     "img.provider": "agy",
     "panchestrator.profile": "claude",
     "panchestrator.model": null,
@@ -182,7 +183,7 @@ describe("/settings steps", () => {
     models,
     host: null,
   });
-  const MODEL_ROW = 10;
+  const MODEL_ROW = 11;
 
   test("a catalog model named default is left out: null already is the default", () => {
     const models = { claude: [model("default", ["high"]), model("opus", ["high", "max"])] };

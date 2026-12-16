@@ -78,7 +78,13 @@ import { infoBorder, listHeadBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { Search, type SearchMode, searchPane } from "./search.ts";
-import { type SettingsPanel, movedPanel, onHostRow, steppedSetting } from "./settings.ts";
+import {
+  type SettingsPanel,
+  movedPanel,
+  onHostRow,
+  pickedLine,
+  steppedSetting,
+} from "./settings.ts";
 import { completeSlash } from "./slash.ts";
 import {
   applyEvent,
@@ -2702,11 +2708,29 @@ export class TuiApp {
     } else {
       this.w.log.content = content;
       this.scrollForOutput();
+      this.followSetting();
     }
     if (this.pendingOutput) {
       this.checkOutput(this.pendingOutput);
       this.pendingOutput = null;
     }
+  }
+
+  /** The picked `/settings` row stays in view; the first shows the title too. */
+  private followSetting() {
+    const panel = this.state.settings;
+    if (!panel) {
+      return;
+    }
+    this.w.scroll.afterLayout(() => {
+      const line = pickedLine(panel);
+      const { scrollPosition: top, viewportSize: height } = this.w.scroll.verticalScrollBar;
+      if (panel.row === 0 || line < top) {
+        this.w.scroll.scrollTo(panel.row === 0 ? 0 : line);
+      } else if (line >= top + height) {
+        this.w.scroll.scrollTo(line - height + 1);
+      }
+    });
   }
 
   private checkOutput(id: string) {

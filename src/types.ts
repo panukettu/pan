@@ -811,6 +811,8 @@ export interface Config {
   handyman: HandymanConfig;
   instructions: InstructionsConfig;
   handoffChars: number;
+  /** most characters of the source session's transcript a consult (or `ask_agents` with context) carries */
+  consultChars: number;
   worktree: WorktreeMode;
   worktreeCleanup: WorktreeCleanup;
   /** extra browser origins the server accepts besides loopback, e.g. `views://` (a bare `scheme://` matches any) */
@@ -827,7 +829,7 @@ export type LocalSettings = Pick<Config, "composerStyle" | "panLocation" | "list
 /** Those the host applies as it runs; a nested key is written `parent.key`. */
 export type HostSettings = Pick<
   Config,
-  "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars"
+  "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars" | "consultChars"
 > & {
   "img.provider": ImgProvider;
   "panchestrator.profile": string;

@@ -125,8 +125,6 @@ const LIST_TTL_MS = 3000;
 const DEFAULT_LIMIT = 200;
 const EXITED_MAX = 100;
 const INTERRUPT_TIMEOUT_MS = 5000;
-/** A consult's budget: the peers read all of it. */
-const WHOLE_TRANSCRIPT = Number.POSITIVE_INFINITY;
 const BRIDGE_PREFIX = "bridge:";
 /** Asks and consults stay off the event stream except their prompts and usage. */
 const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>([
@@ -1003,7 +1001,7 @@ export class Pan implements PanClient {
 
   async consult(req: ConsultRequest) {
     const profiles = this.consulted(req.profiles);
-    const source = await this.contextOf(req.id, WHOLE_TRANSCRIPT);
+    const source = await this.contextOf(req.id, this.config.consultChars);
     const { id, cwd } = source.session;
     const text = this.consultText(req, source);
     const turn = req.withTurn ? this.joinTurn(id) : null;
