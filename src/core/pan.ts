@@ -109,6 +109,7 @@ import {
   deliveryMessage,
   enhancePrompt,
   gitSnapshot,
+  NO_CATEGORY,
   handoffPrompt,
   orchestratePrompt,
   stripOrchestratorItem,
@@ -263,6 +264,15 @@ function parseCurated(raw: string, categorized: boolean) {
   const category = lines.map((l) => CATEGORY_LINE.exec(l)?.groups?.["name"]).findLast(Boolean);
   const name = lines.find((l) => !CATEGORY_LINE.test(l)) ?? "";
   return { name, category: category ? unquoted(category) || null : null };
+}
+
+/** Names that mean no category rather than a new one. */
+const NOT_CATEGORIES = [NO_CATEGORY, "none"];
+
+/** The handyman's new category, unless it names an existing one or none. */
+function newCategory(proposed: string | null, categories: string[]) {
+  const taken = new Set([...categories, ...NOT_CATEGORIES].map((c) => c.toLowerCase()));
+  return proposed && !taken.has(proposed.toLowerCase()) ? proposed : null;
 }
 
 function errorText(error: unknown) {
@@ -901,11 +911,11 @@ export class Pan implements PanClient {
 
   /**
    * The classifier's pick among the categories wins; when it finds none fits, or there are none yet, the handyman's
-   * new category stands.
+   * new category stands if it is new.
    */
   private async pickCategory({ session, items, categories, proposed }: CategoryPick) {
     if (!this.classifier || !categories?.length) {
-      return proposed;
+      return newCategory(proposed, []);
     }
     const { answers } = await this.classifier.classify({
       state: curateState(session, items),
@@ -913,7 +923,7 @@ export class Pan implements PanClient {
     });
     const answer = answers["category"];
     const picked = answer?.type === "choice" && categories.includes(answer.choice);
-    return picked ? answer.choice : proposed;
+    return picked ? answer.choice : newCategory(proposed, categories);
   }
 
   async classify(req: ClassifyRequest) {

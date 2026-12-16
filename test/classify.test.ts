@@ -51,10 +51,12 @@ test("a rejected request fails with TypeSafe's detail, or the body when it has n
   replies.push(
     Response.json({ detail }, { status: 422 }),
     new Response("bad gateway", { status: 502 }),
+    Response.json({ detail: "Invalid API key" }, { status: 401 }),
   );
   const asked = { state: "x", questions: question, model: "jev-1.13.0" };
   await expect(jev.classify(asked)).rejects.toThrow(
     `classify failed (422): ${JSON.stringify(detail)}`,
   );
   await expect(jev.classify(asked)).rejects.toThrow("classify failed (502): bad gateway");
+  await expect(jev.classify(asked)).rejects.toThrow(/^classify failed \(401\): Invalid API key$/u);
 });

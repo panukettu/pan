@@ -32,7 +32,10 @@ interface SystemOneReply {
 function detailText(text: string) {
   try {
     const detail: unknown = Reflect.get(Object(JSON.parse(text)), "detail");
-    return detail === undefined ? text : JSON.stringify(detail);
+    if (detail === undefined) {
+      return text;
+    }
+    return typeof detail === "string" ? detail : JSON.stringify(detail);
   } catch {
     return text;
   }
@@ -60,6 +63,7 @@ async function post({ key, url }: TypesafeSpec, body: string) {
     if (response.ok || !RETRIED.has(response.status) || attempt + 1 >= ATTEMPTS) {
       return response;
     }
+    await response.body?.cancel();
     await Bun.sleep(retryDelay(response, attempt));
   }
 }

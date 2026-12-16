@@ -141,13 +141,15 @@ export interface CurateSpec {
   items: Item[];
   /** `instructions.curator` */
   instructions: string;
-  /** the categories to choose from; null asks for no category */
+  /** the existing categories the new one must differ from; null asks for no category */
   categories: string[] | null;
 }
 
 function categoryAsk(categories: string[]) {
-  const known = categories.length > 0 ? categories.join(", ") : "(none yet)";
-  return `Then, on its own last line, write "category: <name>": a short new category (1-3 words) for this session, unlike ${known}. It is used only when none of those fits.`;
+  const ask = `Then, on its own last line, write "category: <name>": a short new category (1-3 words) for this session.`;
+  return categories.length > 0
+    ? `${ask} Make it unlike ${categories.join(", ")}; it is used only when none of those fits.`
+    : ask;
 }
 
 export function curatePrompt({ session, items, instructions, categories }: CurateSpec) {

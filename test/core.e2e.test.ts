@@ -1315,7 +1315,7 @@ describe("pan core over the websocket API", () => {
         if (input.text.includes("<draft>")) {
           reply("Fix the OAuth token refresh bug in src/auth.ts");
         } else if (input.text.includes('"category: <name>"')) {
-          reply('"OAuth refresh"\ncategory: sessions');
+          reply(`"OAuth refresh"\ncategory: ${proposal}`);
         } else {
           reply("Fix OAuth token refresh");
         }
@@ -1324,6 +1324,7 @@ describe("pan core over the websocket API", () => {
     };
     const asked: ClassifyRequest[] = [];
     let pick = "billing";
+    let proposal = "sessions";
     const core = new Pan({
       config: testConfig(home, { handyman: { profile: "claude", model: "haiku", effort: "low" } }),
       drivers: fakes.drivers,
@@ -1384,9 +1385,16 @@ describe("pan core over the websocket API", () => {
       });
       pick = "(none)";
       expect((await core.curate(categorize)).entries[0]?.category).toBe("sessions");
-      const prompt = fakes.world.sent.at(-1)?.text ?? "";
+      proposal = "Auth";
+      expect((await core.curate(categorize)).entries[0]?.category).toBeNull();
+      proposal = "(none)";
+      expect(
+        (await core.curate({ ...categorize, categories: [] })).entries[0]?.category,
+      ).toBeNull();
+      proposal = "sessions";
+      const prompt = fakes.world.sent.at(-3)?.text ?? "";
       expect(prompt).toContain(
-        "a short new category (1-3 words) for this session, unlike auth, billing",
+        "a short new category (1-3 words) for this session. Make it unlike auth, billing",
       );
       pick = "down";
       expect((await core.curate(categorize)).entries).toEqual([

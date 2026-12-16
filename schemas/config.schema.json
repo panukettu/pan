@@ -207,7 +207,7 @@
           "type": "string",
           "minLength": 1,
           "default": "Name this coding session in at most 6 words, plain text, no quotes or punctuation. Reply with ONLY the short name.",
-          "description": "How curate (/curate, opt+0, `pan curate`) names a session. The reply's first line is the name; in the TUI pan also asks for a `category: NAME` line."
+          "description": "How curate (/curate, opt+0, `pan curate`) names a session. The reply's first line is the name; with a classifier, the TUI also asks for a `category: NAME` line naming a new category, used when none of the existing ones fits."
         },
         "ask": {
           "type": "string",

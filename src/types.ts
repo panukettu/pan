@@ -320,7 +320,7 @@ export interface CurateRequest {
 export interface CurateEntry {
   id: string;
   name: string | null;
-  /** the classifier's pick among the categories or the handyman's new one; null unless the request named categories */
+  /** the classifier's pick among the categories or the handyman's new one; null without both categories and a classifier, when the classifier failed, or when no new one was named */
   category: string | null;
   error: string | null;
 }
