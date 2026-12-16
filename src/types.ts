@@ -313,14 +313,14 @@ export interface CurateRequest {
   /** the sessions, as `/filter` matches them (`all`: every unarchived one); ignored when `ids` is given */
   filter: string;
   ids?: string[];
-  /** names to choose from; given, the curator also says which category each session fits, or proposes one */
+  /** names the classifier chooses from; given (and the classifier set up), the handyman also names a new category for when none fits */
   categories?: string[];
 }
 
 export interface CurateEntry {
   id: string;
   name: string | null;
-  /** an existing category or a proposed one; null unless the request named categories */
+  /** the classifier's pick among the categories or the handyman's new one; null unless the request named categories */
   category: string | null;
   error: string | null;
 }

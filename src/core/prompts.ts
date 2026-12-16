@@ -147,10 +147,7 @@ export interface CurateSpec {
 
 function categoryAsk(categories: string[]) {
   const known = categories.length > 0 ? categories.join(", ") : "(none yet)";
-  return [
-    `Then, on its own last line, write "category: <name>" for the category this session fits. Existing categories: ${known}.`,
-    "Prefer an existing category; only when none fits, propose a short new one (1-3 words).",
-  ].join(" ");
+  return `Then, on its own last line, write "category: <name>": a short new category (1-3 words) for this session, unlike ${known}. It is used only when none of those fits.`;
 }
 
 export function curatePrompt({ session, items, instructions, categories }: CurateSpec) {

@@ -191,7 +191,7 @@ function classifierOf({ classifier, config }: PanOptions) {
   return classifier === undefined ? envClassifier(config.classifierModel) : classifier;
 }
 
-/** What curate's category pick judges: the session, the categories it may join, and the handyman's proposal. */
+/** What curate's category pick judges: the session, the categories it may join, and the handyman's new category. */
 interface CategoryPick {
   session: SessionInfo;
   items: Item[];
@@ -842,7 +842,7 @@ export class Pan implements PanClient {
     const matched = req.ids
       ? all.filter((s) => req.ids?.includes(s.id))
       : this.matchCurate(raw, all);
-    const categories = req.categories ?? null;
+    const categories = this.classifier ? (req.categories ?? null) : null;
     const entries = await mapConcurrent(matched, CURATE_CONCURRENCY, async (s) =>
       this.curateOne(s, categories),
     );
@@ -889,19 +889,19 @@ export class Pan implements PanClient {
     }
   }
 
-  /** A named session's entry: a failed category pick keeps the name and says why, the handyman's pick standing. */
+  /** A named session's entry: a failed category pick keeps the name and says why. */
   private async categorized(pick: CategoryPick): Promise<CurateEntry> {
     const entry = { id: pick.session.id, name: pick.session.name };
     try {
       return { ...entry, category: await this.pickCategory(pick), error: null };
     } catch (error) {
-      return { ...entry, category: pick.proposed, error: `category: ${errorText(error)}` };
+      return { ...entry, category: null, error: `category: ${errorText(error)}` };
     }
   }
 
   /**
-   * Without a classifier the handyman's pick stands. With one, its pick among the categories wins; when it finds
-   * none fits, only a new category the handyman proposed stands.
+   * The classifier's pick among the categories wins; when it finds none fits, or there are none yet, the handyman's
+   * new category stands.
    */
   private async pickCategory({ session, items, categories, proposed }: CategoryPick) {
     if (!this.classifier || !categories?.length) {
@@ -913,11 +913,7 @@ export class Pan implements PanClient {
     });
     const answer = answers["category"];
     const picked = answer?.type === "choice" && categories.includes(answer.choice);
-    if (picked) {
-      return answer.choice;
-    }
-    const known = categories.some((c) => c.toLowerCase() === proposed?.toLowerCase());
-    return known ? null : proposed;
+    return picked ? answer.choice : proposed;
   }
 
   async classify(req: ClassifyRequest) {

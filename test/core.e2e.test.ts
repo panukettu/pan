@@ -1314,7 +1314,7 @@ describe("pan core over the websocket API", () => {
         });
         if (input.text.includes("<draft>")) {
           reply("Fix the OAuth token refresh bug in src/auth.ts");
-        } else if (input.text.includes("Existing categories: auth")) {
+        } else if (input.text.includes('"category: <name>"')) {
           reply('"OAuth refresh"\ncategory: sessions');
         } else {
           reply("Fix OAuth token refresh");
@@ -1384,16 +1384,24 @@ describe("pan core over the websocket API", () => {
       });
       pick = "(none)";
       expect((await core.curate(categorize)).entries[0]?.category).toBe("sessions");
+      const prompt = fakes.world.sent.at(-1)?.text ?? "";
+      expect(prompt).toContain(
+        "a short new category (1-3 words) for this session, unlike auth, billing",
+      );
       pick = "down";
       expect((await core.curate(categorize)).entries).toEqual([
         {
           id: "codex:s1",
           name: "OAuth refresh",
-          category: "sessions",
+          category: null,
           error: "category: classify failed (529): overloaded",
         },
       ]);
-      const prompt = fakes.world.sent.at(-1)?.text ?? "";
+      const asks = asked.length;
+      expect((await core.curate({ ...categorize, categories: [] })).entries[0]?.category).toBe(
+        "sessions",
+      );
+      expect(asked).toHaveLength(asks);
       expect(prompt).toStartWith("Name this session.");
       expect(prompt).toContain("debug oauth token refresh\n</user_messages>");
       expect(prompt).not.toContain("working dir");
