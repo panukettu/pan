@@ -125,6 +125,8 @@ const LIST_TTL_MS = 3000;
 const DEFAULT_LIMIT = 200;
 const EXITED_MAX = 100;
 const INTERRUPT_TIMEOUT_MS = 5000;
+/** A consult's budget: the peers read all of it. */
+const WHOLE_TRANSCRIPT = Number.POSITIVE_INFINITY;
 const BRIDGE_PREFIX = "bridge:";
 /** Asks and consults stay off the event stream except their prompts and usage. */
 const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>([
@@ -931,7 +933,7 @@ export class Pan implements PanClient {
   }
 
   async handoff(req: HandoffRequest) {
-    const source = await this.contextOf(req.from);
+    const source = await this.contextOf(req.from, this.config.handoffChars);
     const target = this.profile(req.to);
     const live = await this.openHandoffReserved(source, target, req.permissions);
     const git = await gitSnapshot(source.session.cwd);
@@ -1001,7 +1003,7 @@ export class Pan implements PanClient {
 
   async consult(req: ConsultRequest) {
     const profiles = this.consulted(req.profiles);
-    const source = await this.contextOf(req.id);
+    const source = await this.contextOf(req.id, WHOLE_TRANSCRIPT);
     const { id, cwd } = source.session;
     const text = this.consultText(req, source);
     const turn = req.withTurn ? this.joinTurn(id) : null;
@@ -1747,9 +1749,9 @@ export class Pan implements PanClient {
     this.detach(live);
   }
 
-  private async contextOf(id: string): Promise<ContextSource> {
+  private async contextOf(id: string, budget: number): Promise<ContextSource> {
     const detail = await this.detail(id);
-    return { session: detail.session, items: detail.items, budget: this.config.handoffChars };
+    return { session: detail.session, items: detail.items, budget };
   }
 
   private joinTurn(id: string) {

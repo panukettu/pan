@@ -235,8 +235,8 @@ describe("pan core over the websocket API", () => {
     expect(brief).toContain("Your task now: implement it");
   });
 
-  test("consult asks peers with full permissions and a no-edit prompt and delivers the answers back", async () => {
-    const source = await startOne("pick a database");
+  test("consult asks peers with the whole transcript, full permissions and a no-edit prompt, and delivers the answers back", async () => {
+    const source = await startOne(`pick a database ${"for the archive ".repeat(1000)}`);
     const results = await client.consult({
       id: source,
       profiles: ["codex", "agy"],
@@ -254,9 +254,10 @@ describe("pan core over the websocket API", () => {
         (o) => o.ephemeral && !o.readOnly && o.permissions === "full" && o.bridge === null,
       ),
     ).toBe(true);
-    expect(world.sent.findLast((s) => s.provider === "agy")?.text).toContain(
-      "Answer only: do not create",
-    );
+    const asked = world.sent.findLast((s) => s.provider === "agy")?.text ?? "";
+    expect(asked).toContain("Answer only: do not create");
+    expect(asked).toContain("### User\npick a database");
+    expect(asked).not.toContain("earlier conversation omitted");
     const delivered = world.sent.findLast((s) => s.provider === "claude")?.text ?? "";
     expect(delivered).toContain("Opinions from other agents on: sqlite ok?");
     expect((await client.sessions()).some((s) => s.ephemeral)).toBe(false);
@@ -1231,7 +1232,7 @@ describe("pan core over the websocket API", () => {
     }
   });
 
-  test("curate renames non-archived sessions via handyman ephemerally from the transcript's end, and enhance rewrites drafts", async () => {
+  test("curate renames non-archived sessions via handyman ephemerally from the user's latest messages, and enhance rewrites drafts", async () => {
     const home = tempHome();
     const fakes = fakeDrivers();
     const now = Date.now();
@@ -1248,8 +1249,8 @@ describe("pan core over the websocket API", () => {
         busyElsewhere: false,
       },
       items: [
-        { id: "u1", kind: "user", text: "can you change the working dir", at: now },
-        { id: "a1", kind: "assistant", text: "worktree chatter ".repeat(300), at: now },
+        { id: "u1", kind: "user", text: "can you change the working dir ".repeat(200), at: now },
+        { id: "a1", kind: "assistant", text: "worktree chatter", at: now },
         { id: "u2", kind: "user", text: "debug oauth token refresh", at: now },
       ],
     });
@@ -1353,8 +1354,9 @@ describe("pan core over the websocket API", () => {
       ]);
       const prompt = fakes.world.sent.at(-1)?.text ?? "";
       expect(prompt).toStartWith("Name this session.");
-      expect(prompt).toContain("debug oauth token refresh\n</transcript_tail>");
+      expect(prompt).toContain("debug oauth token refresh\n</user_messages>");
       expect(prompt).not.toContain("working dir");
+      expect(prompt).not.toContain("worktree chatter");
 
       const rewritten = await core.enhance({ draft: "fix auth", cwd: "/repo/app" });
       expect(rewritten).toBe("Fix the OAuth token refresh bug in src/auth.ts");

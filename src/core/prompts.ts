@@ -153,12 +153,13 @@ export function curatePrompt({ session, items, instructions, categories }: Curat
     `Folder: ${nodePath.basename(session.cwd) || session.cwd}`,
     `Last message: ${session.lastMessage || "(none)"}`,
   ].join("\n");
-  const tail = renderTranscript(items, CURATE_TRANSCRIPT_CHARS);
+  const asked = items.filter((item) => item.kind === "user");
+  const tail = renderTranscript(asked, CURATE_TRANSCRIPT_CHARS);
   return [
     instructions,
     ...(categories ? [categoryAsk(categories)] : []),
     meta,
-    ...(tail ? [`<transcript_tail>\n${tail}\n</transcript_tail>`] : []),
+    ...(tail ? [`<user_messages>\n${tail}\n</user_messages>`] : []),
   ].join("\n\n");
 }
 
