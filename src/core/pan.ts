@@ -853,8 +853,9 @@ export class Pan implements PanClient {
       ? all.filter((s) => req.ids?.includes(s.id))
       : this.matchCurate(raw, all);
     const categories = this.classifier ? (req.categories ?? null) : null;
+    const skip = new Set(req.skipCategoryIds);
     const entries = await mapConcurrent(matched, CURATE_CONCURRENCY, async (s) =>
-      this.curateOne(s, categories),
+      this.curateOne(s, skip.has(s.id) ? null : categories),
     );
     return { entries };
   }

@@ -1410,6 +1410,10 @@ describe("pan core over the websocket API", () => {
         "sessions",
       );
       expect(asked).toHaveLength(asks);
+      expect((await core.curate({ ...categorize, skipCategoryIds: ["codex:s1"] })).entries).toEqual(
+        [{ id: "codex:s1", name: "Fix OAuth token refresh", category: null, error: null }],
+      );
+      expect(asked).toHaveLength(asks);
       expect(prompt).toStartWith("Name this session.");
       expect(prompt).toContain("debug oauth token refresh\n</user_messages>");
       expect(prompt).not.toContain("working dir");

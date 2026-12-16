@@ -34,6 +34,7 @@ import {
   setCategory,
   selectedPrompt,
   shownPermissions,
+  skipCategoryIds,
   targets,
   visibleSessions,
   waitingElsewhere,
@@ -394,7 +395,11 @@ async function curate(client: PanClient, state: TuiState, req: CurateRequest) {
   state.notice = "curating…";
   state.handymanBusy += 1;
   try {
-    const { entries } = await client.curate({ ...req, categories: categoryNames(state) });
+    const { entries } = await client.curate({
+      ...req,
+      categories: categoryNames(state),
+      skipCategoryIds: skipCategoryIds(state),
+    });
     const ok = entries.filter((e) => e.error === null).length;
     const failed = entries.length - ok;
     const { placed, created } = applyCurated(state, entries);

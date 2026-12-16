@@ -1658,4 +1658,30 @@ describe("curated categories", () => {
       k: "ops",
     });
   });
+
+  test("/curate passes already-categorized and child session IDs in skipCategoryIds", async () => {
+    const state = stateWith("a", []);
+    state.sessions = [
+      session("a", "a"),
+      session("b", "b"),
+      { ...session("child", "child"), parentId: "b" },
+      { ...session("orphan", "orphan"), parentId: "gone" },
+    ];
+    state.categories = new Map([["a", "Auth"]]);
+    const calls: unknown[] = [];
+    const client = {
+      curate: async (req: unknown) => {
+        calls.push(req);
+        return { entries: [] };
+      },
+    } as unknown as PanClient;
+    await runComposer(client, state, "/curate all");
+    expect(calls).toEqual([
+      {
+        filter: "all",
+        categories: ["Auth"],
+        skipCategoryIds: ["a", "child"],
+      },
+    ]);
+  });
 });

@@ -475,6 +475,17 @@ function newCategories(known: Map<string, string>, entries: CurateEntry[]) {
   return created;
 }
 
+/** Sessions that already have a category or live under a listed parent need names only. */
+export function skipCategoryIds(state: TuiState) {
+  const skip = new Set(state.categories.keys());
+  for (const s of state.sessions) {
+    if (!isRoot(state, s.id)) {
+      skip.add(s.id);
+    }
+  }
+  return [...skip];
+}
+
 /**
  * Uncategorized curated sessions join the category the curator picked: an existing one (any case), else a new one;
  * sessions already in a category stay there.

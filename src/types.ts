@@ -315,6 +315,8 @@ export interface CurateRequest {
   ids?: string[];
   /** names the classifier chooses from; given (and the classifier set up), the handyman also names a new category for when none fits */
   categories?: string[];
+  /** session IDs to name only, skipping category prompt and classifier */
+  skipCategoryIds?: string[];
 }
 
 export interface CurateEntry {
