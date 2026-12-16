@@ -1330,6 +1330,9 @@ describe("pan core over the websocket API", () => {
       classifier: {
         classify: async (req) => {
           asked.push(req);
+          if (pick === "down") {
+            throw new Error("classify failed (529): overloaded");
+          }
           const category = {
             type: "choice" as const,
             choice: pick,
@@ -1364,13 +1367,14 @@ describe("pan core over the websocket API", () => {
       expect(configured).toContainEqual({ effort: "low" });
 
       expect(asked).toEqual([]);
-      const categorize = async () =>
-        (await core.curate({ filter: "", ids: ["codex:s1"], categories: ["auth", "billing"] }))
-          .entries;
-      expect(await categorize()).toEqual([
+      const categorize = { filter: "", ids: ["codex:s1"], categories: ["auth", "billing"] };
+      expect((await core.curate(categorize)).entries).toEqual([
         { id: "codex:s1", name: "OAuth refresh", category: "billing", error: null },
       ]);
-      expect(asked[0]?.state).toMatchObject({ userMessages: ["debug oauth token refresh"] });
+      expect(asked[0]?.state).toMatchObject({
+        name: "OAuth refresh",
+        userMessages: ["debug oauth token refresh"],
+      });
       expect(asked[0]?.questions).toEqual({
         category: {
           type: "choice",
@@ -1379,7 +1383,16 @@ describe("pan core over the websocket API", () => {
         },
       });
       pick = "(none)";
-      expect((await categorize())[0]?.category).toBe("sessions");
+      expect((await core.curate(categorize)).entries[0]?.category).toBe("sessions");
+      pick = "down";
+      expect((await core.curate(categorize)).entries).toEqual([
+        {
+          id: "codex:s1",
+          name: "OAuth refresh",
+          category: "sessions",
+          error: "category: classify failed (529): overloaded",
+        },
+      ]);
       const prompt = fakes.world.sent.at(-1)?.text ?? "";
       expect(prompt).toStartWith("Name this session.");
       expect(prompt).toContain("debug oauth token refresh\n</user_messages>");

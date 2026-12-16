@@ -197,6 +197,7 @@ describe("MCP Streamable HTTP server", () => {
       call(6, "handoff", { agent: "agy", instruction: "take over" }),
       call(7, "configure_session", { model: "opus" }),
       call(8, "configure_session", { session_id: source, effort: "low" }),
+      call(10, "classify", { state: {}, questions: [{ type: "noul" }] }),
       call(9, "classify", {
         state: { message: "ship it" },
         questions: { approved: { type: "noul", instructions: "Does the user approve?" } },
@@ -219,6 +220,7 @@ describe("MCP Streamable HTTP server", () => {
       "release_session",
       "classify",
     ]);
+    expect(text(10)).toStartWith("questions must name at least one");
     expect(JSON.parse(text(9) ?? "{}")).toEqual({
       model: "jev-test",
       answers: { approved: { type: "noul", noul: 0.75 } },

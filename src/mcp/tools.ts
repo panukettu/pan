@@ -251,10 +251,9 @@ async function releaseSession(ctx: ToolContext, args: Record<string, unknown>) {
 
 async function classify(ctx: ToolContext, args: Record<string, unknown>) {
   const model = str(args["model"]);
-  const questions = questionsOf(args["questions"]);
   const result = await ctx.api.classify({
     state: args["state"],
-    questions,
+    questions: questionsOf(args["questions"]),
     ...(model ? { model } : {}),
   });
   return JSON.stringify(result);
@@ -263,11 +262,15 @@ async function classify(ctx: ToolContext, args: Record<string, unknown>) {
 const QUESTION_PROP = {
   type: "object",
   properties: {
-    type: { enum: ["choice", "score", "noul"] },
-    instructions: { description: "What to judge: text, or an object with labelled parts." },
+    type: { type: "string", enum: ["choice", "score", "noul"] },
+    instructions: { type: "string", description: "The one judgment this question makes." },
     criteria: {
+      anyOf: [
+        { type: "object", additionalProperties: { type: "string" } },
+        { type: "array", items: { type: "string" } },
+      ],
       description:
-        'choice: {"option": "what it covers"}, up to 255; score: ["level 0", "level 1", …], up to 10; noul: optional {"true": "…", "false": "…"}.',
+        'choice: {"option": "what it covers"}, 1-255 options; score: ["level 0", "level 1", …], 1-10 levels; noul: optional {"true": "…", "false": "…"}.',
     },
   },
   required: ["type"],
@@ -433,14 +436,16 @@ export const TOOLS: ToolDef[] = [
   {
     name: "classify",
     description:
-      "Classify with TypeSafe's Jev: typed answers with probabilities about a state, no generated text. `questions` maps a name you choose to a question: choice picks one of its criteria, score rates on its ordered levels (0 first; the answer is the probability-weighted level), noul gives the probability of yes. Ask one judgment per question; put the content in `state`, e.g. {messages: [{from, text}]}. Returns each answer with its confidence and probabilities.",
+      "Classify with TypeSafe's Jev: typed answers with probabilities about a state, no generated text. `questions` maps a name you choose to a question: choice picks one of its criteria, score rates on its ordered levels (0 first; the answer is the probability-weighted level), noul gives the probability of yes. Ask one judgment per question; put the content in `state`, e.g. {messages: [{from, text}]}. Returns {model, answers, usage}: a choice answer has its choice, confidence and probabilities; a score its weighted score, confidence, legend and probabilities; a noul its probability of yes.",
     inputSchema: {
       type: "object",
       properties: {
         state: {
-          description: "What the questions are about: text, or an object with named parts.",
+          type: "object",
+          description:
+            "What the questions are about, its parts named, e.g. {messages: [{from, text}]}.",
         },
-        questions: { type: "object", additionalProperties: QUESTION_PROP },
+        questions: { type: "object", minProperties: 1, additionalProperties: QUESTION_PROP },
         model: { type: "string", description: "Defaults to the config's classifierModel." },
       },
       required: ["state", "questions"],

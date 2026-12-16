@@ -187,7 +187,6 @@ interface OpenSpec {
   kept?: boolean;
 }
 
-/** The given classifier, else TypeSafe's when its key is set. */
 function classifierOf({ classifier, config }: PanOptions) {
   return classifier === undefined ? envClassifier(config.classifierModel) : classifier;
 }
@@ -884,20 +883,25 @@ export class Pan implements PanClient {
         return { ...failed, error: "empty name from handyman" };
       }
       await this.rename({ id: session.id, name });
-      return {
-        ...failed,
-        name,
-        category: await this.pickCategory({ session, items, categories, proposed }),
-        error: null,
-      };
+      return await this.categorized({ session: { ...session, name }, items, categories, proposed });
     } catch (error) {
       return { ...failed, error: errorText(error) };
     }
   }
 
+  /** A named session's entry: a failed category pick keeps the name and says why, the handyman's pick standing. */
+  private async categorized(pick: CategoryPick): Promise<CurateEntry> {
+    const entry = { id: pick.session.id, name: pick.session.name };
+    try {
+      return { ...entry, category: await this.pickCategory(pick), error: null };
+    } catch (error) {
+      return { ...entry, category: pick.proposed, error: `category: ${errorText(error)}` };
+    }
+  }
+
   /**
-   * The classifier picks among the categories; when none fits (or there is no classifier), the handyman's proposal
-   * stands if it is a new one.
+   * Without a classifier the handyman's pick stands. With one, its pick among the categories wins; when it finds
+   * none fits, only a new category the handyman proposed stands.
    */
   private async pickCategory({ session, items, categories, proposed }: CategoryPick) {
     if (!this.classifier || !categories?.length) {
@@ -919,6 +923,9 @@ export class Pan implements PanClient {
   async classify(req: ClassifyRequest) {
     if (!this.classifier) {
       throw new Error("classify needs TYPESAFE_API_KEY");
+    }
+    if (req.state === undefined) {
+      throw new Error("classify needs a state");
     }
     return this.classifier.classify({ ...req, questions: questionsOf(req.questions) });
   }

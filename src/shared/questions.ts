@@ -10,7 +10,8 @@ function isQuestion(value: unknown): value is ClassifyQuestion {
 
 /** `value` as questions: an object of at least one, each a choice, score or noul. */
 export function questionsOf(value: unknown): Record<string, ClassifyQuestion> {
-  const entries = typeof value === "object" && value !== null ? Object.entries(value) : [];
+  const isMap = typeof value === "object" && value !== null && !Array.isArray(value);
+  const entries = isMap ? Object.entries(value) : [];
   const bad = entries.find(([, question]) => !isQuestion(question));
   if (entries.length === 0 || bad) {
     const which = bad ? ` (${bad[0]})` : "";
