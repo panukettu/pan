@@ -1,4 +1,3 @@
-import { clip } from "../shared/text.ts";
 import type { WaitEntry } from "../types.ts";
 import type { LiveSession } from "./live.ts";
 
@@ -10,16 +9,10 @@ export interface NotifyHost {
 }
 
 const NOTIFY_BATCH_MS = 50;
-const REPLY_CLIP_CHARS = 2000;
 
+/** The worker's whole final reply: the update is its result, as a sub-agent's final message is. */
 function formatReply(reply: string) {
-  if (!reply) {
-    return "(no reply)";
-  }
-  if (reply.length <= REPLY_CLIP_CHARS) {
-    return reply;
-  }
-  return `${clip(reply, REPLY_CLIP_CHARS)}\n(truncated; use read_session for full transcript)`;
+  return reply || "(no reply)";
 }
 
 function formatEntry(entry: WaitEntry) {

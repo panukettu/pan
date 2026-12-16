@@ -500,15 +500,17 @@ describe("panchestrator core and MCP", () => {
         (m) => `${m.provider}:${m.nativeId}` === orch.id && m.text.startsWith("[pan]"),
       );
 
-    // Idle orchestrator gets woken when a worker finishes without wait_sessions
+    // Idle orchestrator gets woken when a worker finishes without wait_sessions, with its whole final reply
+    const task = `FAST VERBATIM task one\n\n${"- a finding\n".repeat(400)}`;
     const w1 = await callTool(handle, orchToken, "start_sessions", {
       agents: [{ profile: "codex" }],
-      prompt: "FAST task one",
+      prompt: task,
     });
     expect(w1.isError).toBe(false);
     await Bun.sleep(100);
     expect(orchSent()).toHaveLength(1);
-    expect(orchSent()[0]?.text).toContain("codex heard: FAST task one");
+    expect(orchSent()[0]?.text).toContain(`codex heard: ${task.trim()}`);
+    expect(orchSent()[0]?.text).not.toContain("truncated");
 
     // Busy orchestrator batches multiple worker updates and receives them once its turn ends
     await pan.send({ ids: [orch.id], text: "SLOW thinking" });

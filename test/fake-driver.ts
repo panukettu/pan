@@ -37,7 +37,7 @@ function item(kind: "user" | "assistant", text: string): TextItem {
 export const FAKE_CONTEXT = { usedTokens: 900, windowTokens: 200_000 };
 
 /**
- * Offers /compact and /review, which run like a message of their text. Replies "<provider> heard: <text>"; asks permission first when the text contains PERMIT, rejects the send on
+ * Offers /compact and /review, which run like a message of their text. Replies "<provider> heard: <text>" (its first 40 characters, all of it on VERBATIM); asks permission first when the text contains PERMIT, rejects the send on
  * BADSEND, exits mid-turn on CRASH, finishes the turn before `send` resolves on FAST and replies after SLOW_MS on SLOW. Closing takes a moment and
  * reports the exit itself, like a real process; a send into a closing handle fails.
  */
@@ -180,8 +180,9 @@ class FakeHandle implements Handle {
     const answer = item("assistant", "");
     this.sink({ type: "item", item: answer });
     this.sink({ type: "delta", itemId: answer.id, text: `${this.provider} heard: ` });
-    this.sink({ type: "delta", itemId: answer.id, text: `${text.slice(0, 40)}${suffix}` });
-    this.record({ ...answer, text: `${this.provider} heard: ${text.slice(0, 40)}${suffix}` });
+    const heard = text.includes("VERBATIM") ? text : text.slice(0, 40);
+    this.sink({ type: "delta", itemId: answer.id, text: `${heard}${suffix}` });
+    this.record({ ...answer, text: `${this.provider} heard: ${heard}${suffix}` });
     this.sink({ type: "meta", title: `title ${this.provider}`, context: FAKE_CONTEXT });
     this.sink({ type: "turn", phase: "ended", error: null });
   }
