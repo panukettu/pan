@@ -457,42 +457,34 @@ function pruneColors(state: TuiState) {
   }
 }
 
-/** More sessions than this must fit a category nobody made yet before the curator makes it. */
-const NEW_CATEGORY_OVER = 3;
-
 /** What curating did to the categories. */
 export interface Categorized {
   placed: number;
   created: string[];
 }
 
-/** Adds to `known` (lower-cased → name) each category more than `NEW_CATEGORY_OVER` entries proposed. */
+/** Adds to `known` (lower-cased → name) each category the entries name that it lacks, as first spelled. */
 function newCategories(known: Map<string, string>, entries: CurateEntry[]) {
-  const proposed = Map.groupBy(entries, (e) => e.category?.toLowerCase() ?? "");
   const created: string[] = [];
-  for (const [key, group] of proposed) {
-    if (!known.has(key) && group.length > NEW_CATEGORY_OVER) {
-      const name = group[0]?.category ?? key;
-      known.set(key, name);
-      created.push(name);
+  for (const { category } of entries) {
+    if (category && !known.has(category.toLowerCase())) {
+      known.set(category.toLowerCase(), category);
+      created.push(category);
     }
   }
   return created;
 }
 
 /**
- * Uncategorized curated sessions join the category the curator picked: an existing one (any case), or a new one more
- * than `NEW_CATEGORY_OVER` curated sessions proposed; sessions already in a category stay there.
+ * Uncategorized curated sessions join the category the curator picked: an existing one (any case), else a new one;
+ * sessions already in a category stay there.
  */
 export function applyCurated(state: TuiState, entries: CurateEntry[]): Categorized {
   const known = new Map(categoryNames(state).map((n) => [n.toLowerCase(), n]));
-  const created = newCategories(
-    known,
-    entries.filter((e) => e.category && isRoot(state, e.id)),
-  );
   const open = entries.filter(
     (e) => e.category && !state.categories.has(e.id) && isRoot(state, e.id),
   );
+  const created = newCategories(known, open);
   const placed = open.flatMap((e) => {
     const name = known.get(e.category?.toLowerCase() ?? "");
     return name ? [{ id: e.id, name }] : [];

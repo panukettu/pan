@@ -1629,7 +1629,7 @@ describe("curated categories", () => {
     return { id, name: id, category, error: null };
   }
 
-  test("existing categories win, a new one needs more than 3 proposals, placed sessions stay", () => {
+  test("existing categories win, a new one is made from one proposal, placed sessions stay", () => {
     const state = stateWith(null, []);
     state.categories = new Map([
       ["a", "Auth"],
@@ -1641,8 +1641,9 @@ describe("curated categories", () => {
       curated("c", "auth"),
       ...["d", "e", "f", "g"].map((id) => curated(id, id === "d" ? "Docs" : "docs")),
       ...["h", "i", "j"].map((id) => curated(id, "infra")),
+      curated("k", "ops"),
     ]);
-    expect(result).toEqual({ placed: 8, created: ["infra", "Docs"] });
+    expect(result).toEqual({ placed: 9, created: ["Docs", "infra", "ops"] });
     expect(Object.fromEntries(state.categories)).toEqual({
       a: "Auth",
       b: "Auth",
@@ -1654,6 +1655,7 @@ describe("curated categories", () => {
       h: "infra",
       i: "infra",
       j: "infra",
+      k: "ops",
     });
   });
 });
