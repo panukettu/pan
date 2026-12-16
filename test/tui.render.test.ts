@@ -655,47 +655,67 @@ describe("compact timeline", () => {
     await input.typeText("unsent");
     input.pressKey("o", { ctrl: true });
     input.pressKey("k");
-    expect(await r.frame()).toContain("Timeline  9/10");
+    expect(await r.frame()).toContain("Timeline  5/6");
     input.pressKey("k", { meta: true });
     const next = await r.frame();
     expect(next).toMatch(/you +alpha/u);
     expect(next).not.toContain("unsent");
     input.pressKey("√");
-    expect(await r.frame()).toContain("Timeline  10/10");
+    expect(await r.frame()).toContain("Timeline  6/6");
     input.pressKey("˛");
     expect(await r.frame()).toMatch(/you +alpha/u);
     input.pressKey("l", { meta: true });
-    expect(await r.frame()).toContain("Timeline  10/10");
+    expect(await r.frame()).toContain("Timeline  6/6");
     input.pressKey("t", { meta: true });
     await input.typeText("!");
     expect(composerRow(await r.frame())).toContain("unsent!");
   });
 
-  test("t shows individual steps, unfolds a run and inspects just one call", async () => {
+  test("t collapses tool runs by default, e toggles tool calls, and enter unfolds a run or call", async () => {
     const r = await rig(92, { height: 40, items: WORK });
     const input = r.t.mockInput;
     input.pressKey("t");
     const compact = await r.frame();
-    expect(compact).toContain("Timeline  10/10");
+    expect(compact).toContain("Timeline  6/6");
     expect(compact).toMatch(/you +tidy up/u);
     expect(compact).toContain("first idea");
-    expect(compact).toMatch(/✓ Read +\/src\/a.ts/u);
-    expect(compact).toContain("3 more calls · 1 failed");
-    expect(compact).not.toMatch(/make|err-5|file-5/u);
+    expect(compact).toContain("1 tool call");
+    expect(compact).toContain("7 tool calls · 1 failed");
+    expect(compact).not.toMatch(/Read|Grep|Bash|Edit|make|err-5|file-5/u);
+
+    // e toggles to the detailed tools view (same folding for >6 runs)
+    input.pressKey("e");
+    const detailed = await r.frame();
+    expect(detailed).toContain("Timeline  10/10  ·  tools");
+    expect(detailed).toMatch(/✓ Read +\/src\/a.ts/u);
+    expect(detailed).toContain("3 more calls · 1 failed");
+    expect(detailed).not.toMatch(/make|err-5|file-5/u);
     input.pressKey("k");
     input.pressArrow("up");
     input.pressArrow("up");
     input.pressEnter();
     const calls = await r.frame();
-    expect(calls).toContain("Timeline  7/12");
+    expect(calls).toContain("Timeline  7/12  ·  tools");
     expect(calls).toMatch(/✗ Bash +cd \/work && make/u);
     expect(calls).not.toContain("err-5");
     input.pressEnter();
     const expanded = await r.frame();
     expect(expanded).toContain("err-5");
     expect(expanded).not.toContain("file-5");
+
+    // e collapses back to the summary view, landing on the enclosing tool-run row
+    input.pressKey("e");
+    const collapsed = await r.frame();
+    expect(collapsed).toContain("Timeline  5/6");
+    expect(collapsed).not.toContain("err-5");
+    expect(collapsed).not.toMatch(/Read|Bash/u);
+
+    // enter on a collapsed tool-run row opens just that run in place
     input.pressEnter();
-    expect(await r.frame()).not.toContain("err-5");
+    const openedRun = await r.frame();
+    expect(openedRun).toContain("Timeline  5/12");
+    expect(openedRun).toContain("1 tool call");
+    expect(openedRun).toMatch(/✗ Bash +cd \/work && make/u);
     input.pressEscape();
     const back = await r.until((f) => f.includes("Explored"), "restored transcript");
     expect(back).not.toMatch(/Timeline|first idea/u);
@@ -754,6 +774,8 @@ describe("compact timeline", () => {
     const r = await rig(70, { wrap: spy.wrap, items: tools });
     const input = r.t.mockInput;
     input.pressKey("t");
+    expect(await r.frame()).toContain("6 tool calls");
+    input.pressKey("e");
     const start = await r.frame();
     await r.t.mockMouse.scroll(4, rowOf(start, "src/5.ts"), "up");
     expect(await r.frame()).toContain("Timeline  5/6");
@@ -773,6 +795,7 @@ describe("compact timeline", () => {
     const tool = call("long", "very_long_tool_name", "run", "check");
     const r = await rig(48, { items: [{ ...tool, output: "\u001b[33mcolored\u001b[0m output" }] });
     r.t.mockInput.pressKey("t");
+    r.t.mockInput.pressEnter();
     r.t.mockInput.pressEnter();
     const frame = await r.frame();
     expect(frame).toContain("very_long_tool_name");

@@ -1947,6 +1947,7 @@ export class TuiApp {
       pagedown: () => panel.page(1),
       return: () => panel.toggle(),
       kpenter: () => panel.toggle(),
+      e: () => panel.toggleTools(),
     };
     actions[name]?.();
     this.drawTimeline();

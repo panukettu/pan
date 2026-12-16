@@ -178,7 +178,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 #### Output / thinking
 
-- `alt+t` (`opt+t` on Mac) or `ctrl+o` toggles the compact timeline from the composer or list. You can also press `t` in the list or run `/timeline`. Switching sessions with `opt+h/j/k/l` keeps the timeline open at the new session's latest step.
+- `alt+t` (`opt+t` on Mac) or `ctrl+o` toggles the compact timeline from the composer or list. You can also press `t` in the list or run `/timeline`. Tool call runs collapse to a single `N tool calls` row by default (`enter` opens one run, `e` toggles individual tool calls). Switching sessions with `opt+h/j/k/l` keeps the timeline open at the new session's latest step.
 - Each row previews a message, thought, tool call, or notice. Runs of more than six calls show the first and last two with a count of hidden calls and failures.
 - Use `↑↓` or `k`/`j` to move and `enter` to reveal hidden calls or toggle the selected step's details. `pgup`/`pgdn` page through the list or an open step. `home` goes to the first step and `end` follows new steps. `esc` returns to the transcript with your draft intact.
 - `f` in the list or `ctrl+t` from either pane finds literal text in the displayed transcript, ignoring case. `enter` or `↑` goes to the next older match, `↓` or `shift+enter` goes newer, and `esc` closes search at the match. `end` in the list returns to live output. Expand with `e` before searching for hidden tool output.

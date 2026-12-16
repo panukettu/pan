@@ -374,7 +374,7 @@ const KEYS: Record<Mode, string[]> = {
     "shift+opt+e enhance",
     "ctrl+r history",
   ],
-  timeline: ["enter toggle", "esc close", "↑↓ steps", "pgup/pgdn page", "end latest"],
+  timeline: ["enter toggle", "esc close", "e tools", "↑↓ steps", "pgup/pgdn page", "end latest"],
   history: ["enter edit", "esc cancel", "↑↓ matches", "ctrl+r older"],
   find: ["enter older", "esc close", "↑↓ matches"],
   orchestrate: ["enter launch", "shift+tab perm", "opt+↑↓ max", "opt+p / esc cancel"],

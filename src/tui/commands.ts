@@ -91,7 +91,10 @@ const LIST_HELP: HelpRow[] = [
   ["-  opt+-", "expand / collapse a session's sub-agents (opt+-: composer too)"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
   ["f  ctrl+t", "find in transcript (ctrl+t in composer too), enter / ↑ older, ↓ newer, esc close"],
-  ["t  opt+t  ctrl+o", "toggle timeline (opt+t or ctrl+o in composer), ↑↓ move, enter unfold"],
+  [
+    "t  opt+t  ctrl+o",
+    "toggle timeline (opt+t or ctrl+o in composer), ↑↓ move, enter unfold, e tools",
+  ],
   ["y", "copy the latest assistant reply as Markdown"],
   ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],
