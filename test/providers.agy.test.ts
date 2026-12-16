@@ -639,7 +639,7 @@ test("AgySession.close clears queued prompts and bounds a hung session/close RPC
   expect(prompts).toEqual(["first"]);
 });
 
-test("bridged AgySession appends pan-bridge note once on a new session's first non-slash turn and strips it from live, history, and summaries", async () => {
+test("bridged AgySession appends pan-bridge note once per open on the first non-slash turn and strips it from live, history, and summaries", async () => {
   const sent: string[] = [];
   let replayListener: AcpListener | null = null;
   const { host } = fakeHost((method, params) => {
@@ -723,6 +723,18 @@ test("bridged AgySession appends pan-bridge note once on a new session's first n
   );
   await resumed.send({ text: "Again" });
   await waitForTurnEnd(events, 4);
+  await resumed.send({ text: "And again" });
+  await waitForTurnEnd(events, 5);
   await resumed.close();
-  expect(sent[3]).toBe("Again");
+  expect(sent[3]).toContain(`Again\n\n<pan-bridge>`);
+  expect(sent[4]).toBe("And again");
+
+  const silent = await driver.open(
+    { ...openOptions({ id: "agy", provider: "agy" }), bridge: { ...bridge, instructions: "" } },
+    (e) => events.push(e),
+  );
+  await silent.send({ text: "Quiet" });
+  await waitForTurnEnd(events, 6);
+  await silent.close();
+  expect(sent[5]).toBe("Quiet");
 });

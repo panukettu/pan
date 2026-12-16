@@ -176,7 +176,8 @@ function bridgeArgs({ bridge }: OpenOptions, mcpConfigPath?: string | null) {
   if (!bridge || !mcpConfigPath) {
     return [];
   }
-  return ["--mcp-config", mcpConfigPath, "--append-system-prompt", bridge.instructions];
+  const told = bridge.instructions ? ["--append-system-prompt", bridge.instructions] : [];
+  return ["--mcp-config", mcpConfigPath, ...told];
 }
 
 function bridgeConfig(bridge: NonNullable<OpenOptions["bridge"]>) {

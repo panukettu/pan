@@ -793,7 +793,7 @@ export interface InstructionsConfig {
   orchestratorShared: string;
   /** how `enhance` rewrites a draft; the draft follows it */
   enhance: string;
-  /** what a session with pan's MCP tools is told about them: claude's system prompt, codex's developer instructions, agy's first message */
+  /** what a session with pan's MCP tools is told about them: claude's system prompt, codex's developer instructions, agy's first message after opening; empty turns it off */
   bridge: string;
 }
 

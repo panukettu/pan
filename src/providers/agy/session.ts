@@ -123,7 +123,7 @@ export class AgySession implements Handle {
   private agentRef: Agent | null = null;
   private options: SessionConfigOption[] = [];
   private opts: OpenOptions | null = null;
-  /** `instructions.bridge`, until a new session's first turn carries it */
+  /** `instructions.bridge`, until the first turn after opening carries it: a resumed session may never have had it */
   private pendingBridgeNote: string | null = null;
   private running = false;
   private turnAbort: AbortController | null = null;
@@ -162,7 +162,7 @@ export class AgySession implements Handle {
   private async setupOpened(base: NewSessionRequest, opts: OpenOptions) {
     try {
       await this.resumeAndConfigure(this.agent(), base, opts);
-      this.pendingBridgeNote = opts.bridge && !opts.resume ? opts.bridge.instructions : null;
+      this.pendingBridgeNote = opts.bridge?.instructions || null;
     } catch (error) {
       await this.close();
       throw error;
@@ -171,7 +171,7 @@ export class AgySession implements Handle {
 
   async send(input: Input) {
     this.sink({ type: "item", item: textItem("user", input.text) });
-    this.queue.push(this.withBridgeNote(input));
+    this.queue.push(input);
     if (!this.running) {
       void this.drain();
     }
@@ -335,7 +335,7 @@ export class AgySession implements Handle {
     const abort = new AbortController();
     this.turnAbort = abort;
     try {
-      return await this.runWithContinuations(input, abort.signal);
+      return await this.runWithContinuations(this.withBridgeNote(input), abort.signal);
     } finally {
       if (this.turnAbort === abort) {
         this.turnAbort = null;

@@ -419,8 +419,12 @@ test("CodexSession passes developerInstructions only when the MCP bridge is atta
     bridge.instructions,
   );
 
-  calls.length = 0;
-  const unbridged = new CodexSession(host, () => undefined);
-  await unbridged.open(openOptions(profile));
-  expect(calls.find(([m]) => m === "thread/start")?.[1]["developerInstructions"]).toBeUndefined();
+  for (const opts of [
+    openOptions(profile),
+    { ...openOptions(profile), bridge: { ...bridge, instructions: "" } },
+  ]) {
+    calls.length = 0;
+    await new CodexSession(host, () => undefined).open(opts);
+    expect(calls.find(([m]) => m === "thread/start")?.[1]["developerInstructions"]).toBeUndefined();
+  }
 });
