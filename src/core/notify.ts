@@ -41,11 +41,17 @@ function readyOrchestrator(rootId: string, host: NotifyHost): LiveSession | null
   return orch.info.state === "idle" || orch.info.state === "error" ? orch : null;
 }
 
+function logSendFailure(rootId: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`pan: failed sending worker update to ${rootId}: ${message}\n`);
+}
+
 /** Queues settled worker updates per orchestrator, batching bursts and flushing when the orchestrator is idle. */
 export class WorkerNotifier {
   private readonly host: NotifyHost;
   private readonly pending = new Map<string, Map<string, WaitEntry>>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly flushing = new Set<LiveSession>();
 
   constructor(host: NotifyHost) {
     this.host = host;
@@ -101,7 +107,11 @@ export class WorkerNotifier {
   }
 
   private schedule(rootId: string) {
-    if (this.timers.has(rootId) || !readyOrchestrator(rootId, this.host)) {
+    if (this.timers.has(rootId)) {
+      return;
+    }
+    const orch = readyOrchestrator(rootId, this.host);
+    if (!orch || this.flushing.has(orch)) {
       return;
     }
     const timer = setTimeout(() => {
@@ -113,18 +123,38 @@ export class WorkerNotifier {
   private async flush(rootId: string) {
     this.timers.delete(rootId);
     const orch = readyOrchestrator(rootId, this.host);
-    if (!orch) {
-      return;
-    }
     const batch = this.pending.get(rootId);
-    if (!batch || batch.size === 0) {
+    if (!orch || this.flushing.has(orch) || !batch || batch.size === 0) {
       return;
     }
-    this.pending.delete(rootId);
+    await this.deliver(rootId, orch, batch);
+  }
+
+  private async deliver(rootId: string, orch: LiveSession, batch: Map<string, WaitEntry>) {
+    const sent = new Map(batch);
+    this.flushing.add(orch);
     try {
-      await orch.send({ text: formatWorkerUpdates([...batch.values()]) });
-    } catch {
-      // orchestrator closed or detached mid-flush
+      await orch.send({ text: formatWorkerUpdates([...sent.values()]) });
+    } catch (error) {
+      this.flushing.delete(orch);
+      logSendFailure(rootId, error);
+      return;
+    }
+    this.pruneSent(rootId, batch, sent);
+    this.flushing.delete(orch);
+    if (this.pending.has(rootId)) {
+      this.schedule(rootId);
+    }
+  }
+
+  private pruneSent(rootId: string, batch: Map<string, WaitEntry>, sent: Map<string, WaitEntry>) {
+    for (const [id, entry] of sent) {
+      if (batch.get(id) === entry) {
+        batch.delete(id);
+      }
+    }
+    if (batch.size === 0 && this.pending.get(rootId) === batch) {
+      this.pending.delete(rootId);
     }
   }
 }

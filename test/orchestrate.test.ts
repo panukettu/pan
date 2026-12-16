@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
@@ -842,5 +842,94 @@ describe("panchestrator core and MCP", () => {
     expect(res.text).not.toContain("interrupted by incoming message");
     expect(res.text).toContain("codex heard: SLOW waiting target");
     await pan.dispose();
+  });
+
+  test("worker updates, wait_sessions (live and detached), and ask keep only assistant text after the last tool call", async () => {
+    const { pan, world, handle } = rig({
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "none" },
+    });
+    const orch = await pan.orchestrate({ cwd: "/work", text: "FAST boss" });
+    const orchToken = tokenOf(world);
+    const orchNotices = () =>
+      world.sent.filter(
+        (m) => `${m.provider}:${m.nativeId}` === orch.id && m.text.startsWith("[pan]"),
+      );
+
+    const w1 = await callTool(handle, orchToken, "start_sessions", {
+      agents: [{ profile: "codex" }],
+      prompt: "FAST STEPS check repo",
+    });
+    expect(w1.isError).toBe(false);
+    await Bun.sleep(100);
+    expect(orchNotices()).toHaveLength(1);
+    const pushed = orchNotices()[0]?.text ?? "";
+    expect(pushed).toContain("codex heard: FAST STEPS check repo\n\npart two");
+    expect(pushed).not.toContain("checking files...");
+    expect(pushed).not.toContain("running tests...");
+
+    const w2 = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST STEPS wait check",
+      parentId: orch.id,
+    });
+    const w2Id = w2.sessions[0]?.id ?? "";
+    const liveWait = await pan.wait({ ids: [w2Id], mode: "all", timeoutSec: 5 });
+    expect(liveWait.entries[0]?.reply).toBe("codex heard: FAST STEPS wait check\n\npart two");
+
+    await pan.release(w2Id);
+    const detachedWait = await pan.wait({ ids: [w2Id], mode: "all", timeoutSec: 5 });
+    expect(detachedWait.entries[0]?.reply).toBe("codex heard: FAST STEPS wait check\n\npart two");
+
+    const asked = await pan.ask({ cwd: "/work", text: "FAST STEPS quick ask" });
+    expect(asked.ok).toBe(true);
+    expect(asked.text).toContain("codex heard: FAST STEPS quick ask");
+    expect(asked.text).toEndWith("\n\npart two");
+    expect(asked.text).not.toContain("checking files...");
+    expect(asked.text).not.toContain("running tests...");
+    await pan.dispose();
+  });
+
+  test("failed worker-update send logs to stderr, keeps the batch queued, and retries on next orchestrator settle", async () => {
+    const { pan, world } = rig({
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "none" },
+    });
+    const orch = await pan.orchestrate({ cwd: "/work", text: "FAST boss" });
+    const orchNotices = () =>
+      world.sent.filter(
+        (m) => `${m.provider}:${m.nativeId}` === orch.id && m.text.startsWith("[pan]"),
+      );
+
+    const stderrLines: string[] = [];
+    const stderrSpy = spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderrLines.push(String(chunk));
+      return true;
+    });
+    try {
+      world.failNextSend.add(orch.id);
+      const w1 = await pan.start({
+        agents: [{ profile: "codex" }],
+        cwd: "/work",
+        text: "FAST retry me",
+        parentId: orch.id,
+      });
+      const w1Id = w1.sessions[0]?.id ?? "";
+      await Bun.sleep(120);
+      expect(orchNotices()).toHaveLength(0);
+      expect(stderrLines.join("")).toContain(orch.id);
+      expect(stderrLines.join("")).toContain("send failed");
+
+      // Does not spin-retry while idle; retries once the orchestrator next settles
+      await Bun.sleep(100);
+      expect(orchNotices()).toHaveLength(0);
+      await pan.send({ ids: [orch.id], text: "FAST next turn" });
+      await Bun.sleep(100);
+      expect(orchNotices()).toHaveLength(1);
+      expect(orchNotices()[0]?.text).toContain(w1Id);
+      expect(orchNotices()[0]?.text).toContain("codex heard: FAST retry me");
+    } finally {
+      stderrSpy.mockRestore();
+      await pan.dispose();
+    }
   });
 });
