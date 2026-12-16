@@ -5,8 +5,10 @@ import { wire } from "../../shared/wire.ts";
 import type { UsageReport, UsageWindow } from "../../types.ts";
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const LINE =
-  /^(?<label>[^:]+):\s*(?<pct>\d+(?:\.\d+)?)% used(?:\s*·\s*(?!resets )[^·]*)*(?:\s*·\s*resets (?<reset>.+))?$/u;
+/** A usage line's first `·` part: `Current session: 8% used`. */
+const HEAD = /^(?<label>[^:]+):\s*(?<pct>\d+(?:\.\d+)?)% used$/u;
+const PARTS = /\s*·\s*/u;
+const RESETS = "resets ";
 const RESET =
   /(?<mon>[A-Z][a-z]{2})\s+(?<day>\d{1,2})(?:,?\s+(?<year>\d{4}))?\s+at\s+(?<hour>\d{1,2})(?::(?<min>\d{2}))?\s*(?<ampm>am|pm)/iu;
 const RESET_TIME_ONLY = /^(?<hour>\d{1,2})(?::(?<min>\d{2}))?\s*(?<ampm>am|pm)/iu;
@@ -112,16 +114,19 @@ function windowName(label: string) {
     .replace(/^week \((?<model>.+)\)$/u, "7d $<model>");
 }
 
+/** `Current session: 8% used · 1h 42m of 5h · resets Dec 17 at 2:10am (Europe/Helsinki)`: other parts are skipped. */
 function usageWindow(raw: string): UsageWindow[] {
-  const match = LINE.exec(raw.trim())?.groups;
+  const [head = "", ...parts] = raw.trim().split(PARTS);
+  const match = HEAD.exec(head)?.groups;
   if (!match?.["label"] || !match["pct"]) {
     return [];
   }
+  const reset = parts.find((part) => part.startsWith(RESETS))?.slice(RESETS.length);
   return [
     {
       label: windowName(match["label"]),
       usedPercent: Number(match["pct"]),
-      resetsAt: match["reset"] ? parseReset(match["reset"]) : null,
+      resetsAt: reset ? parseReset(reset) : null,
     },
   ];
 }
