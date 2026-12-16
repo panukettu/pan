@@ -538,10 +538,52 @@ export interface PanApi {
   pruneWorktrees: () => Promise<PruneResult>;
   /** the models each profile offered when it last ran */
   catalog: () => Promise<ModelCatalogMap>;
+  /** typed answers about a state from TypeSafe's Jev (needs `TYPESAFE_API_KEY`) */
+  classify: (req: ClassifyRequest) => Promise<ClassifyResult>;
   version: () => Promise<string>;
 }
 
 export type PanMethod = keyof PanApi;
+
+/** Text a classifier reads: plain, or structured when it has labelled parts. */
+export type ClassifyText = string | Record<string, unknown> | unknown[] | null;
+
+/** A typed question for TypeSafe's Jev: pick one choice, score on ordered levels, or a yes/no ("noul") probability. */
+export type ClassifyQuestion =
+  | { type: "choice"; instructions?: ClassifyText; criteria: Record<string, ClassifyText> }
+  | { type: "score"; instructions?: ClassifyText; criteria: ClassifyText[] }
+  | {
+      type: "noul";
+      instructions?: ClassifyText;
+      criteria?: { true: ClassifyText; false: ClassifyText } | null;
+    };
+
+export interface ClassifyRequest {
+  /** what the questions are about: text, or an object with named parts */
+  state: unknown;
+  questions: Record<string, ClassifyQuestion>;
+  /** the config's `classifierModel` unless given */
+  model?: string;
+}
+
+export type ClassifyAnswer =
+  | { type: "choice"; choice: string; confidence: number; probabilities: Record<string, number> }
+  | {
+      type: "score";
+      /** the probability-weighted level: it may fall between two */
+      score: number;
+      confidence: number;
+      legend: Record<string, unknown>;
+      probabilities: Record<string, number>;
+    }
+  | { type: "noul"; /** the probability of yes */ noul: number };
+
+export interface ClassifyResult {
+  /** the versioned model that answered */
+  model: string;
+  answers: Record<string, ClassifyAnswer>;
+  usage: { inputTokens: number; outputTokens: number };
+}
 
 export type Listener = (event: PanEvent) => void;
 
@@ -793,6 +835,8 @@ export interface InstructionsConfig {
   orchestratorShared: string;
   /** how `enhance` rewrites a draft; the draft follows it */
   enhance: string;
+  /** the question curate's classifier answers, choosing among the categories (or none) for a session */
+  category: string;
   /** what a session with pan's MCP tools is told about them: claude's system prompt, codex's developer instructions, agy's first message after opening; empty turns it off */
   bridge: string;
 }
@@ -813,6 +857,8 @@ export interface Config {
   handoffChars: number;
   /** most characters of the source session's transcript a consult (or `ask_agents` with context) carries */
   consultChars: number;
+  /** the TypeSafe model `classify` and curate's category pick run on */
+  classifierModel: string;
   worktree: WorktreeMode;
   worktreeCleanup: WorktreeCleanup;
   /** extra browser origins the server accepts besides loopback, e.g. `views://` (a bare `scheme://` matches any) */

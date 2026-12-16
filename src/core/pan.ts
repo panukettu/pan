@@ -8,12 +8,15 @@ import { codexDriver } from "../providers/codex/index.ts";
 import { maskedProfile } from "../shared/env.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
 import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
+import { questionsOf } from "../shared/questions.ts";
 import { clip } from "../shared/text.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   AnswerRequest,
   ArchiveRequest,
   AskRequest,
+  ClassifyRequest,
+  Item,
   AskResult,
   CommandRequest,
   Config,
@@ -60,6 +63,7 @@ import type {
   WorktreeMode,
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
+import { type Classifier, envClassifier } from "./classify.ts";
 import {
   checkConfig,
   claudeDir,
@@ -99,7 +103,9 @@ import {
   type ContextSource,
   askPrompt,
   consultPrompt,
+  categoryQuestion,
   curatePrompt,
+  curateState,
   deliveryMessage,
   enhancePrompt,
   gitSnapshot,
@@ -160,6 +166,8 @@ export interface PanOptions {
   bridge?: ((token: string) => McpBridge) | null;
   drivers?: Record<ProviderId, Driver>;
   amphetamine?: AwakeOps;
+  /** answers `classify` and picks curate's categories; TypeSafe's when `TYPESAFE_API_KEY` is set, unless given */
+  classifier?: Classifier | null;
 }
 
 interface OpenSpec {
@@ -177,6 +185,19 @@ interface OpenSpec {
   known?: Known;
   /** an ephemeral session the provider saves anyway, so `keep` can list it */
   kept?: boolean;
+}
+
+/** The given classifier, else TypeSafe's when its key is set. */
+function classifierOf({ classifier, config }: PanOptions) {
+  return classifier === undefined ? envClassifier(config.classifierModel) : classifier;
+}
+
+/** What curate's category pick judges: the session, the categories it may join, and the handyman's proposal. */
+interface CategoryPick {
+  session: SessionInfo;
+  items: Item[];
+  categories: string[] | null;
+  proposed: string | null;
 }
 
 /** Who answers an ask, where, and whether its session is saved for `keep`. */
@@ -572,6 +593,7 @@ export class Pan implements PanClient {
   private readonly modelCatalog: ModelCatalog;
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
+  private readonly classifier: Classifier | null;
   private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
   private readonly providerLoads = new Map<ProviderId, Promise<SessionInfo[]>>();
   private disposed = false;
@@ -597,6 +619,7 @@ export class Pan implements PanClient {
       options.amphetamine,
     );
     this.bridge = options.config.bridge ? (options.bridge ?? null) : null;
+    this.classifier = classifierOf(options);
     this.notifier = new WorkerNotifier({
       liveOf: (id) => this.live.get(id),
       isClosing: (id) => this.closing.has(id),
@@ -856,15 +879,48 @@ export class Pan implements PanClient {
       const instructions = this.config.instructions.curator;
       const prompt = curatePrompt({ session, items, instructions, categories });
       const reply = await this.runHandyman(prompt, homedir());
-      const { name, category } = parseCurated(reply, categories !== null);
+      const { name, category: proposed } = parseCurated(reply, categories !== null);
       if (!name) {
         return { ...failed, error: "empty name from handyman" };
       }
       await this.rename({ id: session.id, name });
-      return { id: session.id, name, category, error: null };
+      return {
+        ...failed,
+        name,
+        category: await this.pickCategory({ session, items, categories, proposed }),
+        error: null,
+      };
     } catch (error) {
       return { ...failed, error: errorText(error) };
     }
+  }
+
+  /**
+   * The classifier picks among the categories; when none fits (or there is no classifier), the handyman's proposal
+   * stands if it is a new one.
+   */
+  private async pickCategory({ session, items, categories, proposed }: CategoryPick) {
+    if (!this.classifier || !categories?.length) {
+      return proposed;
+    }
+    const { answers } = await this.classifier.classify({
+      state: curateState(session, items),
+      questions: { category: categoryQuestion(this.config.instructions, categories) },
+    });
+    const answer = answers["category"];
+    const picked = answer?.type === "choice" && categories.includes(answer.choice);
+    if (picked) {
+      return answer.choice;
+    }
+    const known = categories.some((c) => c.toLowerCase() === proposed?.toLowerCase());
+    return known ? null : proposed;
+  }
+
+  async classify(req: ClassifyRequest) {
+    if (!this.classifier) {
+      throw new Error("classify needs TYPESAFE_API_KEY");
+    }
+    return this.classifier.classify({ ...req, questions: questionsOf(req.questions) });
   }
 
   private async runHandyman(prompt: string, cwd: string) {

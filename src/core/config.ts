@@ -143,6 +143,7 @@ const DEFAULTS = {
   listRefreshMs: 10_000,
   handoffChars: 48_000,
   consultChars: 192_000,
+  classifierModel: "jev-latest",
   worktree: "none",
   worktreeCleanup: "keep",
   composerStyle: "classic",
@@ -184,6 +185,8 @@ export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
     "Rewrite the following draft into a clearer, more specific prompt for a coding agent.\n\nPreserve the original intent, language, file paths, identifiers, and constraints.\n\nOutput ONLY the rewritten prompt with no preamble, explanation, or surrounding quotes.",
   bridge:
     "You are running inside pan with pan's MCP tools attached. When asked to use, delegate to, review with, consult, or hand off to another agent (claude, codex, agy, …), use pan's MCP tools (`start_sessions` for tracked child sessions, `ask_agents` for a quick read-only opinion, `handoff` to transfer the task) — never run the `claude`, `codex`, or `agy` CLIs from your shell.",
+  category:
+    "Which category is this coding conversation about? Judge by what the user is asking for and working on, not by the folder, the tools or the agent setup. Pick none when no category clearly fits.",
 };
 
 /** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */

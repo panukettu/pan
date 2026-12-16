@@ -5,11 +5,12 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 
 import { connect, NotSentError } from "../src/client/client.ts";
+import { INSTRUCTIONS_DEFAULTS } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import { Store } from "../src/core/store.ts";
 import { UsageBoard } from "../src/core/usage.ts";
 import { serve } from "../src/server/server.ts";
-import type { PanClient, PanEvent } from "../src/types.ts";
+import type { ClassifyRequest, PanClient, PanEvent } from "../src/types.ts";
 import { FAKE_CONTEXT, fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const home = tempHome();
@@ -1314,16 +1315,34 @@ describe("pan core over the websocket API", () => {
         if (input.text.includes("<draft>")) {
           reply("Fix the OAuth token refresh bug in src/auth.ts");
         } else if (input.text.includes("Existing categories: auth")) {
-          reply('"OAuth refresh"\ncategory: auth');
+          reply('"OAuth refresh"\ncategory: sessions');
         } else {
           reply("Fix OAuth token refresh");
         }
       };
       return handle;
     };
+    const asked: ClassifyRequest[] = [];
+    let pick = "billing";
     const core = new Pan({
       config: testConfig(home, { handyman: { profile: "claude", model: "haiku", effort: "low" } }),
       drivers: fakes.drivers,
+      classifier: {
+        classify: async (req) => {
+          asked.push(req);
+          const category = {
+            type: "choice" as const,
+            choice: pick,
+            confidence: 0.9,
+            probabilities: {},
+          };
+          return Promise.resolve({
+            model: "jev-test",
+            answers: { category },
+            usage: { inputTokens: 1, outputTokens: 0 },
+          });
+        },
+      },
     });
     try {
       await core.archive({ ids: ["codex:s2"], archived: true });
@@ -1344,14 +1363,23 @@ describe("pan core over the websocket API", () => {
       });
       expect(configured).toContainEqual({ effort: "low" });
 
-      const categorized = await core.curate({
-        filter: "",
-        ids: ["codex:s1"],
-        categories: ["auth"],
-      });
-      expect(categorized.entries).toEqual([
-        { id: "codex:s1", name: "OAuth refresh", category: "auth", error: null },
+      expect(asked).toEqual([]);
+      const categorize = async () =>
+        (await core.curate({ filter: "", ids: ["codex:s1"], categories: ["auth", "billing"] }))
+          .entries;
+      expect(await categorize()).toEqual([
+        { id: "codex:s1", name: "OAuth refresh", category: "billing", error: null },
       ]);
+      expect(asked[0]?.state).toMatchObject({ userMessages: ["debug oauth token refresh"] });
+      expect(asked[0]?.questions).toEqual({
+        category: {
+          type: "choice",
+          instructions: INSTRUCTIONS_DEFAULTS.category,
+          criteria: { auth: null, billing: null, "(none)": "none of these fits" },
+        },
+      });
+      pick = "(none)";
+      expect((await categorize())[0]?.category).toBe("sessions");
       const prompt = fakes.world.sent.at(-1)?.text ?? "";
       expect(prompt).toStartWith("Name this session.");
       expect(prompt).toContain("debug oauth token refresh\n</user_messages>");

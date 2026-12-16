@@ -1,7 +1,14 @@
 import nodePath from "node:path";
 
 import { renderTranscript } from "../shared/text.ts";
-import type { AskResult, InstructionsConfig, Item, SessionInfo, WorktreeMode } from "../types.ts";
+import type {
+  AskResult,
+  ClassifyQuestion,
+  InstructionsConfig,
+  Item,
+  SessionInfo,
+  WorktreeMode,
+} from "../types.ts";
 
 export interface ContextSource {
   session: SessionInfo;
@@ -161,6 +168,44 @@ export function curatePrompt({ session, items, instructions, categories }: Curat
     meta,
     ...(tail ? [`<user_messages>\n${tail}\n</user_messages>`] : []),
   ].join("\n\n");
+}
+
+/** The user's latest messages, newest last, within `budget` characters; a newest one over it keeps its end. */
+function latestUserTexts(items: Item[], budget: number) {
+  const texts: string[] = [];
+  let used = 0;
+  const asked = items.flatMap((item) => (item.kind === "user" ? [item.text] : []));
+  for (const text of asked.toReversed()) {
+    if (used + text.length > budget) {
+      texts.push(...(texts.length === 0 ? [text.slice(-budget)] : []));
+      break;
+    }
+    texts.push(text);
+    used += text.length;
+  }
+  return texts.toReversed();
+}
+
+/** The choice that leaves a session out of every category. */
+export const NO_CATEGORY = "(none)";
+
+/** What the classifier judges a session's category by. */
+export function curateState(session: SessionInfo, items: Item[]) {
+  return {
+    title: session.title,
+    name: session.name,
+    folder: nodePath.basename(session.cwd) || session.cwd,
+    userMessages: latestUserTexts(items, CURATE_TRANSCRIPT_CHARS),
+  };
+}
+
+/** `instructions.category` as a choice among `categories`, or none of them. */
+export function categoryQuestion(inst: InstructionsConfig, categories: string[]): ClassifyQuestion {
+  const criteria = Object.fromEntries([
+    ...categories.map((name) => [name, null]),
+    [NO_CATEGORY, "none of these fits"],
+  ]);
+  return { type: "choice", instructions: inst.category, criteria };
 }
 
 export function enhancePrompt(inst: InstructionsConfig, draft: string) {

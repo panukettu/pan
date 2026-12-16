@@ -45,6 +45,12 @@
       "default": 48000,
       "description": "Most characters of a session's transcript a handoff carries to the next agent."
     },
+    "classifierModel": {
+      "type": "string",
+      "minLength": 1,
+      "default": "jev-latest",
+      "description": "The TypeSafe model (Jev) classify and curate's category pick run on; they need TYPESAFE_API_KEY."
+    },
     "consultChars": {
       "type": "integer",
       "minimum": 1,
@@ -261,6 +267,12 @@
           "type": "string",
           "default": "You are running inside pan with pan's MCP tools attached. When asked to use, delegate to, review with, consult, or hand off to another agent (claude, codex, agy, …), use pan's MCP tools (`start_sessions` for tracked child sessions, `ask_agents` for a quick read-only opinion, `handoff` to transfer the task) — never run the `claude`, `codex`, or `agy` CLIs from your shell.",
           "description": "What a session with pan's MCP tools is told about them: claude's system prompt, codex's developer instructions, agy's first message after opening; empty turns it off."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "default": "Which category is this coding conversation about? Judge by what the user is asking for and working on, not by the folder, the tools or the agent setup. Pick none when no category clearly fits.",
+          "description": "The question curate's classifier answers, choosing among the categories (or none) for a session."
         }
       }
     },

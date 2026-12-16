@@ -32,6 +32,18 @@ async function rig(real: Partial<Record<ProviderId, Driver>> = {}) {
   const pan = new Pan({
     config: testConfig(tempHome()),
     drivers: { ...drivers, ...real },
+    classifier: {
+      classify: async ({ questions, model }) => {
+        const answers = Object.fromEntries(
+          Object.keys(questions).map((name) => [name, { type: "noul" as const, noul: 0.75 }]),
+        );
+        return Promise.resolve({
+          model: model ?? "jev-test",
+          answers,
+          usage: { inputTokens: 3, outputTokens: 1 },
+        });
+      },
+    },
     bridge: (token) => ({
       url: "http://127.0.0.1:7433/mcp",
       headers: { "x-pan-session": token },
@@ -185,6 +197,10 @@ describe("MCP Streamable HTTP server", () => {
       call(6, "handoff", { agent: "agy", instruction: "take over" }),
       call(7, "configure_session", { model: "opus" }),
       call(8, "configure_session", { session_id: source, effort: "low" }),
+      call(9, "classify", {
+        state: { message: "ship it" },
+        questions: { approved: { type: "noul", instructions: "Does the user approve?" } },
+      }),
     ];
     const replies = (
       await Promise.all(requests.map(async (body) => (await send(handle, token, body)).replies))
@@ -201,7 +217,13 @@ describe("MCP Streamable HTTP server", () => {
       "wait_sessions",
       "interrupt_session",
       "release_session",
+      "classify",
     ]);
+    expect(JSON.parse(text(9) ?? "{}")).toEqual({
+      model: "jev-test",
+      answers: { approved: { type: "noul", noul: 0.75 } },
+      usage: { inputTokens: 3, outputTokens: 1 },
+    });
     expect(text(2)).toContain(source);
     expect(text(3)).toContain("source task");
     expect(text(4)).toBe(`Sent to ${source}.`);
