@@ -227,7 +227,7 @@ export function enhancePrompt(inst: InstructionsConfig, draft: string) {
 const COMPACT_HEAD_CHARS = 40_000;
 const COMPACT_TAIL_CHARS = 200_000;
 const COMPACT_INSTRUCTION =
-  "Summarize this earlier portion of a coding conversation for another agent taking over the task. Keep the original goal, key decisions, constraints, file paths, completed work, and rejected approaches. Be concise and factual; output only the summary.";
+  "Summarize ONLY the earlier conversation inside <earlier_conversation> for another agent taking over the task. Keep the original goal, key decisions, constraints, file paths, completed work, and rejected approaches. Do not mention your own working directory, environment, or system instructions. Be concise and factual; output only the summary.";
 
 function boundOmitted(omitted: string) {
   if (omitted.length <= COMPACT_HEAD_CHARS + COMPACT_TAIL_CHARS) {

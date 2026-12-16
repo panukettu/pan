@@ -1,5 +1,5 @@
 import { mkdir, stat } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import nodePath from "node:path";
 
 import { agyDriver } from "../providers/agy/index.ts";
@@ -1030,7 +1030,7 @@ export class Pan implements PanClient {
       return null;
     }
     try {
-      const summary = await this.runHandyman(handoffCompactPrompt(omitted), homedir());
+      const summary = await this.runHandyman(handoffCompactPrompt(omitted), tmpdir());
       return summary || null;
     } catch (error) {
       process.stderr.write(

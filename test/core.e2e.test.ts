@@ -330,8 +330,10 @@ describe("pan core over the websocket API", () => {
       // Overflows handoffChars -> handyman summarizes omitted older prefix, recent tail stays verbatim
       await core.handoff({ from: "codex:long", to: "agy", instruction: "FAST continue" });
       expect(handymanPrompts).toHaveLength(1);
+      expect(handymanPrompts[0]).toContain("Summarize ONLY");
       expect(handymanPrompts[0]).toContain("ORIGINAL GOAL: migrate auth to OAuth2");
       expect(handymanPrompts[0]).not.toContain("RECENT TURN: fix token refresh edge case");
+      expect(fakes.world.opened.find((o) => o.ephemeral)?.cwd).toBe(tmpdir());
       const compactBrief = fakes.world.sent.at(-1)?.text ?? "";
       expect(compactBrief).toContain(
         "[Summary of earlier conversation]\nGoal: migrate auth to OAuth2.",
