@@ -242,6 +242,10 @@ export class Store {
     this.db.query("update sessions set policy = ?2 where id = ?1").run(id, JSON.stringify(policy));
   }
 
+  reparentChildren(fromId: string, toId: string) {
+    this.db.query("update sessions set parent_id = ?2 where parent_id = ?1").run(fromId, toId);
+  }
+
   dropMeta(id: string) {
     this.db.query("delete from sessions where id = ?1").run(id);
   }
@@ -299,11 +303,17 @@ export class Store {
         `insert into seen (id, last_message, used_tokens, window_tokens, model, effort)
          values (?1, ?2, ?3, ?4, ?5, ?6)
          on conflict(id) do update set
-           last_message = coalesce(nullif(?2, ''), last_message),
-           used_tokens = coalesce(?3, used_tokens),
-           window_tokens = coalesce(?4, window_tokens),
-           model = coalesce(?5, model),
-           effort = case when ?5 is not null and ?5 != coalesce(model, '') then ?6 else coalesce(?6, effort) end`,
+           last_message = coalesce(nullif(excluded.last_message, ''), seen.last_message),
+           used_tokens = coalesce(excluded.used_tokens, seen.used_tokens),
+           window_tokens = coalesce(excluded.window_tokens, seen.window_tokens),
+           model = coalesce(excluded.model, seen.model),
+           effort = case when excluded.model is not null and excluded.model != coalesce(seen.model, '') then excluded.effort else coalesce(excluded.effort, seen.effort) end
+         where
+           seen.last_message is not coalesce(nullif(excluded.last_message, ''), seen.last_message)
+           or seen.used_tokens is not coalesce(excluded.used_tokens, seen.used_tokens)
+           or seen.window_tokens is not coalesce(excluded.window_tokens, seen.window_tokens)
+           or seen.model is not coalesce(excluded.model, seen.model)
+           or seen.effort is not (case when excluded.model is not null and excluded.model != coalesce(seen.model, '') then excluded.effort else coalesce(excluded.effort, seen.effort) end)`,
       )
       .run(
         id,
@@ -386,7 +396,11 @@ export class Store {
   /** The context window a model reported, for sessions of it whose listing doesn't tell. */
   putWindow(model: string, windowTokens: number) {
     this.db
-      .query("insert or replace into windows (model, window_tokens) values (?1, ?2)")
+      .query(
+        `insert into windows (model, window_tokens) values (?1, ?2)
+         on conflict(model) do update set window_tokens = excluded.window_tokens
+         where windows.window_tokens is not excluded.window_tokens`,
+      )
       .run(model, windowTokens);
   }
 

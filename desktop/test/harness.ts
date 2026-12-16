@@ -52,7 +52,11 @@ export async function withDesk(
   const pan = new Pan({
     config: testConfig(tempHome()),
     drivers,
-    bridge: (token) => ({ url: "http://127.0.0.1/mcp", headers: { "x-pan-session": token } }),
+    bridge: (token) => ({
+      instructions: "",
+      url: "http://127.0.0.1/mcp",
+      headers: { "x-pan-session": token },
+    }),
   });
   let daemon = serve(pan, 0, { token: "desktop-test" });
   const server = await serveView(keyStore(tempHome()));

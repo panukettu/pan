@@ -1,7 +1,14 @@
 import nodePath from "node:path";
 
-import { renderTranscript, renderTranscriptHead } from "../shared/text.ts";
-import type { AskResult, InstructionsConfig, Item, SessionInfo, WorktreeMode } from "../types.ts";
+import { renderTranscript, sliceDetached, sliceEnd } from "../shared/text.ts";
+import type {
+  AskResult,
+  ClassifyQuestion,
+  InstructionsConfig,
+  Item,
+  SessionInfo,
+  WorktreeMode,
+} from "../types.ts";
 
 export interface ContextSource {
   session: SessionInfo;
@@ -9,6 +16,10 @@ export interface ContextSource {
   budget: number;
   /** `git status --short --branch` of the working folder, when it is a git repo */
   git?: string | null;
+  /** live workers transferred on an orchestrator handoff */
+  workers?: SessionInfo[];
+  /** handyman summary of older conversation omitted past `budget` */
+  summary?: string | null;
 }
 
 const GIT_LINES = 40;
@@ -43,6 +54,14 @@ function gitBlock(source: ContextSource) {
   return source.git ? [`<git_status>\n${source.git}\n</git_status>`] : [];
 }
 
+function workersBlock(workers: SessionInfo[] | undefined) {
+  if (!workers || workers.length === 0) {
+    return [];
+  }
+  const lines = workers.map((w) => `- ${w.id} (${w.profile}, ${w.state}, ${w.cwd})`);
+  return [`<active_workers>\n${lines.join("\n")}\n</active_workers>`];
+}
+
 function header(source: ContextSource) {
   const { session } = source;
   return `Session: ${session.title} (${session.profile}, ${session.id})\nWorking folder: ${session.cwd}`;
@@ -59,8 +78,9 @@ export function handoffPrompt(
     `Previous agent: ${source.session.profile}. You are ${targetProfile}.`,
     header(source),
     ...gitBlock(source),
+    ...workersBlock(source.workers),
     "<previous_conversation>",
-    renderTranscript(source.items, source.budget),
+    renderTranscript(source.items, source.budget, source.summary),
     "</previous_conversation>",
     `Your task now: ${instruction || inst.handoffTask}`,
   ].join("\n\n");
@@ -134,16 +154,15 @@ export interface CurateSpec {
   items: Item[];
   /** `instructions.curator` */
   instructions: string;
-  /** the categories to choose from; null asks for no category */
+  /** the existing categories the new one must differ from; null asks for no category */
   categories: string[] | null;
 }
 
 function categoryAsk(categories: string[]) {
-  const known = categories.length > 0 ? categories.join(", ") : "(none yet)";
-  return [
-    `Then, on its own last line, write "category: <name>" for the category this session fits. Existing categories: ${known}.`,
-    "Prefer an existing category; only when none fits, propose a short new one (1-3 words).",
-  ].join(" ");
+  const ask = `Then, on its own last line, write "category: <name>": a short new category (1-3 words) for this session.`;
+  return categories.length > 0
+    ? `${ask} Make it unlike ${categories.join(", ")}; it is used only when none of those fits.`
+    : ask;
 }
 
 export function curatePrompt({ session, items, instructions, categories }: CurateSpec) {
@@ -153,15 +172,75 @@ export function curatePrompt({ session, items, instructions, categories }: Curat
     `Folder: ${nodePath.basename(session.cwd) || session.cwd}`,
     `Last message: ${session.lastMessage || "(none)"}`,
   ].join("\n");
-  const head = renderTranscriptHead(items, CURATE_TRANSCRIPT_CHARS);
+  const asked = items.filter((item) => item.kind === "user");
+  const tail = renderTranscript(asked, CURATE_TRANSCRIPT_CHARS);
   return [
     instructions,
     ...(categories ? [categoryAsk(categories)] : []),
     meta,
-    ...(head ? [`<transcript_head>\n${head}\n</transcript_head>`] : []),
+    ...(tail ? [`<user_messages>\n${tail}\n</user_messages>`] : []),
   ].join("\n\n");
+}
+
+/** The user's latest messages, newest last, within `budget` characters; a newest one over it keeps its end. */
+function latestUserTexts(items: Item[], budget: number) {
+  const texts: string[] = [];
+  let used = 0;
+  const asked = items.flatMap((item) => (item.kind === "user" ? [item.text] : []));
+  for (const text of asked.toReversed()) {
+    if (used + text.length > budget) {
+      texts.push(...(texts.length === 0 ? [text.slice(-budget)] : []));
+      break;
+    }
+    texts.push(text);
+    used += text.length;
+  }
+  return texts.toReversed();
+}
+
+/** The choice that leaves a session out of every category. */
+export const NO_CATEGORY = "(none)";
+
+/** What the classifier judges a session's category by. */
+export function curateState(session: SessionInfo, items: Item[]) {
+  return {
+    title: session.title,
+    name: session.name,
+    folder: nodePath.basename(session.cwd) || session.cwd,
+    userMessages: latestUserTexts(items, CURATE_TRANSCRIPT_CHARS),
+  };
+}
+
+/** `instructions.category` as a choice among `categories`, or none of them. */
+export function categoryQuestion(inst: InstructionsConfig, categories: string[]): ClassifyQuestion {
+  const criteria = Object.fromEntries([
+    ...categories.map((name) => [name, null]),
+    [NO_CATEGORY, "none of these fits"],
+  ]);
+  return { type: "choice", instructions: inst.category, criteria };
 }
 
 export function enhancePrompt(inst: InstructionsConfig, draft: string) {
   return [inst.enhance, `<draft>\n${draft}\n</draft>`].join("\n\n");
+}
+
+const COMPACT_HEAD_CHARS = 40_000;
+const COMPACT_TAIL_CHARS = 200_000;
+const COMPACT_INSTRUCTION =
+  "Summarize ONLY the earlier conversation inside <earlier_conversation> for another agent taking over the task. Keep the original goal, key decisions, constraints, file paths, completed work, and rejected approaches. Do not mention your own working directory, environment, or system instructions. Be concise and factual; output only the summary.";
+
+function boundOmitted(omitted: string) {
+  if (omitted.length <= COMPACT_HEAD_CHARS + COMPACT_TAIL_CHARS) {
+    return omitted;
+  }
+  const head = sliceDetached(omitted, COMPACT_HEAD_CHARS);
+  const tail = sliceEnd(omitted, COMPACT_TAIL_CHARS);
+  return `${head}\n\n[… middle conversation omitted …]\n\n${tail}`;
+}
+
+export function handoffCompactPrompt(omitted: string) {
+  return [
+    COMPACT_INSTRUCTION,
+    `<earlier_conversation>\n${boundOmitted(omitted)}\n</earlier_conversation>`,
+  ].join("\n\n");
 }

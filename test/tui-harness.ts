@@ -33,6 +33,8 @@ export function testConfig(home: string): Config {
     handyman: { profile: "claude", model: "haiku" },
     instructions: { ...INSTRUCTIONS_DEFAULTS, curator: "Name this session." },
     handoffChars: 10_000,
+    consultChars: 40_000,
+    classifierModel: "jev-test",
     worktree: "none",
     worktreeCleanup: "keep",
   };

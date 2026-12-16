@@ -152,7 +152,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     panLocation: "left" as const,
     panchestrator: pan.config.panchestrator,
     remote: host,
-    store: { categorized: false, categories: {} },
+    store: { categorized: false, categories: {}, categoryColors: {} },
     saveConfig: async (patch: ConfigPatch) => {
       patches.push(patch);
       return Promise.resolve();

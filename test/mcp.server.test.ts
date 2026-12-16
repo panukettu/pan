@@ -17,7 +17,12 @@ interface McpReply {
   id?: number | null;
   method?: string;
   params?: { progressToken?: string | number; progress?: number };
-  result?: { protocolVersion?: string; tools?: { name: string }[]; content?: { text: string }[] };
+  result?: {
+    protocolVersion?: string;
+    instructions?: string;
+    tools?: { name: string; inputSchema?: { properties?: Record<string, unknown> } }[];
+    content?: { text: string }[];
+  };
   error?: { code: number };
 }
 
@@ -27,9 +32,22 @@ async function rig(real: Partial<Record<ProviderId, Driver>> = {}) {
   const pan = new Pan({
     config: testConfig(tempHome()),
     drivers: { ...drivers, ...real },
+    classifier: {
+      classify: async ({ questions, model }) => {
+        const answers = Object.fromEntries(
+          Object.keys(questions).map((name) => [name, { type: "noul" as const, noul: 0.75 }]),
+        );
+        return Promise.resolve({
+          model: model ?? "jev-test",
+          answers,
+          usage: { inputTokens: 3, outputTokens: 1 },
+        });
+      },
+    },
     bridge: (token) => ({
       url: "http://127.0.0.1:7433/mcp",
       headers: { "x-pan-session": token },
+      instructions: "use pan",
     }),
   });
   // FAST: the source's own turn is over before a tool call starts, so it can't cancel an ask_agents consult.
@@ -110,6 +128,9 @@ describe("MCP Streamable HTTP server", () => {
     expect(plain.response.headers.get("content-type")).toStartWith("application/json");
     expect(plain.replies[0]?.result).toEqual({});
 
+    const init = await send(handle, token, rpc(3, "initialize"), "application/json");
+    expect(init.replies[0]?.result?.instructions).toBeUndefined();
+
     const get = await handle(new Request("http://127.0.0.1:7433/mcp", { method: "GET" }), token);
     expect(get.status).toBe(405);
     const del = await handle(new Request("http://127.0.0.1:7433/mcp", { method: "DELETE" }), token);
@@ -142,6 +163,20 @@ describe("MCP Streamable HTTP server", () => {
     }
   });
 
+  test("read_session keeps the newest message's speaker and end when it alone is over max_chars", async () => {
+    const { token, source, handle } = await rig();
+    const read = async (max: number) => {
+      const body = call(1, "read_session", { session_id: source, max_chars: max });
+      const { replies } = await send(handle, token, body);
+      return replies[0]?.result?.content?.[0]?.text ?? "";
+    };
+    const tail = await read(20);
+    expect(tail).toStartWith("[… earlier conversation omitted …]\n\n### Assistant\n…");
+    expect(tail).toEndWith(" task");
+    expect(tail.length).toBeLessThan(80);
+    expect(await read(0)).not.toContain("source task");
+  });
+
   test("every tool runs against the core as the calling session", async () => {
     const { world, pan, token, source, self, handle } = await rig();
     const requests = [
@@ -162,6 +197,15 @@ describe("MCP Streamable HTTP server", () => {
       call(6, "handoff", { agent: "agy", instruction: "take over" }),
       call(7, "configure_session", { model: "opus" }),
       call(8, "configure_session", { session_id: source, effort: "low" }),
+      call(10, "classify", { state: {}, questions: [{ type: "noul" }] }),
+      call(9, "classify", {
+        state: { message: "ship it" },
+        questions: { approved: { type: "noul", instructions: "Does the user approve?" } },
+      }),
+      call(11, "classify", {
+        state: "ship it",
+        questions: { mood: { type: "choice", criteria: { positive: null, negative: null } } },
+      }),
     ];
     const replies = (
       await Promise.all(requests.map(async (body) => (await send(handle, token, body)).replies))
@@ -178,7 +222,20 @@ describe("MCP Streamable HTTP server", () => {
       "wait_sessions",
       "interrupt_session",
       "release_session",
+      "classify",
     ]);
+    expect(text(10)).toStartWith("questions must name at least one");
+    const tools = replies.find((r) => r.id === 1)?.result?.tools ?? [];
+    const classifyProps = tools.find((t) => t.name === "classify")?.inputSchema?.properties;
+    expect(classifyProps?.["state"]).toMatchObject({
+      anyOf: [{ type: "string" }, { type: "object" }, { type: "array" }],
+    });
+    expect(JSON.parse(text(11) ?? "{}").answers).toEqual({ mood: { type: "noul", noul: 0.75 } });
+    expect(JSON.parse(text(9) ?? "{}")).toEqual({
+      model: "jev-test",
+      answers: { approved: { type: "noul", noul: 0.75 } },
+      usage: { inputTokens: 3, outputTokens: 1 },
+    });
     expect(text(2)).toContain(source);
     expect(text(3)).toContain("source task");
     expect(text(4)).toBe(`Sent to ${source}.`);

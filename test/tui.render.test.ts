@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import nodePath from "node:path";
 
 import { getLinkId, RGBA, type CapturedFrame } from "@opentui/core";
@@ -10,7 +10,7 @@ import { TuiApp } from "../src/tui/app.ts";
 import { cells } from "../src/tui/cells.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import type { TuiStore } from "../src/tui/state.ts";
-import { TONE } from "../src/tui/theme.ts";
+import { CATEGORY_TINT, TONE } from "../src/tui/theme.ts";
 import type {
   ConfigPatch,
   ComposerStyle,
@@ -200,7 +200,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       panLocation,
       panchestrator: pan.config.panchestrator,
       saveConfig,
-      store: { categorized: false, categories: {} },
+      store: { categorized: false, categories: {}, categoryColors: {} },
       saveStore,
     },
     terminal,
@@ -655,47 +655,67 @@ describe("compact timeline", () => {
     await input.typeText("unsent");
     input.pressKey("o", { ctrl: true });
     input.pressKey("k");
-    expect(await r.frame()).toContain("Timeline  9/10");
+    expect(await r.frame()).toContain("Timeline  5/6");
     input.pressKey("k", { meta: true });
     const next = await r.frame();
     expect(next).toMatch(/you +alpha/u);
     expect(next).not.toContain("unsent");
     input.pressKey("√");
-    expect(await r.frame()).toContain("Timeline  10/10");
+    expect(await r.frame()).toContain("Timeline  6/6");
     input.pressKey("˛");
     expect(await r.frame()).toMatch(/you +alpha/u);
     input.pressKey("l", { meta: true });
-    expect(await r.frame()).toContain("Timeline  10/10");
+    expect(await r.frame()).toContain("Timeline  6/6");
     input.pressKey("t", { meta: true });
     await input.typeText("!");
     expect(composerRow(await r.frame())).toContain("unsent!");
   });
 
-  test("t shows individual steps, unfolds a run and inspects just one call", async () => {
+  test("t collapses tool runs by default, e toggles tool calls, and enter unfolds a run or call", async () => {
     const r = await rig(92, { height: 40, items: WORK });
     const input = r.t.mockInput;
     input.pressKey("t");
     const compact = await r.frame();
-    expect(compact).toContain("Timeline  10/10");
+    expect(compact).toContain("Timeline  6/6");
     expect(compact).toMatch(/you +tidy up/u);
     expect(compact).toContain("first idea");
-    expect(compact).toMatch(/✓ Read +\/src\/a.ts/u);
-    expect(compact).toContain("3 more calls · 1 failed");
-    expect(compact).not.toMatch(/make|err-5|file-5/u);
+    expect(compact).toContain("1 tool call");
+    expect(compact).toContain("7 tool calls · 1 failed");
+    expect(compact).not.toMatch(/Read|Grep|Bash|Edit|make|err-5|file-5/u);
+
+    // e toggles to the detailed tools view (same folding for >6 runs)
+    input.pressKey("e");
+    const detailed = await r.frame();
+    expect(detailed).toContain("Timeline  10/10  ·  tools");
+    expect(detailed).toMatch(/✓ Read +\/src\/a.ts/u);
+    expect(detailed).toContain("3 more calls · 1 failed");
+    expect(detailed).not.toMatch(/make|err-5|file-5/u);
     input.pressKey("k");
     input.pressArrow("up");
     input.pressArrow("up");
     input.pressEnter();
     const calls = await r.frame();
-    expect(calls).toContain("Timeline  7/12");
+    expect(calls).toContain("Timeline  7/12  ·  tools");
     expect(calls).toMatch(/✗ Bash +cd \/work && make/u);
     expect(calls).not.toContain("err-5");
     input.pressEnter();
     const expanded = await r.frame();
     expect(expanded).toContain("err-5");
     expect(expanded).not.toContain("file-5");
+
+    // e collapses back to the summary view, landing on the enclosing tool-run row
+    input.pressKey("e");
+    const collapsed = await r.frame();
+    expect(collapsed).toContain("Timeline  5/6");
+    expect(collapsed).not.toContain("err-5");
+    expect(collapsed).not.toMatch(/Read|Bash/u);
+
+    // enter on a collapsed tool-run row opens just that run in place
     input.pressEnter();
-    expect(await r.frame()).not.toContain("err-5");
+    const openedRun = await r.frame();
+    expect(openedRun).toContain("Timeline  5/12");
+    expect(openedRun).toContain("1 tool call");
+    expect(openedRun).toMatch(/✗ Bash +cd \/work && make/u);
     input.pressEscape();
     const back = await r.until((f) => f.includes("Explored"), "restored transcript");
     expect(back).not.toMatch(/Timeline|first idea/u);
@@ -754,6 +774,8 @@ describe("compact timeline", () => {
     const r = await rig(70, { wrap: spy.wrap, items: tools });
     const input = r.t.mockInput;
     input.pressKey("t");
+    expect(await r.frame()).toContain("6 tool calls");
+    input.pressKey("e");
     const start = await r.frame();
     await r.t.mockMouse.scroll(4, rowOf(start, "src/5.ts"), "up");
     expect(await r.frame()).toContain("Timeline  5/6");
@@ -773,6 +795,7 @@ describe("compact timeline", () => {
     const tool = call("long", "very_long_tool_name", "run", "check");
     const r = await rig(48, { items: [{ ...tool, output: "\u001b[33mcolored\u001b[0m output" }] });
     r.t.mockInput.pressKey("t");
+    r.t.mockInput.pressEnter();
     r.t.mockInput.pressEnter();
     const frame = await r.frame();
     expect(frame).toContain("very_long_tool_name");
@@ -1950,6 +1973,174 @@ describe("/editor", () => {
       "editor launch failure",
     );
   });
+
+  test("suspending pauses polls, ticks, and redraws while applying events, then refreshes on resume", async () => {
+    const spy = new Spy();
+    let sessionsCalls = 0;
+    let renameOnRefresh = false;
+    const wrap = (client: PanClient): PanClient => {
+      const spied = spy.wrap(client);
+      return new Proxy(spied, {
+        get: (target, key, receiver) => {
+          if (key === "sessions") {
+            return async (query?: SessionQuery) => {
+              sessionsCalls += 1;
+              const list = await target.sessions(query);
+              return list.map((s) => ({
+                ...s,
+                attached: true,
+                state: "running" as const,
+                ...(renameOnRefresh ? { name: "refreshed-after-editor" } : {}),
+              }));
+            };
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    };
+    const r = await editorRig({ wrap, listRefreshMs: 60 });
+    const session = await seededSession(r);
+    await r.until((f) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u.test(f), "spinner running");
+
+    const started = nodePath.join(r.home, "started");
+    const release = nodePath.join(r.home, "release");
+    await submitEditor(
+      r,
+      `/bin/sh -c 'touch "${started}"; while [ ! -f "${release}" ]; do sleep 0.02; done'`,
+    );
+    await r.until(() => existsSync(started), "editor started");
+
+    const callsAtSuspend = sessionsCalls;
+    renameOnRefresh = true;
+    spy.emit({
+      type: "item",
+      sessionId: session.id,
+      item: { id: "bg-1", kind: "assistant", text: "arrived while suspended", at: Date.now() },
+    });
+    await Bun.sleep(220);
+    await r.t.renderOnce();
+    const whileSuspended = r.t.captureCharFrame();
+    expect(sessionsCalls).toBe(callsAtSuspend);
+    expect(whileSuspended).not.toContain("arrived while suspended");
+
+    await Bun.write(release, "go");
+    const resumed = await r.until(
+      (f) => f.includes("arrived while suspended") && f.includes("refreshed-after-editor"),
+      "resumed with buffered event and refreshed session",
+    );
+    expect(resumed).toContain("arrived while suspended");
+    expect(sessionsCalls).toBeGreaterThan(callsAtSuspend);
+  });
+
+  test("returning from /editor refreshes sessions even when list polling is disabled", async () => {
+    let rename = false;
+    const wrap = (client: PanClient): PanClient =>
+      new Proxy(client, {
+        get: (target, key, receiver) => {
+          if (key !== "sessions") {
+            return Reflect.get(target, key, receiver);
+          }
+          return async (query?: SessionQuery) => {
+            const list = await target.sessions(query);
+            return rename ? list.map((s) => ({ ...s, name: "updated-in-editor" })) : list;
+          };
+        },
+      });
+    const r = await editorRig({ wrap, listRefreshMs: 0 });
+    rename = true;
+    await submitEditor(r, "true");
+    await r.until((f) => f.includes("updated-in-editor"), "refreshed after editor");
+  });
+});
+
+describe("rapid move coalescing", () => {
+  test("single move loads immediately; rapid moves coalesce uncached fetches without flashing empty hint and cancel on click", async () => {
+    const detailCalls: string[] = [];
+    const gitCalls: string[] = [];
+    let holdId: string | null = null;
+    let releaseHold = () => {};
+    const wrap = (client: PanClient): PanClient =>
+      new Proxy(client, {
+        get: (target, key, receiver) => {
+          if (key === "detail") {
+            return async (id: string) => {
+              detailCalls.push(id);
+              if (id === holdId) {
+                await new Promise<void>((resolve) => {
+                  releaseHold = resolve;
+                });
+              }
+              return target.detail(id);
+            };
+          }
+          if (key === "gitStatus") {
+            return async (cwd: string) => {
+              gitCalls.push(cwd);
+              return MAIN;
+            };
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    const r = await rig(120, { height: 34, wrap });
+    const ids: string[] = [];
+    const dirs: string[] = [];
+    for (const label of ["s1", "s2", "s3", "s4"]) {
+      const dir = nodePath.join(r.home, label);
+      mkdirSync(dir);
+      dirs.push(dir);
+      const started = await r.pan.start({
+        agents: [{ profile: "claude" }],
+        cwd: dir,
+        text: `FAST ${label}`,
+      });
+      ids.push(started.sessions[0]!.id);
+      await Bun.sleep(5);
+    }
+    const [s1, s2, s3, s4] = ids as [string, string, string, string];
+    const [d1, d2, d3, d4] = dirs as [string, string, string, string];
+    await r.until(
+      (f) => f.includes("sessions (5)") && f.includes("claude heard: FAST s4"),
+      "five sessions",
+    );
+    detailCalls.length = 0;
+    gitCalls.length = 0;
+
+    // Rapid upward burst from seeded bottom row: s1 (immediate tap) -> s2, s3 (skipped) -> s4 (settled).
+    holdId = s4;
+    r.t.mockInput.pressKey("k");
+    r.t.mockInput.pressKey("k");
+    r.t.mockInput.pressKey("k");
+    r.t.mockInput.pressKey("k");
+    const mid = await r.until(
+      (f) => f.includes("loading…") && !f.includes("↑ ↓ pick a session"),
+      "loading placeholder while coalescing",
+    );
+    expect(mid).toContain("loading…");
+    expect(mid).not.toContain("↑ ↓ pick a session");
+    await r.until(() => detailCalls.includes(s4), "s4 detail requested");
+    holdId = null;
+    releaseHold();
+
+    await r.until((f) => f.includes("● claude heard: FAST s4"), "settled on s4 transcript");
+    expect(detailCalls).toEqual([s1, s4]);
+    expect(gitCalls).toContain(d1);
+    expect(gitCalls).toContain(d4);
+    expect(gitCalls).not.toContain(d2);
+    expect(gitCalls).not.toContain(d3);
+
+    // Rapid downward move followed immediately by a click cancels the deferred fetch for s2.
+    detailCalls.length = 0;
+    await Bun.sleep(80);
+    r.t.mockInput.pressKey("j");
+    r.t.mockInput.pressKey("j");
+    await r.t.renderOnce();
+    const frameNow = r.t.captureCharFrame();
+    await r.t.mockMouse.click(10, rowOf(frameNow, "日本"));
+    await Bun.sleep(100);
+    expect(detailCalls).toContain(s3);
+    expect(detailCalls).not.toContain(s2);
+  });
 });
 
 describe("transcript loading", () => {
@@ -2165,7 +2356,46 @@ describe("transcript", () => {
     await r.t.mockInput.typeText("/rename shipping");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("▾1 shipping"), "the category renamed");
-    expect(stores.at(-1)).toEqual({ categorized: true, categories: { [only!.id]: "shipping" } });
+    expect(stores.at(-1)).toEqual({
+      categorized: true,
+      categories: { [only!.id]: "shipping" },
+      categoryColors: {},
+    });
+  });
+
+  test("/color tints the selected category's row at once and steps without an argument, kept for the next run", async () => {
+    const stores: TuiStore[] = [];
+    const r = await rig(100, {
+      saveStore: async (store) => {
+        stores.push(store);
+      },
+    });
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/color blue");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("select a category first"), "a session selected");
+    for (const _ of "/color blue") r.t.mockInput.pressBackspace();
+    await r.t.mockInput.typeText("/category release");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('1 in category "release"'), "filed");
+    r.t.mockInput.pressEscape();
+    await r.until((f) => !statusRow(f).includes("enter send"), "the list focused");
+    r.t.mockInput.pressKey("c");
+    await r.until((f) => f.includes("sessions (2) · categorized"), "categorized");
+    expect(rowBg(r, "release")?.equals(CATEGORY_TINT.slate.color)).toBe(true);
+
+    r.t.mockInput.pressArrow("up");
+    await r.until((f) => /▌≡ .*release/u.test(f), "the category selected");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/color blue");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('category "release" · blue'), "tinted");
+    expect(rowBg(r, "release")?.equals(CATEGORY_TINT.blue.color)).toBe(true);
+    await r.t.mockInput.typeText("/color");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('category "release" · cyan'), "stepped");
+    expect(rowBg(r, "release")?.equals(CATEGORY_TINT.cyan.color)).toBe(true);
+    expect(stores.at(-1)?.categoryColors).toEqual({ release: "cyan" });
   });
 
   test("a host with a different version shows a mismatch notice on connect", async () => {
@@ -2313,6 +2543,14 @@ function rowHasColor(line: CapturedFrame["lines"][number], colors: RGBA[]) {
     if (remaining <= 0) break;
   }
   return false;
+}
+
+/** The background behind the first span showing `text`. */
+function rowBg(r: Rig, text: string) {
+  return r.t
+    .captureSpans()
+    .lines.flatMap((line) => line.spans)
+    .find((span) => span.text.includes(text))?.bg;
 }
 
 function mascotHasColor(r: Rig, hexes: string[]) {
@@ -2495,12 +2733,14 @@ test("/settings rows for the host's defaults take effect in the running host and
   await pick(3, "auto");
   await pick(1, "agy");
   await pick(1, "24000");
+  await pick(1, "48000");
   await pick(1, "agy");
   await pick(4, "6");
   expect(r.pan.config).toMatchObject({
     permissions: "auto",
     askProfile: "agy",
     handoffChars: 24_000,
+    consultChars: 48_000,
     img: { provider: "agy", model: "x" },
     panchestrator: { profile: "claude", maxAgents: 6, worktree: "worktree" },
   });
@@ -2509,6 +2749,7 @@ test("/settings rows for the host's defaults take effect in the running host and
     { permissions: "auto" },
     { askProfile: "agy" },
     { handoffChars: 24_000 },
+    { consultChars: 48_000 },
     { "img.provider": "agy" },
     { "panchestrator.maxAgents": 6 },
   ]);
@@ -2516,6 +2757,25 @@ test("/settings rows for the host's defaults take effect in the running host and
   await r.until((f) => !f.includes("panchestrator.worktree"), "the panel closed");
   r.t.mockInput.pressKey("p", { meta: true });
   await r.until((f) => f.includes(" panchestrator ") && f.includes("max 6"), "the launch's max");
+});
+
+test("/settings in a small terminal: each row is one line and the picked one stays in view, the title at the top", async () => {
+  const r = await rig(80, { height: 24 });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("settings · ↑↓"), "the panel at its top");
+  for (let i = 0; i < 14; i++) r.t.mockInput.pressArrow("down");
+  const last = await r.until(
+    (f) => /› panchestrator\.worktree +‹ worktree ›/u.test(f),
+    "the last row",
+  );
+  expect(last).not.toContain("settings · ↑↓");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => f.includes("‹ none ›"), "the last row changed in view");
+  for (let i = 0; i < 14; i++) r.t.mockInput.pressArrow("up");
+  const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
+  expect(first).toContain("settings · ↑↓");
 });
 
 test("/settings picks the panchestrator's profile, then a model and effort from that profile's saved catalog", async () => {
@@ -2530,7 +2790,7 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.effort"), "the panel");
-  await step(10, "right", "fake-opus");
+  await step(11, "right", "fake-opus");
   await step(1, "right", "low");
   r.t.mockInput.pressArrow("up");
   const haiku = await step(0, "right", "fake-haiku");

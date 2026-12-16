@@ -32,6 +32,7 @@ import type {
 import type { Search } from "./search.ts";
 import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
+import { type CategoryColor, DEFAULT_CATEGORY_COLOR, isCategoryColor } from "./theme.ts";
 import type { TimelinePanel } from "./timeline.ts";
 
 export interface Timeline {
@@ -201,12 +202,15 @@ export interface TuiState {
   categories: Map<string, string>;
   /** the sessions view lists categories, their sessions under them */
   categorized: boolean;
+  /** category name → the tint behind its row; one without its own is DEFAULT_CATEGORY_COLOR */
+  categoryColors: Map<string, CategoryColor>;
 }
 
 /** What the TUI keeps between runs in `tui.json`. */
 export interface TuiStore {
   categorized: boolean;
   categories: Record<string, string>;
+  categoryColors: Record<string, string>;
 }
 
 type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator"> & {
@@ -280,11 +284,28 @@ export function initialState({ store, remote = null, ...start }: TuiStart): TuiS
 }
 
 function fromStore(store: TuiStore) {
-  return { categories: new Map(Object.entries(store.categories)), categorized: store.categorized };
+  const names = new Set(Object.values(store.categories));
+  const colors = Object.entries(store.categoryColors).flatMap(([name, color]) =>
+    isCategoryColor(color) && names.has(name) ? [[name, color] as const] : [],
+  );
+  return {
+    categories: new Map(Object.entries(store.categories)),
+    categorized: store.categorized,
+    categoryColors: new Map(colors),
+  };
 }
 
 export function storeOf(state: TuiState): TuiStore {
-  return { categorized: state.categorized, categories: Object.fromEntries(state.categories) };
+  return {
+    categorized: state.categorized,
+    categories: Object.fromEntries(state.categories),
+    categoryColors: Object.fromEntries(state.categoryColors),
+  };
+}
+
+/** The tint behind category `name`'s row. */
+export function categoryColor(state: TuiState, name: string) {
+  return state.categoryColors.get(name) ?? DEFAULT_CATEGORY_COLOR;
 }
 
 /** Records a selection; one made by stepping the trail is already at its place. */
@@ -422,11 +443,19 @@ export function setCategory(state: TuiState, ids: string[], name: string | null)
       state.categories.delete(id);
     }
   }
+  pruneColors(state);
   return roots.length;
 }
 
-/** More sessions than this must fit a category nobody made yet before the curator makes it. */
-const NEW_CATEGORY_OVER = 3;
+/** An emptied category's color goes with it. */
+function pruneColors(state: TuiState) {
+  const names = categoryNames(state);
+  for (const name of state.categoryColors.keys()) {
+    if (!names.includes(name)) {
+      state.categoryColors.delete(name);
+    }
+  }
+}
 
 /** What curating did to the categories. */
 export interface Categorized {
@@ -434,33 +463,39 @@ export interface Categorized {
   created: string[];
 }
 
-/** Adds to `known` (lower-cased → name) each category more than `NEW_CATEGORY_OVER` entries proposed. */
+/** Adds to `known` (lower-cased → name) each category the entries name that it lacks, as first spelled. */
 function newCategories(known: Map<string, string>, entries: CurateEntry[]) {
-  const proposed = Map.groupBy(entries, (e) => e.category?.toLowerCase() ?? "");
   const created: string[] = [];
-  for (const [key, group] of proposed) {
-    if (!known.has(key) && group.length > NEW_CATEGORY_OVER) {
-      const name = group[0]?.category ?? key;
-      known.set(key, name);
-      created.push(name);
+  for (const { category } of entries) {
+    if (category && !known.has(category.toLowerCase())) {
+      known.set(category.toLowerCase(), category);
+      created.push(category);
     }
   }
   return created;
 }
 
+/** Sessions that already have a category or live under a listed parent need names only. */
+export function skipCategoryIds(state: TuiState) {
+  const skip = new Set(state.categories.keys());
+  for (const s of state.sessions) {
+    if (!isRoot(state, s.id)) {
+      skip.add(s.id);
+    }
+  }
+  return [...skip];
+}
+
 /**
- * Uncategorized curated sessions join the category the curator picked: an existing one (any case), or a new one more
- * than `NEW_CATEGORY_OVER` curated sessions proposed; sessions already in a category stay there.
+ * Uncategorized curated sessions join the category the curator picked: an existing one (any case), else a new one;
+ * sessions already in a category stay there.
  */
 export function applyCurated(state: TuiState, entries: CurateEntry[]): Categorized {
   const known = new Map(categoryNames(state).map((n) => [n.toLowerCase(), n]));
-  const created = newCategories(
-    known,
-    entries.filter((e) => e.category && isRoot(state, e.id)),
-  );
   const open = entries.filter(
     (e) => e.category && !state.categories.has(e.id) && isRoot(state, e.id),
   );
+  const created = newCategories(known, open);
   const placed = open.flatMap((e) => {
     const name = known.get(e.category?.toLowerCase() ?? "");
     return name ? [{ id: e.id, name }] : [];
@@ -501,10 +536,23 @@ export function renameCategory(state: TuiState, from: string, to: string) {
     state.drafts.delete(categoryId(from));
     state.drafts.set(categoryId(to), draft);
   }
+  moveColor(state, from, to);
   for (const [id, name] of state.categories) {
     if (name === from) {
       state.categories.set(id, to);
     }
+  }
+}
+
+/** A merge keeps the color of the category it joins. */
+function moveColor(state: TuiState, from: string, to: string) {
+  const color = state.categoryColors.get(from);
+  if (from === to || !color) {
+    return;
+  }
+  state.categoryColors.delete(from);
+  if (!categoryNames(state).includes(to)) {
+    state.categoryColors.set(to, color);
   }
 }
 

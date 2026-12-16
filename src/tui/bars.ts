@@ -170,6 +170,31 @@ function answerHead({ question, result }: Answer, tone: Tone, aside: string, wid
   ];
 }
 
+interface AnswerRowsCache {
+  text: string;
+  width: number;
+  rows: Row[];
+}
+
+interface ShellRowsCache {
+  output: string;
+  error: string | undefined;
+  width: number;
+  rows: string[];
+}
+
+let answerRowsCache: AnswerRowsCache | null = null;
+let shellRowsCache: ShellRowsCache | null = null;
+
+function answerMarkdownRows(text: string, width: number): Row[] {
+  if (answerRowsCache?.text === text && answerRowsCache.width === width) {
+    return answerRowsCache.rows;
+  }
+  const rows = wrappedMarkdownRows(parseMarkdown(text), width);
+  answerRowsCache = { text, width, rows };
+  return rows;
+}
+
 /**
  * The oldest /ask answer behind a rail: who answered what, the answer in the rows `rows` leaves (the head counts the
  * rest), the keys that dismiss, keep or open it.
@@ -182,7 +207,7 @@ function answerBlock(state: TuiState, width: number, rows: number): Row[] {
   const inner = width - cells(RAIL);
   const { result } = answer;
   const tone = result.ok ? TONE.cyan : TONE.red;
-  const all = wrappedMarkdownRows(parseMarkdown(result.text), inner - INDENT.length);
+  const all = answerMarkdownRows(result.text, inner - INDENT.length);
   // the head and the keys take a row each
   const body = all.slice(0, Math.max(0, Math.min(ANSWER_ROWS, rows - 2)));
   const cut = all.length > body.length ? `  (+${all.length - body.length} lines)` : "";
@@ -266,6 +291,19 @@ function shellKeys(run: ShellRun, hasBody: boolean, inner: number): Row {
   return [chunk(INDENT), TONE.subtle.fg(clipCells(keys, Math.max(0, inner - INDENT.length)))];
 }
 
+function shellOutputRows(run: ShellRun, width: number): string[] {
+  if (
+    shellRowsCache?.output === run.output &&
+    shellRowsCache.error === run.error &&
+    shellRowsCache.width === width
+  ) {
+    return shellRowsCache.rows;
+  }
+  const rows = outputRows(shellBody(run), width);
+  shellRowsCache = { output: run.output, error: run.error, width, rows };
+  return rows;
+}
+
 /**
  * The last `!command` behind a rail: the command and how it ended, the tail of its output (or its error) in the rows
  * `rows` leaves, the keys that cancel, dismiss or expand it.
@@ -276,7 +314,7 @@ function shellBlock(state: TuiState, width: number, rows: number): Row[] {
     return [];
   }
   const inner = Math.max(0, width - cells(RAIL));
-  const all = outputRows(shellBody(run), inner - INDENT.length);
+  const all = shellOutputRows(run, inner - INDENT.length);
   // the head and the keys take a row each
   const shown = Math.max(0, Math.min(SHELL_ROWS, rows - 2));
   const body = all.slice(all.length - shown);

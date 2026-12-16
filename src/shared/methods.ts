@@ -37,6 +37,7 @@ const METHOD_SET = {
   settings: true,
   pruneWorktrees: true,
   catalog: true,
+  classify: true,
   version: true,
 } satisfies Record<PanMethod, true>;
 

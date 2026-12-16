@@ -7,7 +7,7 @@ import type {
   ToolKind,
 } from "@agentclientprotocol/sdk";
 
-import { clipOutput, textItem, toolItem } from "../../core/items.ts";
+import { clipOutput, notice, textItem, toolItem } from "../../core/items.ts";
 import type { DriverEvent, DriverSink, ToolAction, ToolItem, ToolStatus } from "../../types.ts";
 
 type TextKind = "assistant" | "reasoning" | "user";
@@ -105,9 +105,12 @@ export function configEvents(options: SessionConfigOption[]): DriverEvent[] {
   return [configMeta(options), { type: "models", models }];
 }
 
+const AGENT_ERROR = /^\s*⚠ (?<message>\S[\s\S]*?)\s*$/u;
+
 /** Folds ACP session updates into timeline items; text chunks coalesce until something else happens. */
 export class AcpTimeline {
   private current: { kind: TextKind; id: string } | null = null;
+  private lastError: string | null = null;
   private readonly tools = new Map<string, ToolItem>();
   private readonly sink: DriverSink;
   private readonly includeUser: boolean;
@@ -154,18 +157,38 @@ export class AcpTimeline {
     }
   }
 
+  terminalError() {
+    return this.lastError;
+  }
+
   reset() {
     this.current = null;
+    this.lastError = null;
   }
 
   private onChunk(update: Extract<SessionUpdate, { content: unknown; sessionUpdate: ChunkKind }>) {
-    if (update.content.type === "text") {
-      this.chunk(kindOf(update.sessionUpdate), update.content.text);
+    if (update.content.type !== "text") {
+      return;
     }
+    if (update.sessionUpdate === "agent_message_chunk") {
+      const message = AGENT_ERROR.exec(update.content.text)?.groups?.["message"];
+      if (message) {
+        this.onAgentError(message);
+        return;
+      }
+    }
+    this.chunk(kindOf(update.sessionUpdate), update.content.text);
+  }
+
+  private onAgentError(message: string) {
+    this.current = null;
+    this.lastError = message;
+    this.sink({ type: "item", item: notice(message, "error") });
   }
 
   private onToolCall(update: Extract<SessionUpdate, { sessionUpdate: "tool_call" }>) {
     this.current = null;
+    this.lastError = null;
     const item = agyTool(update);
     this.setTool({ ...item, status: STATUS[update.status ?? "pending"] ?? "running" });
   }
@@ -180,6 +203,7 @@ export class AcpTimeline {
     if (kind === "user" && !this.includeUser) {
       return;
     }
+    this.lastError = null;
     if (this.current?.kind !== kind) {
       this.current = { kind, id: crypto.randomUUID() };
       this.sink({ type: "item", item: textItem(kind, "", this.current.id) });
@@ -193,6 +217,7 @@ export class AcpTimeline {
   }
 
   private updateTool(update: Extract<SessionUpdate, { sessionUpdate: "tool_call_update" }>) {
+    this.lastError = null;
     const existing = this.tools.get(update.toolCallId);
     const base = existing ?? agyTool(update);
     const output = contentText(update.content) || rawOutputText(update.rawOutput);

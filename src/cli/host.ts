@@ -13,6 +13,7 @@ export function startHost(config: Config) {
     bridge: (sessionToken) => ({
       url: `http://127.0.0.1:${port}/mcp`,
       headers: { authorization: `Bearer ${token}`, "x-pan-session": sessionToken },
+      instructions: config.instructions.bridge,
     }),
   });
   const server = serve(pan, config.port, { token, mcp: mcpHttpHandler(pan) });

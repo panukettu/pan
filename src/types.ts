@@ -313,14 +313,16 @@ export interface CurateRequest {
   /** the sessions, as `/filter` matches them (`all`: every unarchived one); ignored when `ids` is given */
   filter: string;
   ids?: string[];
-  /** names to choose from; given, the curator also says which category each session fits, or proposes one */
+  /** names the classifier chooses from; given (and the classifier set up), the handyman also names a new category for when none fits */
   categories?: string[];
+  /** session IDs to name only, skipping category prompt and classifier */
+  skipCategoryIds?: string[];
 }
 
 export interface CurateEntry {
   id: string;
   name: string | null;
-  /** an existing category or a proposed one; null unless the request named categories */
+  /** the classifier's pick among the categories or the handyman's new one; null without both categories and a classifier, when the classifier failed, or when no new one was named */
   category: string | null;
   error: string | null;
 }
@@ -538,10 +540,52 @@ export interface PanApi {
   pruneWorktrees: () => Promise<PruneResult>;
   /** the models each profile offered when it last ran */
   catalog: () => Promise<ModelCatalogMap>;
+  /** typed answers about a state from TypeSafe's Jev (needs `TYPESAFE_API_KEY`) */
+  classify: (req: ClassifyRequest) => Promise<ClassifyResult>;
   version: () => Promise<string>;
 }
 
 export type PanMethod = keyof PanApi;
+
+/** Text a classifier reads: plain, or structured when it has labelled parts. */
+export type ClassifyText = string | Record<string, unknown> | unknown[] | null;
+
+/** A typed question for TypeSafe's Jev: pick one choice, score on ordered levels, or a yes/no ("noul") probability. */
+export type ClassifyQuestion =
+  | { type: "choice"; instructions?: ClassifyText; criteria: Record<string, ClassifyText> }
+  | { type: "score"; instructions?: ClassifyText; criteria: ClassifyText[] }
+  | {
+      type: "noul";
+      instructions?: ClassifyText;
+      criteria?: { true: ClassifyText; false: ClassifyText } | null;
+    };
+
+export interface ClassifyRequest {
+  /** what the questions are about: text, or an object with named parts */
+  state: unknown;
+  questions: Record<string, ClassifyQuestion>;
+  /** the config's `classifierModel` unless given */
+  model?: string;
+}
+
+export type ClassifyAnswer =
+  | { type: "choice"; choice: string; confidence: number; probabilities: Record<string, number> }
+  | {
+      type: "score";
+      /** the probability-weighted level: it may fall between two */
+      score: number;
+      confidence: number;
+      legend: Record<string, unknown>;
+      probabilities: Record<string, number>;
+    }
+  | { type: "noul"; /** the probability of yes */ noul: number };
+
+export interface ClassifyResult {
+  /** the versioned model that answered */
+  model: string;
+  answers: Record<string, ClassifyAnswer>;
+  usage: { inputTokens: number; outputTokens: number };
+}
 
 export type Listener = (event: PanEvent) => void;
 
@@ -669,6 +713,8 @@ export interface Question {
 export interface McpBridge {
   url: string;
   headers: Record<string, string>;
+  /** `instructions.bridge`, given once through the provider's own channel */
+  instructions: string;
 }
 
 export interface OpenOptions {
@@ -791,6 +837,10 @@ export interface InstructionsConfig {
   orchestratorShared: string;
   /** how `enhance` rewrites a draft; the draft follows it */
   enhance: string;
+  /** the question curate's classifier answers, choosing among the categories (or none) for a session */
+  category: string;
+  /** what a session with pan's MCP tools is told about them: claude's system prompt, codex's developer instructions, agy's first message after opening; empty turns it off */
+  bridge: string;
 }
 
 export interface Config {
@@ -807,6 +857,10 @@ export interface Config {
   handyman: HandymanConfig;
   instructions: InstructionsConfig;
   handoffChars: number;
+  /** most characters of the source session's transcript a consult (or `ask_agents` with context) carries */
+  consultChars: number;
+  /** the TypeSafe model `classify` and curate's category pick run on */
+  classifierModel: string;
   worktree: WorktreeMode;
   worktreeCleanup: WorktreeCleanup;
   /** extra browser origins the server accepts besides loopback, e.g. `views://` (a bare `scheme://` matches any) */
@@ -823,7 +877,7 @@ export type LocalSettings = Pick<Config, "composerStyle" | "panLocation" | "list
 /** Those the host applies as it runs; a nested key is written `parent.key`. */
 export type HostSettings = Pick<
   Config,
-  "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars"
+  "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars" | "consultChars"
 > & {
   "img.provider": ImgProvider;
   "panchestrator.profile": string;

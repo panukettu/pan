@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 
+import { stripBridgeNoteItem } from "../../shared/bridge.ts";
 import type { DriverEvent, Item } from "../../types.ts";
 import type { AcpHost } from "./host.ts";
 import { AcpTimeline } from "./timeline.ts";
@@ -73,7 +74,7 @@ export class AgyHistory {
         return [];
       }
       await this.replay(agent, nativeId, cwd, replayListener(new AcpTimeline(collect, true)));
-      return items();
+      return items().map(stripBridgeNoteItem);
     } finally {
       release();
     }

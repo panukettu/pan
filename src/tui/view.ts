@@ -44,6 +44,7 @@ import {
   groupMarked,
   sessionChildrenInfo,
   visibleGroups,
+  categoryColor,
   visibleSessions,
   visibleTree,
   waitingIds,
@@ -53,6 +54,7 @@ import {
   type Tone,
   chunk,
   clipRow,
+  CATEGORY_TINT,
   levelTone,
   meter,
   over,
@@ -260,7 +262,11 @@ function categoryRow(state: TuiState, row: SessionInfo, layout: Layout, marks: R
     bold(fit(row.title, Math.max(0, room - widthOf(badge)))),
     chunk(NL),
   ];
-  return selected ? over(line, TONE.select) : line;
+  const tint =
+    selected && state.focus === "list"
+      ? TONE.select
+      : CATEGORY_TINT[categoryColor(state, row.title)];
+  return tint ? over(line, tint) : line;
 }
 
 /** The slice of `count` rows that keeps `index` in view. */
@@ -367,7 +373,17 @@ interface TranscriptView {
   expanded: boolean;
   /** the session's provider color on a mark that starts each assistant reply */
   lead: TextChunk;
+  leadColor: string;
+  now: Date;
+  day: string;
 }
+
+interface CachedItemChunks {
+  key: string;
+  chunks: readonly TextChunk[];
+}
+
+const textChunkCache = new WeakMap<Item, CachedItemChunks>();
 
 function markdownChunks(blocks: MdBlock[], width: number) {
   return markdownRows(blocks, width).flatMap((row) => [...row, chunk(NL)]);
@@ -407,8 +423,8 @@ function userRow(text: string, width: number, tail: string): TextChunk[] {
 }
 
 /** Each user message opens a turn: a tinted block across the transcript, its time (when known) at the right. */
-function userChunks(item: TextItem, width: number): TextChunk[] {
-  const time = item.at ? `${clock(item.at)} ` : "";
+function userChunks(item: TextItem, width: number, now: Date): TextChunk[] {
+  const time = item.at ? `${clock(item.at, now)} ` : "";
   const room = Math.max(1, width - USER_CHROME - cells(time));
   const rows = item.text
     .trimEnd()
@@ -425,14 +441,32 @@ function reasoningChunks(item: TextItem, view: TranscriptView): TextChunk[] {
   return [TONE.subtle.fg(italic("thinking · ")), ...body];
 }
 
-function textChunks(item: TextItem, view: TranscriptView): TextChunk[] {
+function textCacheKey(item: TextItem, view: TranscriptView) {
+  if (item.kind === "assistant") {
+    return `${view.width}:${view.leadColor}`;
+  }
+  return item.kind === "user" ? `${view.width}:${view.day}` : String(view.width);
+}
+
+function renderTextChunks(item: TextItem, view: TranscriptView): TextChunk[] {
   if (!item.text.trim()) {
     return [];
   }
   if (item.kind === "user") {
-    return userChunks(item, view.width);
+    return userChunks(item, view.width, view.now);
   }
   return item.kind === "reasoning" ? reasoningChunks(item, view) : assistantChunks(item, view);
+}
+
+function textChunks(item: TextItem, view: TranscriptView): readonly TextChunk[] {
+  const key = textCacheKey(item, view);
+  const hit = textChunkCache.get(item);
+  if (hit?.key === key) {
+    return hit.chunks;
+  }
+  const chunks = renderTextChunks(item, view);
+  textChunkCache.set(item, { key, chunks });
+  return chunks;
 }
 
 const METER_MIN = 6;
@@ -596,7 +630,7 @@ export function usageBorder(
 
 type Entry = Item | Work;
 
-function itemChunks(item: Entry, view: TranscriptView): TextChunk[] {
+function itemChunks(item: Entry, view: TranscriptView): readonly TextChunk[] {
   if (item.kind === "work") {
     return workChunks(item, view.width);
   }
@@ -652,6 +686,7 @@ export function transcriptKey(state: TuiState, width: number): unknown[] {
     width,
     id,
     provider,
+    new Date().toDateString(),
     state.expanded.has(id),
     timeline,
     ...(timeline?.items ?? []),
@@ -679,7 +714,7 @@ function outputText({ text, raw }: Output) {
 /** The selected session's transcript, `width` cells wide, or the panel or output shown instead. */
 export function transcript(state: TuiState, width: number) {
   if (state.settings !== null) {
-    return settingsText(state.settings);
+    return settingsText(state.settings, width);
   }
   return state.output === null ? selectedTranscript(state, width) : outputText(state.output);
 }
@@ -690,6 +725,14 @@ function selectedTranscript(state: TuiState, width: number) {
   return category === null
     ? sessionTranscript(state, width)
     : outputText({ text: categoryText(state, category) });
+}
+
+function transcriptView(state: TuiState, id: string, width: number): TranscriptView {
+  const provider = selectedSession(state)?.provider;
+  const leadColor = provider ? PROVIDER_COLOR[provider] : "";
+  const lead = provider ? painted("● ", PROVIDER_COLOR[provider]) : chunk("● ");
+  const now = new Date();
+  return { width, expanded: state.expanded.has(id), lead, leadColor, now, day: now.toDateString() };
 }
 
 function sessionTranscript(state: TuiState, width: number) {
@@ -703,8 +746,5 @@ function sessionTranscript(state: TuiState, width: number) {
   if (!timeline.loaded) {
     return new StyledText([TONE.subtle.fg("loading…")]);
   }
-  const provider = selectedSession(state)?.provider;
-  const lead = provider ? painted("● ", PROVIDER_COLOR[provider]) : chunk("● ");
-  const view: TranscriptView = { width, expanded: state.expanded.has(id), lead };
-  return new StyledText(trimEnd(itemsChunks(timeline.items, view)));
+  return new StyledText(trimEnd(itemsChunks(timeline.items, transcriptView(state, id, width))));
 }

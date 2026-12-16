@@ -42,8 +42,20 @@
     "handoffChars": {
       "type": "integer",
       "minimum": 1,
-      "default": 48000,
-      "description": "Most characters of a session's transcript a handoff carries to the next agent."
+      "default": 192000,
+      "description": "Most characters of a session's transcript a handoff carries verbatim to the next agent; earlier overflow is summarized via handyman."
+    },
+    "classifierModel": {
+      "type": "string",
+      "minLength": 1,
+      "default": "jev-latest",
+      "description": "The TypeSafe model (Jev) classify and curate's category pick run on; they need TYPESAFE_API_KEY."
+    },
+    "consultChars": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 192000,
+      "description": "Most characters of a session's transcript a consult (or ask_agents with context) carries to the agents asked."
     },
     "worktree": {
       "enum": ["none", "worktree"],
@@ -176,7 +188,7 @@
         "model": {
           "type": "string",
           "minLength": 1,
-          "default": "haiku",
+          "default": "claude-sonnet-5-5",
           "description": "Optional model override for handyman runs."
         },
         "effort": {
@@ -195,7 +207,7 @@
           "type": "string",
           "minLength": 1,
           "default": "Name this coding session in at most 6 words, plain text, no quotes or punctuation. Reply with ONLY the short name.",
-          "description": "How curate (/curate, opt+0, `pan curate`) names a session. The reply's first line is the name; in the TUI pan also asks for a `category: NAME` line."
+          "description": "How curate (/curate, opt+0, `pan curate`) names a session. The reply's first line is the name; with a classifier, the TUI also asks for a `category: NAME` line naming a new category, used when none of the existing ones fits."
         },
         "ask": {
           "type": "string",
@@ -250,6 +262,17 @@
           "minLength": 1,
           "default": "Rewrite the following draft into a clearer, more specific prompt for a coding agent.\n\nPreserve the original intent, language, file paths, identifiers, and constraints.\n\nOutput ONLY the rewritten prompt with no preamble, explanation, or surrounding quotes.",
           "description": "How enhance (shift+opt+e) rewrites a draft; the draft follows it."
+        },
+        "bridge": {
+          "type": "string",
+          "default": "You are running inside pan with pan's MCP tools attached. When asked to use, delegate to, review with, consult, or hand off to another agent (claude, codex, agy, …), use pan's MCP tools (`start_sessions` for tracked child sessions, `ask_agents` for a quick read-only opinion, `handoff` to transfer the task) — never run the `claude`, `codex`, or `agy` CLIs from your shell.",
+          "description": "What a session with pan's MCP tools is told about them: claude's system prompt, codex's developer instructions, agy's first message after opening; empty turns it off."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "default": "Which category is this coding conversation about? Judge by what the user is asking for and working on, not by the folder, the tools or the agent setup. Pick none when no category clearly fits.",
+          "description": "The question curate's classifier answers, choosing among the categories (or none) for a session."
         }
       }
     },

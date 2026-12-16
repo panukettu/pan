@@ -67,11 +67,13 @@ test("claude passes MCP bridge config via a 0600 file instead of exposing the be
     const bridge = {
       url: "http://127.0.0.1:7433/mcp",
       headers: { authorization: "Bearer secret-daemon-token", "x-pan-session": "sess-1" },
+      instructions: "use pan's tools, never agent CLIs",
     };
     const { handle, rec } = await open({ bridge });
     await handle.send({ text: "ARGS" });
     const argv = await rec.reply(1);
     expect(argv).not.toContain("secret-daemon-token");
+    expect(argv).toContain(`--append-system-prompt ${bridge.instructions}`);
     const match = /--mcp-config\s+(\S+)/u.exec(argv);
     const configPath = match?.[1] ?? "";
     expect(existsSync(configPath)).toBe(true);
@@ -235,10 +237,10 @@ test("rate limits from another account's session update its own report, not the 
       ["other", "other", [window]],
     ]);
     const report = (await pan.usage()).find((u) => u.source === "claude");
-    expect(report?.windows.map((w) => [w.label, w.usedPercent])).toEqual([
-      ["5h", 24],
-      ["7d", 10],
-      ["7d Fable", 8],
+    expect(report?.windows.map((w) => [w.label, w.usedPercent, typeof w.resetsAt])).toEqual([
+      ["5h", 24, "number"],
+      ["7d", 10, "number"],
+      ["7d Fable", 8, "number"],
     ]);
     await pan.start({ agents: [{ profile: "claude" }], cwd: home, text: "hello" });
     await turnsEnded(3);

@@ -1,13 +1,16 @@
-import { afterAll, beforeAll, describe, expect, jest, setSystemTime, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, jest, setSystemTime, spyOn, test } from "bun:test";
 import { mkdirSync, utimesSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 
 import { connect, NotSentError } from "../src/client/client.ts";
+import { INSTRUCTIONS_DEFAULTS, loadConfig } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import { Store } from "../src/core/store.ts";
+import { UsageBoard } from "../src/core/usage.ts";
 import { serve } from "../src/server/server.ts";
-import type { PanClient, PanEvent } from "../src/types.ts";
+import type { ClassifyRequest, PanClient, PanEvent } from "../src/types.ts";
 import { FAKE_CONTEXT, fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const home = tempHome();
@@ -20,6 +23,7 @@ const pan = new Pan({
   bridge: (token) => ({
     url: "http://127.0.0.1:7433/mcp",
     headers: { "x-pan-session": token },
+    instructions: "use pan",
   }),
 });
 const token = "e2e-token";
@@ -232,8 +236,135 @@ describe("pan core over the websocket API", () => {
     expect(brief).toContain("Your task now: implement it");
   });
 
-  test("consult asks peers with full permissions and a no-edit prompt and delivers the answers back", async () => {
-    const source = await startOne("pick a database");
+  test("handoff defaults to 192k chars, skips handyman when fitting, summarizes omitted overflow via handyman, and falls back on handyman failure", async () => {
+    const prevHome = process.env["PAN_HOME"];
+    process.env["PAN_HOME"] = tempHome();
+    try {
+      const defaults = await loadConfig();
+      expect(defaults.handoffChars).toBe(192_000);
+      expect(defaults.handoffChars).toBe(defaults.consultChars);
+    } finally {
+      if (prevHome === undefined) {
+        delete process.env["PAN_HOME"];
+      } else {
+        process.env["PAN_HOME"] = prevHome;
+      }
+    }
+
+    const home = tempHome();
+    const fakes = fakeDrivers();
+    const handymanPrompts: string[] = [];
+    let failHandyman = false;
+    const origOpen = fakes.drivers.claude.open;
+    fakes.drivers.claude.open = async (opts, sink) => {
+      const handle = await origOpen(opts, sink);
+      if (!opts.ephemeral) {
+        return handle;
+      }
+      handle.send = async (input) => {
+        handymanPrompts.push(input.text);
+        if (failHandyman) {
+          throw new Error("handyman unavailable");
+        }
+        const answer = {
+          id: crypto.randomUUID(),
+          kind: "assistant" as const,
+          text: "",
+          at: Date.now(),
+        };
+        sink({ type: "turn", phase: "started", error: null });
+        sink({ type: "item", item: answer });
+        sink({ type: "delta", itemId: answer.id, text: "Goal: migrate auth to OAuth2." });
+        sink({ type: "turn", phase: "ended", error: null });
+      };
+      return handle;
+    };
+    fakes.world.saved.set("codex:short", {
+      session: {
+        nativeId: "short",
+        title: "short",
+        lastMessage: "",
+        cwd: "/work",
+        updatedAt: Date.now(),
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      items: [
+        { id: "u1", kind: "user", text: "short task", at: 1 },
+        { id: "a1", kind: "assistant", text: "short reply", at: 2 },
+      ],
+    });
+    fakes.world.saved.set("codex:long", {
+      session: {
+        nativeId: "long",
+        title: "long",
+        lastMessage: "",
+        cwd: "/work",
+        updatedAt: Date.now(),
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      items: [
+        { id: "u1", kind: "user", text: "ORIGINAL GOAL: migrate auth to OAuth2", at: 1 },
+        { id: "a1", kind: "assistant", text: `early details ${"x".repeat(400)}`, at: 2 },
+        { id: "u2", kind: "user", text: "RECENT TURN: fix token refresh edge case", at: 3 },
+        { id: "a2", kind: "assistant", text: "RECENT REPLY: updated refresh.ts", at: 4 },
+      ],
+    });
+    const core = new Pan({
+      config: testConfig(home, { handoffChars: 200 }),
+      drivers: fakes.drivers,
+    });
+    try {
+      // Fits in handoffChars -> zero handyman calls, verbatim transcript
+      await core.handoff({ from: "codex:short", to: "agy", instruction: "FAST continue" });
+      expect(handymanPrompts).toHaveLength(0);
+      const shortBrief = fakes.world.sent.at(-1)?.text ?? "";
+      expect(shortBrief).toContain("short task");
+      expect(shortBrief).not.toContain("[Summary of earlier conversation]");
+
+      // Overflows handoffChars -> handyman summarizes omitted older prefix, recent tail stays verbatim
+      await core.handoff({ from: "codex:long", to: "agy", instruction: "FAST continue" });
+      expect(handymanPrompts).toHaveLength(1);
+      expect(handymanPrompts[0]).toContain("Summarize ONLY");
+      expect(handymanPrompts[0]).toContain("ORIGINAL GOAL: migrate auth to OAuth2");
+      expect(handymanPrompts[0]).not.toContain("RECENT TURN: fix token refresh edge case");
+      expect(fakes.world.opened.find((o) => o.ephemeral)?.cwd).toBe(tmpdir());
+      const compactBrief = fakes.world.sent.at(-1)?.text ?? "";
+      expect(compactBrief).toContain(
+        "[Summary of earlier conversation]\nGoal: migrate auth to OAuth2.",
+      );
+      expect(compactBrief).toContain("RECENT TURN: fix token refresh edge case");
+      expect(compactBrief).toContain("RECENT REPLY: updated refresh.ts");
+      expect(compactBrief).not.toContain("earlier conversation omitted");
+
+      // Handyman failure logs to stderr and falls back to mechanical omission without failing handoff
+      failHandyman = true;
+      const stderrLines: string[] = [];
+      const stderrSpy = spyOn(process.stderr, "write").mockImplementation((chunk) => {
+        stderrLines.push(String(chunk));
+        return true;
+      });
+      try {
+        await core.handoff({ from: "codex:long", to: "agy", instruction: "FAST continue" });
+      } finally {
+        stderrSpy.mockRestore();
+      }
+      expect(stderrLines.join("")).toContain("handyman unavailable");
+      const fallbackBrief = fakes.world.sent.at(-1)?.text ?? "";
+      expect(fallbackBrief).toContain("[… earlier conversation omitted …]");
+      expect(fallbackBrief).toContain("RECENT REPLY: updated refresh.ts");
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("consult asks peers with up to consultChars of transcript, full permissions and a no-edit prompt, and delivers the answers back", async () => {
+    const source = await startOne(`pick a database ${"for the archive ".repeat(1000)}`);
     const results = await client.consult({
       id: source,
       profiles: ["codex", "agy"],
@@ -251,9 +382,10 @@ describe("pan core over the websocket API", () => {
         (o) => o.ephemeral && !o.readOnly && o.permissions === "full" && o.bridge === null,
       ),
     ).toBe(true);
-    expect(world.sent.findLast((s) => s.provider === "agy")?.text).toContain(
-      "Answer only: do not create",
-    );
+    const asked = world.sent.findLast((s) => s.provider === "agy")?.text ?? "";
+    expect(asked).toContain("Answer only: do not create");
+    expect(asked).toContain("### User\npick a database");
+    expect(asked).not.toContain("earlier conversation omitted");
     const delivered = world.sent.findLast((s) => s.provider === "claude")?.text ?? "";
     expect(delivered).toContain("Opinions from other agents on: sqlite ok?");
     expect((await client.sessions()).some((s) => s.ephemeral)).toBe(false);
@@ -1228,7 +1360,7 @@ describe("pan core over the websocket API", () => {
     }
   });
 
-  test("curate renames non-archived sessions via handyman ephemerally and enhance rewrites drafts", async () => {
+  test("curate renames non-archived sessions via handyman ephemerally from the user's latest messages, and enhance rewrites drafts", async () => {
     const home = tempHome();
     const fakes = fakeDrivers();
     const now = Date.now();
@@ -1244,7 +1376,11 @@ describe("pan core over the websocket API", () => {
         context: null,
         busyElsewhere: false,
       },
-      items: [{ id: "u1", kind: "user", text: "debug oauth token refresh", at: now }],
+      items: [
+        { id: "u1", kind: "user", text: "can you change the working dir ".repeat(200), at: now },
+        { id: "a1", kind: "assistant", text: "worktree chatter", at: now },
+        { id: "u2", kind: "user", text: "debug oauth token refresh", at: now },
+      ],
     });
     fakes.world.saved.set("codex:s2", {
       session: {
@@ -1305,17 +1441,39 @@ describe("pan core over the websocket API", () => {
         });
         if (input.text.includes("<draft>")) {
           reply("Fix the OAuth token refresh bug in src/auth.ts");
-        } else if (input.text.includes("Existing categories: auth")) {
-          reply('"OAuth refresh"\ncategory: auth');
+        } else if (input.text.includes('"category: <name>"')) {
+          reply(`"OAuth refresh"\ncategory: ${proposal}`);
         } else {
           reply("Fix OAuth token refresh");
         }
       };
       return handle;
     };
+    const asked: ClassifyRequest[] = [];
+    let pick = "billing";
+    let proposal = "sessions";
     const core = new Pan({
       config: testConfig(home, { handyman: { profile: "claude", model: "haiku", effort: "low" } }),
       drivers: fakes.drivers,
+      classifier: {
+        classify: async (req) => {
+          asked.push(req);
+          if (pick === "down") {
+            throw new Error("classify failed (529): overloaded");
+          }
+          const category = {
+            type: "choice" as const,
+            choice: pick,
+            confidence: 0.9,
+            probabilities: {},
+          };
+          return Promise.resolve({
+            model: "jev-test",
+            answers: { category },
+            usage: { inputTokens: 1, outputTokens: 0 },
+          });
+        },
+      },
     });
     try {
       await core.archive({ ids: ["codex:s2"], archived: true });
@@ -1336,20 +1494,219 @@ describe("pan core over the websocket API", () => {
       });
       expect(configured).toContainEqual({ effort: "low" });
 
-      const categorized = await core.curate({
-        filter: "",
-        ids: ["codex:s1"],
-        categories: ["auth"],
-      });
-      expect(categorized.entries).toEqual([
-        { id: "codex:s1", name: "OAuth refresh", category: "auth", error: null },
+      expect(asked).toEqual([]);
+      const categorize = { filter: "", ids: ["codex:s1"], categories: ["auth", "billing"] };
+      expect((await core.curate(categorize)).entries).toEqual([
+        { id: "codex:s1", name: "OAuth refresh", category: "billing", error: null },
       ]);
-      expect(fakes.world.sent.at(-1)?.text).toStartWith("Name this session.");
+      expect(asked[0]?.state).toMatchObject({
+        name: "OAuth refresh",
+        userMessages: ["debug oauth token refresh"],
+      });
+      expect(asked[0]?.questions).toEqual({
+        category: {
+          type: "choice",
+          instructions: INSTRUCTIONS_DEFAULTS.category,
+          criteria: { auth: null, billing: null, "(none)": "none of these fits" },
+        },
+      });
+      pick = "(none)";
+      expect((await core.curate(categorize)).entries[0]?.category).toBe("sessions");
+      proposal = "Auth";
+      expect((await core.curate(categorize)).entries[0]?.category).toBeNull();
+      proposal = "(none)";
+      expect(
+        (await core.curate({ ...categorize, categories: [] })).entries[0]?.category,
+      ).toBeNull();
+      proposal = "sessions";
+      const prompt = fakes.world.sent.at(-3)?.text ?? "";
+      expect(prompt).toContain(
+        "a short new category (1-3 words) for this session. Make it unlike auth, billing",
+      );
+      pick = "down";
+      expect((await core.curate(categorize)).entries).toEqual([
+        {
+          id: "codex:s1",
+          name: "OAuth refresh",
+          category: null,
+          error: "category: classify failed (529): overloaded",
+        },
+      ]);
+      const asks = asked.length;
+      expect((await core.curate({ ...categorize, categories: [] })).entries[0]?.category).toBe(
+        "sessions",
+      );
+      expect(asked).toHaveLength(asks);
+      expect((await core.curate({ ...categorize, skipCategoryIds: ["codex:s1"] })).entries).toEqual(
+        [{ id: "codex:s1", name: "Fix OAuth token refresh", category: null, error: null }],
+      );
+      expect(asked).toHaveLength(asks);
+      expect(prompt).toStartWith("Name this session.");
+      expect(prompt).toContain("debug oauth token refresh\n</user_messages>");
+      expect(prompt).not.toContain("working dir");
+      expect(prompt).not.toContain("worktree chatter");
 
       const rewritten = await core.enhance({ draft: "fix auth", cwd: "/repo/app" });
       expect(rewritten).toBe("Fix the OAuth token refresh bug in src/auth.ts");
     } finally {
       await core.dispose();
+    }
+  });
+
+  test("parallel detail() calls for detached sessions of one provider share a single provider list scan", async () => {
+    const fakes = fakeDrivers();
+    for (const [nativeId, title, updatedAt] of [
+      ["s1", "First", 100],
+      ["s2", "Second", 200],
+    ] as const) {
+      fakes.world.saved.set(`codex:${nativeId}`, {
+        session: {
+          nativeId,
+          title,
+          lastMessage: "",
+          cwd: "/work",
+          updatedAt,
+          model: null,
+          effort: null,
+          context: null,
+          busyElsewhere: false,
+        },
+        items: [],
+      });
+    }
+    let codexLists = 0;
+    const origList = fakes.drivers.codex.list;
+    fakes.drivers.codex.list = async () => {
+      codexLists += 1;
+      await Bun.sleep(20);
+      return origList();
+    };
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    try {
+      const [d1, d2] = await Promise.all([core.detail("codex:s1"), core.detail("codex:s2")]);
+      expect(codexLists).toBe(1);
+      expect(d1.session.title).toBe("First");
+      expect(d2.session.title).toBe("Second");
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("UsageBoard prevents stale in-flight fetches from overwriting newer refresh or live merge", async () => {
+    const fakes = fakeDrivers();
+    let resolveSlow = () => {};
+    let calls = 0;
+    const reportOf = (usedPercent: number) => ({
+      source: "claude",
+      label: "claude",
+      windows: [{ label: "5h", usedPercent, resetsAt: null }],
+      note: null,
+      fetchedAt: Date.now(),
+      error: null,
+    });
+    fakes.drivers.claude.usage = async (_profile, refresh) => {
+      calls += 1;
+      const n = calls;
+      if (!refresh && n === 1) {
+        await new Promise<void>((resolve) => {
+          resolveSlow = resolve;
+        });
+        return reportOf(10);
+      }
+      return reportOf(80);
+    };
+    const board = new UsageBoard(testConfig(tempHome()).profiles, fakes.drivers);
+
+    // Case 1: slow refresh=false vs fast refresh=true
+    const slow = board.all(false);
+    await Bun.sleep(10);
+    const fast = await board.all(true);
+    expect(fast.find((r) => r.source === "claude")?.windows[0]?.usedPercent).toBe(80);
+    resolveSlow();
+    await slow;
+    const cached = await board.all(false);
+    expect(cached.find((r) => r.source === "claude")?.windows[0]?.usedPercent).toBe(80);
+
+    // Case 2: slow refresh=true returning multiple windows vs live single-window merge()
+    let resolveSecondSlow = () => {};
+    fakes.drivers.claude.usage = async () => {
+      await new Promise<void>((resolve) => {
+        resolveSecondSlow = resolve;
+      });
+      return {
+        ...reportOf(30),
+        windows: [
+          { label: "5h", usedPercent: 30, resetsAt: null },
+          { label: "week", usedPercent: 60, resetsAt: null },
+        ],
+      };
+    };
+    const slowRefresh = board.all(true);
+    await Bun.sleep(10);
+    board.merge(reportOf(95));
+    resolveSecondSlow();
+    const refreshed = await slowRefresh;
+    expect(refreshed.find((r) => r.source === "claude")?.windows).toEqual([
+      { label: "5h", usedPercent: 95, resetsAt: null },
+      { label: "week", usedPercent: 60, resetsAt: null },
+    ]);
+    const afterMerge = await board.all(false);
+    expect(afterMerge.find((r) => r.source === "claude")?.windows).toEqual([
+      { label: "5h", usedPercent: 95, resetsAt: null },
+      { label: "week", usedPercent: 60, resetsAt: null },
+    ]);
+  });
+
+  test("Store skips unchanged putSeen and putWindow upserts while still clearing effort on model change", () => {
+    const dir = tempHome();
+    const store = new Store(dir);
+    const observer = new Database(path.join(dir, "pan.db"));
+    const dataVersion = () =>
+      (observer.query("pragma data_version").get() as { data_version: number }).data_version;
+    try {
+      store.putWindow("gpt-5", 200_000);
+      const v1 = dataVersion();
+      store.putWindow("gpt-5", 200_000);
+      expect(dataVersion()).toBe(v1);
+      store.putWindow("gpt-5", 400_000);
+      expect(dataVersion()).toBeGreaterThan(v1);
+      expect(store.allWindows().get("gpt-5")).toBe(400_000);
+
+      store.putSeen("codex:s1", {
+        lastMessage: "hello",
+        context: { usedTokens: 100, windowTokens: 200_000 },
+        model: "gpt-5",
+        effort: "high",
+      });
+      const v2 = dataVersion();
+      // Identical values skip SQLite write.
+      store.putSeen("codex:s1", {
+        lastMessage: "hello",
+        context: { usedTokens: 100, windowTokens: 200_000 },
+        model: "gpt-5",
+        effort: "high",
+      });
+      expect(dataVersion()).toBe(v2);
+      // Empty / null fields keep prior values and also skip SQLite write.
+      store.putSeen("codex:s1", { lastMessage: "", context: null });
+      expect(dataVersion()).toBe(v2);
+
+      // Model change clears effort to null and writes.
+      store.putSeen("codex:s1", {
+        lastMessage: "hello",
+        context: { usedTokens: 100, windowTokens: 200_000 },
+        model: "gpt-6",
+        effort: null,
+      });
+      expect(dataVersion()).toBeGreaterThan(v2);
+      expect(store.allSeen().get("codex:s1")).toMatchObject({
+        lastMessage: "hello",
+        model: "gpt-6",
+        effort: null,
+      });
+    } finally {
+      observer.close();
+      store.close();
     }
   });
 });

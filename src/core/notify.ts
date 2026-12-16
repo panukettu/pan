@@ -1,4 +1,3 @@
-import { clip } from "../shared/text.ts";
 import type { WaitEntry } from "../types.ts";
 import type { LiveSession } from "./live.ts";
 
@@ -10,16 +9,10 @@ export interface NotifyHost {
 }
 
 const NOTIFY_BATCH_MS = 50;
-const REPLY_CLIP_CHARS = 2000;
 
+/** The worker's whole final reply: the update is its result, as a sub-agent's final message is. */
 function formatReply(reply: string) {
-  if (!reply) {
-    return "(no reply)";
-  }
-  if (reply.length <= REPLY_CLIP_CHARS) {
-    return reply;
-  }
-  return `${clip(reply, REPLY_CLIP_CHARS)}\n(truncated; use read_session for full transcript)`;
+  return reply || "(no reply)";
 }
 
 function formatEntry(entry: WaitEntry) {
@@ -48,11 +41,17 @@ function readyOrchestrator(rootId: string, host: NotifyHost): LiveSession | null
   return orch.info.state === "idle" || orch.info.state === "error" ? orch : null;
 }
 
+function logSendFailure(rootId: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`pan: failed sending worker update to ${rootId}: ${message}\n`);
+}
+
 /** Queues settled worker updates per orchestrator, batching bursts and flushing when the orchestrator is idle. */
 export class WorkerNotifier {
   private readonly host: NotifyHost;
   private readonly pending = new Map<string, Map<string, WaitEntry>>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly flushing = new Set<LiveSession>();
 
   constructor(host: NotifyHost) {
     this.host = host;
@@ -99,6 +98,17 @@ export class WorkerNotifier {
     this.pending.delete(rootId);
   }
 
+  transfer(fromId: string, toId: string) {
+    const batch = this.pending.get(fromId);
+    this.drop(fromId);
+    if (!batch || batch.size === 0) {
+      return;
+    }
+    for (const entry of batch.values()) {
+      this.enqueue(toId, entry);
+    }
+  }
+
   dispose() {
     for (const timer of this.timers.values()) {
       clearTimeout(timer);
@@ -108,7 +118,11 @@ export class WorkerNotifier {
   }
 
   private schedule(rootId: string) {
-    if (this.timers.has(rootId) || !readyOrchestrator(rootId, this.host)) {
+    if (this.timers.has(rootId)) {
+      return;
+    }
+    const orch = readyOrchestrator(rootId, this.host);
+    if (!orch || this.flushing.has(orch)) {
       return;
     }
     const timer = setTimeout(() => {
@@ -120,18 +134,38 @@ export class WorkerNotifier {
   private async flush(rootId: string) {
     this.timers.delete(rootId);
     const orch = readyOrchestrator(rootId, this.host);
-    if (!orch) {
-      return;
-    }
     const batch = this.pending.get(rootId);
-    if (!batch || batch.size === 0) {
+    if (!orch || this.flushing.has(orch) || !batch || batch.size === 0) {
       return;
     }
-    this.pending.delete(rootId);
+    await this.deliver(rootId, orch, batch);
+  }
+
+  private async deliver(rootId: string, orch: LiveSession, batch: Map<string, WaitEntry>) {
+    const sent = new Map(batch);
+    this.flushing.add(orch);
     try {
-      await orch.send({ text: formatWorkerUpdates([...batch.values()]) });
-    } catch {
-      // orchestrator closed or detached mid-flush
+      await orch.send({ text: formatWorkerUpdates([...sent.values()]) });
+    } catch (error) {
+      this.flushing.delete(orch);
+      logSendFailure(rootId, error);
+      return;
+    }
+    this.pruneSent(rootId, batch, sent);
+    this.flushing.delete(orch);
+    if (this.pending.has(rootId)) {
+      this.schedule(rootId);
+    }
+  }
+
+  private pruneSent(rootId: string, batch: Map<string, WaitEntry>, sent: Map<string, WaitEntry>) {
+    for (const [id, entry] of sent) {
+      if (batch.get(id) === entry) {
+        batch.delete(id);
+      }
+    }
+    if (batch.size === 0 && this.pending.get(rootId) === batch) {
+      this.pending.delete(rootId);
     }
   }
 }

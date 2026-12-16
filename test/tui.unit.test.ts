@@ -1,12 +1,14 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, setSystemTime, spyOn, test } from "bun:test";
 
 import { RGBA, type StyledText } from "@opentui/core";
 
 import { eachLine } from "../src/core/proc.ts";
 import { PROVIDER_COLOR, bar } from "../src/shared/format.ts";
 import { parseStatus } from "../src/shared/git.ts";
+import * as markdown from "../src/shared/markdown.ts";
 import { promptBar } from "../src/tui/bars.ts";
-import { cells, clipCells, clipStart, fit, wrapCells } from "../src/tui/cells.ts";
+import * as cellsMod from "../src/tui/cells.ts";
+import { cells, clipCells, clipStart, fit, wrapCells, wrapWords } from "../src/tui/cells.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
 import { FRAMES, footGeometry, frameTexts } from "../src/tui/frame.ts";
 import { keyName, optionLetter } from "../src/tui/keys.ts";
@@ -36,7 +38,9 @@ import {
   initialState,
   newShell,
   nextWaiting,
+  renameCategory,
   selectedPrompt,
+  setCategory,
   setSessions,
   setTimeline,
   toggleGroupMarks,
@@ -118,7 +122,7 @@ const usage: UsageReport = {
 };
 
 const PANCHESTRATOR = { profile: "claude", maxAgents: 4, worktree: "worktree" as const };
-const EMPTY_STORE = { categorized: false, categories: {} };
+const EMPTY_STORE = { categorized: false, categories: {}, categoryColors: {} };
 
 function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState {
   const state = initialState({
@@ -159,6 +163,7 @@ describe("/settings steps", () => {
     permissions: "ask",
     askProfile: "claude",
     handoffChars: 48_000,
+    consultChars: 192_000,
     "img.provider": "agy",
     "panchestrator.profile": "claude",
     "panchestrator.model": null,
@@ -178,7 +183,7 @@ describe("/settings steps", () => {
     models,
     host: null,
   });
-  const MODEL_ROW = 10;
+  const MODEL_ROW = 11;
 
   test("a catalog model named default is left out: null already is the default", () => {
     const models = { claude: [model("default", ["high"]), model("opus", ["high", "max"])] };
@@ -217,6 +222,50 @@ describe("shell panel", () => {
       expect(bar.lines).toBe(2);
       expect(plain(bar.content)).not.toContain("earlier");
       expect(plain(bar.content)).not.toContain("expand");
+    }
+  });
+
+  test("shellBlock and answerBlock reuse wrapped rows when text and width are unchanged and re-wrap on mutation", () => {
+    const state = stateWith("a", []);
+    const run = { ...newShell("echo hi", state.cwd), output: "first line\nsecond line\n" };
+    state.shell = run;
+    const wrapSpy = spyOn(cellsMod, "wrapCells");
+    try {
+      promptBar(state, { ...TALL, width: 60 });
+      const afterFirst = wrapSpy.mock.calls.length;
+      expect(afterFirst).toBeGreaterThan(0);
+      promptBar(state, { ...TALL, width: 60 });
+      expect(wrapSpy.mock.calls.length).toBe(afterFirst);
+      run.output += "third line\n";
+      const updated = promptBar(state, { ...TALL, width: 60 });
+      expect(wrapSpy.mock.calls.length).toBeGreaterThan(afterFirst);
+      expect(plain(updated.content)).toContain("third line");
+      const afterOutput = wrapSpy.mock.calls.length;
+      run.error = "boom";
+      const errored = promptBar(state, { ...TALL, width: 60 });
+      expect(wrapSpy.mock.calls.length).toBeGreaterThan(afterOutput);
+      expect(plain(errored.content)).toContain("boom");
+    } finally {
+      wrapSpy.mockRestore();
+    }
+
+    state.shell = null;
+    state.answers = [
+      {
+        question: "why?",
+        result: { id: "s1", profile: "claude", ok: true, text: "**cached** answer" },
+      },
+    ];
+    const mdSpy = spyOn(markdown, "parseMarkdown");
+    try {
+      promptBar(state, { ...TALL, width: 60 });
+      expect(mdSpy).toHaveBeenCalledTimes(1);
+      promptBar(state, { ...TALL, width: 60 });
+      expect(mdSpy).toHaveBeenCalledTimes(1);
+      promptBar(state, { ...TALL, width: 50 });
+      expect(mdSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      mdSpy.mockRestore();
     }
   });
 });
@@ -742,6 +791,15 @@ describe("display width", () => {
     expect(clipStart("ab🎉cd", 5)).toBe("…🎉cd");
   });
 
+  test("wrapWords omits a blank row when leading spaces precede an oversize first word", () => {
+    expect(wrapWords("  superlongword", 6)).toEqual(["superl", "ongwor", "d"]);
+    expect(wrapWords("  longword", 8)).toEqual(["longword"]);
+    expect(wrapWords("  hi superlong", 6)).toEqual(["  hi", "superl", "ong"]);
+    expect(wrapWords("  hi there", 8)).toEqual(["  hi", "there"]);
+    expect(wrapWords("", 6)).toEqual([""]);
+    expect(wrapWords("  ", 6)).toEqual(["  "]);
+  });
+
   test("eachLine decodes multi-chunk lines, split UTF-8 bytes, and CRLF", async () => {
     const raw = new TextEncoder().encode("first\r\n日本語-long-line\nlast");
     const chunks = [raw.slice(0, 6), raw.slice(6, 9), raw.slice(9, 15), raw.slice(15)];
@@ -946,6 +1004,62 @@ describe("transcript", () => {
     ]);
     expect([...state.timelines.keys()]).toEqual(["s1"]);
     expect([...state.commands.keys()]).toEqual([]);
+  });
+
+  test("transcript caches immutable text items across streaming deltas and invalidates on width, provider, and midnight", () => {
+    const dayOne = new Date(2026, 5, 10, 23, 59, 0);
+    const dayTwo = new Date(2026, 5, 11, 0, 1, 0);
+    setSystemTime(dayOne);
+    const mdSpy = spyOn(markdown, "parseMarkdown");
+    try {
+      const user: Item = { id: "u1", kind: "user", text: "hello", at: dayOne.getTime() };
+      const thought: Item = { id: "r1", kind: "reasoning", text: "hmm", at: dayOne.getTime() };
+      const first: Item = {
+        id: "a1",
+        kind: "assistant",
+        text: "first reply",
+        at: dayOne.getTime(),
+      };
+      const tail: Item = { id: "a2", kind: "assistant", text: "streaming", at: dayOne.getTime() };
+      const state = withItems([user, first]);
+      state.expanded.add("a");
+
+      // Render with `first` at the end so trimEnd runs on it; cached chunks must stay intact when `tail` is added.
+      const initial = plain(transcript(state, 60));
+      expect(initial).toContain("23:59");
+      expect(mdSpy).toHaveBeenCalledTimes(1);
+
+      state.timelines.get("a")!.items.push(thought, tail);
+      const withTail = transcript(state, 60);
+      expect(plain(withTail)).toContain("first reply\n\nthinking · hmm\n\n● streaming");
+      expect(mdSpy).toHaveBeenCalledTimes(3);
+
+      // Streaming delta only re-parses the changing tail item.
+      applyEvent(state, { type: "delta", sessionId: "a", itemId: "a2", text: " more" });
+      const streamed = transcript(state, 60);
+      expect(plain(streamed)).toContain("streaming more");
+      expect(mdSpy).toHaveBeenCalledTimes(4);
+
+      // Provider change invalidates assistant lead color.
+      state.sessions[0] = { ...state.sessions[0]!, provider: "codex" };
+      const recolored = transcript(state, 60);
+      const lead = recolored.chunks.find((c) => c.text === "● ");
+      expect(lead?.fg).toEqual(RGBA.fromHex(PROVIDER_COLOR.codex));
+      expect(mdSpy).toHaveBeenCalledTimes(6);
+
+      // Width change invalidates cached text items.
+      const narrow = transcript(state, 20);
+      expect(plain(narrow)).toContain("streaming more");
+      expect(mdSpy).toHaveBeenCalledTimes(9);
+
+      // Midnight rollover invalidates user item timestamp format.
+      setSystemTime(dayTwo);
+      const afterMidnight = plain(transcript(state, 60));
+      expect(afterMidnight).toContain("2026-06-10 23:59");
+    } finally {
+      mdSpy.mockRestore();
+      setSystemTime();
+    }
   });
 });
 
@@ -1490,12 +1604,32 @@ test("handyman mood takes priority over idle moods while handymanBusy > 0", () =
   expect(deriveMascotMood(state, mascot, START)).toBe("inspecting");
 });
 
+describe("category colors", () => {
+  test("a rename carries the color, a merge keeps the joined category's, an emptied category drops it", () => {
+    const state = stateWith(null, []);
+    setCategory(state, ["a"], "red");
+    setCategory(state, ["b"], "plain");
+    state.categoryColors.set("red", "red");
+    renameCategory(state, "red", "hot");
+    expect(Object.fromEntries(state.categoryColors)).toEqual({ hot: "red" });
+    renameCategory(state, "hot", "hot");
+    expect(Object.fromEntries(state.categoryColors)).toEqual({ hot: "red" });
+    renameCategory(state, "hot", "plain");
+    expect(Object.fromEntries(state.categoryColors)).toEqual({});
+
+    state.categoryColors.set("plain", "blue");
+    setCategory(state, ["a", "b"], null);
+    setCategory(state, ["c"], "plain");
+    expect(Object.fromEntries(state.categoryColors)).toEqual({});
+  });
+});
+
 describe("curated categories", () => {
   function curated(id: string, category: string | null) {
     return { id, name: id, category, error: null };
   }
 
-  test("existing categories win, a new one needs more than 3 proposals, placed sessions stay", () => {
+  test("existing categories win, a new one is made from one proposal, placed sessions stay", () => {
     const state = stateWith(null, []);
     state.categories = new Map([
       ["a", "Auth"],
@@ -1507,8 +1641,9 @@ describe("curated categories", () => {
       curated("c", "auth"),
       ...["d", "e", "f", "g"].map((id) => curated(id, id === "d" ? "Docs" : "docs")),
       ...["h", "i", "j"].map((id) => curated(id, "infra")),
+      curated("k", "ops"),
     ]);
-    expect(result).toEqual({ placed: 8, created: ["infra", "Docs"] });
+    expect(result).toEqual({ placed: 9, created: ["Docs", "infra", "ops"] });
     expect(Object.fromEntries(state.categories)).toEqual({
       a: "Auth",
       b: "Auth",
@@ -1520,6 +1655,33 @@ describe("curated categories", () => {
       h: "infra",
       i: "infra",
       j: "infra",
+      k: "ops",
     });
+  });
+
+  test("/curate passes already-categorized and child session IDs in skipCategoryIds", async () => {
+    const state = stateWith("a", []);
+    state.sessions = [
+      session("a", "a"),
+      session("b", "b"),
+      { ...session("child", "child"), parentId: "b" },
+      { ...session("orphan", "orphan"), parentId: "gone" },
+    ];
+    state.categories = new Map([["a", "Auth"]]);
+    const calls: unknown[] = [];
+    const client = {
+      curate: async (req: unknown) => {
+        calls.push(req);
+        return { entries: [] };
+      },
+    } as unknown as PanClient;
+    await runComposer(client, state, "/curate all");
+    expect(calls).toEqual([
+      {
+        filter: "all",
+        categories: ["Auth"],
+        skipCategoryIds: ["a", "child"],
+      },
+    ]);
   });
 });

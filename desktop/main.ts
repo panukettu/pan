@@ -201,6 +201,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
       amphetamine: async (input) => current().amphetamine(input),
       hostInfo: async () => current().hostInfo(),
       groups: async () => current().groups(),
+      classify: async (input) => current().classify(input),
       catalog: async () => current().catalog(),
       pending: async () => current().pending(),
       pruneWorktrees: async () => current().pruneWorktrees(),

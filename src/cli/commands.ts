@@ -604,7 +604,7 @@ async function remoteTui(host: string, config: Config) {
       composerStyle,
       panLocation,
       saveConfig: async (patch) => saveConfig(home, laptopPatch(patch)),
-      store: { categorized: false, categories: {} },
+      store: { categorized: false, categories: {}, categoryColors: {} },
       saveStore: async () => Promise.resolve(),
     };
     await runTui(client, init, SELF);

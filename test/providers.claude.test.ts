@@ -1,8 +1,13 @@
-import { expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, symlinkSync, utimesSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import { copyFileSync, mkdirSync, renameSync, symlinkSync, utimesSync } from "node:fs";
 import path from "node:path";
 
-import { listClaude, readClaudeHistory } from "../src/providers/claude/catalog.ts";
+import {
+  findSessionFile,
+  listClaude,
+  readClaudeHistory,
+  removeClaudeSession,
+} from "../src/providers/claude/catalog.ts";
 import {
   firstPrompt,
   linesToItems,
@@ -203,4 +208,41 @@ test("readClaudeHistory streams past progress lines and clips tool outputs clean
   expect(items.map((i) => i.kind)).toEqual(["user", "tool"]);
   const tool = items[1];
   expect(tool?.kind === "tool" && tool.output.length).toBe(4000);
+});
+
+test("findSessionFile reuses cached paths from listClaude, isolates config dirs, falls back on ENOENT, and clears on remove", async () => {
+  const dirA = tempHome();
+  const dirB = tempHome();
+  const fileA = path.join(dirA, "projects", "app", "s-cache.jsonl");
+  const movedA = path.join(dirA, "projects", "moved", "s-cache.jsonl");
+  const fileB = path.join(dirB, "projects", "other", "s-cache.jsonl");
+  mkdirSync(path.dirname(fileA), { recursive: true });
+  mkdirSync(path.dirname(movedA), { recursive: true });
+  mkdirSync(path.dirname(fileB), { recursive: true });
+  copyFileSync(fixture, fileA);
+  copyFileSync(fixture, fileB);
+
+  await listClaude([dirA]);
+  const scan = spyOn(Bun.Glob.prototype, "scan");
+  try {
+    // Cache hit skips Bun.Glob scan completely.
+    expect(await findSessionFile([dirA], "s-cache")).toBe(fileA);
+    expect(scan).toHaveBeenCalledTimes(0);
+
+    // Different config dir never gets dirA's cached path.
+    expect(await findSessionFile([dirB], "s-cache")).toBe(fileB);
+    expect(scan).toHaveBeenCalled();
+
+    // Moving fileA invalidates stale cached path and falls back to Bun.Glob.
+    scan.mockClear();
+    renameSync(fileA, movedA);
+    expect(await findSessionFile([dirA], "s-cache")).toBe(movedA);
+    expect(scan).toHaveBeenCalled();
+
+    // Removing the session clears its cache entry.
+    await removeClaudeSession([dirA], "s-cache");
+    expect(await findSessionFile([dirA], "s-cache")).toBeNull();
+  } finally {
+    scan.mockRestore();
+  }
 });

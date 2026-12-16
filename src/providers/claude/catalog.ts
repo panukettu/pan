@@ -39,6 +39,7 @@ interface CachedSession {
 }
 
 const catalogCache = new Map<string, CachedSession>();
+const pathCache = new Map<string, Map<string, string>>();
 
 interface AgentMeta {
   description?: string;
@@ -77,6 +78,17 @@ async function readJson<T extends object>(path: string): Promise<Partial<T>> {
   }
 }
 
+function cacheDirPaths(dir: string, files: SessionFile[]) {
+  pathCache.set(nodePath.resolve(dir), new Map(files.map((f) => [f.nativeId, f.path])));
+}
+
+function rememberSessionPath(dir: string, nativeId: string, path: string) {
+  const key = nodePath.resolve(dir);
+  const map = pathCache.get(key) ?? new Map<string, string>();
+  map.set(nativeId, path);
+  pathCache.set(key, map);
+}
+
 async function listFiles(dir: string): Promise<SessionFile[]> {
   const root = nodePath.join(dir, "projects");
   const entries = await entriesIn(root);
@@ -84,7 +96,9 @@ async function listFiles(dir: string): Promise<SessionFile[]> {
   const nested = await mapLimit(projects, SCAN_CONCURRENCY, async (p) =>
     sessionFiles(dir, nodePath.join(root, p)),
   );
-  return nested.flat();
+  const files = nested.flat();
+  cacheDirPaths(dir, files);
+  return files;
 }
 
 async function metaMtime(path: string) {
@@ -349,14 +363,43 @@ export async function listClaude(dirs: string[]): Promise<NativeSession[]> {
     .map((s) => ({ ...s, busyElsewhere: live.has(s.nativeId) }));
 }
 
+async function cachedInDir(dir: string, nativeId: string) {
+  const map = pathCache.get(nodePath.resolve(dir));
+  const cached = map?.get(nativeId);
+  if (!cached) {
+    return null;
+  }
+  if (await Bun.file(cached).exists()) {
+    return cached;
+  }
+  map?.delete(nativeId);
+  return null;
+}
+
+async function cachedSessionPath(dirs: string[], nativeId: string) {
+  for (const dir of dirs) {
+    const found = await cachedInDir(dir, nativeId);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
 /** A session's file, or a sub-agent's under the session it ran in. */
 export async function findSessionFile(dirs: string[], nativeId: string) {
+  const cached = await cachedSessionPath(dirs, nativeId);
+  if (cached) {
+    return cached;
+  }
   const places = [`projects/*/${nativeId}.jsonl`, `projects/*/*/subagents/${nativeId}.jsonl`];
   const found = dirs.flatMap((dir) => places.map((place) => ({ dir, place })));
   for (const { dir, place } of found) {
     const [match] = await matchesIn(dir, place);
     if (match) {
-      return nodePath.join(dir, match);
+      const path = nodePath.join(dir, match);
+      rememberSessionPath(dir, nativeId, path);
+      return path;
     }
   }
   return null;
@@ -380,6 +423,9 @@ export async function removeClaudeSession(dirs: string[], nativeId: string) {
   if (path) {
     await rm(path);
     await rm(nodePath.join(nodePath.dirname(path), nativeId), { recursive: true, force: true });
+  }
+  for (const dir of dirs) {
+    pathCache.get(nodePath.resolve(dir))?.delete(nativeId);
   }
 }
 

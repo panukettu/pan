@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import path from "node:path";
 
 import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
 
+import { lastReply } from "../src/core/items.ts";
 import { Pan } from "../src/core/pan.ts";
 import { runningConversations } from "../src/providers/agy/busy.ts";
 import { collector } from "../src/providers/agy/history.ts";
@@ -393,4 +394,347 @@ test("agy listing reads conversation_summaries.db (including sub-agents and NULL
       busyElsewhere: false,
     },
   ]);
+});
+
+const GENERIC_400 = "INVALID_ARGUMENT (code 400): Request contains an invalid argument.";
+
+function chunkNotification(sessionId: string, text: string): SessionNotification {
+  return {
+    sessionId,
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+  } as SessionNotification;
+}
+
+function usageNotification(sessionId: string): SessionNotification {
+  return {
+    sessionId,
+    update: { sessionUpdate: "usage_update", used: 430_000, size: 1_000_000 },
+  } as SessionNotification;
+}
+
+function promptText(params: Record<string, unknown>) {
+  const blocks = params["prompt"] as { type: string; text?: string }[];
+  return blocks.find((b) => b.type === "text")?.text ?? "";
+}
+
+async function waitForTurnEnd(events: DriverEvent[], count = 1) {
+  const deadline = Date.now() + 2000;
+  while (
+    events.filter((e) => e.type === "turn" && e.phase === "ended").length < count &&
+    Date.now() < deadline
+  ) {
+    await Bun.sleep(5);
+  }
+}
+
+test("agy auto-continues once on generic mid-stream 400 and keeps error out of lastReply", async () => {
+  let attempt = 0;
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost((method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    attempt += 1;
+    const listener = hostRef.current?.listeners.get("s1");
+    if (attempt === 1) {
+      listener?.update(chunkNotification("s1", "Working on it."));
+      listener?.update(chunkNotification("s1", `\n⚠ ${GENERIC_400}\n`));
+      listener?.update(usageNotification("s1"));
+      return { stopReason: "end_turn" };
+    }
+    listener?.update(chunkNotification("s1", "Recovered cleanly."));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const { collect, items } = collector();
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) => {
+    events.push(e);
+    collect(e);
+  });
+  await handle.send({ text: "dispatch wave 2" });
+  await waitForTurnEnd(events);
+
+  const prompts = hostRef.current.calls
+    .filter((c) => c.method === "session/prompt")
+    .map((c) => promptText(c.params));
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).toBe("dispatch wave 2");
+  expect(prompts[1]).toContain("INVALID_ARGUMENT");
+  expect(prompts[1]).not.toContain("dispatch wave 2");
+
+  const turns = events.filter((e) => e.type === "turn");
+  expect(turns).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: null },
+  ]);
+  expect(items().filter((i) => i.kind === "user")).toHaveLength(1);
+  expect(
+    items().some((i) => i.kind === "notice" && i.level === "error" && i.text === GENERIC_400),
+  ).toBe(true);
+  expect(lastReply(items())).toBe("Working on it.\n\nRecovered cleanly.");
+});
+
+test("agy caps generic 400 continuations at 2 and ends the turn with an error", async () => {
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost((method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", `\n⚠ ${GENERIC_400}\n`));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const { collect, items } = collector();
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) => {
+    events.push(e);
+    collect(e);
+  });
+  await handle.send({ text: "go" });
+  await waitForTurnEnd(events);
+
+  const prompts = hostRef.current.calls.filter((c) => c.method === "session/prompt");
+  expect(prompts).toHaveLength(3);
+  expect(events.filter((e) => e.type === "turn")).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: GENERIC_400 },
+  ]);
+  expect(items().filter((i) => i.kind === "notice" && i.level === "error")).toHaveLength(3);
+});
+
+test("agy surfaces non-retryable executor errors without retrying", async () => {
+  const forbidden = "PERMISSION_DENIED (code 403): Account suspended.";
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost((method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", `\n⚠ ${forbidden}\n`));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) =>
+    events.push(e),
+  );
+  await handle.send({ text: "go" });
+  await waitForTurnEnd(events);
+
+  expect(hostRef.current.calls.filter((c) => c.method === "session/prompt")).toHaveLength(1);
+  expect(events.filter((e) => e.type === "turn")).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: forbidden },
+  ]);
+});
+
+test("agy skips continuation when interrupted during a failing prompt", async () => {
+  let releasePrompt = () => {};
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost(async (method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    await new Promise<void>((resolve) => {
+      releasePrompt = resolve;
+    });
+    hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", `\n⚠ ${GENERIC_400}\n`));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) =>
+    events.push(e),
+  );
+  await handle.send({ text: "go" });
+  await Bun.sleep(10);
+  await handle.interrupt();
+  releasePrompt();
+  await waitForTurnEnd(events);
+
+  expect(hostRef.current.calls.filter((c) => c.method === "session/prompt")).toHaveLength(1);
+  expect(events.filter((e) => e.type === "turn")).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: null },
+  ]);
+});
+
+test("agy skips continuation when user already queued a follow-up message", async () => {
+  let releaseFirst = () => {};
+  let attempt = 0;
+  const hostRef: { current: ReturnType<typeof fakeHost> | null } = { current: null };
+  hostRef.current = fakeHost(async (method) => {
+    if (method !== "session/prompt") {
+      return { sessionId: "s1" };
+    }
+    attempt += 1;
+    if (attempt === 1) {
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", `\n⚠ ${GENERIC_400}\n`));
+      return { stopReason: "end_turn" };
+    }
+    hostRef.current?.listeners.get("s1")?.update(chunkNotification("s1", "Handled follow-up."));
+    return { stopReason: "end_turn" };
+  });
+  const driver = agyDriver({ host: () => hostRef.current!.host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) =>
+    events.push(e),
+  );
+  await handle.send({ text: "first" });
+  await Bun.sleep(10);
+  await handle.send({ text: "second" });
+  releaseFirst();
+  await waitForTurnEnd(events);
+
+  const prompts = hostRef.current.calls
+    .filter((c) => c.method === "session/prompt")
+    .map((c) => promptText(c.params));
+  expect(prompts).toEqual(["first", "second"]);
+  expect(events.filter((e) => e.type === "turn")).toEqual([
+    { type: "turn", phase: "started", error: null },
+    { type: "turn", phase: "ended", error: null },
+  ]);
+});
+
+test("AgySession.close clears queued prompts and bounds a hung session/close RPC", async () => {
+  let releaseFirst = () => {};
+  const { host, calls } = fakeHost(async (method) => {
+    if (method === "session/prompt") {
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      return { stopReason: "end_turn" };
+    }
+    if (method === "session/close") {
+      return new Promise(() => undefined);
+    }
+    return { sessionId: "s1" };
+  });
+  const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
+  const events: DriverEvent[] = [];
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), (e) =>
+    events.push(e),
+  );
+  await handle.send({ text: "first" });
+  await Bun.sleep(10);
+  await handle.send({ text: "queued-after-close" });
+
+  jest.useFakeTimers();
+  try {
+    const closing = handle.close();
+    jest.advanceTimersByTime(2500);
+    await closing;
+  } finally {
+    jest.useRealTimers();
+  }
+  releaseFirst();
+  await waitForTurnEnd(events);
+
+  const prompts = calls
+    .filter((c) => c.method === "session/prompt")
+    .map((c) => promptText(c.params));
+  expect(prompts).toEqual(["first"]);
+});
+
+test("bridged AgySession appends pan-bridge note once per open on the first non-slash turn and strips it from live, history, and summaries", async () => {
+  const sent: string[] = [];
+  let replayListener: AcpListener | null = null;
+  const { host } = fakeHost((method, params) => {
+    if (method === "session/prompt") {
+      sent.push(promptText(params));
+      return { stopReason: "end_turn" };
+    }
+    if (method === "session/load") {
+      for (const text of sent) {
+        replayListener?.update({
+          sessionId: "s1",
+          update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } },
+        } as SessionNotification);
+        replayListener?.update({
+          sessionId: "s1",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } },
+        } as SessionNotification);
+      }
+      return {};
+    }
+    return { sessionId: "s1" };
+  });
+  const baseListen = host.listen.bind(host);
+  host.listen = (id: string, listener: AcpListener) => {
+    replayListener = listener;
+    return baseListen(id, listener);
+  };
+
+  const dbPath = path.join(tempHome(), "summaries.db");
+  const db = new Database(dbPath);
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, agent_name TEXT,
+    parent_conversation_id TEXT, workspace_uris TEXT, last_modified_time TEXT,
+    status TEXT, not_fully_idle INTEGER, step_count INTEGER
+  )`);
+
+  const driver = agyDriver({ host: () => host, summaries: dbPath });
+  const events: DriverEvent[] = [];
+  const bridge = {
+    url: "http://127.0.0.1:7433/mcp",
+    headers: { "x-pan-session": "s1" },
+    instructions: "use pan's tools, never agent CLIs",
+  };
+  const handle = await driver.open(
+    { ...openOptions({ id: "agy", provider: "agy" }), bridge },
+    (e) => events.push(e),
+  );
+
+  await handle.send({ text: "/compact" });
+  await waitForTurnEnd(events, 1);
+  await handle.send({ text: "Use codex to review" });
+  await waitForTurnEnd(events, 2);
+  await handle.send({ text: "Follow up" });
+  await waitForTurnEnd(events, 3);
+  await handle.close();
+
+  expect(sent[0]).toBe("/compact");
+  expect(sent[1]).toContain("Use codex to review");
+  expect(sent[1]).toContain(`<pan-bridge>\n${bridge.instructions}\n</pan-bridge>`);
+  expect(sent[2]).toBe("Follow up");
+
+  const liveUsers = events.flatMap((e) =>
+    e.type === "item" && e.item.kind === "user" ? [e.item.text] : [],
+  );
+  expect(liveUsers).toEqual(["/compact", "Use codex to review", "Follow up"]);
+
+  const history = await driver.history("s1", "/w");
+  const replayedUsers = history.flatMap((i) => (i.kind === "user" ? [i.text] : []));
+  expect(replayedUsers).toEqual(["/compact", "Use codex to review", "Follow up"]);
+
+  db.query(
+    `INSERT INTO conversation_summaries VALUES ('s1', '', ?, NULL, NULL, '["file:///w"]', '2026-01-01T00:00:00Z', 'IDLE', 0, 1)`,
+  ).run(`${sent[1]?.slice(0, 45)}`);
+  db.close();
+  const listed = await driver.list();
+  expect(listed[0]?.title).toBe("Use codex to review");
+
+  const resumed = await driver.open(
+    { ...openOptions({ id: "agy", provider: "agy" }), bridge, resume: "s1" },
+    (e) => events.push(e),
+  );
+  await resumed.send({ text: "Again" });
+  await waitForTurnEnd(events, 4);
+  await resumed.send({ text: "And again" });
+  await waitForTurnEnd(events, 5);
+  await resumed.close();
+  expect(sent[3]).toContain(`Again\n\n<pan-bridge>`);
+  expect(sent[4]).toBe("And again");
+
+  const silent = await driver.open(
+    { ...openOptions({ id: "agy", provider: "agy" }), bridge: { ...bridge, instructions: "" } },
+    (e) => events.push(e),
+  );
+  await silent.send({ text: "Quiet" });
+  await waitForTurnEnd(events, 6);
+  await silent.close();
+  expect(sent[5]).toBe("Quiet");
 });

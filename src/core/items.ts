@@ -125,13 +125,12 @@ export function latestMessage(items: Item[]) {
   return clip(texts.findLast((t) => t.trim()) ?? "", MESSAGE_MAX);
 }
 
-/** Text the assistant produced after the most recent user message. */
+/** Final reply: assistant text after the most recent user message or tool call. */
 export function lastReply(items: Item[]) {
-  const lastUser = items.findLastIndex((i) => i.kind === "user");
+  const after = items.findLastIndex((i) => i.kind === "user" || i.kind === "tool");
   return items
-    .slice(lastUser + 1)
-    .filter((i) => i.kind === "assistant")
-    .map((i) => (i.kind === "assistant" ? i.text : ""))
+    .slice(after + 1)
+    .flatMap((i) => (i.kind === "assistant" && i.text.trim() ? [i.text] : []))
     .join("\n\n")
     .trim();
 }

@@ -141,7 +141,9 @@ const DEFAULTS = {
   permissions: "ask",
   askProfile: "codex",
   listRefreshMs: 10_000,
-  handoffChars: 48_000,
+  handoffChars: 192_000,
+  consultChars: 192_000,
+  classifierModel: "jev-latest",
   worktree: "none",
   worktreeCleanup: "keep",
   composerStyle: "classic",
@@ -159,7 +161,7 @@ const PANCHESTRATOR_DEFAULTS: PanchestratorConfig = {
 
 const HANDYMAN_DEFAULTS: HandymanConfig = {
   profile: "claude",
-  model: "haiku",
+  model: "claude-sonnet-5-5",
 };
 
 export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
@@ -181,6 +183,10 @@ export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
     "Workers share this working folder; partition file ownership so parallel workers do not clobber each other.\n\nDecide between send_to_sessions and start_sessions rather than always spawning fresh: reuse an idle or released worker via send_to_sessions for follow-ups, fixes, or related work that benefits from its context. Use start_sessions for parallel work or clean context. Release idle workers you are not immediately messaging; send_to_sessions resumes them later.",
   enhance:
     "Rewrite the following draft into a clearer, more specific prompt for a coding agent.\n\nPreserve the original intent, language, file paths, identifiers, and constraints.\n\nOutput ONLY the rewritten prompt with no preamble, explanation, or surrounding quotes.",
+  bridge:
+    "You are running inside pan with pan's MCP tools attached. When asked to use, delegate to, review with, consult, or hand off to another agent (claude, codex, agy, …), use pan's MCP tools (`start_sessions` for tracked child sessions, `ask_agents` for a quick read-only opinion, `handoff` to transfer the task) — never run the `claude`, `codex`, or `agy` CLIs from your shell.",
+  category:
+    "Which category is this coding conversation about? Judge by what the user is asking for and working on, not by the folder, the tools or the agent setup. Pick none when no category clearly fits.",
 };
 
 /** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */
@@ -270,7 +276,7 @@ const CHOICES: [keyof Settings, readonly unknown[]][] = [
 ];
 
 /** Keys whose value is a whole number of at least 1. */
-const COUNTS: (keyof Settings)[] = ["handoffChars", "panchestrator.maxAgents"];
+const COUNTS: (keyof Settings)[] = ["handoffChars", "consultChars", "panchestrator.maxAgents"];
 
 /** Keys that are a name when set. */
 const NAMES: (keyof Settings)[] = ["panchestrator.model", "panchestrator.effort"];
@@ -322,13 +328,14 @@ export function checkConfig(config: object) {
 
 /** The host's `/settings` values in the config. */
 export function hostSettings(config: Config): HostSettings {
-  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars } = config;
+  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars, consultChars } = config;
   return {
     worktree,
     worktreeCleanup,
     permissions,
     askProfile,
     handoffChars,
+    consultChars,
     "img.provider": config.img.provider,
     "panchestrator.profile": config.panchestrator.profile,
     "panchestrator.model": config.panchestrator.model ?? null,
@@ -340,7 +347,8 @@ export function hostSettings(config: Config): HostSettings {
 
 /** The config with the host's `/settings` values in, a nested one beside its parent's other keys. */
 export function withHostSettings(config: Config, settings: HostSettings): Config {
-  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars } = settings;
+  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars, consultChars } =
+    settings;
   return {
     ...config,
     worktree,
@@ -348,6 +356,7 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
     permissions,
     askProfile,
     handoffChars,
+    consultChars,
     img: { ...config.img, provider: settings["img.provider"] },
     panchestrator: panchestratorWith(config.panchestrator, settings),
   };

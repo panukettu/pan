@@ -19,7 +19,11 @@ const { world, drivers } = fakeDrivers();
 const pan = new Pan({
   config: testConfig(home),
   drivers,
-  bridge: (t) => ({ url: "http://127.0.0.1:7433/mcp", headers: { "x-pan-session": t } }),
+  bridge: (t) => ({
+    url: "http://127.0.0.1:7433/mcp",
+    headers: { "x-pan-session": t },
+    instructions: "use pan",
+  }),
 });
 const token = "output-token";
 const server = serve(pan, 0, { token });

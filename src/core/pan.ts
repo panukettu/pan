@@ -1,5 +1,5 @@
 import { mkdir, stat } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import nodePath from "node:path";
 
 import { agyDriver } from "../providers/agy/index.ts";
@@ -8,12 +8,15 @@ import { codexDriver } from "../providers/codex/index.ts";
 import { maskedProfile } from "../shared/env.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
 import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
-import { clip } from "../shared/text.ts";
+import { questionsOf } from "../shared/questions.ts";
+import { clip, splitTranscript } from "../shared/text.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   AnswerRequest,
   ArchiveRequest,
   AskRequest,
+  ClassifyRequest,
+  Item,
   AskResult,
   CommandRequest,
   Config,
@@ -60,6 +63,7 @@ import type {
   WorktreeMode,
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
+import { type Classifier, envClassifier } from "./classify.ts";
 import {
   checkConfig,
   claudeDir,
@@ -94,14 +98,19 @@ import {
   resolveOrchestrate,
   waitForSessions,
 } from "./orchestrate.ts";
+import { mapConcurrent, raceTimeout } from "./proc.ts";
 import {
   type ContextSource,
   askPrompt,
   consultPrompt,
+  categoryQuestion,
   curatePrompt,
+  curateState,
   deliveryMessage,
   enhancePrompt,
   gitSnapshot,
+  handoffCompactPrompt,
+  NO_CATEGORY,
   handoffPrompt,
   orchestratePrompt,
   stripOrchestratorItem,
@@ -159,6 +168,8 @@ export interface PanOptions {
   bridge?: ((token: string) => McpBridge) | null;
   drivers?: Record<ProviderId, Driver>;
   amphetamine?: AwakeOps;
+  /** answers `classify` and picks curate's categories; TypeSafe's when `TYPESAFE_API_KEY` is set, unless given */
+  classifier?: Classifier | null;
 }
 
 interface OpenSpec {
@@ -176,6 +187,18 @@ interface OpenSpec {
   known?: Known;
   /** an ephemeral session the provider saves anyway, so `keep` can list it */
   kept?: boolean;
+}
+
+function classifierOf({ classifier, config }: PanOptions) {
+  return classifier === undefined ? envClassifier(config.classifierModel) : classifier;
+}
+
+/** What curate's category pick judges: the session, the categories it may join, and the handyman's new category. */
+interface CategoryPick {
+  session: SessionInfo;
+  items: Item[];
+  categories: string[] | null;
+  proposed: string | null;
 }
 
 /** Who answers an ask, where, and whether its session is saved for `keep`. */
@@ -244,16 +267,13 @@ function parseCurated(raw: string, categorized: boolean) {
   return { name, category: category ? unquoted(category) || null : null };
 }
 
-async function mapConcurrent<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = [];
-  for (let i = 0; i < items.length; i += limit) {
-    results.push(...(await Promise.all(items.slice(i, i + limit).map(fn))));
-  }
-  return results;
+/** Names that mean no category rather than a new one. */
+const NOT_CATEGORIES = [NO_CATEGORY, "none"];
+
+/** The handyman's new category, unless it names an existing one or none. */
+function newCategory(proposed: string | null, categories: string[]) {
+  const taken = new Set([...categories, ...NOT_CATEGORIES].map((c) => c.toLowerCase()));
+  return proposed && !taken.has(proposed.toLowerCase()) ? proposed : null;
 }
 
 function errorText(error: unknown) {
@@ -283,24 +303,12 @@ async function abortOf(signal: AbortSignal | undefined): Promise<never> {
   });
 }
 
-async function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
-  });
-  try {
-    return await Promise.race([work, deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function interruptOne(live: LiveSession) {
   const { handle } = live;
   if (!handle) {
     return;
   }
-  await withTimeout(
+  await raceTimeout(
     handle.interrupt(),
     INTERRUPT_TIMEOUT_MS,
     `interrupt timed out after ${INTERRUPT_TIMEOUT_MS / 1000}s; press R (or run \`pan release\`) to reset the session`,
@@ -554,6 +562,13 @@ async function emitWorktreeNotices(live: LiveSession, tree: Worktree) {
   }
 }
 
+function isInsideDir(dir: string, candidate: string) {
+  const root = nodePath.resolve(dir);
+  const target = nodePath.resolve(candidate);
+  const prefix = root.endsWith(nodePath.sep) ? root : `${root}${nodePath.sep}`;
+  return target === root || target.startsWith(prefix);
+}
+
 interface ActiveShell {
   cancel: () => void;
   done: Promise<unknown>;
@@ -588,7 +603,9 @@ export class Pan implements PanClient {
   private readonly modelCatalog: ModelCatalog;
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
+  private readonly classifier: Classifier | null;
   private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
+  private readonly providerLoads = new Map<ProviderId, Promise<SessionInfo[]>>();
   private disposed = false;
 
   constructor(options: PanOptions) {
@@ -612,6 +629,7 @@ export class Pan implements PanClient {
       options.amphetamine,
     );
     this.bridge = options.config.bridge ? (options.bridge ?? null) : null;
+    this.classifier = classifierOf(options);
     this.notifier = new WorkerNotifier({
       liveOf: (id) => this.live.get(id),
       isClosing: (id) => this.closing.has(id),
@@ -798,7 +816,7 @@ export class Pan implements PanClient {
     } else {
       this.emit({ type: "session", session: { ...(await this.findInfo(id)), name: name || null } });
     }
-    this.listCache = null;
+    this.invalidateListCache();
   }
 
   /** Archive or unarchive sessions and all of their descendants. */
@@ -811,7 +829,7 @@ export class Pan implements PanClient {
     for (const id of affected) {
       await this.emitArchived(id, req.archived, byId);
     }
-    this.listCache = null;
+    this.invalidateListCache();
     return affected;
   }
 
@@ -835,9 +853,10 @@ export class Pan implements PanClient {
     const matched = req.ids
       ? all.filter((s) => req.ids?.includes(s.id))
       : this.matchCurate(raw, all);
-    const categories = req.categories ?? null;
+    const categories = this.classifier ? (req.categories ?? null) : null;
+    const skip = new Set(req.skipCategoryIds);
     const entries = await mapConcurrent(matched, CURATE_CONCURRENCY, async (s) =>
-      this.curateOne(s, categories),
+      this.curateOne(s, skip.has(s.id) ? null : categories),
     );
     return { entries };
   }
@@ -871,15 +890,52 @@ export class Pan implements PanClient {
       const instructions = this.config.instructions.curator;
       const prompt = curatePrompt({ session, items, instructions, categories });
       const reply = await this.runHandyman(prompt, homedir());
-      const { name, category } = parseCurated(reply, categories !== null);
+      const { name, category: proposed } = parseCurated(reply, categories !== null);
       if (!name) {
         return { ...failed, error: "empty name from handyman" };
       }
       await this.rename({ id: session.id, name });
-      return { id: session.id, name, category, error: null };
+      return await this.categorized({ session: { ...session, name }, items, categories, proposed });
     } catch (error) {
       return { ...failed, error: errorText(error) };
     }
+  }
+
+  /** A named session's entry: a failed category pick keeps the name and says why. */
+  private async categorized(pick: CategoryPick): Promise<CurateEntry> {
+    const entry = { id: pick.session.id, name: pick.session.name };
+    try {
+      return { ...entry, category: await this.pickCategory(pick), error: null };
+    } catch (error) {
+      return { ...entry, category: null, error: `category: ${errorText(error)}` };
+    }
+  }
+
+  /**
+   * The classifier's pick among the categories wins; when it finds none fits, or there are none yet, the handyman's
+   * new category stands if it is new.
+   */
+  private async pickCategory({ session, items, categories, proposed }: CategoryPick) {
+    if (!this.classifier || !categories?.length) {
+      return newCategory(proposed, []);
+    }
+    const { answers } = await this.classifier.classify({
+      state: curateState(session, items),
+      questions: { category: categoryQuestion(this.config.instructions, categories) },
+    });
+    const answer = answers["category"];
+    const picked = answer?.type === "choice" && categories.includes(answer.choice);
+    return picked ? answer.choice : newCategory(proposed, categories);
+  }
+
+  async classify(req: ClassifyRequest) {
+    if (!this.classifier) {
+      throw new Error("classify needs TYPESAFE_API_KEY");
+    }
+    if (req.state === undefined) {
+      throw new Error("classify needs a state");
+    }
+    return this.classifier.classify({ ...req, questions: questionsOf(req.questions) });
   }
 
   private async runHandyman(prompt: string, cwd: string) {
@@ -941,19 +997,134 @@ export class Pan implements PanClient {
   private inUse(tree: Worktree) {
     return (
       this.restoring.has(tree.path) ||
-      [...this.live.values()].some((l) => l.info.cwd.startsWith(tree.path))
+      [...this.live.values()].some((l) => isInsideDir(tree.path, l.info.cwd))
     );
   }
 
   async handoff(req: HandoffRequest) {
-    const source = await this.contextOf(req.from);
+    const source = await this.contextOf(req.from, this.config.handoffChars);
     const target = this.profile(req.to);
+    if (source.session.orchestrator) {
+      return this.handoffOrchestrator(source, target, req);
+    }
     const live = await this.openHandoffReserved(source, target, req.permissions);
-    const git = await gitSnapshot(source.session.cwd);
+    const [git, summary] = await this.handoffExtras(source);
     await live.send({
-      text: handoffPrompt(this.config.instructions, { ...source, git }, target.id, req.instruction),
+      text: handoffPrompt(
+        this.config.instructions,
+        { ...source, git, summary },
+        target.id,
+        req.instruction,
+      ),
     });
     return live.info;
+  }
+
+  private async handoffExtras(source: ContextSource) {
+    return Promise.all([gitSnapshot(source.session.cwd), this.compactOmitted(source)]);
+  }
+
+  private async compactOmitted(source: ContextSource) {
+    const { omitted } = splitTranscript(source.items, source.budget);
+    if (!omitted) {
+      return null;
+    }
+    try {
+      const summary = await this.runHandyman(handoffCompactPrompt(omitted), tmpdir());
+      return summary || null;
+    } catch (error) {
+      process.stderr.write(
+        `pan: handoff summary failed, omitting earlier conversation: ${errorText(error)}\n`,
+      );
+      return null;
+    }
+  }
+
+  private async handoffOrchestrator(source: ContextSource, target: Profile, req: HandoffRequest) {
+    if (!this.bridge) {
+      throw new Error("panchestrator requires bridge: true");
+    }
+    const policy = this.policyOf(source.session.id);
+    const live = await this.open({
+      profile: target,
+      cwd: source.session.cwd,
+      resume: null,
+      permissions: req.permissions ?? source.session.permissions ?? this.config.permissions,
+      model: null,
+      ephemeral: false,
+      readOnly: false,
+      groupId: null,
+      parentId: null,
+      orchestrator: true,
+    });
+    return this.launchOrchestratorHandoff(live, source, policy, req.instruction);
+  }
+
+  private async launchOrchestratorHandoff(
+    live: LiveSession,
+    source: ContextSource,
+    policy: OrchestratorPolicy,
+    instruction: string,
+  ) {
+    this.initOrchestratorHandoffMeta(live, source.session, policy);
+    try {
+      const prompt = await this.orchestratorHandoffPrompt(live, source, policy, instruction);
+      await live.send({ text: prompt });
+      this.transferWorkers(source.session.id, live.info.id);
+      return live.info;
+    } catch (error) {
+      this.policies.delete(live.info.id);
+      await this.releaseLive(live);
+      throw error;
+    }
+  }
+
+  private initOrchestratorHandoffMeta(
+    live: LiveSession,
+    source: SessionInfo,
+    policy: OrchestratorPolicy,
+  ) {
+    if (source.name) {
+      this.store.setName(live.info.id, source.name);
+      live.rename(source.name);
+    }
+    this.policies.set(live.info.id, policy);
+    this.store.setPolicy(live.info.id, policy);
+  }
+
+  private async orchestratorHandoffPrompt(
+    live: LiveSession,
+    source: ContextSource,
+    policy: OrchestratorPolicy,
+    instruction: string,
+  ) {
+    const [git, summary] = await this.handoffExtras(source);
+    const workers = attachedDescendants(source.session.id, this.live, this.store).map(
+      (w) => w.info,
+    );
+    const task = handoffPrompt(
+      this.config.instructions,
+      { ...source, git, workers, summary },
+      live.info.profile,
+      instruction,
+    );
+    const profiles = policy.allowedProfiles ?? this.config.profiles.map((p) => p.id);
+    return orchestratePrompt(this.config.instructions, {
+      task,
+      maxAgents: policy.maxAgents,
+      profiles,
+      worktree: policy.worktree,
+    });
+  }
+
+  private transferWorkers(fromId: string, toId: string) {
+    this.store.reparentChildren(fromId, toId);
+    for (const session of this.live.values()) {
+      if (session.info.parentId === fromId) {
+        session.setParent(toId);
+      }
+    }
+    this.notifier.transfer(fromId, toId);
   }
 
   private async withRestored<T>(id: string, fn: (tree: Worktree | undefined) => Promise<T>) {
@@ -1016,7 +1187,7 @@ export class Pan implements PanClient {
 
   async consult(req: ConsultRequest) {
     const profiles = this.consulted(req.profiles);
-    const source = await this.contextOf(req.id);
+    const source = await this.contextOf(req.id, this.config.consultChars);
     const { id, cwd } = source.session;
     const text = this.consultText(req, source);
     const turn = req.withTurn ? this.joinTurn(id) : null;
@@ -1055,7 +1226,7 @@ export class Pan implements PanClient {
 
   async keep(id: string) {
     this.store.putMeta({ ...this.keptAsk(id), ephemeral: false });
-    this.listCache = null;
+    this.invalidateListCache();
     return Promise.resolve();
   }
 
@@ -1073,7 +1244,7 @@ export class Pan implements PanClient {
     }
     await driver.remove(nativeId, this.profile(meta.profile));
     this.store.dropMeta(id);
-    this.listCache = null;
+    this.invalidateListCache();
   }
 
   /** Only an ask's saved session, never one the user had listed, may be kept or discarded. */
@@ -1250,16 +1421,49 @@ export class Pan implements PanClient {
     this.emit({ type: "group", group });
   }
 
+  private invalidateListCache() {
+    this.listCache = null;
+    this.providerLoads.clear();
+  }
+
   private async nativeSessions(provider?: ProviderId) {
     const fresh = this.listCache && Date.now() - this.listCache.at <= LIST_TTL_MS;
     if (fresh && this.listCache) {
       return this.listCache.list;
     }
     if (provider) {
-      return this.loadProvider(this.drivers[provider], this.store.allMeta(), this.memory());
+      return this.loadProviderCoalesced(provider);
     }
-    this.listCache = { at: Date.now(), list: this.loadNative() };
-    return this.listCache.list;
+    return this.loadNativeCached();
+  }
+
+  private async loadProviderCoalesced(provider: ProviderId) {
+    const running = this.providerLoads.get(provider);
+    if (running) {
+      return running;
+    }
+    const load = this.loadProvider(this.drivers[provider], this.store.allMeta(), this.memory());
+    this.providerLoads.set(provider, load);
+    try {
+      return await load;
+    } finally {
+      if (this.providerLoads.get(provider) === load) {
+        this.providerLoads.delete(provider);
+      }
+    }
+  }
+
+  private async loadNativeCached() {
+    const entry = { at: Date.now(), list: this.loadNative() };
+    this.listCache = entry;
+    try {
+      return await entry.list;
+    } catch (error) {
+      if (this.listCache === entry) {
+        this.listCache = null;
+      }
+      throw error;
+    }
   }
 
   private async loadProvider(driver: Driver, meta: Map<string, MetaFields>, memory: Memory) {
@@ -1338,7 +1542,7 @@ export class Pan implements PanClient {
     if (found) {
       return found;
     }
-    const meta = this.store.allMeta().get(resolved);
+    const meta = this.store.meta(resolved);
     return nativeInfo(
       provider,
       {
@@ -1606,7 +1810,7 @@ export class Pan implements PanClient {
     this.live.set(live.info.id, live);
     this.byToken.set(live.token, live);
     this.exited.delete(live.info.id);
-    this.listCache = null;
+    this.invalidateListCache();
     if (!spec.ephemeral) {
       this.store.claim(live.info.id);
     }
@@ -1729,9 +1933,9 @@ export class Pan implements PanClient {
     this.detach(live);
   }
 
-  private async contextOf(id: string): Promise<ContextSource> {
+  private async contextOf(id: string, budget: number): Promise<ContextSource> {
     const detail = await this.detail(id);
-    return { session: detail.session, items: detail.items, budget: this.config.handoffChars };
+    return { session: detail.session, items: detail.items, budget };
   }
 
   private joinTurn(id: string) {

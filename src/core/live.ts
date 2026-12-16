@@ -90,7 +90,7 @@ export class LiveSession {
     return this.models;
   }
 
-  /** Text the assistant produced after the most recent user message. */
+  /** Final reply: assistant text after the most recent user message or tool call. */
   lastReply() {
     return replyFromItems(this.items);
   }
@@ -324,6 +324,11 @@ export class LiveSession {
 
   rename(name: string | null) {
     this.info = { ...this.info, name };
+    this.publishInfo();
+  }
+
+  setParent(parentId: string | null) {
+    this.info = { ...this.info, parentId };
     this.publishInfo();
   }
 

@@ -1,8 +1,9 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { Pan } from "../src/core/pan.ts";
+import { worktreeNotices } from "../src/core/worktree.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const home = tempHome();
@@ -335,6 +336,124 @@ describe("worktree mode", () => {
       expect(notices.some((n) => n.includes("pan/main/codex/fresh-work"))).toBe(true);
       expect(notices.some((n) => n.includes("pan/main/codex/old-stale"))).toBe(false);
     } finally {
+      await localPan.dispose();
+    }
+  });
+
+  test("worktreeNotices peels annotated and lightweight v* tags on older siblings and preserves branch order", async () => {
+    const localHome = tempHome();
+    const localRepo = path.join(localHome, "repo");
+    mkdirSync(localRepo, { recursive: true });
+    git(localRepo, "init", "-q", "-b", "main");
+    git(localRepo, "config", "commit.gpgsign", "false");
+    const commitAt = (date: string, msg: string) =>
+      gitEnv(
+        localRepo,
+        { GIT_COMMITTER_DATE: date },
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        msg,
+        `--date=${date}`,
+      );
+    commitAt("2026-01-05T00:00:00Z", "base");
+    const baseCommit = git(localRepo, "rev-parse", "HEAD");
+
+    // Older sibling with annotated v* tag -> included.
+    git(localRepo, "checkout", "-q", "-b", "pan/main/a-annotated");
+    commitAt("2026-01-01T00:00:00Z", "ann");
+    git(
+      localRepo,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "tag",
+      "-a",
+      "v1.0.0",
+      "-m",
+      "release",
+    );
+
+    // Older sibling with lightweight v* tag -> included.
+    git(localRepo, "checkout", "-q", "main");
+    git(localRepo, "checkout", "-q", "-b", "pan/main/b-lightweight");
+    commitAt("2026-01-02T00:00:00Z", "light");
+    git(localRepo, "tag", "v2.0.0");
+
+    // Older sibling with non-v tag -> excluded.
+    git(localRepo, "checkout", "-q", "main");
+    git(localRepo, "checkout", "-q", "-b", "pan/main/c-other-tag");
+    commitAt("2026-01-03T00:00:00Z", "other");
+    git(localRepo, "tag", "rel-1");
+
+    // Newer untagged sibling -> included.
+    git(localRepo, "checkout", "-q", "main");
+    git(localRepo, "checkout", "-q", "-b", "pan/main/d-newer");
+    commitAt("2026-01-06T00:00:00Z", "new1");
+    commitAt("2026-01-07T00:00:00Z", "new2");
+    git(localRepo, "checkout", "-q", "main");
+
+    const notices = await worktreeNotices({
+      repo: localRepo,
+      path: localRepo,
+      cwd: localRepo,
+      branch: "pan/main/self",
+      base: "main",
+      baseCommit,
+    });
+    expect(notices).toEqual([
+      "Other worktrees ahead of main: pan/main/a-annotated (+1), pan/main/b-lightweight (+1), pan/main/d-newer (+2)",
+    ]);
+  });
+
+  test("releasing a worktree whose path is a prefix of a sibling worktree still removes it", async () => {
+    const localHome = tempHome();
+    const localRepo = path.join(localHome, "repo");
+    mkdirSync(localRepo, { recursive: true });
+    git(localRepo, "init", "-q", "-b", "main");
+    git(localRepo, "config", "commit.gpgsign", "false");
+    git(
+      localRepo,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "init",
+    );
+    const localPan = new Pan({
+      config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "delete" }),
+      drivers: fakeDrivers().drivers,
+    });
+    setSystemTime(new Date("2026-01-01T12:00:00Z"));
+    try {
+      const s1 = await localPan.start({
+        agents: [{ profile: "claude" }],
+        cwd: localRepo,
+        text: "first",
+      });
+      const s2 = await localPan.start({
+        agents: [{ profile: "claude" }],
+        cwd: localRepo,
+        text: "second",
+      });
+      const first = s1.sessions[0]!;
+      const second = s2.sessions[0]!;
+      expect(second.cwd).toBe(`${first.cwd}-2`);
+      await localPan.release(first.id);
+      expect(existsSync(first.cwd)).toBe(false);
+      expect(existsSync(second.cwd)).toBe(true);
+    } finally {
+      setSystemTime();
       await localPan.dispose();
     }
   });

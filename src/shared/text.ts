@@ -12,39 +12,75 @@ export function clip(text: string, max: number) {
   return flat.length > max ? `${sliceDetached(flat, max - 1)}…` : flat;
 }
 
-/** Render items as a compact markdown transcript, newest last, within a character budget. */
-export function renderTranscript(items: Item[], budget: number) {
-  const parts: string[] = [];
-  let used = 0;
-  const lines = items
-    .toReversed()
-    .map(renderItem)
-    .filter((line) => line.length > 0);
-  for (const line of lines) {
-    if (used + line.length > budget) {
-      parts.push("[… earlier conversation omitted …]");
-      break;
-    }
-    parts.push(line);
-    used += line.length;
+/** The last `max` characters of `text`, never splitting a surrogate pair. */
+export function sliceEnd(text: string, max: number) {
+  if (max <= 0) {
+    return "";
   }
-  return parts.toReversed().join("\n\n");
+  return text.length > max ? DECODER.decode(ENCODER.encode(text.slice(-max))) : text;
 }
 
-/** Render the start of a transcript within a character budget. */
-export function renderTranscriptHead(items: Item[], budget: number) {
-  const parts: string[] = [];
+/** A rendered item cut to its end within `budget`, its speaker line kept. */
+function itemEnd(line: string, budget: number) {
+  const cut = line.indexOf("\n") + 1;
+  const speaker = line.slice(0, cut);
+  return `${speaker}…${sliceEnd(line.slice(cut), budget - speaker.length - 1)}`;
+}
+
+export interface TranscriptSplit {
+  /** older rendered entries omitted because they exceeded `budget` */
+  omitted: string;
+  /** newest rendered entries kept verbatim within `budget` */
+  kept: string;
+  truncated: boolean;
+}
+
+function keptFrom(lines: string[], budget: number) {
   let used = 0;
-  const lines = items.map(renderItem).filter((line) => line.length > 0);
-  for (const line of lines) {
-    if (used + line.length > budget) {
-      parts.push(...(parts.length === 0 ? [sliceDetached(line, budget)] : []));
-      break;
-    }
-    parts.push(line);
-    used += line.length;
+  let cut = lines.length;
+  while (cut > 0 && used + (lines[cut - 1]?.length ?? 0) <= budget) {
+    cut -= 1;
+    used += lines[cut]?.length ?? 0;
   }
-  return parts.join("\n\n");
+  return cut;
+}
+
+function keptText(lines: string[], cut: number, budget: number) {
+  if (cut < lines.length) {
+    return lines.slice(cut).join("\n\n");
+  }
+  const last = lines.at(-1);
+  return budget > 0 && last ? itemEnd(last, budget) : "";
+}
+
+/** Split rendered items into omitted older prefix and newest verbatim tail fitting `budget`. */
+export function splitTranscript(items: Item[], budget: number): TranscriptSplit {
+  const lines = items.map(renderItem).filter((line) => line.length > 0);
+  const cut = keptFrom(lines, budget);
+  if (cut === 0) {
+    return { omitted: "", kept: lines.join("\n\n"), truncated: false };
+  }
+  const omittedEnd = cut === lines.length && budget > 0 ? cut - 1 : cut;
+  return {
+    omitted: lines.slice(0, omittedEnd).join("\n\n"),
+    kept: keptText(lines, cut, budget),
+    truncated: true,
+  };
+}
+
+/**
+ * Render items as a compact markdown transcript, newest last, within a character budget; a newest item longer than
+ * the budget keeps its speaker and end.
+ */
+export function renderTranscript(items: Item[], budget: number, summary?: string | null) {
+  const { kept, truncated } = splitTranscript(items, budget);
+  if (!truncated) {
+    return kept;
+  }
+  const head = summary?.trim()
+    ? `[Summary of earlier conversation]\n${summary.trim()}`
+    : "[… earlier conversation omitted …]";
+  return kept ? `${head}\n\n${kept}` : head;
 }
 
 function renderItem(item: Item) {

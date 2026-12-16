@@ -422,7 +422,7 @@ test("remote TUI starts in the host home and saves only laptop preferences", asy
     permissions: info.permissions,
     panchestrator: info.panchestrator,
     remote: { alias: ALIAS, homeDir: info.homeDir, username: info.username },
-    store: { categorized: false, categories: {} },
+    store: { categorized: false, categories: {}, categoryColors: {} },
   });
   const { $schema, ...saved } = await config.json();
   expect(saved).toEqual({ composerStyle: "docked", panLocation: "left", listRefreshMs: 456 });

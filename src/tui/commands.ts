@@ -24,6 +24,7 @@ import {
   type TuiState,
   applyCurated,
   applyEvent,
+  categoryColor,
   categoryId,
   categoryNames,
   categoryOf,
@@ -33,10 +34,12 @@ import {
   setCategory,
   selectedPrompt,
   shownPermissions,
+  skipCategoryIds,
   targets,
   visibleSessions,
   waitingElsewhere,
 } from "./state.ts";
+import { CATEGORY_COLORS, type CategoryColor, isCategoryColor } from "./theme.ts";
 
 /** What `/settings` opens with: the host's values and the models each profile last offered. */
 export interface SettingsOpen {
@@ -88,7 +91,10 @@ const LIST_HELP: HelpRow[] = [
   ["-  opt+-", "expand / collapse a session's sub-agents (opt+-: composer too)"],
   ["pgup pgdn  end", "scroll the transcript; end: latest"],
   ["f  ctrl+t", "find in transcript (ctrl+t in composer too), enter / ↑ older, ↓ newer, esc close"],
-  ["t  opt+t  ctrl+o", "toggle timeline (opt+t or ctrl+o in composer), ↑↓ move, enter unfold"],
+  [
+    "t  opt+t  ctrl+o",
+    "toggle timeline (opt+t or ctrl+o in composer), ↑↓ move, enter unfold, e tools",
+  ],
   ["y", "copy the latest assistant reply as Markdown"],
   ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],
@@ -392,7 +398,11 @@ async function curate(client: PanClient, state: TuiState, req: CurateRequest) {
   state.notice = "curating…";
   state.handymanBusy += 1;
   try {
-    const { entries } = await client.curate({ ...req, categories: categoryNames(state) });
+    const { entries } = await client.curate({
+      ...req,
+      categories: categoryNames(state),
+      skipCategoryIds: skipCategoryIds(state),
+    });
     const ok = entries.filter((e) => e.error === null).length;
     const failed = entries.length - ok;
     const { placed, created } = applyCurated(state, entries);
@@ -425,6 +435,25 @@ const categoryCmd: Handler = async (_client, state, arg) => {
   const notice = name === "--clear" ? `uncategorized ${count}` : `${count} in category "${name}"`;
   return Promise.resolve({ store: true, notice });
 };
+
+/** `/color COLOR` tints the selected category's row; alone it steps to the next color. */
+const colorCmd: Handler = async (_client, state, arg) => {
+  const name = categoryOf(state.selected);
+  if (name === null) {
+    throw new Error("select a category first (c lists them)");
+  }
+  const picked = arg.trim() || nextCategoryColor(categoryColor(state, name));
+  if (!isCategoryColor(picked)) {
+    throw new Error(`${usage("color")}: ${CATEGORY_COLORS.join(", ")}`);
+  }
+  state.categoryColors.set(name, picked);
+  return Promise.resolve({ store: true, notice: `category "${name}" · ${picked}` });
+};
+
+function nextCategoryColor(color: CategoryColor) {
+  const at = CATEGORY_COLORS.indexOf(color);
+  return CATEGORY_COLORS[(at + 1) % CATEGORY_COLORS.length] ?? color;
+}
 
 /** What `/filter` changes: the list's filter, the saved default, or both. */
 interface FilterChange {
@@ -606,6 +635,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   rename: renameCmd,
   curate: curateCmd,
   category: categoryCmd,
+  color: colorCmd,
   filter: filterCmd,
   amphetamine: amphetamineCmd,
   settings: settingsCmd,

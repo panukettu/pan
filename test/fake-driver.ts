@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { INSTRUCTIONS_DEFAULTS } from "../src/core/config.ts";
+import { toolItem } from "../src/core/items.ts";
 import type {
   Config,
   Driver,
@@ -24,6 +25,8 @@ export interface FakeWorld {
   saved: Map<string, { session: NativeSession; items: Item[] }>;
   /** `provider:nativeId` of every handle whose process has not closed or crashed */
   alive: Set<string>;
+  /** `provider:nativeId` whose next send throws once */
+  failNextSend: Set<string>;
 }
 
 const CLOSE_MS = 20;
@@ -37,7 +40,7 @@ function item(kind: "user" | "assistant", text: string): TextItem {
 export const FAKE_CONTEXT = { usedTokens: 900, windowTokens: 200_000 };
 
 /**
- * Offers /compact and /review, which run like a message of their text. Replies "<provider> heard: <text>"; asks permission first when the text contains PERMIT, rejects the send on
+ * Offers /compact and /review, which run like a message of their text. Replies "<provider> heard: <text>" (its first 40 characters, all of it on VERBATIM); emits intermediate assistant + tool steps and a two-part final answer on STEPS; asks permission first when the text contains PERMIT, rejects the send on
  * BADSEND, exits mid-turn on CRASH, finishes the turn before `send` resolves on FAST and replies after SLOW_MS on SLOW. Closing takes a moment and
  * reports the exit itself, like a real process; a send into a closing handle fails.
  */
@@ -81,7 +84,7 @@ class FakeHandle implements Handle {
   }
 
   async send(input: Input) {
-    if (input.text.includes("BADSEND")) {
+    if (input.text.includes("BADSEND") || this.world.failNextSend.delete(this.key())) {
       throw new Error("send failed");
     }
     if (this.closing) {
@@ -176,12 +179,50 @@ class FakeHandle implements Handle {
     });
   }
 
+  private emitStep(entry: Item) {
+    this.sink({ type: "item", item: entry });
+    this.record(entry);
+  }
+
+  private emitSteps() {
+    this.emitStep(item("assistant", "checking files..."));
+    this.emitStep(
+      toolItem({
+        id: crypto.randomUUID(),
+        name: "Read",
+        action: "read",
+        input: { path: "src/app.ts" },
+        status: "done",
+        output: "ok",
+      }),
+    );
+    this.emitStep(item("assistant", "running tests..."));
+    this.emitStep(
+      toolItem({
+        id: crypto.randomUUID(),
+        name: "Bash",
+        action: "run",
+        input: { command: "bun test" },
+        status: "done",
+        output: "pass",
+      }),
+    );
+  }
+
   private finish(text: string, suffix: string) {
+    const withSteps = text.includes("STEPS");
+    if (withSteps) {
+      this.emitSteps();
+    }
     const answer = item("assistant", "");
     this.sink({ type: "item", item: answer });
     this.sink({ type: "delta", itemId: answer.id, text: `${this.provider} heard: ` });
-    this.sink({ type: "delta", itemId: answer.id, text: `${text.slice(0, 40)}${suffix}` });
-    this.record({ ...answer, text: `${this.provider} heard: ${text.slice(0, 40)}${suffix}` });
+    const heard = text.includes("VERBATIM") ? text : text.slice(0, 40);
+    this.sink({ type: "delta", itemId: answer.id, text: `${heard}${suffix}` });
+    this.record({ ...answer, text: `${this.provider} heard: ${heard}${suffix}` });
+    if (withSteps) {
+      this.emitStep(item("assistant", "part two"));
+    }
     this.sink({ type: "meta", title: `title ${this.provider}`, context: FAKE_CONTEXT });
     this.sink({ type: "turn", phase: "ended", error: null });
   }
@@ -251,7 +292,13 @@ function fakeDriver(provider: ProviderId, world: FakeWorld): Driver {
 }
 
 export function fakeDrivers() {
-  const world: FakeWorld = { opened: [], sent: [], saved: new Map(), alive: new Set() };
+  const world: FakeWorld = {
+    opened: [],
+    sent: [],
+    saved: new Map(),
+    alive: new Set(),
+    failNextSend: new Set(),
+  };
   const drivers: Record<ProviderId, Driver> = {
     claude: fakeDriver("claude", world),
     codex: fakeDriver("codex", world),
@@ -298,6 +345,8 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     handyman: { profile: "claude", model: "haiku" },
     instructions: { ...INSTRUCTIONS_DEFAULTS, curator: "Name this session." },
     handoffChars: 10_000,
+    consultChars: 40_000,
+    classifierModel: "jev-test",
     worktree: "none",
     worktreeCleanup: "keep",
     ...extra,

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
@@ -24,6 +24,7 @@ function rig(extra: Partial<Config> = {}) {
     bridge: (token) => ({
       url: "http://127.0.0.1:7433/mcp",
       headers: { "x-pan-session": token },
+      instructions: "use pan",
     }),
   });
   const handle = mcpHttpHandler(pan);
@@ -424,6 +425,7 @@ describe("panchestrator core and MCP", () => {
       bridge: (token) => ({
         url: "http://127.0.0.1:7433/mcp",
         headers: { "x-pan-session": token },
+        instructions: "use pan",
       }),
     });
     await pan2.send({ ids: [orch.id], text: "FAST resumed" });
@@ -498,15 +500,17 @@ describe("panchestrator core and MCP", () => {
         (m) => `${m.provider}:${m.nativeId}` === orch.id && m.text.startsWith("[pan]"),
       );
 
-    // Idle orchestrator gets woken when a worker finishes without wait_sessions
+    // Idle orchestrator gets woken when a worker finishes without wait_sessions, with its whole final reply
+    const task = `FAST VERBATIM task one\n\n${"- a finding\n".repeat(400)}`;
     const w1 = await callTool(handle, orchToken, "start_sessions", {
       agents: [{ profile: "codex" }],
-      prompt: "FAST task one",
+      prompt: task,
     });
     expect(w1.isError).toBe(false);
     await Bun.sleep(100);
     expect(orchSent()).toHaveLength(1);
-    expect(orchSent()[0]?.text).toContain("codex heard: FAST task one");
+    expect(orchSent()[0]?.text).toContain(`codex heard: ${task.trim()}`);
+    expect(orchSent()[0]?.text).not.toContain("truncated");
 
     // Busy orchestrator batches multiple worker updates and receives them once its turn ends
     await pan.send({ ids: [orch.id], text: "SLOW thinking" });
@@ -837,6 +841,218 @@ describe("panchestrator core and MCP", () => {
     const res = await waiting;
     expect(res.text).not.toContain("interrupted by incoming message");
     expect(res.text).toContain("codex heard: SLOW waiting target");
+    await pan.dispose();
+  });
+
+  test("worker updates, wait_sessions (live and detached), and ask keep only assistant text after the last tool call", async () => {
+    const { pan, world, handle } = rig({
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "none" },
+    });
+    const orch = await pan.orchestrate({ cwd: "/work", text: "FAST boss" });
+    const orchToken = tokenOf(world);
+    const orchNotices = () =>
+      world.sent.filter(
+        (m) => `${m.provider}:${m.nativeId}` === orch.id && m.text.startsWith("[pan]"),
+      );
+
+    const w1 = await callTool(handle, orchToken, "start_sessions", {
+      agents: [{ profile: "codex" }],
+      prompt: "FAST STEPS check repo",
+    });
+    expect(w1.isError).toBe(false);
+    await Bun.sleep(100);
+    expect(orchNotices()).toHaveLength(1);
+    const pushed = orchNotices()[0]?.text ?? "";
+    expect(pushed).toContain("codex heard: FAST STEPS check repo\n\npart two");
+    expect(pushed).not.toContain("checking files...");
+    expect(pushed).not.toContain("running tests...");
+
+    const w2 = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST STEPS wait check",
+      parentId: orch.id,
+    });
+    const w2Id = w2.sessions[0]?.id ?? "";
+    const liveWait = await pan.wait({ ids: [w2Id], mode: "all", timeoutSec: 5 });
+    expect(liveWait.entries[0]?.reply).toBe("codex heard: FAST STEPS wait check\n\npart two");
+
+    await pan.release(w2Id);
+    const detachedWait = await pan.wait({ ids: [w2Id], mode: "all", timeoutSec: 5 });
+    expect(detachedWait.entries[0]?.reply).toBe("codex heard: FAST STEPS wait check\n\npart two");
+
+    const asked = await pan.ask({ cwd: "/work", text: "FAST STEPS quick ask" });
+    expect(asked.ok).toBe(true);
+    expect(asked.text).toContain("codex heard: FAST STEPS quick ask");
+    expect(asked.text).toEndWith("\n\npart two");
+    expect(asked.text).not.toContain("checking files...");
+    expect(asked.text).not.toContain("running tests...");
+    await pan.dispose();
+  });
+
+  test("failed worker-update send logs to stderr, keeps the batch queued, and retries on next orchestrator settle", async () => {
+    const { pan, world } = rig({
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "none" },
+    });
+    const orch = await pan.orchestrate({ cwd: "/work", text: "FAST boss" });
+    const orchNotices = () =>
+      world.sent.filter(
+        (m) => `${m.provider}:${m.nativeId}` === orch.id && m.text.startsWith("[pan]"),
+      );
+
+    const stderrLines: string[] = [];
+    const stderrSpy = spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      stderrLines.push(String(chunk));
+      return true;
+    });
+    try {
+      world.failNextSend.add(orch.id);
+      const w1 = await pan.start({
+        agents: [{ profile: "codex" }],
+        cwd: "/work",
+        text: "FAST retry me",
+        parentId: orch.id,
+      });
+      const w1Id = w1.sessions[0]?.id ?? "";
+      await Bun.sleep(120);
+      expect(orchNotices()).toHaveLength(0);
+      expect(stderrLines.join("")).toContain(orch.id);
+      expect(stderrLines.join("")).toContain("send failed");
+
+      // Does not spin-retry while idle; retries once the orchestrator next settles
+      await Bun.sleep(100);
+      expect(orchNotices()).toHaveLength(0);
+      await pan.send({ ids: [orch.id], text: "FAST next turn" });
+      await Bun.sleep(100);
+      expect(orchNotices()).toHaveLength(1);
+      expect(orchNotices()[0]?.text).toContain(w1Id);
+      expect(orchNotices()[0]?.text).toContain("codex heard: FAST retry me");
+    } finally {
+      stderrSpy.mockRestore();
+      await pan.dispose();
+    }
+  });
+
+  test("handoff from an orchestrator promotes target to an independent root orchestrator and transfers workers and queued updates", async () => {
+    const { pan, world, handle } = rig({
+      panchestrator: {
+        profile: "agy",
+        maxAgents: 2,
+        allowedProfiles: ["codex", "claude"],
+        worktree: "none",
+      },
+    });
+    const orch1 = await pan.orchestrate({ cwd: "/work", text: "SLOW ship release" });
+    const wDetached = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST detached worker",
+      parentId: orch1.id,
+    });
+    const wDetachedId = wDetached.sessions[0]?.id ?? "";
+    await pan.release(wDetachedId);
+
+    const wLive = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "SLOW still running",
+      parentId: orch1.id,
+    });
+    const wLiveId = wLive.sessions[0]?.id ?? "";
+
+    // wQueued finishes while orch1 is still mid-turn (SLOW_MS = 300), so its update queues in WorkerNotifier
+    const wQueued = await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "FAST queued update",
+      parentId: orch1.id,
+    });
+    const wQueuedId = wQueued.sessions[0]?.id ?? "";
+    await Bun.sleep(20);
+
+    // Handoff from orch1 succeeds even while maxAgents (2) is full, and targets a profile outside allowedProfiles ("agy") or inside ("claude")
+    const orch2 = await pan.handoff({
+      from: orch1.id,
+      to: "claude",
+      instruction: "FAST continue coordinating",
+    });
+    const orch2Token = tokenOf(world);
+    expect(orch2.orchestrator).toBe(true);
+    expect(orch2.parentId).toBeNull();
+    expect(orch2.name).toBe(orch1.name);
+
+    const orch2Prompt =
+      world.sent.find((m) => `${m.provider}:${m.nativeId}` === orch2.id)?.text ?? "";
+    expect(orch2Prompt).toContain("<orchestrator>");
+    expect(orch2Prompt).toContain("at most 2 live worker(s)");
+    expect(orch2Prompt).toContain("allowed profiles: codex, claude.");
+    expect(orch2Prompt).toContain("<previous_conversation>");
+    expect(orch2Prompt).toContain(wLiveId);
+    expect(orch2Prompt).toContain(wQueuedId);
+
+    // Transcript strips the <orchestrator> wrapper just like orchestrate()
+    const detail = await pan.detail(orch2.id);
+    const firstUser = detail.items.find((i) => i.kind === "user");
+    expect(firstUser?.kind === "user" ? firstUser.text : "").not.toContain("<orchestrator>");
+
+    // Live and detached workers reparented to orch2
+    expect((await pan.detail(wLiveId)).session.parentId).toBe(orch2.id);
+    expect((await pan.detail(wQueuedId)).session.parentId).toBe(orch2.id);
+    expect((await pan.detail(wDetachedId)).session.parentId).toBe(orch2.id);
+
+    // Policy (maxAgents: 2, allowedProfiles) enforced on orch2 including transferred live workers
+    const over = await callTool(handle, orch2Token, "start_sessions", {
+      agents: [{ profile: "codex" }],
+      prompt: "FAST over limit",
+    });
+    expect(over.isError).toBe(true);
+    expect(over.text).toContain("maxAgents");
+
+    // Queued update for wQueued and subsequent completion of wLive route to orch2, not orch1
+    await Bun.sleep(360);
+    const noticesFor = (id: string) =>
+      world.sent.filter((m) => `${m.provider}:${m.nativeId}` === id && m.text.startsWith("[pan]"));
+    expect(noticesFor(orch1.id)).toHaveLength(0);
+    const orch2Text = noticesFor(orch2.id)
+      .map((m) => m.text)
+      .join("\n");
+    expect(orch2Text).toContain(wQueuedId);
+    expect(orch2Text).toContain(wLiveId);
+
+    // Releasing orch1 does not touch orch2 or transferred workers; releasing orch2 cascades to them
+    await pan.release(orch1.id);
+    expect(world.alive.has(orch1.id)).toBe(false);
+    expect(world.alive.has(orch2.id)).toBe(true);
+    expect(world.alive.has(wLiveId)).toBe(true);
+    expect(world.alive.has(wQueuedId)).toBe(true);
+
+    // Disallowed profile rejected on orch2 after freeing a slot
+    await pan.release(wQueuedId);
+    const badProfile = await callTool(handle, orch2Token, "start_sessions", {
+      agents: [{ profile: "agy" }],
+      prompt: "FAST disallowed",
+    });
+    expect(badProfile.isError).toBe(true);
+    expect(badProfile.text).toContain("allowedProfiles");
+
+    await pan.release(orch2.id);
+    expect(world.alive.has(orch2.id)).toBe(false);
+    expect(world.alive.has(wLiveId)).toBe(false);
+
+    // Failed send on orchestrator handoff cleans up without transferring workers
+    const orch3 = await pan.orchestrate({ cwd: "/work", text: "FAST keep workers" });
+    const keepW = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST stay",
+      parentId: orch3.id,
+    });
+    const keepWId = keepW.sessions[0]?.id ?? "";
+    await expect(
+      pan.handoff({ from: orch3.id, to: "claude", instruction: "BADSEND fail" }),
+    ).rejects.toThrow("send failed");
+    expect((await pan.detail(keepWId)).session.parentId).toBe(orch3.id);
+    expect(world.alive.size).toBe(2);
     await pan.dispose();
   });
 });

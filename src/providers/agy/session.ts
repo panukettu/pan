@@ -13,6 +13,8 @@ import type {
 
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
+import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
+import { appendBridgeNote } from "../../shared/bridge.ts";
 import type {
   DriverSink,
   Handle,
@@ -44,6 +46,16 @@ interface Waiting {
   options: PromptOption[];
   resolve: (response: RequestPermissionResponse) => void;
 }
+
+interface PromptOutcome {
+  error: string | null;
+  retryable: boolean;
+}
+
+const MAX_CONTINUATIONS = 2;
+const RETRYABLE_ERROR = /^INVALID_ARGUMENT \(code 400\): Request contains an invalid argument\.$/u;
+const CONTINUE_PROMPT =
+  "[pan] Your last response was cut off by a backend error (INVALID_ARGUMENT). Check what already ran and continue from where you left off without repeating completed actions.";
 
 type Agent = Awaited<ReturnType<AcpHost["agent"]>>;
 
@@ -111,7 +123,10 @@ export class AgySession implements Handle {
   private agentRef: Agent | null = null;
   private options: SessionConfigOption[] = [];
   private opts: OpenOptions | null = null;
+  /** `instructions.bridge`, until the first turn after opening carries it: a resumed session may never have had it */
+  private pendingBridgeNote: string | null = null;
   private running = false;
+  private turnAbort: AbortController | null = null;
   private unlisten: (() => void) | null = null;
 
   constructor(host: AcpHost, sink: DriverSink) {
@@ -133,7 +148,10 @@ export class AgySession implements Handle {
       this.unlisten = this.host.listen(this.nativeId, {
         update: (n) => this.onUpdate(n),
         permission: async (request, signal) => this.onPermission(request, signal),
-        exit: (error) => this.sink({ type: "exit", error }),
+        exit: (error) => {
+          this.turnAbort?.abort();
+          this.sink({ type: "exit", error });
+        },
       });
       await this.setupOpened(base, opts);
     } finally {
@@ -144,6 +162,7 @@ export class AgySession implements Handle {
   private async setupOpened(base: NewSessionRequest, opts: OpenOptions) {
     try {
       await this.resumeAndConfigure(this.agent(), base, opts);
+      this.pendingBridgeNote = opts.bridge?.instructions || null;
     } catch (error) {
       await this.close();
       throw error;
@@ -159,8 +178,18 @@ export class AgySession implements Handle {
     await Promise.resolve();
   }
 
+  private withBridgeNote(input: Input): Input {
+    const note = this.pendingBridgeNote;
+    if (note === null || input.text.startsWith("/")) {
+      return input;
+    }
+    this.pendingBridgeNote = null;
+    return { ...input, text: appendBridgeNote(input.text, note) };
+  }
+
   async interrupt() {
     this.queue.length = 0;
+    this.turnAbort?.abort();
     await this.agent().notify("session/cancel", { sessionId: this.nativeId });
     for (const id of this.waiting.keys()) {
       this.cancelPrompt(id);
@@ -203,12 +232,22 @@ export class AgySession implements Handle {
   }
 
   async close() {
+    this.queue.length = 0;
+    this.turnAbort?.abort();
     this.unlisten?.();
     for (const waiting of this.waiting.values()) {
       waiting.resolve({ outcome: { outcome: "cancelled" } });
     }
     this.waiting.clear();
-    await Promise.allSettled([this.agent().request("session/close", { sessionId: this.nativeId })]);
+    if (!this.agentRef || !this.nativeId) {
+      return;
+    }
+    await Promise.allSettled([
+      raceTimeout(
+        this.agentRef.request("session/close", { sessionId: this.nativeId }),
+        CLOSE_RPC_TIMEOUT_MS,
+      ),
+    ]);
   }
 
   private async resumeAndConfigure(agent: Agent, base: NewSessionRequest, opts: OpenOptions) {
@@ -286,26 +325,76 @@ export class AgySession implements Handle {
     this.sink({ type: "turn", phase: "started", error: null });
     let error: string | null = null;
     for (let input = this.queue.shift(); input; input = this.queue.shift()) {
-      error = await this.prompt(input);
-      this.timeline.reset();
+      error = await this.runInput(input);
     }
     this.running = false;
     this.sink({ type: "turn", phase: "ended", error });
   }
 
-  private async prompt(input: Input) {
+  private async runInput(input: Input) {
+    const abort = new AbortController();
+    this.turnAbort = abort;
+    try {
+      return await this.runWithContinuations(this.withBridgeNote(input), abort.signal);
+    } finally {
+      if (this.turnAbort === abort) {
+        this.turnAbort = null;
+      }
+    }
+  }
+
+  private async runWithContinuations(input: Input, signal: AbortSignal) {
+    let current = input;
+    for (let continuations = 0; ; continuations += 1) {
+      const outcome = await this.prompt(current, signal);
+      this.timeline.reset();
+      if (!this.shouldContinue(outcome, continuations, signal)) {
+        return outcome.error;
+      }
+      this.sink({
+        type: "item",
+        item: notice(`Continuing after backend error (${continuations + 1}/${MAX_CONTINUATIONS})`),
+      });
+      current = { text: CONTINUE_PROMPT };
+    }
+  }
+
+  private shouldContinue(outcome: PromptOutcome, continuations: number, signal: AbortSignal) {
+    return (
+      outcome.retryable &&
+      continuations < MAX_CONTINUATIONS &&
+      !signal.aborted &&
+      this.queue.length === 0
+    );
+  }
+
+  private async prompt(input: Input, signal: AbortSignal): Promise<PromptOutcome> {
     try {
       const prompt = await promptBlocks(input);
       const response = await this.agent().request("session/prompt", {
         sessionId: this.nativeId,
         prompt,
       });
-      return response.stopReason === "refusal" ? "refused" : null;
+      return this.promptOutcome(response.stopReason, signal);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.sink({ type: "item", item: notice(message, "error") });
-      return message;
+      return { error: message, retryable: false };
     }
+  }
+
+  private promptOutcome(stopReason: string, signal: AbortSignal): PromptOutcome {
+    if (signal.aborted || stopReason === "cancelled") {
+      return { error: null, retryable: false };
+    }
+    if (stopReason === "refusal") {
+      return { error: "refused", retryable: false };
+    }
+    const agentError = this.timeline.terminalError();
+    if (agentError) {
+      return { error: agentError, retryable: RETRYABLE_ERROR.test(agentError) };
+    }
+    return { error: null, retryable: false };
   }
 
   private async onPermission(
