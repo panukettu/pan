@@ -16,6 +16,7 @@ import { isIsolated, panHome, profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, raceTimeout, spawnLines, stopProc } from "../../core/proc.ts";
+import { BRIDGE_INSTRUCTIONS } from "../../shared/bridge.ts";
 import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
 import type {
@@ -169,7 +170,7 @@ export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: 
     args.push("--no-session-persistence");
   }
   if (mcpConfigPath) {
-    args.push("--mcp-config", mcpConfigPath);
+    args.push("--mcp-config", mcpConfigPath, "--append-system-prompt", BRIDGE_INSTRUCTIONS);
   }
   return [...args, ...(opts.profile.args ?? [])];
 }

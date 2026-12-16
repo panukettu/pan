@@ -417,9 +417,12 @@ function promptText(params: Record<string, unknown>) {
   return blocks.find((b) => b.type === "text")?.text ?? "";
 }
 
-async function waitForTurnEnd(events: DriverEvent[]) {
+async function waitForTurnEnd(events: DriverEvent[], count = 1) {
   const deadline = Date.now() + 2000;
-  while (!events.some((e) => e.type === "turn" && e.phase === "ended") && Date.now() < deadline) {
+  while (
+    events.filter((e) => e.type === "turn" && e.phase === "ended").length < count &&
+    Date.now() < deadline
+  ) {
     await Bun.sleep(5);
   }
 }
@@ -634,4 +637,80 @@ test("AgySession.close clears queued prompts and bounds a hung session/close RPC
     .filter((c) => c.method === "session/prompt")
     .map((c) => promptText(c.params));
   expect(prompts).toEqual(["first"]);
+});
+
+test("bridged AgySession appends pan-bridge note once on first non-slash turn and strips it from live, history, and summaries", async () => {
+  const sent: string[] = [];
+  let replayListener: AcpListener | null = null;
+  const { host } = fakeHost((method, params) => {
+    if (method === "session/prompt") {
+      sent.push(promptText(params));
+      return { stopReason: "end_turn" };
+    }
+    if (method === "session/load") {
+      for (const text of sent) {
+        replayListener?.update({
+          sessionId: "s1",
+          update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } },
+        } as SessionNotification);
+        replayListener?.update({
+          sessionId: "s1",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } },
+        } as SessionNotification);
+      }
+      return {};
+    }
+    return { sessionId: "s1" };
+  });
+  const baseListen = host.listen.bind(host);
+  host.listen = (id: string, listener: AcpListener) => {
+    replayListener = listener;
+    return baseListen(id, listener);
+  };
+
+  const dbPath = path.join(tempHome(), "summaries.db");
+  const db = new Database(dbPath);
+  db.exec(`CREATE TABLE conversation_summaries (
+    conversation_id TEXT, title TEXT, preview TEXT, agent_name TEXT,
+    parent_conversation_id TEXT, workspace_uris TEXT, last_modified_time TEXT,
+    status TEXT, not_fully_idle INTEGER, step_count INTEGER
+  )`);
+
+  const driver = agyDriver({ host: () => host, summaries: dbPath });
+  const events: DriverEvent[] = [];
+  const bridge = { url: "http://127.0.0.1:7433/mcp", headers: { "x-pan-session": "s1" } };
+  const handle = await driver.open(
+    { ...openOptions({ id: "agy", provider: "agy" }), bridge },
+    (e) => events.push(e),
+  );
+
+  await handle.send({ text: "/compact" });
+  await waitForTurnEnd(events, 1);
+  await handle.send({ text: "Use codex to review" });
+  await waitForTurnEnd(events, 2);
+  await handle.send({ text: "Follow up" });
+  await waitForTurnEnd(events, 3);
+  await handle.close();
+
+  expect(sent[0]).toBe("/compact");
+  expect(sent[1]).toContain("Use codex to review");
+  expect(sent[1]).toContain("<pan-bridge>");
+  expect(sent[1]).toContain("start_sessions");
+  expect(sent[2]).toBe("Follow up");
+
+  const liveUsers = events.flatMap((e) =>
+    e.type === "item" && e.item.kind === "user" ? [e.item.text] : [],
+  );
+  expect(liveUsers).toEqual(["/compact", "Use codex to review", "Follow up"]);
+
+  const history = await driver.history("s1", "/w");
+  const replayedUsers = history.flatMap((i) => (i.kind === "user" ? [i.text] : []));
+  expect(replayedUsers).toEqual(["/compact", "Use codex to review", "Follow up"]);
+
+  db.query(
+    `INSERT INTO conversation_summaries VALUES ('s1', '', ?, NULL, NULL, '["file:///w"]', '2026-01-01T00:00:00Z', 'IDLE', 0, 1)`,
+  ).run(`${sent[1]?.slice(0, 45)}`);
+  db.close();
+  const listed = await driver.list();
+  expect(listed[0]?.title).toBe("Use codex to review");
 });

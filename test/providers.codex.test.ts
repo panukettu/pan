@@ -381,3 +381,42 @@ test("CodexSession.close bounds hung turn/interrupt and thread/unsubscribe RPCs"
   expect(methods).toContain("turn/interrupt");
   expect(methods).toContain("thread/unsubscribe");
 });
+
+test("CodexSession passes developerInstructions only when the MCP bridge is attached", async () => {
+  const calls: [string, Record<string, unknown>][] = [];
+  const host = {
+    isRunning: () => true,
+    request: async (method: string, params: Record<string, unknown>) => {
+      calls.push([method, params]);
+      if (method === "thread/start" || method === "thread/resume") {
+        return { thread: { id: "t-bridge" }, model: "gpt-5" };
+      }
+      if (method === "skills/list" || method === "model/list") {
+        return { data: [], nextCursor: null };
+      }
+      return {};
+    },
+    listen: () => () => undefined,
+  } as unknown as CodexHost;
+
+  const bridge = { url: "http://127.0.0.1:7433/mcp", headers: { "x-pan-session": "s1" } };
+  const profile = { id: "codex", provider: "codex" as const };
+
+  const started = new CodexSession(host, () => undefined);
+  await started.open({ ...openOptions(profile), bridge });
+  expect(calls.find(([m]) => m === "thread/start")?.[1]["developerInstructions"]).toContain(
+    "start_sessions",
+  );
+
+  calls.length = 0;
+  const resumed = new CodexSession(host, () => undefined);
+  await resumed.open({ ...openOptions(profile), bridge, resume: "t-bridge" });
+  expect(calls.find(([m]) => m === "thread/resume")?.[1]["developerInstructions"]).toContain(
+    "start_sessions",
+  );
+
+  calls.length = 0;
+  const unbridged = new CodexSession(host, () => undefined);
+  await unbridged.open(openOptions(profile));
+  expect(calls.find(([m]) => m === "thread/start")?.[1]["developerInstructions"]).toBeUndefined();
+});

@@ -17,7 +17,12 @@ interface McpReply {
   id?: number | null;
   method?: string;
   params?: { progressToken?: string | number; progress?: number };
-  result?: { protocolVersion?: string; tools?: { name: string }[]; content?: { text: string }[] };
+  result?: {
+    protocolVersion?: string;
+    instructions?: string;
+    tools?: { name: string }[];
+    content?: { text: string }[];
+  };
   error?: { code: number };
 }
 
@@ -109,6 +114,10 @@ describe("MCP Streamable HTTP server", () => {
     const plain = await send(handle, token, rpc(2, "ping"), "application/json");
     expect(plain.response.headers.get("content-type")).toStartWith("application/json");
     expect(plain.replies[0]?.result).toEqual({});
+
+    const init = await send(handle, token, rpc(3, "initialize"), "application/json");
+    expect(init.replies[0]?.result?.instructions).toContain("start_sessions");
+    expect(init.replies[0]?.result?.instructions).toContain("ask_agents");
 
     const get = await handle(new Request("http://127.0.0.1:7433/mcp", { method: "GET" }), token);
     expect(get.status).toBe(405);

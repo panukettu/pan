@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { stripBridgePreview } from "../../shared/bridge.ts";
 import type { NativeSession } from "../../types.ts";
 
 export const AGY_SUMMARIES = nodePath.join(
@@ -59,7 +60,8 @@ function parseTimestamp(raw: string | null) {
 
 function summaryTitle(row: SummaryRow, parent: string | undefined) {
   const fallback = parent ? (row.agent_name ?? "sub-agent") : "(untitled)";
-  return row.title || row.preview || fallback;
+  const preview = row.preview ? stripBridgePreview(row.preview) : "";
+  return row.title || preview || fallback;
 }
 
 function summarySession(row: SummaryRow): NativeSession {

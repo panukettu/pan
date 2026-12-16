@@ -72,6 +72,8 @@ test("claude passes MCP bridge config via a 0600 file instead of exposing the be
     await handle.send({ text: "ARGS" });
     const argv = await rec.reply(1);
     expect(argv).not.toContain("secret-daemon-token");
+    expect(argv).toContain("--append-system-prompt");
+    expect(argv).toContain("start_sessions");
     const match = /--mcp-config\s+(\S+)/u.exec(argv);
     const configPath = match?.[1] ?? "";
     expect(existsSync(configPath)).toBe(true);

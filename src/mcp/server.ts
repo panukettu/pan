@@ -1,3 +1,4 @@
+import { BRIDGE_INSTRUCTIONS } from "../shared/bridge.ts";
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type { McpHandler, PanApi } from "../types.ts";
@@ -62,6 +63,7 @@ async function initialize(params: Params) {
     protocolVersion,
     capabilities: { tools: {} },
     serverInfo: { name: "pan", version: VERSION },
+    instructions: BRIDGE_INSTRUCTIONS,
   });
 }
 

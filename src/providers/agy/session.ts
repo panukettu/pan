@@ -14,6 +14,7 @@ import type {
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
+import { appendBridgeNote } from "../../shared/bridge.ts";
 import type {
   DriverSink,
   Handle,
@@ -122,6 +123,7 @@ export class AgySession implements Handle {
   private agentRef: Agent | null = null;
   private options: SessionConfigOption[] = [];
   private opts: OpenOptions | null = null;
+  private pendingBridgeNote = false;
   private running = false;
   private turnAbort: AbortController | null = null;
   private unlisten: (() => void) | null = null;
@@ -159,6 +161,7 @@ export class AgySession implements Handle {
   private async setupOpened(base: NewSessionRequest, opts: OpenOptions) {
     try {
       await this.resumeAndConfigure(this.agent(), base, opts);
+      this.pendingBridgeNote = Boolean(opts.bridge);
     } catch (error) {
       await this.close();
       throw error;
@@ -167,11 +170,19 @@ export class AgySession implements Handle {
 
   async send(input: Input) {
     this.sink({ type: "item", item: textItem("user", input.text) });
-    this.queue.push(input);
+    this.queue.push(this.withBridgeNote(input));
     if (!this.running) {
       void this.drain();
     }
     await Promise.resolve();
+  }
+
+  private withBridgeNote(input: Input): Input {
+    if (!this.pendingBridgeNote || input.text.startsWith("/")) {
+      return input;
+    }
+    this.pendingBridgeNote = false;
+    return { ...input, text: appendBridgeNote(input.text) };
   }
 
   async interrupt() {

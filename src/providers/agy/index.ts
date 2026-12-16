@@ -2,6 +2,7 @@ import type { ListSessionsResponse } from "@agentclientprotocol/sdk";
 
 import { profileEnv } from "../../core/config.ts";
 import { run } from "../../core/proc.ts";
+import { stripBridgePreview } from "../../shared/bridge.ts";
 import type { Driver, NativeSession, Profile, UsageReport, UsageWindow } from "../../types.ts";
 import { listSummaries, runningConversations } from "./busy.ts";
 import { AgyHistory } from "./history.ts";
@@ -57,9 +58,10 @@ const MAX_PAGES = 100;
 type Listed = ListSessionsResponse["sessions"][number];
 
 function nativeOf(s: Listed, busy: Set<string>): NativeSession {
+  const title = s.title ? stripBridgePreview(s.title) : "";
   return {
     nativeId: s.sessionId,
-    title: s.title ?? "(untitled)",
+    title: title || "(untitled)",
     lastMessage: "",
     cwd: s.cwd,
     updatedAt: s.updatedAt ? Date.parse(s.updatedAt) : 0,

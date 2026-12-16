@@ -1,5 +1,6 @@
 import { notice, textItem } from "../../core/items.ts";
 import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
+import { BRIDGE_INSTRUCTIONS } from "../../shared/bridge.ts";
 import { clip } from "../../shared/text.ts";
 import type {
   DriverPrompt,
@@ -112,6 +113,7 @@ function threadParams(opts: OpenOptions) {
     model: opts.model ?? opts.profile.model ?? null,
     ...(opts.readOnly ? READ_ONLY : POLICIES[opts.permissions]),
     config,
+    ...(opts.bridge ? { developerInstructions: BRIDGE_INSTRUCTIONS } : {}),
   };
 }
 
