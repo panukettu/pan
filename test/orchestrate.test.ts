@@ -932,4 +932,127 @@ describe("panchestrator core and MCP", () => {
       await pan.dispose();
     }
   });
+
+  test("handoff from an orchestrator promotes target to an independent root orchestrator and transfers workers and queued updates", async () => {
+    const { pan, world, handle } = rig({
+      panchestrator: {
+        profile: "agy",
+        maxAgents: 2,
+        allowedProfiles: ["codex", "claude"],
+        worktree: "none",
+      },
+    });
+    const orch1 = await pan.orchestrate({ cwd: "/work", text: "SLOW ship release" });
+    const wDetached = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST detached worker",
+      parentId: orch1.id,
+    });
+    const wDetachedId = wDetached.sessions[0]?.id ?? "";
+    await pan.release(wDetachedId);
+
+    const wLive = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "SLOW still running",
+      parentId: orch1.id,
+    });
+    const wLiveId = wLive.sessions[0]?.id ?? "";
+
+    // wQueued finishes while orch1 is still mid-turn (SLOW_MS = 300), so its update queues in WorkerNotifier
+    const wQueued = await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "FAST queued update",
+      parentId: orch1.id,
+    });
+    const wQueuedId = wQueued.sessions[0]?.id ?? "";
+    await Bun.sleep(20);
+
+    // Handoff from orch1 succeeds even while maxAgents (2) is full, and targets a profile outside allowedProfiles ("agy") or inside ("claude")
+    const orch2 = await pan.handoff({
+      from: orch1.id,
+      to: "claude",
+      instruction: "FAST continue coordinating",
+    });
+    const orch2Token = tokenOf(world);
+    expect(orch2.orchestrator).toBe(true);
+    expect(orch2.parentId).toBeNull();
+    expect(orch2.name).toBe(orch1.name);
+
+    const orch2Prompt =
+      world.sent.find((m) => `${m.provider}:${m.nativeId}` === orch2.id)?.text ?? "";
+    expect(orch2Prompt).toContain("<orchestrator>");
+    expect(orch2Prompt).toContain("at most 2 live worker(s)");
+    expect(orch2Prompt).toContain("allowed profiles: codex, claude.");
+    expect(orch2Prompt).toContain("<previous_conversation>");
+    expect(orch2Prompt).toContain(wLiveId);
+    expect(orch2Prompt).toContain(wQueuedId);
+
+    // Transcript strips the <orchestrator> wrapper just like orchestrate()
+    const detail = await pan.detail(orch2.id);
+    const firstUser = detail.items.find((i) => i.kind === "user");
+    expect(firstUser?.kind === "user" ? firstUser.text : "").not.toContain("<orchestrator>");
+
+    // Live and detached workers reparented to orch2
+    expect((await pan.detail(wLiveId)).session.parentId).toBe(orch2.id);
+    expect((await pan.detail(wQueuedId)).session.parentId).toBe(orch2.id);
+    expect((await pan.detail(wDetachedId)).session.parentId).toBe(orch2.id);
+
+    // Policy (maxAgents: 2, allowedProfiles) enforced on orch2 including transferred live workers
+    const over = await callTool(handle, orch2Token, "start_sessions", {
+      agents: [{ profile: "codex" }],
+      prompt: "FAST over limit",
+    });
+    expect(over.isError).toBe(true);
+    expect(over.text).toContain("maxAgents");
+
+    // Queued update for wQueued and subsequent completion of wLive route to orch2, not orch1
+    await Bun.sleep(360);
+    const noticesFor = (id: string) =>
+      world.sent.filter((m) => `${m.provider}:${m.nativeId}` === id && m.text.startsWith("[pan]"));
+    expect(noticesFor(orch1.id)).toHaveLength(0);
+    const orch2Text = noticesFor(orch2.id)
+      .map((m) => m.text)
+      .join("\n");
+    expect(orch2Text).toContain(wQueuedId);
+    expect(orch2Text).toContain(wLiveId);
+
+    // Releasing orch1 does not touch orch2 or transferred workers; releasing orch2 cascades to them
+    await pan.release(orch1.id);
+    expect(world.alive.has(orch1.id)).toBe(false);
+    expect(world.alive.has(orch2.id)).toBe(true);
+    expect(world.alive.has(wLiveId)).toBe(true);
+    expect(world.alive.has(wQueuedId)).toBe(true);
+
+    // Disallowed profile rejected on orch2 after freeing a slot
+    await pan.release(wQueuedId);
+    const badProfile = await callTool(handle, orch2Token, "start_sessions", {
+      agents: [{ profile: "agy" }],
+      prompt: "FAST disallowed",
+    });
+    expect(badProfile.isError).toBe(true);
+    expect(badProfile.text).toContain("allowedProfiles");
+
+    await pan.release(orch2.id);
+    expect(world.alive.has(orch2.id)).toBe(false);
+    expect(world.alive.has(wLiveId)).toBe(false);
+
+    // Failed send on orchestrator handoff cleans up without transferring workers
+    const orch3 = await pan.orchestrate({ cwd: "/work", text: "FAST keep workers" });
+    const keepW = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "FAST stay",
+      parentId: orch3.id,
+    });
+    const keepWId = keepW.sessions[0]?.id ?? "";
+    await expect(
+      pan.handoff({ from: orch3.id, to: "claude", instruction: "BADSEND fail" }),
+    ).rejects.toThrow("send failed");
+    expect((await pan.detail(keepWId)).session.parentId).toBe(orch3.id);
+    expect(world.alive.size).toBe(2);
+    await pan.dispose();
+  });
 });

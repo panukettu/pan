@@ -242,6 +242,10 @@ export class Store {
     this.db.query("update sessions set policy = ?2 where id = ?1").run(id, JSON.stringify(policy));
   }
 
+  reparentChildren(fromId: string, toId: string) {
+    this.db.query("update sessions set parent_id = ?2 where parent_id = ?1").run(fromId, toId);
+  }
+
   dropMeta(id: string) {
     this.db.query("delete from sessions where id = ?1").run(id);
   }

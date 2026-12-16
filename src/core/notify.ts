@@ -98,6 +98,17 @@ export class WorkerNotifier {
     this.pending.delete(rootId);
   }
 
+  transfer(fromId: string, toId: string) {
+    const batch = this.pending.get(fromId);
+    this.drop(fromId);
+    if (!batch || batch.size === 0) {
+      return;
+    }
+    for (const entry of batch.values()) {
+      this.enqueue(toId, entry);
+    }
+  }
+
   dispose() {
     for (const timer of this.timers.values()) {
       clearTimeout(timer);

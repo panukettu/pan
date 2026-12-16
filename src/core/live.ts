@@ -327,6 +327,11 @@ export class LiveSession {
     this.publishInfo();
   }
 
+  setParent(parentId: string | null) {
+    this.info = { ...this.info, parentId };
+    this.publishInfo();
+  }
+
   setArchived(archived: boolean) {
     this.info = { ...this.info, archived };
     this.publishInfo();

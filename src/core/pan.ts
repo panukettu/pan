@@ -1003,12 +1003,102 @@ export class Pan implements PanClient {
   async handoff(req: HandoffRequest) {
     const source = await this.contextOf(req.from, this.config.handoffChars);
     const target = this.profile(req.to);
+    if (source.session.orchestrator) {
+      return this.handoffOrchestrator(source, target, req);
+    }
     const live = await this.openHandoffReserved(source, target, req.permissions);
     const git = await gitSnapshot(source.session.cwd);
     await live.send({
       text: handoffPrompt(this.config.instructions, { ...source, git }, target.id, req.instruction),
     });
     return live.info;
+  }
+
+  private async handoffOrchestrator(source: ContextSource, target: Profile, req: HandoffRequest) {
+    if (!this.bridge) {
+      throw new Error("panchestrator requires bridge: true");
+    }
+    const policy = this.policyOf(source.session.id);
+    const live = await this.open({
+      profile: target,
+      cwd: source.session.cwd,
+      resume: null,
+      permissions: req.permissions ?? source.session.permissions ?? this.config.permissions,
+      model: null,
+      ephemeral: false,
+      readOnly: false,
+      groupId: null,
+      parentId: null,
+      orchestrator: true,
+    });
+    return this.launchOrchestratorHandoff(live, source, policy, req.instruction);
+  }
+
+  private async launchOrchestratorHandoff(
+    live: LiveSession,
+    source: ContextSource,
+    policy: OrchestratorPolicy,
+    instruction: string,
+  ) {
+    this.initOrchestratorHandoffMeta(live, source.session, policy);
+    try {
+      const prompt = await this.orchestratorHandoffPrompt(live, source, policy, instruction);
+      await live.send({ text: prompt });
+      this.transferWorkers(source.session.id, live.info.id);
+      return live.info;
+    } catch (error) {
+      this.policies.delete(live.info.id);
+      await this.releaseLive(live);
+      throw error;
+    }
+  }
+
+  private initOrchestratorHandoffMeta(
+    live: LiveSession,
+    source: SessionInfo,
+    policy: OrchestratorPolicy,
+  ) {
+    if (source.name) {
+      this.store.setName(live.info.id, source.name);
+      live.rename(source.name);
+    }
+    this.policies.set(live.info.id, policy);
+    this.store.setPolicy(live.info.id, policy);
+  }
+
+  private async orchestratorHandoffPrompt(
+    live: LiveSession,
+    source: ContextSource,
+    policy: OrchestratorPolicy,
+    instruction: string,
+  ) {
+    const git = await gitSnapshot(source.session.cwd);
+    const workers = attachedDescendants(source.session.id, this.live, this.store).map(
+      (w) => w.info,
+    );
+    const task = handoffPrompt(
+      this.config.instructions,
+      { ...source, git, workers },
+      live.info.profile,
+      instruction,
+    );
+    const profiles = policy.allowedProfiles ?? this.config.profiles.map((p) => p.id);
+    return orchestratePrompt(this.config.instructions, {
+      task,
+      maxAgents: policy.maxAgents,
+      profiles,
+      worktree: policy.worktree,
+    });
+  }
+
+  private transferWorkers(fromId: string, toId: string) {
+    this.store.reparentChildren(fromId, toId);
+    for (const session of this.live.values()) {
+      if (session.info.parentId === fromId) {
+        session.setParent(toId);
+      }
+    }
+    this.notifier.transfer(fromId, toId);
   }
 
   private async withRestored<T>(id: string, fn: (tree: Worktree | undefined) => Promise<T>) {

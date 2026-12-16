@@ -16,6 +16,8 @@ export interface ContextSource {
   budget: number;
   /** `git status --short --branch` of the working folder, when it is a git repo */
   git?: string | null;
+  /** live workers transferred on an orchestrator handoff */
+  workers?: SessionInfo[];
 }
 
 const GIT_LINES = 40;
@@ -50,6 +52,14 @@ function gitBlock(source: ContextSource) {
   return source.git ? [`<git_status>\n${source.git}\n</git_status>`] : [];
 }
 
+function workersBlock(workers: SessionInfo[] | undefined) {
+  if (!workers || workers.length === 0) {
+    return [];
+  }
+  const lines = workers.map((w) => `- ${w.id} (${w.profile}, ${w.state}, ${w.cwd})`);
+  return [`<active_workers>\n${lines.join("\n")}\n</active_workers>`];
+}
+
 function header(source: ContextSource) {
   const { session } = source;
   return `Session: ${session.title} (${session.profile}, ${session.id})\nWorking folder: ${session.cwd}`;
@@ -66,6 +76,7 @@ export function handoffPrompt(
     `Previous agent: ${source.session.profile}. You are ${targetProfile}.`,
     header(source),
     ...gitBlock(source),
+    ...workersBlock(source.workers),
     "<previous_conversation>",
     renderTranscript(source.items, source.budget),
     "</previous_conversation>",
