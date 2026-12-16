@@ -149,7 +149,7 @@ const client = await connect({ url: "ws://127.0.0.1:7433/ws", token }, { events:
 - `filter`: initial TUI list filter, in `/filter` syntax; `/filter --set-default` writes it, `--clear-default` and `--clear` remove it.
 - `handyman`: utility model defaults (`profile`, optional `model`, optional `effort`; default `{ "profile": "claude", "model": "haiku" }`) used ephemerally by `curate` and `enhance`.
 - `instructions`: the static prompt text pan sends to agents; pan adds the dynamic parts (context, limits, the question) around it. Every key defaults as in `schemas/config.schema.json`.
-  - `curator`: the naming instructions `curate` sends before the session's context; change it to change the name's format. The reply's first line becomes the name; a `category: NAME` line (asked for by the TUI) picks the category.
+  - `curator`: the naming instructions `curate` sends before the session's context (its metadata and the transcript's last 4000 characters); change it to change the name's format. The reply's first line becomes the name; a `category: NAME` line (asked for by the TUI) picks the category.
   - `ask`: appended to every `ask` and `consult` prompt. Those run with full permissions, so this text is all that keeps them from editing.
   - `consult`, `consultQuestion`: opens a consult prompt; the question used when none is given.
   - `handoff`, `handoffTask`: opens a handoff prompt; the task used when none is given.

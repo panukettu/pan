@@ -1231,7 +1231,7 @@ describe("pan core over the websocket API", () => {
     }
   });
 
-  test("curate renames non-archived sessions via handyman ephemerally and enhance rewrites drafts", async () => {
+  test("curate renames non-archived sessions via handyman ephemerally from the transcript's end, and enhance rewrites drafts", async () => {
     const home = tempHome();
     const fakes = fakeDrivers();
     const now = Date.now();
@@ -1247,7 +1247,11 @@ describe("pan core over the websocket API", () => {
         context: null,
         busyElsewhere: false,
       },
-      items: [{ id: "u1", kind: "user", text: "debug oauth token refresh", at: now }],
+      items: [
+        { id: "u1", kind: "user", text: "can you change the working dir", at: now },
+        { id: "a1", kind: "assistant", text: "worktree chatter ".repeat(300), at: now },
+        { id: "u2", kind: "user", text: "debug oauth token refresh", at: now },
+      ],
     });
     fakes.world.saved.set("codex:s2", {
       session: {
@@ -1347,7 +1351,10 @@ describe("pan core over the websocket API", () => {
       expect(categorized.entries).toEqual([
         { id: "codex:s1", name: "OAuth refresh", category: "auth", error: null },
       ]);
-      expect(fakes.world.sent.at(-1)?.text).toStartWith("Name this session.");
+      const prompt = fakes.world.sent.at(-1)?.text ?? "";
+      expect(prompt).toStartWith("Name this session.");
+      expect(prompt).toContain("debug oauth token refresh\n</transcript_tail>");
+      expect(prompt).not.toContain("working dir");
 
       const rewritten = await core.enhance({ draft: "fix auth", cwd: "/repo/app" });
       expect(rewritten).toBe("Fix the OAuth token refresh bug in src/auth.ts");

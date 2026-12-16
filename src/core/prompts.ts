@@ -1,6 +1,6 @@
 import nodePath from "node:path";
 
-import { renderTranscript, renderTranscriptHead } from "../shared/text.ts";
+import { renderTranscript } from "../shared/text.ts";
 import type { AskResult, InstructionsConfig, Item, SessionInfo, WorktreeMode } from "../types.ts";
 
 export interface ContextSource {
@@ -153,12 +153,12 @@ export function curatePrompt({ session, items, instructions, categories }: Curat
     `Folder: ${nodePath.basename(session.cwd) || session.cwd}`,
     `Last message: ${session.lastMessage || "(none)"}`,
   ].join("\n");
-  const head = renderTranscriptHead(items, CURATE_TRANSCRIPT_CHARS);
+  const tail = renderTranscript(items, CURATE_TRANSCRIPT_CHARS);
   return [
     instructions,
     ...(categories ? [categoryAsk(categories)] : []),
     meta,
-    ...(head ? [`<transcript_head>\n${head}\n</transcript_head>`] : []),
+    ...(tail ? [`<transcript_tail>\n${tail}\n</transcript_tail>`] : []),
   ].join("\n\n");
 }
 

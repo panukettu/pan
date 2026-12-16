@@ -12,7 +12,15 @@ export function clip(text: string, max: number) {
   return flat.length > max ? `${sliceDetached(flat, max - 1)}…` : flat;
 }
 
-/** Render items as a compact markdown transcript, newest last, within a character budget. */
+/** The last `max` characters of `text`, never splitting a surrogate pair. */
+function sliceEnd(text: string, max: number) {
+  return text.length > max ? DECODER.decode(ENCODER.encode(text.slice(-max))) : text;
+}
+
+/**
+ * Render items as a compact markdown transcript, newest last, within a character budget; a newest item longer than
+ * the budget keeps its end.
+ */
 export function renderTranscript(items: Item[], budget: number) {
   const parts: string[] = [];
   let used = 0;
@@ -22,6 +30,7 @@ export function renderTranscript(items: Item[], budget: number) {
     .filter((line) => line.length > 0);
   for (const line of lines) {
     if (used + line.length > budget) {
+      parts.push(...(parts.length === 0 ? [sliceEnd(line, budget)] : []));
       parts.push("[… earlier conversation omitted …]");
       break;
     }
@@ -29,22 +38,6 @@ export function renderTranscript(items: Item[], budget: number) {
     used += line.length;
   }
   return parts.toReversed().join("\n\n");
-}
-
-/** Render the start of a transcript within a character budget. */
-export function renderTranscriptHead(items: Item[], budget: number) {
-  const parts: string[] = [];
-  let used = 0;
-  const lines = items.map(renderItem).filter((line) => line.length > 0);
-  for (const line of lines) {
-    if (used + line.length > budget) {
-      parts.push(...(parts.length === 0 ? [sliceDetached(line, budget)] : []));
-      break;
-    }
-    parts.push(line);
-    used += line.length;
-  }
-  return parts.join("\n\n");
 }
 
 function renderItem(item: Item) {
