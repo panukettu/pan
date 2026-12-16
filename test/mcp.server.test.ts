@@ -20,7 +20,7 @@ interface McpReply {
   result?: {
     protocolVersion?: string;
     instructions?: string;
-    tools?: { name: string }[];
+    tools?: { name: string; inputSchema?: { properties?: Record<string, unknown> } }[];
     content?: { text: string }[];
   };
   error?: { code: number };
@@ -202,6 +202,10 @@ describe("MCP Streamable HTTP server", () => {
         state: { message: "ship it" },
         questions: { approved: { type: "noul", instructions: "Does the user approve?" } },
       }),
+      call(11, "classify", {
+        state: "ship it",
+        questions: { mood: { type: "choice", criteria: { positive: null, negative: null } } },
+      }),
     ];
     const replies = (
       await Promise.all(requests.map(async (body) => (await send(handle, token, body)).replies))
@@ -221,6 +225,12 @@ describe("MCP Streamable HTTP server", () => {
       "classify",
     ]);
     expect(text(10)).toStartWith("questions must name at least one");
+    const tools = replies.find((r) => r.id === 1)?.result?.tools ?? [];
+    const classifyProps = tools.find((t) => t.name === "classify")?.inputSchema?.properties;
+    expect(classifyProps?.["state"]).toMatchObject({
+      anyOf: [{ type: "string" }, { type: "object" }, { type: "array" }],
+    });
+    expect(JSON.parse(text(11) ?? "{}").answers).toEqual({ mood: { type: "noul", noul: 0.75 } });
     expect(JSON.parse(text(9) ?? "{}")).toEqual({
       model: "jev-test",
       answers: { approved: { type: "noul", noul: 0.75 } },

@@ -259,18 +259,23 @@ async function classify(ctx: ToolContext, args: Record<string, unknown>) {
   return JSON.stringify(result);
 }
 
+/** TypeSafe's text: a string, or structured parts. */
+const TEXT_ANY = [{ type: "string" }, { type: "object" }, { type: "array", items: {} }];
+const TEXT_PROP = { anyOf: [...TEXT_ANY, { type: "null" }] };
+
 const QUESTION_PROP = {
   type: "object",
   properties: {
     type: { type: "string", enum: ["choice", "score", "noul"] },
-    instructions: { type: "string", description: "The one judgment this question makes." },
+    instructions: { ...TEXT_PROP, description: "The one judgment this question makes." },
     criteria: {
       anyOf: [
-        { type: "object", additionalProperties: { type: "string" } },
-        { type: "array", items: { type: "string" } },
+        { type: "object", additionalProperties: TEXT_PROP },
+        { type: "array", items: TEXT_PROP },
+        { type: "null" },
       ],
       description:
-        'choice: {"option": "what it covers"}, 1-255 options; score: ["level 0", "level 1", …], 1-10 levels; noul: optional {"true": "…", "false": "…"}.',
+        'choice: {"option": "what it covers" or null}, 1-255 options; score: ["level 0", "level 1", …], 1-10 levels; noul: optional {"true": "…", "false": "…"}.',
     },
   },
   required: ["type"],
@@ -441,9 +446,9 @@ export const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         state: {
-          type: "object",
+          anyOf: TEXT_ANY,
           description:
-            "What the questions are about, its parts named, e.g. {messages: [{from, text}]}.",
+            "What the questions are about: text, or its parts named, e.g. {messages: [{from, text}]}.",
         },
         questions: { type: "object", minProperties: 1, additionalProperties: QUESTION_PROP },
         model: { type: "string", description: "Defaults to the config's classifierModel." },
