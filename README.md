@@ -104,7 +104,7 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `/new claude,codex,agy TEXT`: starts a group with `permissions` from `/perm`. An agent written `profile/model@effort` (either part optional, e.g. `codex/gpt-6.2-astra@high`) runs its first prompt on that model and effort; one its profile doesn't offer fails, naming the ones it offers.
 - `opt+p` (`π`) / `/chestrator PROMPT`: launches a panchestrator session in the cwd. `opt+p` switches the composer to panchestrator mode with its own draft (`shift+tab` cycles launch permissions, `opt+↑` / `opt+↓` or `hyper+↑` / `hyper+↓` sets max agents, `enter` launches and auto-expands workers, `esc` cancels).
 - `/handoff PROFILE [TEXT]`: continues the selected session's task in a new session on `PROFILE`, in the same folder
-  (its worktree, if it has one). The first message carries the transcript (up to `handoffChars`), `git status`, and
+  (its worktree, if it has one). The first message carries the transcript (up to `handoffChars` verbatim, with earlier overflow summarized by `handyman`), `git status`, and
   `TEXT` as the task (default: continue where the previous agent left off). The new session starts in the `/perm` mode,
   lists indented under its source, and gets selected.
 - `/consult P1,P2 [QUESTION]`: asks the named profiles, with the selected session's transcript (up to `consultChars`), then sends

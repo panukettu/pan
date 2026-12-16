@@ -1,6 +1,6 @@
 import nodePath from "node:path";
 
-import { renderTranscript } from "../shared/text.ts";
+import { renderTranscript, sliceDetached, sliceEnd } from "../shared/text.ts";
 import type {
   AskResult,
   ClassifyQuestion,
@@ -18,6 +18,8 @@ export interface ContextSource {
   git?: string | null;
   /** live workers transferred on an orchestrator handoff */
   workers?: SessionInfo[];
+  /** handyman summary of older conversation omitted past `budget` */
+  summary?: string | null;
 }
 
 const GIT_LINES = 40;
@@ -78,7 +80,7 @@ export function handoffPrompt(
     ...gitBlock(source),
     ...workersBlock(source.workers),
     "<previous_conversation>",
-    renderTranscript(source.items, source.budget),
+    renderTranscript(source.items, source.budget, source.summary),
     "</previous_conversation>",
     `Your task now: ${instruction || inst.handoffTask}`,
   ].join("\n\n");
@@ -220,4 +222,25 @@ export function categoryQuestion(inst: InstructionsConfig, categories: string[])
 
 export function enhancePrompt(inst: InstructionsConfig, draft: string) {
   return [inst.enhance, `<draft>\n${draft}\n</draft>`].join("\n\n");
+}
+
+const COMPACT_HEAD_CHARS = 40_000;
+const COMPACT_TAIL_CHARS = 200_000;
+const COMPACT_INSTRUCTION =
+  "Summarize this earlier portion of a coding conversation for another agent taking over the task. Keep the original goal, key decisions, constraints, file paths, completed work, and rejected approaches. Be concise and factual; output only the summary.";
+
+function boundOmitted(omitted: string) {
+  if (omitted.length <= COMPACT_HEAD_CHARS + COMPACT_TAIL_CHARS) {
+    return omitted;
+  }
+  const head = sliceDetached(omitted, COMPACT_HEAD_CHARS);
+  const tail = sliceEnd(omitted, COMPACT_TAIL_CHARS);
+  return `${head}\n\n[… middle conversation omitted …]\n\n${tail}`;
+}
+
+export function handoffCompactPrompt(omitted: string) {
+  return [
+    COMPACT_INSTRUCTION,
+    `<earlier_conversation>\n${boundOmitted(omitted)}\n</earlier_conversation>`,
+  ].join("\n\n");
 }

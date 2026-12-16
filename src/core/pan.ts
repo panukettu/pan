@@ -9,7 +9,7 @@ import { maskedProfile } from "../shared/env.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
 import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
 import { questionsOf } from "../shared/questions.ts";
-import { clip } from "../shared/text.ts";
+import { clip, splitTranscript } from "../shared/text.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   AnswerRequest,
@@ -109,6 +109,7 @@ import {
   deliveryMessage,
   enhancePrompt,
   gitSnapshot,
+  handoffCompactPrompt,
   NO_CATEGORY,
   handoffPrompt,
   orchestratePrompt,
@@ -1007,11 +1008,36 @@ export class Pan implements PanClient {
       return this.handoffOrchestrator(source, target, req);
     }
     const live = await this.openHandoffReserved(source, target, req.permissions);
-    const git = await gitSnapshot(source.session.cwd);
+    const [git, summary] = await this.handoffExtras(source);
     await live.send({
-      text: handoffPrompt(this.config.instructions, { ...source, git }, target.id, req.instruction),
+      text: handoffPrompt(
+        this.config.instructions,
+        { ...source, git, summary },
+        target.id,
+        req.instruction,
+      ),
     });
     return live.info;
+  }
+
+  private async handoffExtras(source: ContextSource) {
+    return Promise.all([gitSnapshot(source.session.cwd), this.compactOmitted(source)]);
+  }
+
+  private async compactOmitted(source: ContextSource) {
+    const { omitted } = splitTranscript(source.items, source.budget);
+    if (!omitted) {
+      return null;
+    }
+    try {
+      const summary = await this.runHandyman(handoffCompactPrompt(omitted), homedir());
+      return summary || null;
+    } catch (error) {
+      process.stderr.write(
+        `pan: handoff summary failed, omitting earlier conversation: ${errorText(error)}\n`,
+      );
+      return null;
+    }
   }
 
   private async handoffOrchestrator(source: ContextSource, target: Profile, req: HandoffRequest) {
@@ -1072,13 +1098,13 @@ export class Pan implements PanClient {
     policy: OrchestratorPolicy,
     instruction: string,
   ) {
-    const git = await gitSnapshot(source.session.cwd);
+    const [git, summary] = await this.handoffExtras(source);
     const workers = attachedDescendants(source.session.id, this.live, this.store).map(
       (w) => w.info,
     );
     const task = handoffPrompt(
       this.config.instructions,
-      { ...source, git, workers },
+      { ...source, git, workers, summary },
       live.info.profile,
       instruction,
     );

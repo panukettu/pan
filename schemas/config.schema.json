@@ -42,8 +42,8 @@
     "handoffChars": {
       "type": "integer",
       "minimum": 1,
-      "default": 48000,
-      "description": "Most characters of a session's transcript a handoff carries to the next agent."
+      "default": 192000,
+      "description": "Most characters of a session's transcript a handoff carries verbatim to the next agent; earlier overflow is summarized via handyman."
     },
     "classifierModel": {
       "type": "string",

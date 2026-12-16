@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, jest, setSystemTime, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, jest, setSystemTime, spyOn, test } from "bun:test";
 import { mkdirSync, utimesSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 
 import { connect, NotSentError } from "../src/client/client.ts";
-import { INSTRUCTIONS_DEFAULTS } from "../src/core/config.ts";
+import { INSTRUCTIONS_DEFAULTS, loadConfig } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import { Store } from "../src/core/store.ts";
 import { UsageBoard } from "../src/core/usage.ts";
@@ -234,6 +234,131 @@ describe("pan core over the websocket API", () => {
     const brief = world.sent.findLast((s) => s.provider === "agy")?.text ?? "";
     expect(brief).toContain("claude heard: design the parser");
     expect(brief).toContain("Your task now: implement it");
+  });
+
+  test("handoff defaults to 192k chars, skips handyman when fitting, summarizes omitted overflow via handyman, and falls back on handyman failure", async () => {
+    const prevHome = process.env["PAN_HOME"];
+    process.env["PAN_HOME"] = tempHome();
+    try {
+      const defaults = await loadConfig();
+      expect(defaults.handoffChars).toBe(192_000);
+      expect(defaults.handoffChars).toBe(defaults.consultChars);
+    } finally {
+      if (prevHome === undefined) {
+        delete process.env["PAN_HOME"];
+      } else {
+        process.env["PAN_HOME"] = prevHome;
+      }
+    }
+
+    const home = tempHome();
+    const fakes = fakeDrivers();
+    const handymanPrompts: string[] = [];
+    let failHandyman = false;
+    const origOpen = fakes.drivers.claude.open;
+    fakes.drivers.claude.open = async (opts, sink) => {
+      const handle = await origOpen(opts, sink);
+      if (!opts.ephemeral) {
+        return handle;
+      }
+      handle.send = async (input) => {
+        handymanPrompts.push(input.text);
+        if (failHandyman) {
+          throw new Error("handyman unavailable");
+        }
+        const answer = {
+          id: crypto.randomUUID(),
+          kind: "assistant" as const,
+          text: "",
+          at: Date.now(),
+        };
+        sink({ type: "turn", phase: "started", error: null });
+        sink({ type: "item", item: answer });
+        sink({ type: "delta", itemId: answer.id, text: "Goal: migrate auth to OAuth2." });
+        sink({ type: "turn", phase: "ended", error: null });
+      };
+      return handle;
+    };
+    fakes.world.saved.set("codex:short", {
+      session: {
+        nativeId: "short",
+        title: "short",
+        lastMessage: "",
+        cwd: "/work",
+        updatedAt: Date.now(),
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      items: [
+        { id: "u1", kind: "user", text: "short task", at: 1 },
+        { id: "a1", kind: "assistant", text: "short reply", at: 2 },
+      ],
+    });
+    fakes.world.saved.set("codex:long", {
+      session: {
+        nativeId: "long",
+        title: "long",
+        lastMessage: "",
+        cwd: "/work",
+        updatedAt: Date.now(),
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      items: [
+        { id: "u1", kind: "user", text: "ORIGINAL GOAL: migrate auth to OAuth2", at: 1 },
+        { id: "a1", kind: "assistant", text: `early details ${"x".repeat(400)}`, at: 2 },
+        { id: "u2", kind: "user", text: "RECENT TURN: fix token refresh edge case", at: 3 },
+        { id: "a2", kind: "assistant", text: "RECENT REPLY: updated refresh.ts", at: 4 },
+      ],
+    });
+    const core = new Pan({
+      config: testConfig(home, { handoffChars: 200 }),
+      drivers: fakes.drivers,
+    });
+    try {
+      // Fits in handoffChars -> zero handyman calls, verbatim transcript
+      await core.handoff({ from: "codex:short", to: "agy", instruction: "FAST continue" });
+      expect(handymanPrompts).toHaveLength(0);
+      const shortBrief = fakes.world.sent.at(-1)?.text ?? "";
+      expect(shortBrief).toContain("short task");
+      expect(shortBrief).not.toContain("[Summary of earlier conversation]");
+
+      // Overflows handoffChars -> handyman summarizes omitted older prefix, recent tail stays verbatim
+      await core.handoff({ from: "codex:long", to: "agy", instruction: "FAST continue" });
+      expect(handymanPrompts).toHaveLength(1);
+      expect(handymanPrompts[0]).toContain("ORIGINAL GOAL: migrate auth to OAuth2");
+      expect(handymanPrompts[0]).not.toContain("RECENT TURN: fix token refresh edge case");
+      const compactBrief = fakes.world.sent.at(-1)?.text ?? "";
+      expect(compactBrief).toContain(
+        "[Summary of earlier conversation]\nGoal: migrate auth to OAuth2.",
+      );
+      expect(compactBrief).toContain("RECENT TURN: fix token refresh edge case");
+      expect(compactBrief).toContain("RECENT REPLY: updated refresh.ts");
+      expect(compactBrief).not.toContain("earlier conversation omitted");
+
+      // Handyman failure logs to stderr and falls back to mechanical omission without failing handoff
+      failHandyman = true;
+      const stderrLines: string[] = [];
+      const stderrSpy = spyOn(process.stderr, "write").mockImplementation((chunk) => {
+        stderrLines.push(String(chunk));
+        return true;
+      });
+      try {
+        await core.handoff({ from: "codex:long", to: "agy", instruction: "FAST continue" });
+      } finally {
+        stderrSpy.mockRestore();
+      }
+      expect(stderrLines.join("")).toContain("handyman unavailable");
+      const fallbackBrief = fakes.world.sent.at(-1)?.text ?? "";
+      expect(fallbackBrief).toContain("[… earlier conversation omitted …]");
+      expect(fallbackBrief).toContain("RECENT REPLY: updated refresh.ts");
+    } finally {
+      await core.dispose();
+    }
   });
 
   test("consult asks peers with up to consultChars of transcript, full permissions and a no-edit prompt, and delivers the answers back", async () => {

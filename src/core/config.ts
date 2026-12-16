@@ -141,7 +141,7 @@ const DEFAULTS = {
   permissions: "ask",
   askProfile: "codex",
   listRefreshMs: 10_000,
-  handoffChars: 48_000,
+  handoffChars: 192_000,
   consultChars: 192_000,
   classifierModel: "jev-latest",
   worktree: "none",

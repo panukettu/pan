@@ -103,7 +103,7 @@ const client = await connect({ url: "ws://127.0.0.1:7433/ws", token }, { events:
   "bridge": true,
   "askProfile": "codex",
   "listRefreshMs": 10000,
-  "handoffChars": 48000,
+  "handoffChars": 192000,
   "consultChars": 192000,
   "classifierModel": "jev-latest",
   "worktree": "none",
@@ -151,7 +151,7 @@ const client = await connect({ url: "ws://127.0.0.1:7433/ws", token }, { events:
 - `listRefreshMs`: how often the TUI re-reads the session list so sessions started outside pan (a CLI, sub-agents) show up; `0` turns it off.
 - `filter`: initial TUI list filter, in `/filter` syntax; `/filter --set-default` writes it, `--clear-default` and `--clear` remove it.
 - `classifierModel`: the TypeSafe model `classify` and curate's category pick run on (default `jev-latest`); both need `TYPESAFE_API_KEY`.
-- `handyman`: utility model defaults (`profile`, optional `model`, optional `effort`; default `{ "profile": "claude", "model": "haiku" }`) used ephemerally by `curate` and `enhance`.
+- `handyman`: utility model defaults (`profile`, optional `model`, optional `effort`; default `{ "profile": "claude", "model": "haiku" }`) used ephemerally by `curate`, `enhance`, and handoff overflow summaries.
 - `instructions`: the static prompt text pan sends to agents; pan adds the dynamic parts (context, limits, the question) around it. Every key defaults as in `schemas/config.schema.json`.
   - `curator`: the naming instructions `curate` sends before the session's context (its metadata and the user's latest messages, up to 4000 characters); change it to change the name's format. The reply's first line becomes the name; a `category: NAME` line (asked for by the TUI when the classifier is set up) names the new category used when the classifier finds none of the existing ones fits.
   - `ask`: appended to every `ask` and `consult` prompt. Those run with full permissions, so this text is all that keeps them from editing.
