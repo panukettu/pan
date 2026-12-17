@@ -26,8 +26,9 @@ export const COMMANDS = {
   copy: { usage: "[n]", about: "copy a reply as markdown, counting from the latest" },
   timeline: { usage: "", about: "browse the session one step per row" },
   rename: { usage: "[name]", about: "the session's name in the list; alone clears it" },
+  color: { usage: "[color]", about: "tint the current session’s category" },
   category: { usage: "name|--clear", about: "put marked sessions or the selection in a category" },
-  curate: { usage: "filter|all", about: "name matching sessions with the handyman model" },
+  curate: { usage: "filter|all", about: "name and categorize matching sessions" },
   filter: { usage: "[text|profile|2d|n]…", about: "filter the session list" },
   editor: { usage: "", about: "open the folder in your editor" },
   amphetamine: { usage: "[on|off]", about: "keep the host awake" },
@@ -203,7 +204,7 @@ async function perm(route: Route, arg: string) {
   if (!isPermissionMode(arg)) {
     throw new Error(`usage · /perm ${COMMANDS.perm.usage}`);
   }
-  route.setPermissions(arg);
+  route.desk.setPermissions(arg);
   const { detail } = route.desk.snapshot();
   if (detail) {
     await route.desk.api.configure({ id: detail.session.id, permissions: arg });

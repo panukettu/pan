@@ -3,7 +3,8 @@ import { expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 
 import type { Pan } from "../../src/core/pan.ts";
-import type { Item, ToolItem } from "../../src/types.ts";
+import type { DriverSink, Item, ToolItem } from "../../src/types.ts";
+import { fakeDrivers } from "../../test/fake-driver.ts";
 import { withDesk } from "./harness.ts";
 
 const reply = "# report\n\nfound **mint** here\n\n```ts\nconst count = 8\n```";
@@ -84,6 +85,9 @@ test("folded work, hidden failures, timeline navigation and details", async () =
     await message.press("Alt+t");
     const timeline = page.getByRole("region", { name: "timeline" });
     const selected = timeline.locator('[aria-current="true"]');
+    await timeline.getByText("8 tool calls").waitFor();
+    await timeline.getByText("1 failed").waitFor();
+    await page.keyboard.press("e");
     await timeline.getByText("4 more calls").waitFor();
     await timeline.getByText("1 failed").waitFor();
     await page.keyboard.press("Home");
@@ -94,6 +98,10 @@ test("folded work, hidden failures, timeline navigation and details", async () =
     }
     expect(await selected.innerText()).toContain("file-4.ts");
     await timeline.getByText(/secret detail/).waitFor();
+    await page.keyboard.press("e");
+    expect(await selected.innerText()).toContain("8 tool calls");
+    await page.keyboard.press("Enter");
+    await timeline.getByText("src/file-4.ts").waitFor();
     await page.keyboard.press("Escape");
     await timeline.waitFor({ state: "hidden" });
     expect(await message.inputValue()).toBe("draft");
@@ -165,8 +173,11 @@ test("the timeline pages through a long step, pins it during updates and End fol
     await timeline.getByText("codex heard: FAST one").waitFor();
     expect(await selected.innerText()).toContain("mint here");
     await page.keyboard.press("End");
+    const close = timeline.getByRole("button", { name: "close timeline" });
+    await close.focus();
     await pan.send({ ids: [session!.id], text: "FAST two" });
     await selected.getByText("codex heard: FAST two").waitFor();
+    expect(await close.evaluate((button) => button.matches(":focus"))).toBe(true);
     await page.keyboard.press("Control+c");
     await timeline.waitFor({ state: "hidden" });
     await page.waitForFunction(() => !document.querySelector('[aria-label="jump to latest"]'));
@@ -274,4 +285,34 @@ test("the sidebar overlay can't approve an obscured request and timeline command
     await deny.click();
     await page.getByText("codex heard: PERMIT (deny)").waitFor();
   });
+}, 15000);
+
+test("the timeline keeps an inspected call visible as a run grows", async () => {
+  const { drivers } = fakeDrivers();
+  const open = drivers.codex.open;
+  let emit: DriverSink;
+  drivers.codex.open = async (opts, sink) => {
+    emit = sink;
+    return open(opts, sink);
+  };
+  await withDesk(async (page) => {
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("FAST read");
+    await message.press("Enter");
+    await page.getByText("codex heard: FAST read").waitFor();
+    for (let i = 0; i < 6; i += 1) emit({ type: "item", item: call(i) });
+    await message.press("Alt+t");
+    const timeline = page.getByRole("region", { name: "timeline" });
+    await timeline.getByText("6 tool calls").click();
+    await timeline.getByText("src/file-4.ts").click();
+    const details = timeline.getByText(/secret detail/);
+    await details.waitFor();
+    await page.keyboard.press("e");
+    expect(await details.isVisible()).toBe(true);
+    emit({ type: "item", item: call(6) });
+    await timeline.getByText("src/file-6.ts").waitFor();
+    expect(await details.isVisible()).toBe(true);
+    await page.keyboard.press("Home");
+    expect(await timeline.getByText("src/file-4.ts").isVisible()).toBe(true);
+  }, drivers);
 }, 15000);

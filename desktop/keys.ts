@@ -18,6 +18,7 @@ export const labels: Record<Command, string> = {
   "session.mark": "mark session",
   "session.archive": "archive or restore",
   "session.rename": "rename session",
+  "session.color": "cycle session category color",
   "session.category": "move to category",
   "session.curate": "curate sessions",
   "session.waiting": "next waiting request",

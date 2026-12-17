@@ -1,6 +1,12 @@
 import { useEffect, useState, useTransition } from "react";
 
-import type { UsageReport } from "../src/client/client.ts";
+import type { UsageReport, ModelCatalogMap, HostSettings } from "../src/client/client.ts";
+import {
+  HOST_ROWS,
+  orchestratorFollow,
+  type HostPanel,
+  type HostRow,
+} from "../src/shared/settings.ts";
 import { VERSION } from "../src/shared/version.ts";
 import type { Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
@@ -8,70 +14,184 @@ import { Icon } from "./icons.tsx";
 interface Props {
   desk: Workspace;
 }
-interface ToggleProps {
+interface AwakeProps extends Props {
+  report: (error: string) => void;
+}
+
+function Awake({ desk, report }: AwakeProps) {
+  const { awake, connection } = desk.snapshot();
+  const [busy, start] = useTransition();
+  const change = (active: boolean) => {
+    start(async () => {
+      report("");
+      try {
+        await desk.api.amphetamine(active);
+      } catch (error) {
+        report(String(error));
+      }
+    });
+  };
+  return (
+    <Switch
+      name={awake.lidClosed ? "keep awake · lid closed" : "keep awake"}
+      checked={awake.active}
+      disabled={connection !== "connected" || busy}
+      change={change}
+    />
+  );
+}
+
+const names: Record<keyof HostSettings, string> = {
+  worktree: "new worktrees",
+  worktreeCleanup: "clean up merged worktrees",
+  permissions: "default permissions",
+  askProfile: "ask profile",
+  handoffChars: "handoff characters",
+  consultChars: "consult characters",
+  "img.provider": "image provider",
+  "panchestrator.profile": "profile",
+  "panchestrator.model": "model",
+  "panchestrator.effort": "effort",
+  "panchestrator.maxAgents": "max agents",
+  "panchestrator.worktree": "worker worktrees",
+};
+
+interface FieldProps {
+  panel: HostPanel;
+  row: HostRow;
+  disabled: boolean;
+  save: (patch: Partial<HostSettings>) => Promise<void>;
+}
+
+interface SwitchProps {
   name: string;
   checked: boolean;
   disabled: boolean;
-  change: (active: boolean) => Promise<unknown>;
-  report: (message: string) => void;
+  change: (active: boolean) => void;
 }
 
-function Toggle({ name, checked, disabled, change, report }: ToggleProps) {
-  const [busy, start] = useTransition();
+function Switch({ name, checked, disabled, change }: SwitchProps) {
   return (
     <label>
       {name}
       <input
         type="checkbox"
         aria-label={name}
-        disabled={disabled || busy}
         checked={checked}
-        onChange={(event) => {
-          const active = event.target.checked;
-          start(async () => {
-            report("");
-            try {
-              await change(active);
-            } catch (error) {
-              report(String(error));
-            }
-          });
-        }}
+        disabled={disabled}
+        onChange={(event) => change(event.target.checked)}
       />
     </label>
   );
 }
+function Field({ panel, row, disabled, save }: FieldProps) {
+  const { key } = row;
+  const name = names[key];
+  const value = panel.values[key];
+  const choices = [...new Set([...row.choices(panel), value])];
+  const label = key.startsWith("panchestrator.") ? `panchestrator ${name}` : name;
+  const select = async (index: number) => save({ [key]: choices[index] });
+  if (key === "worktree" || key === "worktreeCleanup" || key === "panchestrator.worktree") {
+    return (
+      <Switch
+        name={name}
+        checked={value === choices[1]}
+        disabled={disabled}
+        change={(active) => void select(Number(active))}
+      />
+    );
+  }
+  return (
+    <label>
+      {name}
+      <select
+        aria-label={label}
+        disabled={disabled || choices.length < 2}
+        value={value ?? ""}
+        onChange={(event) => void select(event.target.selectedIndex)}
+      >
+        {choices.map((option) => (
+          <option key={option ?? ""} value={option ?? ""}>
+            {typeof option === "number" ? option.toLocaleString() : (option ?? "default")}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function useHostDefaults(desk: Workspace, report: (error: string) => void) {
+  const [models, setModels] = useState<ModelCatalogMap>({});
+  const { connection, remote } = desk.snapshot();
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [catalog] = await Promise.all([remote ? {} : desk.api.catalog(), desk.settings()]);
+        if (active) {
+          setModels(catalog);
+        }
+      } catch (error) {
+        if (active) {
+          report(String(error));
+        }
+      }
+    };
+    if (connection === "connected") {
+      void load();
+    }
+    return () => {
+      active = false;
+    };
+  }, [desk, connection, report, remote]);
+  return models;
+}
+
+interface DefaultsProps extends Props {
+  panel: HostPanel;
+  report: (error: string) => void;
+}
+
+function Defaults({ desk, panel, report }: DefaultsProps) {
+  const { remote, connection, settingsBusy } = desk.snapshot();
+  const disabled = connection !== "connected" || Boolean(remote) || settingsBusy;
+  const save = async (patch: Partial<HostSettings>) => {
+    report("");
+    try {
+      await desk.settings({ ...patch, ...orchestratorFollow(panel, patch) });
+    } catch (error) {
+      report(String(error));
+    }
+  };
+  const fields = HOST_ROWS.map((row) => (
+    <Field key={row.key} row={row} panel={panel} disabled={disabled} save={save} />
+  ));
+  const split = HOST_ROWS.findIndex((row) => row.key.startsWith("panchestrator."));
+  return (
+    <>
+      {fields.slice(0, split)}
+      <h3>panchestrator</h3>
+      {fields.slice(split)}
+    </>
+  );
+}
 
 export function Host({ desk }: Props) {
-  const { hostSettings, remote, awake, connection } = desk.snapshot();
+  const { hostSettings, profiles } = desk.snapshot();
   const [error, setError] = useState("");
-  const disabled = connection !== "connected";
-  const lock = disabled || Boolean(remote);
+  const models = useHostDefaults(desk, setError);
   return (
-    <section className="preferences">
+    <section className="preferences host-defaults">
       <Versions desk={desk} />
-      <Toggle
-        name="new worktrees"
-        checked={hostSettings?.worktree === "worktree"}
-        disabled={lock}
-        report={setError}
-        change={async (value) => desk.settings({ worktree: value ? "worktree" : "none" })}
-      />
-      <Toggle
-        name="clean up merged worktrees"
-        checked={hostSettings?.worktreeCleanup === "delete"}
-        disabled={lock}
-        report={setError}
-        change={async (value) => desk.settings({ worktreeCleanup: value ? "delete" : "keep" })}
-      />
-      <Toggle
-        name={awake.lidClosed ? "keep awake · lid closed" : "keep awake"}
-        checked={awake.active}
-        disabled={disabled}
-        report={setError}
-        change={async (active) => desk.api.amphetamine(active)}
-      />
       {error && <p role="alert">{error}</p>}
+      <Awake desk={desk} report={setError} />
+      {hostSettings && (
+        <Defaults
+          desk={desk}
+          panel={{ values: hostSettings, models, profiles: profiles.map((p) => p.id) }}
+          report={setError}
+        />
+      )}
     </section>
   );
 }

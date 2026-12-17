@@ -7,6 +7,7 @@ import type {
   HostInfo,
   AmphetamineState,
   HostSettings,
+  PermissionMode,
   Profile,
   SessionDetail,
   SessionInfo,
@@ -14,9 +15,13 @@ import type {
   StartRequest,
   AnswerRequest,
 } from "../src/client/client.ts";
+import { panchestratorWith } from "../src/shared/panchestrator.ts";
 import type { DesktopApi } from "./bridge.ts";
 
 interface State {
+  refreshMs: number;
+  settingsBusy: boolean;
+  launchPermissions: PermissionMode;
   sessions: SessionInfo[];
   groups: Group[];
   marked: string[];
@@ -135,6 +140,9 @@ class Desk {
     sessions: [],
     host: null,
     hostSettings: null,
+    refreshMs: Number(localStorage.getItem("refreshMs") ?? 30_000),
+    settingsBusy: false,
+    launchPermissions: "ask",
     remote: "",
     cwd: "",
     marked: [],
@@ -166,8 +174,39 @@ class Desk {
   mark = (marked: string[]) => this.patch({ marked });
   setCwd = (cwd: string) => this.patch({ cwd });
 
-  settings = async (patch: Partial<HostSettings>) => {
-    this.patch({ hostSettings: await this.api.settings(patch) });
+  setPermissions = (launchPermissions: PermissionMode) => this.patch({ launchPermissions });
+
+  private defaults(host: HostInfo, hostSettings: HostSettings) {
+    const changed = this.state.hostSettings?.permissions !== hostSettings.permissions;
+    const launchPermissions = changed ? hostSettings.permissions : this.state.launchPermissions;
+    const panchestrator = panchestratorWith(host.panchestrator, hostSettings);
+    return {
+      host: { ...host, panchestrator, permissions: hostSettings.permissions },
+      hostSettings,
+      launchPermissions,
+    };
+  }
+
+  settings = async (patch?: Partial<HostSettings>) => {
+    if (this.state.settingsBusy) {
+      return;
+    }
+    const { epoch } = this;
+    this.patch({ settingsBusy: true });
+    try {
+      const hostSettings = patch ? await this.api.settings(patch) : await this.api.settings();
+      const { host } = this.state;
+      if (host && epoch === this.epoch) {
+        this.patch(this.defaults(host, hostSettings));
+      }
+    } finally {
+      this.patch({ settingsBusy: false });
+    }
+  };
+
+  setRefresh = (refreshMs: number) => {
+    localStorage.setItem("refreshMs", String(refreshMs));
+    this.patch({ refreshMs });
   };
   snapshot = () => this.state;
   subscribe = (notify: () => void) => {
@@ -201,7 +240,7 @@ class Desk {
       return;
     }
     const cwd = this.state.cwd || host.homeDir;
-    this.patch({ host, hostSettings, version, cwd, awake });
+    this.patch({ ...this.defaults(host, hostSettings), version, cwd, awake });
     const { selected } = this.state;
     const ok = await this.loadSessions();
     if (ok && selected && selected === this.state.selected) {
@@ -215,7 +254,7 @@ class Desk {
   refresh = async () => {
     if (this.state.connection === "offline") {
       await this.connect();
-    } else if (this.state.connection === "connected") {
+    } else if (this.state.connection === "connected" && !this.changes) {
       try {
         await this.loadSessions();
       } catch (error) {
@@ -457,15 +496,18 @@ export function useDesk(api: DesktopApi, cwd: string, remote: string) {
   useEffect(() => {
     const off = api.subscribe(desk.receive);
     void desk.connect();
+    return off;
+  }, [desk, api]);
+  useEffect(() => {
+    if (!state.refreshMs) {
+      return undefined;
+    }
     const timer = setInterval(() => {
       if (!document.hidden && desk.snapshot().connection === "connected") {
         void desk.refresh();
       }
-    }, 30_000);
-    return () => {
-      clearInterval(timer);
-      off();
-    };
-  }, [desk, api]);
+    }, state.refreshMs);
+    return () => clearInterval(timer);
+  }, [desk, state.refreshMs]);
   return { state, desk };
 }

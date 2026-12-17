@@ -103,9 +103,9 @@ function available(desk: Workspace, store: Store) {
 }
 
 function launch(desk: Workspace, project: Project, store: Store) {
-  const { cwd, host } = desk.snapshot();
+  const { cwd, launchPermissions } = desk.snapshot();
   return {
-    permissions: store.chosen ?? host?.permissions ?? "ask",
+    permissions: launchPermissions,
     agents: available(desk, store),
     cwd: cwd || project.initialFolder,
   };

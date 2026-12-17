@@ -32,7 +32,6 @@ function useHistory() {
 /** Drafts per target, prompts and commands sent this run (newest first, memory only), and the launch choices. */
 export function useStore(): Store {
   const [drafts, setDrafts] = useState<Record<string, DraftEntry>>({});
-  const [chosen, setChosen] = useState<PermissionMode | null>(null);
   const [agents, setAgents] = useState<StartAgent[] | null>(null);
   const { lines, remember } = useHistory();
   const edit = useCallback(
@@ -40,7 +39,7 @@ export function useStore(): Store {
       setDrafts((all) => ({ ...all, [key]: change(all[key] ?? EMPTY) })),
     [],
   );
-  return { drafts, edit, lines, remember, chosen, setChosen, agents, setAgents };
+  return { drafts, edit, lines, remember, agents, setAgents };
 }
 
 function decode(path: string) {

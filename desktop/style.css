@@ -1183,3 +1183,30 @@ dialog header {
     gap: 0;
   }
 }
+.host-defaults {
+  max-height: calc(100dvh - 174px);
+  overflow: auto;
+  padding-right: 4px;
+}
+.host-defaults h3 {
+  color: var(--mint);
+  font-size: 14px;
+  margin: 15px 0 4px;
+}
+.host-defaults label {
+  height: 40px;
+}
+.host-defaults select {
+  max-width: 55%;
+  padding: 3px 6px;
+  text-overflow: ellipsis;
+}
+.host-defaults select:disabled {
+  opacity: 0.65;
+}
+.host-defaults [role="alert"] {
+  position: sticky;
+  top: 0;
+  background: var(--base);
+  color: #ff837e;
+}

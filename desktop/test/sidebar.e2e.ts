@@ -180,3 +180,38 @@ test("expanding another category leaves session actions on the active thread", a
     expect((await pan.detail(solo.id)).session.archived).toBe(false);
   });
 }, 15000);
+
+test("curation files a single proposal, skips children and filed roots, and keeps category colors", async () => {
+  await withDesk(async (page, pan) => {
+    const { parent, child, solo } = await seed(pan);
+    let skipped: string[] = [];
+    pan.curate = async (request) => {
+      skipped = request.skipCategoryIds ?? [];
+      return { entries: [{ id: solo.id, name: "mint", category: "garden", error: null }] };
+    };
+    await row(page, "root work").click();
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.fill("/category studio");
+    await message.press("Enter");
+    await message.fill("/curate all");
+    await message.press("Enter");
+    await page.getByRole("button", { name: "categories", exact: true }).click();
+    const garden = row(page, "garden · 1");
+    await garden.waitFor();
+    expect(skipped.sort()).toEqual([parent.id, child.id].sort());
+    await garden.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "purple" }).click();
+    await message.fill("/color green");
+    await message.press("Enter");
+    await page.reload();
+    await garden.waitFor();
+    expect(await garden.getAttribute("data-tint")).toBe("purple");
+    expect(await row(page, "studio · 1").getAttribute("data-tint")).toBe("green");
+    await garden.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "rename" }).click();
+    const rename = page.getByRole("dialog", { name: "rename category" }).getByRole("textbox");
+    await rename.fill("studio");
+    await rename.press("Enter");
+    expect(await row(page, "studio · 2").getAttribute("data-tint")).toBe("green");
+  });
+}, 15000);

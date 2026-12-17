@@ -60,7 +60,6 @@ export interface Route {
   desk: Workspace;
   request: StartRequest;
   cwd: string;
-  setPermissions: (mode: PermissionMode) => void;
   pickModel: () => void;
   restore: () => void;
 }
@@ -86,8 +85,6 @@ export interface Store {
   edit: (key: string, change: (entry: DraftEntry) => DraftEntry) => void;
   lines: string[];
   remember: (text: string) => void;
-  chosen: PermissionMode | null;
-  setChosen: (mode: PermissionMode) => void;
   agents: StartAgent[] | null;
   setAgents: (agents: StartAgent[]) => void;
 }

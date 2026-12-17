@@ -1,63 +1,22 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-import type { Item, ToolItem } from "../src/client/client.ts";
+import type { Item } from "../src/client/client.ts";
 import { stripTerminalEscapes } from "../src/shared/ansi.ts";
 import { TOOL_MARK } from "../src/shared/format.ts";
+import { containsId, steps, type Step } from "../src/shared/timeline.ts";
 import { Icon } from "./icons.tsx";
 import { Copy, Markdown } from "./thread-markdown.tsx";
 import { Call } from "./thread-work.tsx";
 
-interface More {
-  kind: "more";
-  id: string;
-  first: string;
-  count: number;
-  failed: number;
-}
-
-type Step = Item | More;
-
 interface Position {
+  folded?: boolean;
   id: string;
   open: boolean;
 }
 interface Cursor {
   selected: Position | null;
   revealed: string[];
-}
-
-function compact(run: ToolItem[], { selected, revealed }: Cursor): Step[] {
-  const first = run.at(2);
-  if (!first || run.length <= 6 || revealed.includes(first.id)) {
-    return run;
-  }
-  const hidden = run.slice(2, -2);
-  if (hidden.some((item) => item.id === selected?.id)) {
-    return run;
-  }
-  const failed = hidden.filter((item) => item.status === "failed").length;
-  const more: More = {
-    kind: "more",
-    id: `hidden:${first.id}`,
-    first: first.id,
-    count: hidden.length,
-    failed,
-  };
-  return [...run.slice(0, 2), more, ...run.slice(-2)];
-}
-
-function steps(items: Item[], cursor: Cursor) {
-  const rows: Step[] = [];
-  let run: ToolItem[] = [];
-  for (const item of items) {
-    if (item.kind === "tool") {
-      run.push(item);
-    } else if (item.text.trim()) {
-      rows.push(...compact(run, cursor), item);
-      run = [];
-    }
-  }
-  return [...rows, ...compact(run, cursor)];
+  showTools: boolean;
 }
 
 interface DetailsProps {
@@ -93,14 +52,26 @@ function label(item: Item) {
 interface PreviewProps {
   step: Step;
 }
+interface FoldProps {
+  step: Exclude<Step, Item>;
+}
+function FoldPreview({ step }: FoldProps) {
+  const more = step.kind === "more";
+  const count = more ? step.hidden.length : step.tools.length;
+  const noun = count === 1 ? "tool call" : "tool calls";
+  return (
+    <>
+      {!more && <span className={step.status}>{TOOL_MARK[step.status].text}</span>}
+      <span>
+        {count} {more ? "more calls" : noun}
+      </span>
+      {step.failed > 0 && <span className="failed">{step.failed} failed</span>}
+    </>
+  );
+}
 function Preview({ step }: PreviewProps) {
-  if (step.kind === "more") {
-    return (
-      <>
-        <span>{step.count} more calls</span>
-        {step.failed > 0 && <span className="failed">{step.failed} failed</span>}
-      </>
-    );
+  if (step.kind === "more" || step.kind === "tools") {
+    return <FoldPreview step={step} />;
   }
   const text = step.kind === "tool" ? step.summary : step.text;
   const preview = stripTerminalEscapes(text.trimStart().split("\n", 1)[0] ?? "").replace(
@@ -147,7 +118,7 @@ function page(currentTarget: HTMLButtonElement, direction: number, open: boolean
   return direction * Math.max(1, Math.floor(height / currentTarget.clientHeight) - 1);
 }
 
-function useActive(index: number, open: boolean, id?: string) {
+function useActive(index: number, open: boolean, id?: string, showTools?: boolean) {
   const active = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => active.current?.focus({ preventScroll: true }), []);
   useLayoutEffect(() => {
@@ -159,7 +130,7 @@ function useActive(index: number, open: boolean, id?: string) {
       button?.focus({ preventScroll: true });
     }
     button?.parentElement?.scrollIntoView({ block: "nearest" });
-  }, [index, open, id]);
+  }, [index, open, id, showTools]);
   return active;
 }
 
@@ -182,12 +153,14 @@ interface StepsProps {
   rows: Step[];
   index: number;
   open: boolean;
+  showTools: boolean;
   onMove: (index: number) => void;
   onToggle: (step: Step) => void;
+  onToggleTools: () => void;
 }
 
-function Steps({ rows, index, open, onMove, onToggle }: StepsProps) {
-  const active = useActive(index, open, rows[index]?.id);
+function Steps({ rows, index, open, onMove, onToggle, showTools, onToggleTools }: StepsProps) {
+  const active = useActive(index, open, rows[index]?.id, showTools);
   return (
     <div className="thread-steps">
       {rows.map((step, i) => {
@@ -201,12 +174,15 @@ function Steps({ rows, index, open, onMove, onToggle }: StepsProps) {
               aria-current={current}
               aria-expanded={current && open}
               onClick={() => onToggle(step)}
-              onKeyDown={(event) => navigate(event, open, index, onMove)}
+              onKeyDown={(event) => {
+                toolKey(event, onToggleTools);
+                navigate(event, open, index, onMove);
+              }}
             >
               <Icon name="down" size={14} />
               <Preview step={step} />
             </button>
-            {current && open && step.kind !== "more" && (
+            {current && open && step.kind !== "more" && step.kind !== "tools" && (
               <div className="thread-step-body">
                 <Details item={step} />
               </div>
@@ -224,29 +200,64 @@ interface TimelineProps {
   notice: string;
 }
 
-function useSteps(items: Item[]) {
-  const [cursor, setCursor] = useState<Cursor>({ selected: null, revealed: [] });
-  const { selected, revealed } = cursor;
-  const rows = steps(items, cursor);
-  const position = rows.findIndex((row) => row.id === selected?.id);
+function toggleMode(cursor: Cursor, row?: Step): Cursor {
+  const showTools = !cursor.showTools;
+  if (!row || !cursor.selected) {
+    return { selected: null, revealed: [], showTools };
+  }
+  const collapse = !showTools && (row.kind === "tool" || row.kind === "more");
+  const selected = collapse ? { id: row.id, open: false } : cursor.selected;
+  return { selected, revealed: [], showTools };
+}
+
+function pinnedCall({ showTools, selected }: Cursor) {
+  return showTools && selected && !selected.folded ? selected.id : undefined;
+}
+
+function timelineRows(items: Item[], cursor: Cursor) {
+  const { selected, revealed, showTools } = cursor;
+  const pinned = pinnedCall(cursor);
+  const expanded = new Set(revealed);
+  const rows = steps(items, { showTools, open: expanded, pinned });
+  const position = selected ? rows.findIndex((row) => containsId(row, selected.id)) : -1;
   const index = position === -1 ? rows.length - 1 : position;
-  const open = position !== -1 && Boolean(selected?.open);
+  return {
+    rows,
+    index,
+    revealed: [...expanded],
+    open: position !== -1 && Boolean(selected && selected.open),
+  };
+}
+
+function useSteps(items: Item[]) {
+  const [cursor, setCursor] = useState<Cursor>({ selected: null, revealed: [], showTools: false });
+  const { selected, showTools } = cursor;
+  const { rows, index, open, revealed } = timelineRows(items, cursor);
   const move = (at: number) => {
     const row = rows[Math.max(0, at)];
-    const next = row && at < rows.length - 1 ? { id: row.id, open: false } : null;
-    setCursor({ revealed, selected: next });
+    const next =
+      row && at < rows.length - 1 ? { id: row.id, open: false, folded: row.kind === "more" } : null;
+    setCursor({ showTools, revealed, selected: next });
   };
   const toggle = (step: Step) => {
-    if (step.kind === "more") {
-      const id = step.first;
-      setCursor({ revealed: [...revealed, id], selected: { id, open: false } });
+    const { id } = step;
+    if (step.kind === "more" || step.kind === "tools") {
+      setCursor({ showTools, revealed: [...revealed, id], selected: { id, open: false } });
     } else {
-      const show = step.id !== selected?.id || !open;
+      const show = id !== selected?.id || !open;
       const follow = !show && rows.at(-1) === step;
-      setCursor({ revealed, selected: follow ? null : { id: step.id, open: show } });
+      setCursor({ showTools, revealed, selected: follow ? null : { id, open: show } });
     }
   };
-  return { rows, index, open, onMove: move, onToggle: toggle };
+  const onToggleTools = () => setCursor(toggleMode(cursor, rows[index]));
+  return { rows, index, open, onMove: move, onToggle: toggle, showTools, onToggleTools };
+}
+
+function toolKey(event: React.KeyboardEvent, toggle: () => void) {
+  if (event.key === "e" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    event.preventDefault();
+    toggle();
+  }
 }
 
 export function Timeline({ items, onClose, notice }: TimelineProps) {
@@ -259,6 +270,16 @@ export function Timeline({ items, onClose, notice }: TimelineProps) {
           {view.index + 1}/{view.rows.length}
         </small>
         <small role="status">{notice}</small>
+        <button
+          type="button"
+          className="thread-tools-toggle"
+          aria-pressed={view.showTools}
+          aria-keyshortcuts="e"
+          onKeyDown={(event) => toolKey(event, view.onToggleTools)}
+          onClick={() => view.onToggleTools()}
+        >
+          tool calls <kbd>e</kbd>
+        </button>
         <button type="button" aria-label="close timeline" onClick={onClose}>
           <Icon name="close" />
         </button>

@@ -369,3 +369,16 @@ article:hover > .thread-author .thread-copy,
     gap: 4px;
   }
 }
+.thread-tools .thread-tools-toggle {
+  width: auto;
+  padding: 0 7px;
+  margin-left: auto;
+  gap: 7px;
+}
+.thread-tools .thread-tools-toggle[aria-pressed="true"] {
+  color: var(--mint);
+  background: var(--tint);
+}
+.thread-tools .thread-tools-toggle + button {
+  margin-left: 0;
+}

@@ -26,6 +26,7 @@ export function dispatch(id: Command, args?: string) {
 
 const commands = new Map<string, Command>([
   ["rename", "session.rename"],
+  ["color", "session.color"],
   ["category", "session.category"],
   ["curate", "session.curate"],
   ["filter", "view.filter"],

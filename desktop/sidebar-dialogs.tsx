@@ -97,6 +97,8 @@ export interface MenuItem {
   label: string;
   hint?: string;
   danger?: boolean;
+  swatch?: boolean;
+  active?: boolean;
   run: () => void;
 }
 
@@ -117,10 +119,13 @@ const ITEM_HEIGHT = 31;
 
 /** Where the menu fits on screen: flipped above or left of the point when it would overflow. */
 function place(spec: MenuSpec) {
-  const height = spec.items.length * ITEM_HEIGHT + 10;
+  const height =
+    spec.items.filter((item) => !item.swatch).length * ITEM_HEIGHT +
+    10 +
+    (spec.items.some((item) => item.swatch) ? 32 : 0);
   return {
     left: Math.max(4, Math.min(spec.x, innerWidth - MENU_WIDTH - 4)),
-    top: Math.max(4, spec.y + height > innerHeight ? spec.y - height : spec.y),
+    top: Math.max(4, Math.min(spec.y, innerHeight - height - 4)),
     width: MENU_WIDTH,
   };
 }
@@ -144,7 +149,7 @@ function useDismiss(menu: React.RefObject<HTMLDivElement | null>, onClose: () =>
 function menuKeys(event: React.KeyboardEvent<HTMLDivElement>, onClose: () => void) {
   const items = [...event.currentTarget.querySelectorAll("button")];
   const at = items.findIndex((item) => item.matches(":focus"));
-  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[event.key];
   if (step) {
     event.preventDefault();
     items.at((at + step) % items.length)?.focus();
@@ -153,6 +158,11 @@ function menuKeys(event: React.KeyboardEvent<HTMLDivElement>, onClose: () => voi
     event.stopPropagation();
     onClose();
   }
+}
+
+function choose(item: MenuItem, close: () => void) {
+  close();
+  item.run();
 }
 
 /** A context menu at a point: arrows move, enter runs, escape or a click outside closes. */
@@ -175,13 +185,14 @@ export function Menu({ spec, onClose }: MenuProps) {
           key={item.label}
           type="button"
           role="menuitem"
+          data-tint={item.swatch ? item.label : undefined}
+          title={item.swatch ? item.label : undefined}
+          aria-label={item.label}
+          aria-current={item.active}
           className={item.danger ? "danger" : undefined}
-          onClick={() => {
-            onClose();
-            item.run();
-          }}
+          onClick={() => choose(item, onClose)}
         >
-          {item.label}
+          {!item.swatch && item.label}
           {item.hint && <kbd>{item.hint}</kbd>}
         </button>
       ))}

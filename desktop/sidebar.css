@@ -176,7 +176,9 @@ aside .group {
   position: fixed;
   z-index: 20;
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  max-height: calc(100vh - 8px);
+  overflow: auto;
   padding: 4px;
   background: var(--base);
   border: 1px solid var(--line);
@@ -263,4 +265,64 @@ aside .group {
 }
 .sidebar-notice[hidden] {
   display: none;
+}
+[data-tint="slate"] {
+  --category: #95a5c2;
+}
+[data-tint="none"] {
+  --category: transparent;
+}
+[data-tint="purple"] {
+  --category: #bb8bff;
+}
+[data-tint="blue"] {
+  --category: #56a4ff;
+}
+[data-tint="cyan"] {
+  --category: #56dbe8;
+}
+[data-tint="green"] {
+  --category: #5dde91;
+}
+[data-tint="yellow"] {
+  --category: #f5d960;
+}
+[data-tint="orange"] {
+  --category: #ff9f64;
+}
+[data-tint="red"] {
+  --category: #ff727f;
+}
+aside .folder[data-tint] {
+  background: color-mix(in srgb, var(--category) 13%, transparent);
+}
+aside .folder[data-tint]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--category) 23%, var(--hover));
+}
+aside .folder[data-tint]:not([data-tint="none"]) .glyph {
+  color: var(--category);
+}
+.sidebar-menu button:not([data-tint]) {
+  width: 100%;
+}
+.sidebar-menu button[data-tint] {
+  width: 11.11%;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.sidebar-menu button[data-tint]::before {
+  content: "";
+  background: var(--category);
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+.sidebar-menu button[data-tint="none"]::before {
+  background: linear-gradient(135deg, transparent 43%, var(--dim) 44% 56%, transparent 57%);
+}
+.sidebar-menu button[data-tint][aria-current="true"]::before {
+  outline: 1px solid var(--ink);
+  outline-offset: 2px;
 }

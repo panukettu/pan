@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { tildify } from "../src/shared/format.ts";
+import { LIST_REFRESHES } from "../src/shared/settings.ts";
 import { applyTheme, themes } from "./colors.ts";
 import type { Controls } from "./controls.ts";
 import type { Workspace } from "./desk.ts";
@@ -73,11 +74,30 @@ function useAppearance() {
   return { prefs, update };
 }
 
-function Appearance({ theme, onTheme }: SettingsProps) {
+function Refresh({ desk }: Pick<SettingsProps, "desk">) {
+  return (
+    <label>
+      session refresh
+      <select
+        value={desk.snapshot().refreshMs}
+        onChange={(event) => desk.setRefresh(Number(event.target.value))}
+      >
+        {LIST_REFRESHES.map((ms) => (
+          <option key={ms} value={ms}>
+            {ms ? `${ms / 1000}s` : "off"}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Appearance({ theme, onTheme, desk }: SettingsProps) {
   const { prefs, update } = useAppearance();
   return (
     <section className="preferences">
       <ThemeChoice theme={theme} onTheme={onTheme} />
+      <Refresh desk={desk} />
       <FontSize value={prefs.size} onSize={(size) => update({ size })} />
       <label>
         prompt clock

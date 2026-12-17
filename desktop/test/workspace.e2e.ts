@@ -50,6 +50,8 @@ test("remote settings are read only, usage is available without leaving the draf
     await page.keyboard.press("Meta+,");
     await page.getByRole("button", { name: "host", exact: true }).click();
     expect(await page.getByLabel("new worktrees").isDisabled()).toBe(true);
+    expect(await page.getByLabel("consult characters").isDisabled()).toBe(true);
+    expect(await page.getByLabel("panchestrator profile").isDisabled()).toBe(true);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Alt+u");
     const modal = page.getByRole("dialog", { name: "usage" });
@@ -263,5 +265,99 @@ test("pruning reports the outcome as a status and leaves the draft available", a
     await input.press("Enter");
     await page.getByRole("status").filter({ hasText: "removed 1 · kept 2" }).waitFor();
     expect(await input.inputValue()).toBe("");
+  });
+}, 15000);
+
+test("host defaults update the composer and reset dependent panchestrator choices", async () => {
+  await withDesk(async (page, pan) => {
+    await page.getByLabel("permissions", { exact: true }).selectOption("full");
+    pan.catalog = async () => ({
+      claude: [{ name: "opal", id: "opal-1", label: "opal", efforts: ["high"] }],
+    });
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await page.locator("select[aria-label='default permissions']:enabled").waitFor();
+    pan.hostInfo = async () => {
+      throw new Error("host info unavailable");
+    };
+    await dialog.getByLabel("default permissions").selectOption("auto");
+    await dialog.getByLabel("consult characters").selectOption("48000");
+    await dialog.getByLabel("panchestrator profile").selectOption("claude");
+    await dialog.getByLabel("panchestrator model").selectOption("opal");
+    await dialog.getByLabel("panchestrator effort").selectOption("high");
+    await page.waitForFunction(
+      () =>
+        document.querySelector("select[aria-label='panchestrator effort']")?.matches(":enabled") &&
+        document.querySelector("option[value='high']:checked"),
+    );
+    expect(await pan.settings()).toMatchObject({
+      "panchestrator.model": "opal",
+      "panchestrator.effort": "high",
+    });
+    await dialog.getByLabel("panchestrator profile").selectOption("codex");
+    await page.waitForFunction(
+      () =>
+        document.querySelector("option[value='codex']:checked") &&
+        !document.querySelector("option[value='opal']"),
+    );
+    expect(await pan.settings()).toMatchObject({
+      consultChars: 48000,
+      "panchestrator.model": null,
+      "panchestrator.effort": null,
+    });
+    await page.keyboard.press("Escape");
+    expect(await page.getByLabel("permissions", { exact: true }).inputValue()).toBe("auto");
+  });
+}, 15000);
+
+test("opening host settings picks up changes made by another client", async () => {
+  await withDesk(async (page, pan) => {
+    await pan.settings({ permissions: "auto", consultChars: 96000 });
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("session refresh").selectOption("0");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    await page
+      .locator("select[aria-label='consult characters'] option[value='96000']:checked")
+      .waitFor({ state: "attached" });
+    expect(await page.getByLabel("default permissions").inputValue()).toBe("auto");
+    await page.keyboard.press("Escape");
+    expect(await page.getByLabel("permissions", { exact: true }).inputValue()).toBe("auto");
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.keyboard.press("Meta+,");
+    expect(await page.getByLabel("session refresh").inputValue()).toBe("0");
+  });
+}, 15000);
+
+test("slow session refreshes still reach the sidebar when a poll is due", async () => {
+  await withDesk(async (page, pan) => {
+    await page.clock.install();
+    const start = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/studio",
+      text: "FAST mint",
+    });
+    await pan.rename({ id: start.sessions[0]!.id, name: "initial snapshot" });
+    await page.getByRole("navigation").getByText("initial snapshot").waitFor();
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("session refresh").selectOption("5000");
+    await page.keyboard.press("Escape");
+    const sessions = await pan.sessions();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let reads = 0;
+    pan.sessions = async () => {
+      reads += 1;
+      const name = reads === 1 ? "first snapshot" : "later snapshot";
+      await pending;
+      return sessions.map((s) => ({ ...s, name }));
+    };
+    await page.clock.fastForward(5100);
+    await page.clock.fastForward(5100);
+    finish();
+    await page.getByRole("navigation").getByText("first snapshot").waitFor();
   });
 }, 15000);

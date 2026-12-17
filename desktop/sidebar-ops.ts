@@ -4,6 +4,11 @@ import type { Bindings, Command } from "./keys.ts";
 import type { AskSpec, MenuSpec } from "./sidebar-dialogs.tsx";
 import {
   applyCurated,
+  ancestors,
+  skipCategoryIds,
+  tint,
+  tints,
+  type Tint,
   categoryNames,
   fileUnder,
   neighbour,
@@ -221,6 +226,29 @@ export function askCategory(ctx: Ctx, ids: string[]) {
   });
 }
 
+export function setTint(ctx: Ctx, name: string, color: Tint) {
+  ctx.update((shelf) => ({ ...shelf, colors: { ...shelf.colors, [name]: color } }));
+  ctx.notify(`${name} · ${color}`);
+}
+
+function colorAction(ctx: Ctx, args?: string) {
+  const { sessions, selected } = ctx.desk.snapshot();
+  const shelf = ctx.latest();
+  const name = shelf.categories[ancestors(sessions, selected).at(-1) ?? selected];
+  if (!name) {
+    ctx.notify("select a categorized session");
+    return;
+  }
+  const input = args?.trim().toLowerCase();
+  const next = (tints.indexOf(tint(shelf, name)) + 1) % tints.length;
+  const color = input ? tints.find((t) => t === input) : tints[next];
+  if (color) {
+    setTint(ctx, name, color);
+  } else {
+    ctx.notify(tints.join(" · "));
+  }
+}
+
 function categoryAction(ctx: Ctx, args?: string) {
   const name = args?.trim();
   if (!name) {
@@ -261,8 +289,12 @@ export async function curate(ctx: Ctx, request: CurateRequest) {
   }
   ctx.notify("curating…");
   try {
-    const categories = categoryNames(ctx.latest());
-    const { entries } = await ctx.desk.api.curate({ ...request, categories });
+    const shelf = ctx.latest();
+    const { entries } = await ctx.desk.api.curate({
+      ...request,
+      categories: categoryNames(shelf),
+      skipCategoryIds: [...skipCategoryIds(shelf, ctx.desk.snapshot().sessions)],
+    });
     const result = applyCurated(ctx.latest(), ctx.desk.snapshot().sessions, entries);
     ctx.update(() => result.shelf);
     ctx.notify(curated(entries, result));
@@ -344,6 +376,7 @@ export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => vo
     "session.archive": () => void archive(ctx, targetsOf(ctx)),
     "session.rename": (args) =>
       args === undefined ? askRename(ctx) : void rename(ctx, args.trim()),
+    "session.color": (args) => colorAction(ctx, args),
     "session.category": (args) => categoryAction(ctx, args),
     "session.curate": (args) =>
       void curate(

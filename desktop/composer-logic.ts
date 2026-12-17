@@ -46,7 +46,7 @@ export function canSend(c: Composer) {
 }
 
 export async function applyPermissions(c: Composer, mode: PermissionMode) {
-  c.store.setChosen(mode);
+  c.desk.setPermissions(mode);
   const session = c.desk.snapshot().detail?.session;
   if (!session) {
     return;
@@ -88,7 +88,6 @@ async function run(c: Composer) {
     desk: c.desk,
     request: sent,
     cwd: c.cwd,
-    setPermissions: c.store.setChosen,
     pickModel: () => focusModel(c),
     restore: () => c.edit((current) => (current === EMPTY ? c.entry : current), c.key),
   });

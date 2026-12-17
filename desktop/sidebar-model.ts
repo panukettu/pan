@@ -11,8 +11,22 @@ import {
 
 export type ListView = "sessions" | "groups" | "archived";
 
+export const tints = [
+  "slate",
+  "none",
+  "purple",
+  "blue",
+  "cyan",
+  "green",
+  "yellow",
+  "orange",
+  "red",
+] as const;
+export type Tint = (typeof tints)[number];
+
 /** Desktop-only list prefs, kept per host in localStorage. */
 export interface Shelf {
+  colors: Record<string, Tint>;
   categorized: boolean;
   /** root session id → its category; a category exists while a session is in it */
   categories: Record<string, string>;
@@ -50,7 +64,7 @@ export interface Listing {
   shown: number;
 }
 
-const empty: Shelf = { categorized: false, categories: {}, filter: "" };
+const empty: Shelf = { categorized: false, categories: {}, colors: {}, filter: "" };
 
 export function shelfKey(remote: string) {
   return `pan.sidebar.${remote || "local"}`;
@@ -205,8 +219,11 @@ export function fileUnder(
   const moved = new Set(roots);
   const kept = Object.entries(shelf.categories).filter(([id]) => !moved.has(id));
   const added = name ? roots.map((id) => [id, name]) : [];
+  const categories = Object.fromEntries([...kept, ...added]);
+  const names = new Set(Object.values(categories));
+  const colors = Object.fromEntries(Object.entries(shelf.colors).filter(([key]) => names.has(key)));
   return {
-    shelf: { ...shelf, categories: Object.fromEntries([...kept, ...added]) },
+    shelf: { ...shelf, categories, colors },
     count: roots.length,
   };
 }
@@ -216,33 +233,47 @@ export function renameCategory(shelf: Shelf, from: string, to: string): Shelf {
   const categories = Object.fromEntries(
     Object.entries(shelf.categories).map(([id, name]) => [id, name === from ? to : name]),
   );
-  return { ...shelf, categories };
+  const colors = Object.fromEntries(Object.entries(shelf.colors).filter(([key]) => key !== from));
+  const color = shelf.colors[from];
+  if (
+    color &&
+    Object.hasOwn(shelf.colors, from) &&
+    (from === to || !categoryNames(shelf).includes(to))
+  ) {
+    return { ...shelf, categories, colors: { ...colors, [to]: color } };
+  }
+  return { ...shelf, categories, colors };
 }
 
-/** More curated sessions than this must propose a new category before it is made. */
-const NEW_CATEGORY_OVER = 3;
+export function tint(shelf: Shelf, name: string) {
+  return tints.find((color) => color === shelf.colors[name]) ?? "slate";
+}
 
-/** Adds to `known` (lower-cased → name) each category more than 3 proposals share. */
-function proposed(known: Map<string, string>, proposals: CurateEntry[]) {
-  const created: string[] = [];
-  for (const [key, group] of Map.groupBy(proposals, (e) => e.category?.toLowerCase() ?? "")) {
-    const name = group[0]?.category;
-    if (name && !known.has(key) && group.length > NEW_CATEGORY_OVER) {
-      known.set(key, name);
-      created.push(name);
+export function skipCategoryIds(shelf: Shelf, sessions: SessionInfo[]) {
+  const skip = new Set(Object.keys(shelf.categories));
+  const listed = new Set(sessions.map((s) => s.id));
+  for (const session of sessions) {
+    if (session.parentId && listed.has(session.parentId)) {
+      skip.add(session.id);
     }
   }
-  return created;
+  return skip;
 }
 
-/** Uncategorized curated roots join an existing category (any case) or one more than 3 of them proposed. */
 export function applyCurated(shelf: Shelf, sessions: SessionInfo[], entries: CurateEntry[]) {
   const known = new Map(categoryNames(shelf).map((n) => [n.toLowerCase(), n]));
-  const proposals = entries.filter((e) => e.category && isRoot(sessions, e.id));
-  const created = proposed(known, proposals);
-  const placed = proposals.flatMap((entry) => {
-    const name = known.get(entry.category?.toLowerCase() ?? "");
-    return name && !shelf.categories[entry.id] ? [[entry.id, name] as const] : [];
+  const skip = skipCategoryIds(shelf, sessions);
+  const created: string[] = [];
+  const placed = entries.flatMap(({ id, category }) => {
+    if (!category || skip.has(id)) {
+      return [];
+    }
+    const key = category.toLowerCase();
+    if (!known.has(key)) {
+      known.set(key, category);
+      created.push(category);
+    }
+    return [[id, known.get(key) ?? category] as const];
   });
   const categories = { ...shelf.categories, ...Object.fromEntries(placed) };
   return { shelf: { ...shelf, categories }, placed: placed.length, created };

@@ -4,7 +4,7 @@ import { title } from "./desk.ts";
 import { Mark } from "./icons.tsx";
 import { hint } from "./keys.ts";
 import type { MenuItem } from "./sidebar-dialogs.tsx";
-import { percent, type CategoryBlock, type TreeRow } from "./sidebar-model.ts";
+import { percent, tint, tints, type CategoryBlock, type TreeRow } from "./sidebar-model.ts";
 import {
   archive,
   askCategory,
@@ -14,6 +14,7 @@ import {
   file,
   folderKey,
   message,
+  setTint,
   targetsOf,
   toggleMarks,
   type Ctx,
@@ -121,6 +122,12 @@ function categoryItems(ctx: Ctx, block: CategoryBlock): MenuItem[] {
   const ids = block.members.map((s) => s.id);
   const all = ids.every((id) => ctx.snap.marked.includes(id));
   return [
+    ...tints.map((color) => ({
+      label: color,
+      swatch: true,
+      active: tint(ctx.shelf, block.name) === color,
+      run: () => setTint(ctx, block.name, color),
+    })),
     { label: "message all", run: () => message(ctx, ids) },
     { label: all ? "unmark all" : "mark all", run: () => toggleMarks(ctx, ids) },
     { label: "rename", run: () => askRename(ctx, { category: block.name }) },
@@ -232,6 +239,7 @@ function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
           type="button"
           className="folder"
           data-category={block.name}
+          data-tint={tint(ctx.shelf, block.name)}
           aria-expanded={open}
           aria-label={`${block.name} · ${n} session${n === 1 ? "" : "s"}${marked ? " · marked" : ""}`}
           onClick={() => ctx.toggle(key)}
