@@ -85,14 +85,26 @@ if "$DESKTOP"; then
 fi
 
 mkdir -p "$DEST"
-# A running host keeps the old inode until restart.
-mv -f "$TMP/$ASSET" "$DEST/pan"
-echo "Installed $CLI_VERSION to $DEST/pan"
+if [[ -d "$DEST/pan" ]]; then
+  echo "Cannot replace directory $DEST/pan." >&2
+  exit 1
+fi
 if "$DESKTOP"; then
   if [[ -e "$APP" ]]; then
     mv "$APP" "$TMP/previous.app"
   fi
   mv "$TMP/pan.app" "$APP"
+fi
+
+# Commit the CLI last. On failure, return the staged app so cleanup restores the previous one.
+if ! mv -f "$TMP/$ASSET" "$DEST/pan"; then
+  if "$DESKTOP"; then
+    mv "$APP" "$TMP/pan.app"
+  fi
+  exit 1
+fi
+echo "Installed $CLI_VERSION to $DEST/pan"
+if "$DESKTOP"; then
   echo "Installed $APP. Start the host with 'pan serve' before opening pan."
 fi
 echo "A running host keeps the old version until 'pan kill'."

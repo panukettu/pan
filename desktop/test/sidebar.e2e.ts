@@ -284,12 +284,13 @@ test("hovering a session replaces its age with actions without moving the title"
   await withDesk(async (page, pan) => {
     await seed(pan);
     const parent = row(page, "root work");
-    await parent.waitFor();
+    await row(page, "solo work").waitFor();
+    await parent.locator("time").waitFor();
     const title = parent.getByText("root work", { exact: true });
-    const initial = await title.boundingBox();
+    const initial = await title.evaluate((node) => node.getBoundingClientRect().toJSON());
     await parent.hover();
     expect(await parent.locator("time").isVisible()).toBe(false);
-    expect(await title.boundingBox()).toMatchObject({ x: initial!.x, width: initial!.width });
+    expect(await title.boundingBox()).toMatchObject({ x: initial.x, width: initial.width });
     await list(page).getByRole("button", { name: "actions · root work" }).click();
     await page.getByRole("menuitem", { name: "rename" }).waitFor();
   });
@@ -345,5 +346,19 @@ test("leaving the archive clears recipients before sending to an active session"
     await input.fill("FAST routing check");
     await input.press("Enter");
     await page.getByText("codex heard: FAST routing check").waitFor();
+  });
+}, 15000);
+
+test("archiving a folded parent clears its hidden child from the composer", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    await list(page).getByRole("button", { name: "show 1 sub-session" }).click();
+    await row(page, "sub work").click();
+    await heading(page, "sub work");
+    await list(page).getByRole("button", { name: "hide 1 sub-session" }).click();
+    await row(page, "root work").click({ button: "right" });
+    await page.getByRole("menuitem", { name: /archive/ }).click();
+    await page.getByRole("status").getByText("archived 2").waitFor();
+    await heading(page, "new session");
   });
 }, 15000);

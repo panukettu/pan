@@ -122,13 +122,13 @@ Consults and CLI asks aren't saved by the provider (claude `--no-session-persist
 
 `oxlint.config.mts` forbids imports from sibling layers per folder:
 
-| layer                                               | may not import                                        |
-| --------------------------------------------------- | ----------------------------------------------------- |
-| `shared`, `types.ts`                                | anything but `shared` and `types.ts`                  |
-| `core`, `providers`                                 | `server`, `client`, `mcp`, `cli`, `native`, UIs       |
-| `server`                                            | `client`, `mcp`, `cli`, `native`, UIs                 |
-| `client`                                            | `core`, `providers`, `server`, `cli`, `native`, UIs   |
-| `native`, `mcp`, `tui`, `web`, `desktop/*.{ts,tsx}` | `core`, `providers`, `server`, `cli`, other UI layers |
-| `native/preferences.ts`                             | additionally `client` and other `native` modules      |
+| layer                                       | may not import                                        |
+| ------------------------------------------- | ----------------------------------------------------- |
+| `shared`, `types.ts`                        | anything but `shared` and `types.ts`                  |
+| `core`, `providers`                         | `server`, `client`, `mcp`, `cli`, `native`, UIs       |
+| `server`                                    | `client`, `mcp`, `cli`, `native`, UIs                 |
+| `client`                                    | `core`, `providers`, `server`, `cli`, `native`, UIs   |
+| `native`, `mcp`, `tui`, `web`, `desktop/**` | `core`, `providers`, `server`, `cli`, other UI layers |
+| `native/preferences.ts`                     | additionally `client` and other `native` modules      |
 
 `cli` and `src/index.ts` are the only places that wire the core, server, and UIs together. Layers may not import `src/index.ts` or the package's own name (`pan`, `pan/…`), which re-export every layer. `shared`, `types.ts`, and `client` also run in browsers (no `node:*` or `bun:*` imports). `test/isolation.test.ts` lints a probe import per rule and bundles `src/client` for the browser.

@@ -126,8 +126,8 @@ interface Settled {
 function settle(ctx: Ctx, { affected, order, archived }: Settled) {
   const { selected } = ctx.desk.snapshot();
   ctx.desk.mark([]);
-  if (affected.has(selected) && order.includes(selected)) {
-    ctx.onSelect(neighbour(order, selected, affected));
+  if (affected.has(selected) && archived !== (ctx.view === "archived")) {
+    ctx.onSelect(order.includes(selected) ? neighbour(order, selected, affected) : "");
   }
   ctx.notify(`${archived ? "archived" : "restored"} ${affected.size}`);
 }

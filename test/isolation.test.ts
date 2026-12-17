@@ -12,6 +12,7 @@ type Probe = [file: string, specifier: string];
 /** One import per boundary oxlint.config.mts must refuse. */
 const REJECTED: Probe[] = [
   ["desktop/rogue.tsx", "../src/core/pan"],
+  ["desktop/components/rogue.tsx", "../../src/core/pan"],
   ["src/shared/rogue.ts", "../core/pan"],
   ["src/shared/barrel.ts", "../index"],
   ["src/types.ts", "./server/server"],

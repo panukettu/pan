@@ -580,7 +580,7 @@ export default defineConfig({
       ),
     },
     {
-      files: ["src/mcp/**", "src/tui/**", "src/web/**", "src/desktop/**", "desktop/*.{ts,tsx}"],
+      files: ["src/mcp/**", "src/tui/**", "src/web/**", "src/desktop/**", "desktop/**"],
       rules: forbid(CLIENT_LAYERS, CLIENT_RULE),
     },
   ],

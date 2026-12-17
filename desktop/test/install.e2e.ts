@@ -13,7 +13,7 @@ async function install(home: string, desktop?: string) {
   const args = desktop ? ["--desktop"] : [];
   return Bun.$`bash ${path.join(root, "install.sh")} ${args}`
     .env({
-      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+      PATH: `${home}/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
       HOME: home,
       PAN_HOME: path.join(home, ".pan"),
       PAN_BIN_URL: pathToFileURL(cli).href,
@@ -56,6 +56,31 @@ test("a bad app checksum leaves the previous CLI and app untouched", async () =>
   const result = await install(home, bad);
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr.toString()).toContain("Checksum mismatch");
-  expect(await Bun.file(bin).text()).toBe("original");
+  expect(await Bun.file(bin).slice(0, 20).text()).toBe("original");
   expect(await Bun.file(app).text()).toBe("original app");
 }, 15000);
+
+test("failed replacement of either download preserves the installed pair", async () => {
+  const home = tempHome();
+  const bin = path.join(home, ".pan/bin/pan");
+  const marker = path.join(home, "Applications/pan.app/marker");
+  const move = path.join(home, "bin/mv");
+  expect((await install(home, zip)).exitCode).toBe(0);
+  await Bun.write(bin, "original CLI");
+  await Bun.write(marker, "original app");
+  for (const source of ["pan.app", "pan-darwin-arm64"]) {
+    await Bun.write(
+      move,
+      `#!/bin/bash
+for arg in "$@"; do
+  [[ "$arg" == "$HOME/Applications/.pan."*/${source} ]] && exit 1
+done
+exec /bin/mv "$@"
+`,
+    );
+    await Bun.$`chmod +x ${move}`;
+    expect((await install(home, zip)).exitCode).not.toBe(0);
+    expect(await Bun.file(bin).slice(0, 20).text()).toBe("original CLI");
+    expect(await Bun.file(marker).text()).toBe("original app");
+  }
+}, 30000);
