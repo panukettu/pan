@@ -67,7 +67,7 @@ async function lintProbes(probes: Probe[]) {
       await Bun.write(path.join(root, file), `import "${specifier}";\n`);
     }
     const lint = path.join(ROOT, "node_modules", ".bin", "oxlint");
-    const result = await Bun.$`${lint} -c oxlint.config.mts --format json src desktop`
+    const result = await Bun.$`bun ${lint} -c oxlint.config.mts --format json src desktop`
       .cwd(root)
       .quiet()
       .nothrow();
