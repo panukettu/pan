@@ -315,3 +315,35 @@ test("recoloring an archived session keeps it visible with its category", async 
     expect(await solo.innerText()).toContain("garden");
   });
 }, 15000);
+
+test("archive follows the selected session even when browsing the other tab", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    await row(page, "solo work").click();
+    await heading(page, "solo work");
+    await page.getByRole("button", { name: "archived", exact: true }).click();
+    await page.keyboard.press("Alt+Space");
+    expect(await marks(page).count()).toBe(0);
+    await page.keyboard.press("Alt+d");
+    await row(page, "solo work").waitFor();
+  });
+}, 15000);
+
+test("leaving the archive clears recipients before sending to an active session", async () => {
+  await withDesk(async (page, pan) => {
+    const { solo } = await seed(pan);
+    await pan.archive({ ids: [solo.id], archived: true });
+    await page.getByRole("button", { name: "archived", exact: true }).click();
+    await row(page, "solo work").click();
+    await page.keyboard.press("Alt+Space");
+    await marks(page).waitFor();
+    await page.getByRole("button", { name: "sessions", exact: true }).click();
+    await row(page, "root work").click();
+    await heading(page, "root work");
+    expect(await marks(page).count()).toBe(0);
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST routing check");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST routing check").waitFor();
+  });
+}, 15000);

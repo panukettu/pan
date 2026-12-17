@@ -38,6 +38,8 @@ const CLIENT_LAYERS = ["core", "providers", "server", "cli", ...UI];
 const CLIENT_RULE =
   "clients and UIs reach the core only through src/client (the PanClient API) and src/shared";
 
+const desktopReady = existsSync("desktop/.hutch/devkit");
+
 export default defineConfig({
   env: {
     builtin: true,
@@ -55,14 +57,13 @@ export default defineConfig({
     "desktop/.hutch/**",
     "desktop/build/**",
     "desktop/test/**",
-    ...(existsSync("desktop/.hutch/devkit") ? [] : ["desktop/**"]),
     ".next/**",
     "node_modules/**",
   ],
   options: {
-    reportUnusedDisableDirectives: "error",
-    typeAware: true,
-    typeCheck: true,
+    reportUnusedDisableDirectives: desktopReady ? "error" : "off",
+    typeAware: desktopReady,
+    typeCheck: desktopReady,
   },
   // `react` brings the react-hooks rules too.
   plugins: ["typescript", "unicorn", "oxc", "react", "jsx-a11y", "promise"],

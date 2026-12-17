@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { AskResult, ImgResult } from "../src/client/client.ts";
+import { useAction } from "./actions.ts";
 import { title, type Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
 import { Markdown } from "./thread.tsx";
@@ -181,6 +182,11 @@ interface OutputProps {
 
 function OutputDialog({ run, onClose }: OutputProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  useAction((id) => {
+    if (id === "session.waiting") {
+      ref.current?.close();
+    }
+  });
   useLayoutEffect(() => {
     ref.current?.showModal();
   }, []);

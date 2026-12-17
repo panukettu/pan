@@ -11,6 +11,7 @@ type Probe = [file: string, specifier: string];
 
 /** One import per boundary oxlint.config.mts must refuse. */
 const REJECTED: Probe[] = [
+  ["desktop/rogue.tsx", "../src/core/pan"],
   ["src/shared/rogue.ts", "../core/pan"],
   ["src/shared/barrel.ts", "../index"],
   ["src/types.ts", "./server/server"],
@@ -37,6 +38,7 @@ const REJECTED: Probe[] = [
 
 /** Allowed: node:/bun: are refused only in the browser-safe layers. */
 const ALLOWED: Probe[] = [
+  ["desktop/view.ts", "../src/client/client"],
   ["src/tui/native.ts", "node:path"],
   ["src/core/runtime.ts", "bun:sqlite"],
   ["src/core/shared.ts", "../shared/text"],
@@ -65,7 +67,7 @@ async function lintProbes(probes: Probe[]) {
       await Bun.write(path.join(root, file), `import "${specifier}";\n`);
     }
     const lint = path.join(ROOT, "node_modules", ".bin", "oxlint");
-    const result = await Bun.$`${lint} -c oxlint.config.mts --format json src`
+    const result = await Bun.$`${lint} -c oxlint.config.mts --format json src desktop`
       .cwd(root)
       .quiet()
       .nothrow();

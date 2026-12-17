@@ -127,3 +127,27 @@ test("alerts dismiss choosers but wait for an edited workflow before switching s
     await dialog.waitFor({ state: "hidden" });
   });
 }, 15000);
+
+test("clicking an alert reveals the request over expanded shell output", async () => {
+  await withDesk(async (page, pan) => {
+    await enableNotifications(page);
+    await page.evaluate(() => {
+      document.hasFocus = () => false;
+    });
+    const cwd = process.cwd();
+    await pan.start({ agents: [{ profile: "claude" }], cwd, text: "FAST" });
+    await page.getByRole("navigation").getByText("title claude").click();
+    await page.getByText("claude heard: FAST").first().waitFor();
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("!echo hi");
+    await input.press("Enter");
+    await page.getByRole("button", { name: "expand output" }).click();
+    const output = page.getByRole("dialog", { name: "shell output" });
+    await output.waitFor();
+    await pan.start({ agents: [{ profile: "codex" }], cwd, text: "PERMIT review" });
+    await badge(page, "1");
+    await page.evaluate(() => window.dock.click(0));
+    await page.locator(".messages").getByText("PERMIT review").waitFor();
+    expect(await output.count()).toBe(0);
+  });
+}, 15000);

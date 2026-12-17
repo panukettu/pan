@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { useAction } from "./actions.ts";
 import type { Run } from "./controls.ts";
@@ -130,7 +139,7 @@ function useFollow(ctx: Ctx) {
     if (!session) {
       return;
     }
-    if (ctx.view !== "groups" && session.archived !== (ctx.view === "archived")) {
+    if (session.archived !== (ctx.view === "archived")) {
       ctx.setView(session.archived ? "archived" : "sessions");
     }
     const up = ancestors(ctx.snap.sessions, selected);
@@ -175,6 +184,14 @@ function useSidebar(snap: SidebarProps): Ctx {
     bindings,
     now,
   };
+  useLayoutEffect(() => {
+    const marked = snap.marked.filter(
+      (id) => derived.byId.get(id)?.archived === (view === "archived"),
+    );
+    if (marked.length !== snap.marked.length) {
+      desk.mark(marked);
+    }
+  }, [desk, derived.byId, snap.marked, view]);
   useFollow(ctx);
   useAction((id, args) => actions(ctx)[id]?.(args));
   return ctx;

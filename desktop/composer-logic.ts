@@ -203,7 +203,7 @@ export function paste(c: Composer, event: ClipboardEvent<HTMLTextAreaElement>) {
   if (files.length) {
     event.preventDefault();
     void attachFiles(c, files);
-  } else if (paths) {
+  } else if (paths && !c.desk.snapshot().remote) {
     event.preventDefault();
     attachPaths(c, paths);
   }

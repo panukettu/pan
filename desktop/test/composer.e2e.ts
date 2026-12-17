@@ -264,3 +264,18 @@ test("launch controls stay visible together when tuning the last profile", async
     await tune.waitFor({ state: "hidden" });
   });
 }, 15000);
+
+test("remote image paths paste as text", async () => {
+  await withDesk(async (page) => {
+    await page.goto(page.url() + "&remote=box");
+    await page.getByText("connected", { exact: true }).waitFor();
+    const allowed = await input(page).evaluate((box) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "/home/user/diagram.png");
+      return box.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(allowed).toBe(true);
+  });
+}, 15000);

@@ -99,14 +99,15 @@ export function message(ctx: Ctx, ids: string[]) {
   focusPrompt();
 }
 
-/** Archives (restores, in the archived view) the sessions with their descendants. */
+/** Toggles the target sessions and their descendants, independent of the visible tab. */
 export async function archive(ctx: Ctx, ids: string[]) {
-  if (!ids.length) {
-    ctx.notify("select a session first");
+  const { order, byId } = ctx.derived;
+  const states = new Set(ids.map((id) => byId.get(id)?.archived));
+  if (states.size !== 1 || states.has(undefined)) {
+    ctx.notify(ids.length ? "select active or archived sessions" : "select a session first");
     return;
   }
-  const archived = ctx.view !== "archived";
-  const { order } = ctx.derived;
+  const archived = states.has(false);
   try {
     const affected = new Set(await ctx.desk.api.archive({ ids, archived }));
     settle(ctx, { affected, order, archived });
@@ -125,7 +126,7 @@ interface Settled {
 function settle(ctx: Ctx, { affected, order, archived }: Settled) {
   const { selected } = ctx.desk.snapshot();
   ctx.desk.mark([]);
-  if (affected.has(selected)) {
+  if (affected.has(selected) && order.includes(selected)) {
     ctx.onSelect(neighbour(order, selected, affected));
   }
   ctx.notify(`${archived ? "archived" : "restored"} ${affected.size}`);
@@ -391,7 +392,7 @@ function markFocused(ctx: Ctx) {
     ?.dataset["category"];
   if (folder) {
     toggleMarks(ctx, members(ctx, folder));
-  } else if (selected) {
+  } else if (ctx.derived.order.includes(selected)) {
     toggleMarks(ctx, [selected]);
   }
 }
