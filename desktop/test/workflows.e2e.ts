@@ -176,3 +176,23 @@ test("keyboard chooser preserves the draft and keeps a failed discard available"
     expect(await input.inputValue()).toBe("a draft");
   });
 }, 15000);
+
+test("workflow replies use the transcript line height and weight", async () => {
+  await withDesk(async (page) => {
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("transcript font size").selectOption("20");
+    await page.getByLabel("transcript line height").selectOption("1.8");
+    await page.getByLabel("transcript weight").selectOption("600");
+    await page.keyboard.press("Escape");
+    await enter(page, "/ask spring");
+    const reply = page
+      .getByRole("region", { name: "workflow results" })
+      .getByText("codex heard: spring");
+    expect(
+      await reply.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [style.lineHeight, style.fontWeight];
+      }),
+    ).toEqual(["36px", "600"]);
+  });
+}, 15000);

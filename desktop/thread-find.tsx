@@ -58,9 +58,10 @@ function center(range: Range) {
   const bounds = range.getBoundingClientRect();
   const top = pane.getBoundingClientRect().top + pane.clientHeight / 2;
   pane.scrollTop += bounds.top + bounds.height / 2 - top;
-  const code = node?.closest("pre,.trim");
-  if (code && code.clientWidth < code.scrollWidth) {
-    code.scrollLeft += bounds.left - code.getBoundingClientRect().left - code.clientWidth / 2;
+  const scroller = node?.closest("pre,.trim,.thread-table");
+  if (scroller && scroller.clientWidth < scroller.scrollWidth) {
+    scroller.scrollLeft +=
+      bounds.left - scroller.getBoundingClientRect().left - scroller.clientWidth / 2;
   }
 }
 

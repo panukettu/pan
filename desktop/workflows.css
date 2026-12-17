@@ -182,12 +182,17 @@
   margin-inline: 5px;
   text-align: right;
 }
+.wf-body,
+.wf-output {
+  font-size: var(--transcript-size);
+  font-weight: var(--transcript-weight);
+  line-height: var(--transcript-leading);
+}
 .wf-body {
   padding: 0 14px 8px;
   user-select: text;
   -webkit-user-select: text;
   overflow-wrap: anywhere;
-  font-size: var(--transcript-size);
 }
 .wf-body:empty {
   display: none;
@@ -222,7 +227,6 @@
 .wf-output {
   width: min(94vw, 1080px);
   max-height: 90dvh;
-  font-size: var(--transcript-size);
   user-select: text;
   -webkit-user-select: text;
 }

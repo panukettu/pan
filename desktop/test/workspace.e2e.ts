@@ -426,3 +426,47 @@ test("appearance persists independent type scales and composer layouts without l
     await page.getByText("codex heard: FAST changed").waitFor();
   });
 }, 20000);
+
+test("large host labels wrap without colliding in a narrow window", async () => {
+  await withDesk(async (page) => {
+    await page.setViewportSize({ width: 450, height: 760 });
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("others font size").selectOption("24");
+    await page.getByLabel("others line height").selectOption("2");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    await page.getByLabel("clean up merged worktrees").waitFor();
+    const clipped = await page
+      .locator(".host-defaults label")
+      .evaluateAll((labels) =>
+        labels
+          .filter((label) => label.scrollHeight > label.clientHeight + 1)
+          .map((label) => label.firstChild?.textContent),
+      );
+    expect(clipped).toEqual([]);
+  });
+}, 15000);
+
+test("large transcript rows and composer prompt fit their line height", async () => {
+  await withDesk(async (page) => {
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("FAST testing");
+    await message.press("Enter");
+    await page.getByText("codex heard: FAST testing").waitFor();
+    await page.keyboard.press("Meta+,");
+    for (const area of ["transcript", "composer"]) {
+      await page.getByLabel(area + " font size").selectOption("24");
+      await page.getByLabel(area + " line height").selectOption("2");
+    }
+    await page.keyboard.press("Escape");
+    await message.press("Alt+t");
+    const rows = page.locator(".thread-steps > div > button");
+    await rows.first().waitFor();
+    expect(await rows.evaluateAll((items) => items.every((row) => row.clientHeight >= 48))).toBe(
+      true,
+    );
+    await page.keyboard.press("Escape");
+    const prompt = await page.locator(".chevron").boundingBox();
+    const input = await message.boundingBox();
+    expect(prompt!.y + prompt!.height / 2).toBeCloseTo(input!.y + input!.height / 2, 0);
+  });
+}, 15000);

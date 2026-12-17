@@ -423,15 +423,11 @@ main {
 .compose .location time {
   font-size: max(11px, calc(var(--composer-size) - 4px));
 }
-.compose .chevron {
-  font-size: var(--composer-size);
+:root:not([data-layout="panel"]) .command :is(.mode, .tools) {
+  min-height: var(--prompt-height);
 }
-.compose .entry::after,
-.compose textarea {
-  min-height: max(38px, calc(var(--composer-size) * var(--composer-leading) + 14px));
-}
-:root:not([data-layout="terminal"]) .git::before {
-  display: none;
+[data-layout="terminal"] .compose .send {
+  margin-bottom: calc((var(--prompt-height) - 38px) / 2);
 }
 [data-layout="compact"] .compose {
   display: flex;
@@ -462,7 +458,7 @@ main {
 [data-layout="compact"] .compose .send {
   width: 32px;
   height: 32px;
-  margin-bottom: 3px;
+  margin-bottom: calc((var(--prompt-height) - 32px) / 2);
   border-radius: 7px;
 }
 [data-layout="panel"] .compose {

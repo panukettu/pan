@@ -34,7 +34,7 @@
 }
 .thread-author {
   margin-bottom: 4px;
-  font-size: 0.94em;
+  font-size: max(11px, 0.94em);
 }
 .thread-copy {
   margin-left: auto;
@@ -62,7 +62,8 @@ article:hover > .thread-author .thread-copy,
 .thread-md p {
   margin: 0;
 }
-.thread-md > * + * {
+.thread-md > * + *,
+.thread-md :is(blockquote, li) > p + p {
   margin-top: 0.65em;
 }
 .thread-md p,
@@ -79,7 +80,11 @@ article:hover > .thread-author .thread-copy,
 .thread-md li.task {
   list-style: none;
 }
-.thread-md li.task > input {
+.thread-md li.task > input,
+.thread-md li.task > p:first-child > input {
+  width: 0.9em;
+  height: 0.9em;
+  vertical-align: middle;
   margin: 0 0.55em 0 -1.5em;
   accent-color: var(--mint);
 }
@@ -101,7 +106,7 @@ article:hover > .thread-author .thread-copy,
 }
 .thread-table table {
   border-collapse: collapse;
-  font-size: 0.96em;
+  font-size: max(11px, 0.96em);
 }
 .thread-table :is(td, th) {
   padding: 0.32em 0.85em;
@@ -122,12 +127,6 @@ article:hover > .thread-author .thread-copy,
 }
 .thread-table tbody tr:hover {
   background: var(--hover);
-}
-.thread-md > :first-child {
-  margin-top: 0;
-}
-.thread-md > :last-child {
-  margin-bottom: 0;
 }
 .thread-history .user .thread-md {
   flex: 1;
@@ -169,6 +168,12 @@ article:hover > .thread-author .thread-copy,
   margin: 0.35em 0;
   overflow: hidden;
 }
+.thread-md > :first-child {
+  margin-top: 0;
+}
+.thread-md > :last-child {
+  margin-bottom: 0;
+}
 .thread-code > div {
   padding: 4px 6px 0 12px;
 }
@@ -184,12 +189,12 @@ article:hover > .thread-author .thread-copy,
   border-radius: 0;
 }
 .thread-code pre {
-  font-size: 0.94em;
+  font-size: max(11px, 0.94em);
   white-space: pre;
   color: var(--path);
 }
 .thread-run {
-  font-size: 0.91em;
+  font-size: max(11px, 0.91em);
   color: var(--dim);
 }
 .thread-run > button,
@@ -342,6 +347,7 @@ article:hover > .thread-author .thread-copy,
   width: 100%;
 }
 .thread-steps {
+  --step-height: max(31px, calc(var(--transcript-size) * var(--transcript-leading) + 8px));
   overflow: auto;
   scrollbar-width: thin;
   padding: 2px;
@@ -351,7 +357,7 @@ article:hover > .thread-author .thread-copy,
   flex: 1;
 }
 .thread-steps > div > button {
-  height: 31px;
+  min-height: var(--step-height);
   white-space: nowrap;
 }
 .thread-steps > div > button[aria-current="true"] {
@@ -364,7 +370,7 @@ article:hover > .thread-author .thread-copy,
   width: min(12ch, 28%);
 }
 .thread-step-body {
-  max-height: calc(100cqh - 40px);
+  max-height: calc(100cqh - var(--step-height) - 9px);
   overflow: auto;
   scrollbar-width: thin;
   user-select: text;

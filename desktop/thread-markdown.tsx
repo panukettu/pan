@@ -1,3 +1,4 @@
+import { decodeHTMLStrict } from "entities/decode";
 import { marked, type MarkedToken, type Token, type Tokens } from "marked";
 import { Fragment, memo, useContext, type ReactNode } from "react";
 
@@ -95,18 +96,20 @@ function List({ ordered, start, items }: Tokens.List) {
   );
 }
 
-function Link({ href, tokens, text }: Tokens.Link) {
+function Link({ href: destination, tokens, text, autolink }: Tokens.Link) {
+  const href = autolink ? destination : decodeHTMLStrict(destination);
+  const label = autolink ? text : parts(tokens);
   if (!webLink(href)) {
     return (
       <span className="link">
-        {text}
-        {text !== href && ` (${href})`}
+        {label}
+        {text !== destination && ` (${href})`}
       </span>
     );
   }
   return (
     <button type="button" className="link" data-url={href} title={href}>
-      {parts(tokens)}
+      {label}
     </button>
   );
 }
@@ -140,13 +143,24 @@ function inline(token: MarkedToken): ReactNode {
   }
 }
 
-function literal(token: MarkedToken) {
+function renderText(token: Tokens.Text | Tokens.HTML | Tokens.Tag): ReactNode {
+  if (token.type === "html") {
+    return token.block ? <p data-find>{token.raw.trimEnd()}</p> : token.raw;
+  }
+  if (token.tokens) {
+    return <span data-find>{parts(token.tokens)}</span>;
+  }
+  return token.escaped ? token.text : decodeHTMLStrict(token.text);
+}
+
+function literal(token: MarkedToken): ReactNode {
   switch (token.type) {
+    case "html":
     case "text": {
-      return token.tokens ? <span data-find>{parts(token.tokens)}</span> : token.text;
+      return renderText(token);
     }
     case "image": {
-      return token.text || token.href;
+      return decodeHTMLStrict(token.text || token.href);
     }
     case "escape": {
       return token.text;
@@ -206,7 +220,11 @@ interface MarkdownProps {
 }
 
 function DocumentBody({ text }: MarkdownProps) {
-  return <div className="thread-md">{parts(marked.lexer(text))}</div>;
+  const tokens = marked.lexer(text);
+  const definitionsOnly = tokens.every((token) => token.type === "def" || token.type === "space");
+  return (
+    <div className="thread-md">{definitionsOnly ? <p data-find>{text}</p> : parts(tokens)}</div>
+  );
 }
 
 export const Markdown = memo(DocumentBody);

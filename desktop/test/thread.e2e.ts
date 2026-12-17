@@ -335,3 +335,107 @@ test("user and assistant Markdown render safe tables, tasks, nested styles and s
     await page.getByText("1/2", { exact: true }).waitFor();
   });
 }, 15000);
+
+async function sendMarkdown(page: Page, text: string) {
+  const input = page.getByRole("textbox", { name: "message", exact: true });
+  await input.fill(text);
+  await input.press("Enter");
+  const user = page.locator(".thread-history .user").last();
+  await user.waitFor();
+  return user;
+}
+
+test("a pasted diagnostic that looks like a link definition remains visible", async () => {
+  await withDesk(async (page) => {
+    const diagnostic = "[error]: ENOENT";
+    const user = await sendMarkdown(page, diagnostic);
+    expect(await user.innerText()).toContain(diagnostic);
+    await page.keyboard.press("Meta+f");
+    await page.getByRole("searchbox", { name: "find in transcript" }).fill("ENOENT");
+    await page.getByText("1/2", { exact: true }).waitFor();
+  });
+}, 15000);
+
+test("raw markup keeps indentation, stays inert and is searchable once per message", async () => {
+  await withDesk(async (page) => {
+    const markup = "<div>\n  <script>example()</script>\n  needle\n</div>";
+    const user = await sendMarkdown(page, "VERBATIM\n\n" + markup + "\n\ninline <b>hint</b>");
+    expect(await user.locator("script,b").count()).toBe(0);
+    expect(await user.innerText()).toContain(markup);
+    await page.keyboard.press("Meta+f");
+    const find = page.getByRole("searchbox", { name: "find in transcript" });
+    await find.fill("needle");
+    await page.getByText("1/2", { exact: true }).waitFor();
+    await find.fill("inline <b>hint</b>");
+    await page.getByText("1/2", { exact: true }).waitFor();
+  });
+}, 15000);
+
+test("Markdown resolves character references once outside code and automatic links", async () => {
+  await withDesk(async (page) => {
+    const url = "https://example.org/a?x=1&amp;y=2";
+    const user = await sendMarkdown(
+      page,
+      [
+        "one &lt; two &#38; three `&lt;`",
+        "[**a &amp; b**][ref] <" + url + ">",
+        "[blocked](javascript&#58;alert)",
+        "",
+        "[ref]: " + url,
+      ].join("\n"),
+    );
+    expect(await user.innerText()).toContain("one < two & three &lt;");
+    expect(await user.innerText()).not.toContain("[ref]:");
+    const links = user.getByRole("button").and(user.locator(".link"));
+    expect(await links.allTextContents()).toEqual(["a & b", url]);
+    expect(await links.first().getAttribute("data-url")).toBe("https://example.org/a?x=1&y=2");
+    expect(await links.last().getAttribute("data-url")).toBe(url);
+  });
+}, 15000);
+
+test("find reveals a match in the last column of a wide table", async () => {
+  await withDesk(async (page) => {
+    const user = await sendMarkdown(
+      page,
+      "| heading ".repeat(30) + "| needle |\n" + "| --- ".repeat(31) + "|",
+    );
+    const cell = user.getByRole("columnheader", { name: "needle" });
+    await cell.waitFor();
+    await page.keyboard.press("Meta+f");
+    await page.getByRole("searchbox", { name: "find in transcript" }).fill("needle");
+    await page.getByText("1/1", { exact: true }).waitFor();
+    const bounds = await cell.boundingBox();
+    const viewport = await user.boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport!.x + viewport!.width);
+  });
+}, 15000);
+
+test("loose tasks align with tight tasks and quoted paragraphs have a gap", async () => {
+  await withDesk(async (page) => {
+    const user = await sendMarkdown(
+      page,
+      "# report\n\n- [x] tight\n\n> alpha\n>\n> beta\n\n- [ ] loose\n\n- [x] second",
+    );
+    const tasks = user.getByRole("checkbox");
+    expect((await tasks.first().boundingBox())!.x).toBe((await tasks.last().boundingBox())!.x);
+    const first = await user.getByText("alpha").boundingBox();
+    const next = await user.getByText("beta").boundingBox();
+    expect(next!.y).toBeGreaterThan(first!.y + first!.height);
+    expect((await user.getByRole("heading").boundingBox())!.y).toBe(
+      (await user.locator(".thread-md").boundingBox())!.y,
+    );
+  });
+}, 15000);
+
+test("code and tables respect the 11px transcript minimum", async () => {
+  await withDesk(async (page) => {
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("transcript font size").selectOption("11");
+    await page.keyboard.press("Escape");
+    const user = await sendMarkdown(page, "~~~ts\nlet n = 1\n~~~\n\n| key |\n| --- |\n| value |");
+    const sizes = await user
+      .locator("pre code, td")
+      .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).fontSize));
+    expect(sizes).toEqual(["11px", "11px"]);
+  });
+}, 15000);
