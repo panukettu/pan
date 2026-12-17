@@ -3,8 +3,8 @@ import { chmodSync, existsSync } from "node:fs";
 import path from "node:path";
 
 import { writeDaemonInfo } from "../src/cli/daemon.ts";
-import { saveConfig } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
+import { saveConfig } from "../src/native/preferences.ts";
 import { serve } from "../src/server/server.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 

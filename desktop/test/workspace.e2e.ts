@@ -1,0 +1,492 @@
+import { expect, test } from "bun:test";
+
+import type { Page } from "playwright-core";
+
+import type { DriverSink } from "../../src/types.ts";
+import { fakeDrivers } from "../../test/fake-driver.ts";
+import { withDesk } from "./harness.ts";
+
+test("jump to a waiting session, answer and return to the draft", async () => {
+  await withDesk(async (page, pan) => {
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("still thinking");
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
+    await page.getByRole("button", { name: "1 waiting" }).click();
+    await page.getByRole("button", { name: "deny", exact: true }).click();
+    await page.getByText("claude heard: PERMIT (deny)").waitFor();
+    await page.keyboard.press("Meta+[");
+    await page.getByText("new session", { exact: true }).first().waitFor();
+    expect(await message.inputValue()).toBe("still thinking");
+    await page.keyboard.press("Meta+]");
+    await page.getByText("claude heard: PERMIT (deny)").waitFor();
+  });
+}, 15000);
+
+test("host settings change how the daemon starts worktrees", async () => {
+  await withDesk(async (page, pan) => {
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    await page.getByLabel("new worktrees").click();
+    await page.getByLabel("clean up merged worktrees").click();
+    await page.getByLabel("clean up merged worktrees").waitFor();
+    await page.waitForFunction(() =>
+      document.querySelector("input[aria-label='clean up merged worktrees']:enabled:checked"),
+    );
+    expect(await pan.settings()).toMatchObject({ worktree: "worktree", worktreeCleanup: "delete" });
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    expect(await page.getByLabel("new worktrees").isChecked()).toBe(true);
+    expect(await page.getByLabel("clean up merged worktrees").isChecked()).toBe(true);
+  });
+}, 15000);
+
+test("remote settings are read only, usage is available without leaving the draft", async () => {
+  await withDesk(async (page) => {
+    await page.goto(page.url() + "&remote=studio-box");
+    await page.getByText("⇄ studio-box").waitFor();
+    await page.getByText("connected", { exact: true }).waitFor();
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("across the wire");
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    expect(await page.getByLabel("new worktrees").isDisabled()).toBe(true);
+    expect(await page.getByLabel("consult characters").isDisabled()).toBe(true);
+    expect(await page.getByLabel("panchestrator profile").isDisabled()).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Alt+u");
+    const modal = page.getByRole("dialog", { name: "usage" });
+    await modal.getByText("42%").first().waitFor();
+    await modal.getByRole("button", { name: "refresh usage" }).click();
+    await page.keyboard.press("Escape");
+    expect(await message.inputValue()).toBe("across the wire");
+  });
+}, 15000);
+
+test("launch from the current thread, mark both sessions and send one follow-up to each", async () => {
+  await withDesk(async (page, pan) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST original");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST original").waitFor();
+    await input.fill("/new claude/fake-opus@high FAST parallel");
+    await input.press("Enter");
+    await page.getByText("claude heard: FAST parallel").waitFor();
+    await page.keyboard.press("Alt+Space");
+    await page.keyboard.press("Meta+[");
+    await page.getByText("codex heard: FAST original").waitFor();
+    await page.keyboard.press("Alt+Space");
+    await input.fill("FAST both");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST both").waitFor();
+    const sessions = await pan.sessions();
+    expect(sessions).toHaveLength(2);
+    for (const session of sessions) {
+      const detail = await pan.detail(session.id);
+      expect(
+        detail.items.filter((item) => item.kind === "user" && item.text === "FAST both"),
+      ).toHaveLength(1);
+    }
+  });
+}, 15000);
+
+test("a shell command is never stored in persistent browser history", async () => {
+  await withDesk(async (page, pan) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    pan.shell = async (request) => ({
+      ...request,
+      stdout: "done",
+      stderr: "",
+      exitCode: 0,
+      signal: null,
+      truncated: false,
+      cancelled: false,
+    });
+    await input.fill("!echo private-ingredient");
+    await input.press("Enter");
+    await page.getByText("done", { exact: true }).first().waitFor();
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+      "private-ingredient",
+    );
+  });
+}, 15000);
+
+test("a dropped acknowledgement preserves the warning and draft across resync without resending", async () => {
+  await withDesk(async (page, pan, restart) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST initial");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST initial").waitFor();
+    const send = pan.send.bind(pan);
+    let deliveries = 0;
+    pan.send = async (request) => {
+      deliveries++;
+      await send(request);
+      await restart();
+    };
+    await input.fill("FAST uncertain");
+    await input.press("Enter");
+    await page.getByText("reconnecting", { exact: true }).waitFor();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.getByText("codex heard: FAST uncertain").waitFor();
+    expect(await input.inputValue()).toBe("FAST uncertain");
+    expect(await page.getByText(/delivery unknown/iu).count()).toBe(1);
+    expect(deliveries).toBe(1);
+  });
+}, 15000);
+
+test("waiting requests change the window title and mascot until answered", async () => {
+  await withDesk(async (page, pan) => {
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("notify when waiting").check();
+    await page.keyboard.press("Escape");
+    const {
+      sessions: [session],
+    } = await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
+    await page.waitForFunction(() => document.title === "pan · 1 waiting");
+    await page.locator(".lake .confused").waitFor();
+    const [prompt] = await pan.pending();
+    await pan.answer({ sessionId: session!.id, promptId: prompt!.id, optionId: "deny" });
+    await page.waitForFunction(() => document.title === "pan");
+    await page.locator(".lake .happy").waitFor();
+  });
+}, 15000);
+
+test("an answer from another client beats a slow transcript snapshot", async () => {
+  await withDesk(async (page, pan) => {
+    const {
+      sessions: [session],
+    } = await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
+    await page.getByRole("button", { name: "1 waiting" }).waitFor();
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      const snapshot = await detail(id);
+      const prompt = snapshot.prompts[0];
+      if (prompt) {
+        await pan.answer({ sessionId: session!.id, promptId: prompt.id, optionId: "deny" });
+        await Bun.sleep(100);
+      }
+      return snapshot;
+    };
+    await page.getByRole("button", { name: "1 waiting" }).click();
+    await page.getByText("claude heard: PERMIT (deny)").waitFor();
+    expect(await page.getByRole("button", { name: "deny", exact: true }).count()).toBe(0);
+  });
+}, 15000);
+
+test("a host restart replaces the launch choices without losing the new session draft", async () => {
+  await withDesk(async (page, pan, restart) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await page.getByRole("button", { name: "claude", exact: true }).click();
+    await input.fill("after restart");
+    const profiles = await pan.profiles();
+    pan.profiles = async () => profiles.filter((profile) => profile.id === "agy");
+    await restart();
+    await page.getByText("reconnecting", { exact: true }).waitFor();
+    await page.getByText("connected", { exact: true }).waitFor();
+    expect(await page.getByRole("button", { name: "claude", exact: true }).count()).toBe(0);
+    expect(await input.inputValue()).toBe("after restart");
+    await input.press("Enter");
+    await page.getByText("agy heard: after restart").waitFor();
+    expect((await pan.sessions()).map((s) => s.profile)).toEqual(["agy"]);
+  });
+}, 15000);
+
+test("a dropped shell reply restores the command without running it twice", async () => {
+  await withDesk(async (page, pan, restart) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    let count = 0;
+    pan.shell = async () => {
+      count++;
+      await restart();
+      throw new Error("offline");
+    };
+    await input.fill("!echo mint");
+    await input.press("Enter");
+    await page.getByText(/delivery unknown/iu).waitFor();
+    await page.getByText("connected", { exact: true }).waitFor();
+    expect(await input.inputValue()).toBe("!echo mint");
+    expect(count).toBe(1);
+  });
+}, 15000);
+
+test("opening a streaming reply shows the host snapshot and subsequent text exactly once", async () => {
+  const { drivers } = fakeDrivers();
+  const open = drivers.codex.open;
+  let emit: DriverSink;
+  drivers.codex.open = async (opts, sink) => {
+    emit = sink;
+    return open(opts, sink);
+  };
+  await withDesk(async (page, pan) => {
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST mint" });
+    const itemId = "stream";
+    emit({ type: "item", item: { kind: "assistant", text: "one", id: itemId, at: Date.now() } });
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      emit({ type: "delta", itemId, text: " two" });
+      return detail(id);
+    };
+    await page.getByRole("navigation").getByText("title codex").click();
+    const line = page.getByText(/^one two/);
+    await line.waitFor();
+    expect(await line.innerText()).toBe("one two");
+    emit({ type: "delta", itemId, text: " three" });
+    await page.getByText("one two three", { exact: true }).waitFor();
+  }, drivers);
+}, 15000);
+
+test("Mac option-space marks and a Finnish command-bracket returns to the new draft", async () => {
+  await withDesk(async (page) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST mint");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST mint").waitFor();
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "\u00a0", code: "Space", altKey: true }),
+      ),
+    );
+    await page.getByRole("toolbar", { name: "marked sessions" }).waitFor();
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "[", code: "Digit8", altKey: true, metaKey: true }),
+      ),
+    );
+    await page.getByRole("heading", { name: "new session" }).waitFor();
+    expect(await page.getByRole("toolbar", { name: "marked sessions" }).count()).toBe(0);
+  });
+}, 15000);
+
+test("pruning reports the outcome as a status and leaves the draft available", async () => {
+  await withDesk(async (page, pan) => {
+    pan.pruneWorktrees = async () => ({ removed: ["garden"], kept: 2 });
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("/prune");
+    await input.press("Enter");
+    await page.getByRole("status").filter({ hasText: "removed 1 · kept 2" }).waitFor();
+    expect(await input.inputValue()).toBe("");
+  });
+}, 15000);
+
+test("host defaults update the composer and reset dependent panchestrator choices", async () => {
+  await withDesk(async (page, pan) => {
+    await page.getByLabel("permissions", { exact: true }).selectOption("full");
+    pan.catalog = async () => ({
+      claude: [{ name: "opal", id: "opal-1", label: "opal", efforts: ["high"] }],
+    });
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await page.locator("select[aria-label='default permissions']:enabled").waitFor();
+    pan.hostInfo = async () => {
+      throw new Error("host info unavailable");
+    };
+    await dialog.getByLabel("default permissions").selectOption("auto");
+    await dialog.getByLabel("consult characters").selectOption("48000");
+    await dialog.getByLabel("panchestrator profile").selectOption("claude");
+    await dialog.getByLabel("panchestrator model").selectOption("opal");
+    await dialog.getByLabel("panchestrator effort").selectOption("high");
+    await page.waitForFunction(
+      () =>
+        document.querySelector("select[aria-label='panchestrator effort']")?.matches(":enabled") &&
+        document.querySelector("option[value='high']:checked"),
+    );
+    expect(await pan.settings()).toMatchObject({
+      "panchestrator.model": "opal",
+      "panchestrator.effort": "high",
+    });
+    await dialog.getByLabel("panchestrator profile").selectOption("codex");
+    await page.waitForFunction(
+      () =>
+        document.querySelector("option[value='codex']:checked") &&
+        !document.querySelector("option[value='opal']"),
+    );
+    expect(await pan.settings()).toMatchObject({
+      consultChars: 48000,
+      "panchestrator.model": null,
+      "panchestrator.effort": null,
+    });
+    await page.keyboard.press("Escape");
+    expect(await page.getByLabel("permissions", { exact: true }).inputValue()).toBe("auto");
+  });
+}, 15000);
+
+test("opening host settings picks up changes made by another client", async () => {
+  await withDesk(async (page, pan) => {
+    await pan.settings({ permissions: "auto", consultChars: 96000 });
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("session refresh").selectOption("0");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    await page
+      .locator("select[aria-label='consult characters'] option[value='96000']:checked")
+      .waitFor({ state: "attached" });
+    expect(await page.getByLabel("default permissions").inputValue()).toBe("auto");
+    await page.keyboard.press("Escape");
+    expect(await page.getByLabel("permissions", { exact: true }).inputValue()).toBe("auto");
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.keyboard.press("Meta+,");
+    expect(await page.getByLabel("session refresh").inputValue()).toBe("0");
+  });
+}, 15000);
+
+test("slow session refreshes still reach the sidebar when a poll is due", async () => {
+  await withDesk(async (page, pan) => {
+    await page.clock.install();
+    const start = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/studio",
+      text: "FAST mint",
+    });
+    await pan.rename({ id: start.sessions[0]!.id, name: "initial snapshot" });
+    await page.getByRole("navigation").getByText("initial snapshot").waitFor();
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("session refresh").selectOption("5000");
+    await page.keyboard.press("Escape");
+    const sessions = await pan.sessions();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let reads = 0;
+    pan.sessions = async () => {
+      reads += 1;
+      const name = reads === 1 ? "first snapshot" : "later snapshot";
+      await pending;
+      return sessions.map((s) => ({ ...s, name }));
+    };
+    await page.clock.fastForward(5100);
+    await page.clock.fastForward(5100);
+    finish();
+    await page.getByRole("navigation").getByText("first snapshot").waitFor();
+  });
+}, 15000);
+
+async function checkTypeSettings(page: Page) {
+  for (const [selector, px] of [
+    ["aside .row", "11px"],
+    [".entry textarea", "18px"],
+    [".thread-md", "20px"],
+    ["h1", "14px"],
+  ] as const) {
+    expect(
+      await page
+        .locator(selector)
+        .first()
+        .evaluate((n) => getComputedStyle(n).fontSize),
+    ).toBe(px);
+  }
+  expect(
+    await page
+      .locator(".thread-md")
+      .first()
+      .evaluate((n) => getComputedStyle(n).lineHeight),
+  ).toBe("36px");
+  expect(
+    await page.locator(".entry textarea").evaluate((n) => getComputedStyle(n).fontWeight),
+  ).toBe("600");
+}
+
+test("appearance persists independent type scales and composer layouts without losing drafts", async () => {
+  await withDesk(async (page) => {
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("FAST testing");
+    await message.press("Enter");
+    await page.getByText("codex heard: FAST testing").waitFor();
+    await message.fill("mint draft");
+    await page.keyboard.press("Meta+,");
+    const dialog = page.getByRole("dialog");
+    for (const [area, size] of [
+      ["sidebar", "11"],
+      ["composer", "18"],
+      ["transcript", "20"],
+      ["others", "14"],
+    ] as const) {
+      await dialog.getByLabel(area + " font size").selectOption(size);
+    }
+    await dialog.getByLabel("composer weight").selectOption("600");
+    await dialog.getByLabel("transcript line height").selectOption("1.8");
+    await dialog.getByRole("button", { name: "panel", exact: true }).click();
+    await page.keyboard.press("Escape");
+    expect(await message.inputValue()).toBe("mint draft");
+    await page.reload();
+    await page.locator("aside .row").first().click();
+    await page.getByText("codex heard: FAST testing").waitFor();
+    await checkTypeSettings(page);
+    await page.keyboard.press("Meta+,");
+    expect(
+      await dialog.getByRole("button", { name: "panel", exact: true }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    await dialog.getByRole("button", { name: "compact", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await message.fill("FAST changed");
+    await message.press("Enter");
+    await page.getByText("codex heard: FAST changed").waitFor();
+  });
+}, 20000);
+
+test("large host labels wrap without colliding in a narrow window", async () => {
+  await withDesk(async (page) => {
+    await page.setViewportSize({ width: 450, height: 760 });
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("others font size").selectOption("24");
+    await page.getByLabel("others line height").selectOption("2");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    await page.getByLabel("clean up merged worktrees").waitFor();
+    const clipped = await page
+      .locator(".host-defaults label")
+      .evaluateAll((labels) =>
+        labels
+          .filter((label) => label.scrollHeight > label.clientHeight + 1)
+          .map((label) => label.firstChild?.textContent),
+      );
+    expect(clipped).toEqual([]);
+  });
+}, 15000);
+
+test("large transcript rows and composer prompt fit their line height", async () => {
+  await withDesk(async (page) => {
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("FAST testing");
+    await message.press("Enter");
+    await page.getByText("codex heard: FAST testing").waitFor();
+    await page.keyboard.press("Meta+,");
+    for (const area of ["transcript", "composer"]) {
+      await page.getByLabel(area + " font size").selectOption("24");
+      await page.getByLabel(area + " line height").selectOption("2");
+    }
+    await page.keyboard.press("Escape");
+    await message.press("Alt+t");
+    const rows = page.locator(".thread-steps > div > button");
+    await rows.first().waitFor();
+    expect(await rows.evaluateAll((items) => items.every((row) => row.clientHeight >= 48))).toBe(
+      true,
+    );
+    await page.keyboard.press("Escape");
+    const prompt = await page.locator(".chevron").boundingBox();
+    const input = await message.boundingBox();
+    expect(prompt!.y + prompt!.height / 2).toBeCloseTo(input!.y + input!.height / 2, 0);
+  });
+}, 15000);
+
+test("the session title stays readable beside waiting controls at large type", async () => {
+  await withDesk(async (page) => {
+    await page.setViewportSize({ width: 765, height: 610 });
+    await page.keyboard.press("Meta+,");
+    for (const area of ["sidebar", "composer", "others"]) {
+      await page.getByLabel(area + " font size").selectOption("24");
+    }
+    await page.keyboard.press("Escape");
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.fill("PERMIT");
+    await message.press("Enter");
+    await page.getByRole("button", { name: "1 waiting" }).waitFor();
+    const title = page.getByRole("heading", { level: 1 });
+    expect((await title.boundingBox())!.width).toBeGreaterThan(80);
+    const stop = await page.getByRole("button", { name: "interrupt" }).boundingBox();
+    const send = await page.getByRole("button", { name: "send", exact: true }).boundingBox();
+    expect(stop!.y + stop!.height / 2).toBeCloseTo(send!.y + send!.height / 2, 0);
+  });
+}, 15000);

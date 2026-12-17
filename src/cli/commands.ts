@@ -2,7 +2,10 @@ import { userInfo } from "node:os";
 import nodePath from "node:path";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
-import { configPath, filledConfigFile, loadConfig, saveConfig } from "../core/config.ts";
+import { wsUrl } from "../client/client.ts";
+import { configPath, filledConfigFile, loadConfig } from "../core/config.ts";
+import { saveConfig } from "../native/preferences.ts";
+import { connectRemote } from "../native/remote.ts";
 import { painter } from "../shared/ansi.ts";
 import { editorArgv, maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
@@ -30,7 +33,6 @@ import {
   liveDaemon,
   NO_HOST,
   SELF,
-  wsUrl,
 } from "./daemon.ts";
 import type { Host } from "./host.ts";
 import {
@@ -44,7 +46,6 @@ import {
   transcriptLines,
   usageLines,
 } from "./output.ts";
-import { connectRemote } from "./remote.ts";
 import { COLOR, follow, out, startWatch, watch } from "./watch.ts";
 
 type CommandGroup = "sessions" | "multi-agent" | "one-shot" | "info" | "internal";

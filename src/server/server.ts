@@ -3,7 +3,14 @@ import type { ServerWebSocket } from "bun";
 import type { Pan } from "../core/pan.ts";
 import { isMethod, parseFrame } from "../shared/methods.ts";
 import { wire } from "../shared/wire.ts";
-import type { EventFilter, McpHandler, RpcRequest, ServeOptions, StreamCursor } from "../types.ts";
+import type {
+  AskResult,
+  EventFilter,
+  McpHandler,
+  RpcRequest,
+  ServeOptions,
+  StreamCursor,
+} from "../types.ts";
 import { authorized, upgradeHeaders } from "./auth.ts";
 import { hostAllowed, originAllowed, preflight, withCors } from "./origin.ts";
 import { join, leave, sendFrame, type SocketData, type Stream, streamOf } from "./stream.ts";
@@ -34,6 +41,13 @@ async function call(pan: Pan, method: unknown, params: unknown): Promise<unknown
   return await fn.apply(pan, args);
 }
 
+async function discardUndelivered(pan: Pan, request: RpcRequest<"ask">, result: AskResult) {
+  const [ask] = request.params;
+  if (result.id && ask.discardIfUndelivered === true) {
+    await pan.discard(result.id);
+  }
+}
+
 async function onMessage(pan: Pan, ws: ServerWebSocket<SocketData>, raw: string | Buffer) {
   const frame = parseFrame(String(raw));
   if (!frame) {
@@ -42,7 +56,10 @@ async function onMessage(pan: Pan, ws: ServerWebSocket<SocketData>, raw: string 
   const request = wire<RpcRequest>(frame);
   try {
     const result = (await call(pan, request.method, request.params)) ?? null;
-    sendFrame(ws, { id: request.id, result });
+    const sent = sendFrame(ws, { id: request.id, result });
+    if (sent === 0 && request.method === "ask") {
+      await discardUndelivered(pan, wire<RpcRequest<"ask">>(request), wire<AskResult>(result));
+    }
   } catch (error) {
     sendFrame(ws, { id: request.id, error: errorText(error) });
   }

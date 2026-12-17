@@ -1,0 +1,108 @@
+import { expect, test } from "bun:test";
+import { cp, rename } from "node:fs/promises";
+import path from "node:path";
+
+import { Pan } from "../../src/core/pan.ts";
+import { serve } from "../../src/server/server.ts";
+import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
+
+const browser = `
+import { view } from "./pan.js";
+const timer = setInterval(async () => {
+  if (!document.querySelector("aside")?.innerText.includes("title codex")) return;
+  clearInterval(timer);
+  const trigger = document.querySelector('[aria-label="tune codex"]');
+  trigger?.click();
+  await new Promise(requestAnimationFrame);
+  const effort = document.querySelector('[aria-label="codex launch"] input[aria-label="effort"]');
+  const rect = effort?.getBoundingClientRect();
+  if (!rect || document.elementFromPoint(rect.x + 8, rect.y + 8) !== effort) {
+    document.title = "smoke:launch controls clipped";
+    return;
+  }
+  trigger.click();
+  const {cwd} = await view.rpc.request.project();
+  void view.rpc.request.ask({text:"SLOW", keep:true, cwd});
+  location.href = "views://desk/style.css";
+  setTimeout(() => document.title = "smoke:" + window.__electrobunHostSocketPort, 150);
+}, 50);
+`;
+
+const probe = `
+import { window as desk } from "./pan.js";
+const frame = desk.getFrame();
+if (process.env.RESIZE) desk.setFrame(frame.x + 5, frame.y + 3, 943, 617);
+const timer = setInterval(async () => {
+  if (!desk.title.startsWith("smoke:")) return;
+  clearInterval(timer);
+  const current = desk.getFrame();
+  await Bun.write(process.env.PAN_HOME + "/result.json", JSON.stringify({frame, current, title: desk.title}));
+  desk.requestClose();
+}, 50);
+`;
+
+async function prepare(home: string) {
+  const bundle = path.resolve(import.meta.dir, "../build/dev-macos-" + process.arch, "pan-dev.app");
+  const contents = path.join(home, "smoke.app/Contents");
+  await cp(path.join(bundle, "Contents"), contents, { recursive: true });
+  for (const file of ["Info.plist", "Resources/version.json"]) {
+    const target = Bun.file(path.join(contents, file));
+    await Bun.write(target, (await target.text()).replace("dev.pk.pan", "dev.pk.pan.smoke"));
+  }
+  for (const [name, script] of Object.entries({ bun: probe, "views/desk": browser })) {
+    const dir = path.join(contents, "Resources/app", name);
+    await rename(path.join(dir, "index.js"), path.join(dir, "pan.js"));
+    await Bun.write(path.join(dir, "index.js"), script);
+  }
+  return path.join(contents, "MacOS");
+}
+
+async function launch(home: string, cwd: string, resize: boolean) {
+  const result = Bun.file(path.join(home, "result.json"));
+  if (await result.exists()) await result.delete();
+  const app = Bun.spawn([path.join(cwd, "bun"), "../Resources/main.js"], {
+    cwd,
+    env: {
+      ...process.env,
+      PAN_HOME: home,
+      PAN_PROJECT: home,
+      PAN_DESKTOP_HOST: "",
+      RESIZE: resize ? "1" : "",
+    },
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  const timer = setTimeout(() => app.kill("SIGKILL"), 8000);
+  try {
+    expect(await app.exited).toBe(0);
+    return await Bun.file(path.join(home, "result.json")).json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+test.skipIf(process.platform !== "darwin")(
+  "WebKit reaches a local host, blocks navigation and restores window size",
+  async () => {
+    const home = tempHome();
+    const cwd = await prepare(home);
+    const { world, drivers } = fakeDrivers();
+    const pan = new Pan({ config: testConfig(home), drivers });
+    const token = crypto.randomUUID();
+    const daemon = serve(pan, 0, { token });
+    try {
+      await Bun.write(path.join(home, "daemon.json"), JSON.stringify({ port: daemon.port, token }));
+      await pan.start({ agents: [{ profile: "codex" }], text: "FAST", cwd: home });
+      const first = await launch(home, cwd, true);
+      expect(first.title).toBe("smoke:0");
+      expect(world.sent).toHaveLength(2);
+      expect(world.saved.size).toBe(1);
+      const second = await launch(home, cwd, false);
+      expect(second.frame).toEqual(first.current);
+    } finally {
+      await daemon.stop(true);
+      await pan.dispose();
+    }
+  },
+  20000,
+);

@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { connectRemote } from "../src/cli/remote.ts";
 import { PermanentConnectError } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
+import { connectRemote } from "../src/native/remote.ts";
 import { serve } from "../src/server/server.ts";
 import { VERSION } from "../src/shared/version.ts";
 import type { PanClient, PanEvent } from "../src/types.ts";
@@ -452,7 +452,7 @@ test("process exit without client.close terminates the owned forward", async () 
       process.execPath,
       "-e",
       `
-    import { connectRemote } from "./src/cli/remote.ts";
+    import { connectRemote } from "./src/native/remote.ts";
     await connectRemote("${ALIAS}");
     process.exit(0);
   `,
@@ -469,7 +469,7 @@ test.each(["SIGTERM", "SIGHUP"] as const)(
     await using host = daemon();
     const ssh = await fakeSsh(host.reply);
     const script = `
-    import { connectRemote } from "./src/cli/remote.ts";
+    import { connectRemote } from "./src/native/remote.ts";
     await connectRemote("${ALIAS}");
     console.log("ready");
   `;

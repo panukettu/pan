@@ -4,7 +4,7 @@ import nodePath from "node:path";
 
 import type { Subprocess } from "bun";
 
-import { connect, PermanentConnectError } from "../client/client.ts";
+import { wsUrl, connect, PermanentConnectError } from "../client/client.ts";
 import { headlessEnv } from "../shared/env.ts";
 import { parseFrame } from "../shared/methods.ts";
 import { VERSION } from "../shared/version.ts";
@@ -25,10 +25,6 @@ const LOCK_WAIT_MS = BOOT_WAIT_MS + 5000;
 const POLL_MS = 150;
 const HEALTH_TIMEOUT_MS = 500;
 const LOG_TAIL_LINES = 5;
-
-export function wsUrl(port: number) {
-  return `ws://127.0.0.1:${port}/ws`;
-}
 
 function infoPath(home: string) {
   return nodePath.join(home, "daemon.json");

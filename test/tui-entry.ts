@@ -1,7 +1,7 @@
 /** Runs the real TUI in-process on a fake core; used by the PTY test. Env: PAN_HOME (a scratch dir). */
 import path from "node:path";
 
-import { saveConfig } from "../src/core/config.ts";
+import { saveConfig } from "../src/native/preferences.ts";
 import { runTui } from "../src/tui/app.ts";
 import type { ConfigPatch } from "../src/types.ts";
 import { fakePan } from "./tui-harness.ts";

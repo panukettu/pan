@@ -1,0 +1,439 @@
+import type { CurateEntry, CurateRequest, Group, SessionInfo } from "../src/client/client.ts";
+import type { Workspace } from "./desk.ts";
+import type { Bindings, Command } from "./keys.ts";
+import type { AskSpec, MenuSpec } from "./sidebar-dialogs.tsx";
+import {
+  applyCurated,
+  ancestors,
+  skipCategoryIds,
+  tint,
+  tints,
+  type Tint,
+  categoryNames,
+  fileUnder,
+  neighbour,
+  parseFilterArgs,
+  renameCategory,
+  type Listing,
+  type ListView,
+  type Section,
+  type Shelf,
+} from "./sidebar-model.ts";
+
+export type Snap = Pick<
+  ReturnType<Workspace["snapshot"]>,
+  "sessions" | "selected" | "pending" | "groups" | "marked" | "remote"
+>;
+
+export interface Derived {
+  list: Listing;
+  sections: Section[];
+  groups: Group[];
+  /** session ids as the list shows them, top to bottom */
+  order: string[];
+  waiting: Set<string>;
+  byId: Map<string, SessionInfo>;
+}
+
+export interface Ctx {
+  desk: Workspace;
+  snap: Snap;
+  shelf: Shelf;
+  latest: () => Shelf;
+  update: (change: (shelf: Shelf) => Shelf) => void;
+  view: ListView;
+  setView: (view: ListView | ((view: ListView) => ListView)) => void;
+  filter: string;
+  setFilter: (filter: string) => void;
+  open: Set<string>;
+  toggle: (id: string, force?: boolean) => void;
+  reveal: (ids: string[]) => void;
+  derived: Derived;
+  ask: AskSpec | null;
+  setAsk: (spec: AskSpec | null) => void;
+  menu: MenuSpec | null;
+  setMenu: (spec: MenuSpec | null) => void;
+  notice: string;
+  notify: (text: string) => void;
+  handleAskClose: () => void;
+  handleMenuClose: () => void;
+  handleNoticeDone: () => void;
+  onSelect: (id: string) => void;
+  bindings: Bindings;
+  now: number;
+}
+
+export const folderKey = (name: string) => `category:${name}`;
+
+export function members(ctx: Ctx, name: string) {
+  return ctx.derived.list.categories.find((c) => c.name === name)?.members.map((s) => s.id) ?? [];
+}
+
+/** The marked sessions, else the selected one; `id` from a row's menu. */
+export function targetsOf(ctx: Ctx, id?: string) {
+  const { marked, selected } = ctx.desk.snapshot();
+  if (id) {
+    return marked.includes(id) ? marked : [id];
+  }
+  if (marked.length) {
+    return marked;
+  }
+  return selected ? [selected] : [];
+}
+
+export function toggleMarks(ctx: Ctx, ids: string[]) {
+  const { marked } = ctx.desk.snapshot();
+  const all = ids.length > 0 && ids.every((id) => marked.includes(id));
+  ctx.desk.mark(all ? marked.filter((id) => !ids.includes(id)) : [...new Set([...marked, ...ids])]);
+}
+
+export function focusPrompt() {
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLTextAreaElement>(".entry textarea")?.focus(),
+  );
+}
+
+/** Marks exactly these and moves to the composer: the next message goes to all of them. */
+export function message(ctx: Ctx, ids: string[]) {
+  ctx.desk.mark(ids);
+  focusPrompt();
+}
+
+/** Toggles the target sessions and their descendants, independent of the visible tab. */
+export async function archive(ctx: Ctx, ids: string[]) {
+  const { order, byId } = ctx.derived;
+  const states = new Set(ids.map((id) => byId.get(id)?.archived));
+  if (states.size !== 1 || states.has(undefined)) {
+    ctx.notify(ids.length ? "select active or archived sessions" : "select a session first");
+    return;
+  }
+  const archived = states.has(false);
+  try {
+    const affected = new Set(await ctx.desk.api.archive({ ids, archived }));
+    settle(ctx, { affected, order, archived });
+  } catch (error) {
+    ctx.desk.report(error);
+  }
+}
+
+interface Settled {
+  affected: Set<string>;
+  order: string[];
+  archived: boolean;
+}
+
+/** Clears marks and moves off a selection that left the view. */
+function settle(ctx: Ctx, { affected, order, archived }: Settled) {
+  const { selected } = ctx.desk.snapshot();
+  ctx.desk.mark([]);
+  if (affected.has(selected) && archived !== (ctx.view === "archived")) {
+    ctx.onSelect(order.includes(selected) ? neighbour(order, selected, affected) : "");
+  }
+  ctx.notify(`${archived ? "archived" : "restored"} ${affected.size}`);
+}
+
+function renameFolder(ctx: Ctx, from: string, to: string) {
+  if (!to) {
+    ctx.desk.report("a category needs a name");
+    return;
+  }
+  ctx.update((shelf) => renameCategory(shelf, from, to));
+  if (ctx.open.has(folderKey(from))) {
+    ctx.toggle(folderKey(to), true);
+  }
+  ctx.notify(`category "${to}"`);
+}
+
+interface Target {
+  id?: string;
+  category?: string | null;
+}
+
+/** Names a session (empty clears it), or renames a category (an existing name merges them). */
+export async function rename(ctx: Ctx, name: string, target: Target = {}) {
+  const category = target.category ?? null;
+  if (category !== null) {
+    renameFolder(ctx, category, name);
+    return;
+  }
+  const id = target.id ?? ctx.desk.snapshot().selected;
+  if (!id) {
+    ctx.notify("select a session first");
+    return;
+  }
+  try {
+    await ctx.desk.api.rename({ id, name });
+  } catch (error) {
+    ctx.desk.report(error);
+  }
+}
+
+function renameSpec(ctx: Ctx, category: string): AskSpec {
+  return {
+    title: "rename category",
+    value: category,
+    placeholder: "category name",
+    submit: (name) => void rename(ctx, name, { category }),
+  };
+}
+
+export function askRename(ctx: Ctx, target: Target = {}) {
+  const category = target.category ?? null;
+  if (category !== null) {
+    ctx.setAsk(renameSpec(ctx, category));
+    return;
+  }
+  const session = ctx.derived.byId.get(target.id ?? ctx.snap.selected);
+  if (!session) {
+    ctx.notify("select a session first");
+    return;
+  }
+  ctx.setAsk({
+    title: "rename session",
+    value: session.name ?? "",
+    placeholder: "empty clears the name",
+    submit: (name) => void rename(ctx, name, { id: session.id }),
+  });
+}
+
+/** Files root sessions under `name`; null takes them out (an emptied category goes away). */
+export function file(ctx: Ctx, ids: string[], name: string | null, color?: Tint) {
+  if (!ids.length) {
+    ctx.notify("select a session first");
+    return;
+  }
+  const result = fileUnder(ctx.latest(), ctx.desk.snapshot().sessions, ids, { name, color });
+  if (!result.count) {
+    ctx.desk.report("sub-sessions stay under their root session");
+    return;
+  }
+  ctx.update(() => result.shelf);
+  if (name) {
+    revealFolders(ctx, [name], ids[0]);
+  }
+  ctx.desk.mark([]);
+  ctx.notify(name ? `${result.count} in "${name}"` : `uncategorized ${result.count}`);
+}
+
+function revealFolders(ctx: Ctx, names: string[], id?: string) {
+  const archived = id && ctx.derived.byId.get(id)?.archived;
+  const destination = archived ? "archived" : "sessions";
+  ctx.setView((view) => (view === ctx.view ? destination : view));
+  ctx.reveal(names.map(folderKey));
+  const target = archived
+    ? `.row[data-id="${CSS.escape(id)}"]`
+    : `[data-category="${CSS.escape(names[0] ?? "")}"]`;
+  requestAnimationFrame(() =>
+    document.querySelector(`aside ${target}`)?.scrollIntoView({ block: "nearest" }),
+  );
+}
+
+export function askCategory(ctx: Ctx, ids: string[]) {
+  if (!ids.length) {
+    ctx.notify("select a session first");
+    return;
+  }
+  ctx.setAsk({
+    title: "move to category",
+    value: "",
+    placeholder: "category name",
+    categories: categoryNames(ctx.latest()).map((name) => ({
+      name,
+      color: tint(ctx.latest(), name),
+    })),
+    extra: { label: "uncategorize", run: () => file(ctx, ids, null) },
+    submit: (name, color) => name && file(ctx, ids, name, color),
+  });
+}
+
+export function setTint(ctx: Ctx, name: string, color: Tint, id?: string) {
+  ctx.update((shelf) => ({
+    ...shelf,
+    categorized: true,
+    colors: { ...shelf.colors, [name]: color },
+  }));
+  revealFolders(ctx, [name], id);
+  ctx.notify(`${name} · ${color}`);
+}
+
+function colorAction(ctx: Ctx, args?: string) {
+  const { sessions, selected } = ctx.desk.snapshot();
+  const shelf = ctx.latest();
+  const root = ancestors(sessions, selected).at(-1) ?? selected;
+  const name = shelf.categories[root];
+  if (!name) {
+    ctx.notify("select a categorized session");
+    return;
+  }
+  const input = args?.trim().toLowerCase();
+  const color = input
+    ? tints.find((t) => t === input)
+    : tints[(tints.indexOf(tint(shelf, name)) + 1) % tints.length];
+  if (color) {
+    setTint(ctx, name, color, root);
+  } else {
+    ctx.notify(tints.join(" · "));
+  }
+}
+
+function categoryAction(ctx: Ctx, args?: string) {
+  const name = args?.trim();
+  if (!name) {
+    askCategory(ctx, targetsOf(ctx));
+    return;
+  }
+  file(ctx, targetsOf(ctx), name === "--clear" ? null : name);
+}
+
+interface Placed {
+  placed: number;
+  created: string[];
+}
+
+function curated(entries: CurateEntry[], { placed, created }: Placed) {
+  const ok = entries.filter((entry) => entry.error === null).length;
+  const failed = entries.length - ok;
+  return [
+    failed ? `curated ${ok} (${failed} failed)` : `curated ${ok}`,
+    ...(placed ? [`${placed} categorized`] : []),
+    ...created.map((name) => `new category "${name}"`),
+  ].join(" · ");
+}
+
+export async function copyId(ctx: Ctx, id: string) {
+  try {
+    await ctx.desk.api.copyText(id);
+    ctx.notify("copied id");
+  } catch (error) {
+    ctx.desk.report(error);
+  }
+}
+
+function showCurated(ctx: Ctx, result: ReturnType<typeof applyCurated>) {
+  if (!result.placed) {
+    return;
+  }
+  const current = ctx.latest();
+  const added = Object.entries(result.shelf.categories).filter(([id]) => !current.categories[id]);
+  ctx.update(() => ({ ...result.shelf, categorized: true }));
+  revealFolders(
+    ctx,
+    added.map(([, name]) => name),
+    added[0]?.[0],
+  );
+}
+
+export async function curate(ctx: Ctx, request: CurateRequest) {
+  if (!request.filter && !request.ids?.length) {
+    ctx.notify("select a session first");
+    return;
+  }
+  ctx.notify("curating…");
+  try {
+    const shelf = ctx.latest();
+    const { entries } = await ctx.desk.api.curate({
+      ...request,
+      categories: categoryNames(shelf),
+      skipCategoryIds: [...skipCategoryIds(shelf, ctx.desk.snapshot().sessions)],
+    });
+    const result = applyCurated(ctx.latest(), ctx.desk.snapshot().sessions, entries);
+    showCurated(ctx, result);
+    ctx.notify(curated(entries, result));
+  } catch (error) {
+    ctx.notify("");
+    ctx.desk.report(error);
+  }
+}
+
+function focusFilter(ctx: Ctx) {
+  requestAnimationFrame(() => {
+    const input = document.querySelector<HTMLInputElement>("aside .search input");
+    if (input?.getClientRects().length) {
+      input.focus();
+      input.select();
+      return;
+    }
+    ctx.setAsk({
+      title: "filter sessions",
+      value: ctx.filter,
+      placeholder: 'codex 2d "phrase" 10',
+      submit: ctx.setFilter,
+    });
+  });
+}
+
+/** `/filter` text; `--set-default`, `--clear-default` and `--clear` manage the saved default. */
+function filterAction(ctx: Ctx, args?: string) {
+  if (args === undefined) {
+    focusFilter(ctx);
+    return;
+  }
+  const next = parseFilterArgs(args, ctx.latest().filter);
+  ctx.update((shelf) => ({ ...shelf, filter: next.saved }));
+  if (next.filter !== null) {
+    ctx.setFilter(next.filter);
+  }
+}
+
+function step(ctx: Ctx, delta: number) {
+  const { order } = ctx.derived;
+  const { selected } = ctx.desk.snapshot();
+  const at = order.indexOf(selected);
+  const start = delta > 0 ? -1 : order.length;
+  const next = order[Math.max(0, Math.min(order.length - 1, (at === -1 ? start : at) + delta))];
+  if (next && next !== selected) {
+    ctx.onSelect(next);
+  }
+}
+
+function markFocused(ctx: Ctx) {
+  const { selected } = ctx.desk.snapshot();
+  const folder = document.activeElement?.closest<HTMLButtonElement>("aside button[data-category]")
+    ?.dataset["category"];
+  if (folder) {
+    toggleMarks(ctx, members(ctx, folder));
+  } else if (ctx.derived.order.includes(selected)) {
+    toggleMarks(ctx, [selected]);
+  }
+}
+
+const swap = (view: ListView) => (current: ListView) => (current === view ? "sessions" : view);
+
+async function prune(ctx: Ctx) {
+  try {
+    const { removed, kept } = await ctx.desk.api.pruneWorktrees();
+    ctx.notify(`removed ${removed.length} · kept ${kept}`);
+  } catch (error) {
+    ctx.desk.report(error);
+  }
+}
+
+export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => void>> {
+  return {
+    "host.prune": () => void prune(ctx),
+    "session.next": () => step(ctx, 1),
+    "session.previous": () => step(ctx, -1),
+    "session.mark": () => markFocused(ctx),
+    "session.waiting": () => {
+      ctx.setMenu(null);
+      ctx.setAsk(null);
+    },
+    "session.archive": () => void archive(ctx, targetsOf(ctx)),
+    "session.rename": (args) =>
+      args === undefined ? askRename(ctx) : void rename(ctx, args.trim()),
+    "session.color": (args) => colorAction(ctx, args),
+    "session.category": (args) => categoryAction(ctx, args),
+    "session.curate": (args) =>
+      void curate(
+        ctx,
+        args?.trim() ? { filter: args.trim() } : { filter: "", ids: targetsOf(ctx) },
+      ),
+    "view.filter": (args) => filterAction(ctx, args),
+    "view.groups": () => ctx.setView(swap("groups")),
+    "view.archive": () => ctx.setView(swap("archived")),
+    "view.categories": () => {
+      ctx.update((shelf) => ({ ...shelf, categorized: !shelf.categorized }));
+      ctx.setView("sessions");
+    },
+  };
+}

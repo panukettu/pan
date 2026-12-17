@@ -1,0 +1,22 @@
+{
+  "name": "pan-desktop",
+  "private": true,
+  "scripts": {
+    "check": "tsc --noEmit",
+    "start": "bun --bun electrobun dev",
+    "build": "bun --bun electrobun build --env=dev",
+    "build:stable": "bun --bun electrobun build --env=stable"
+  },
+  "dependencies": {
+    "entities": "^9.0.0",
+    "marked": "^18.4.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "electrobun": "2.0.8",
+    "playwright-core": "1.65.0"
+  }
+}

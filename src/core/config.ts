@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
+import { isJson, type Json, jsonText, withSchema } from "../shared/config.ts";
 import { isEnvRef } from "../shared/env.ts";
 import {
   COMPOSER_STYLES,
@@ -14,7 +15,6 @@ import {
 import { panchestratorWith } from "../shared/panchestrator.ts";
 import type {
   Config,
-  ConfigPatch,
   HandymanConfig,
   HostSettings,
   ImgConfig,
@@ -198,8 +198,6 @@ const TRACKED_DEFAULTS = {
   instructions: INSTRUCTIONS_DEFAULTS,
 };
 
-type Json = Record<string, unknown>;
-
 function defaults(): Omit<Config, Nested> {
   return { ...DEFAULTS, port: Number(process.env["PAN_PORT"] ?? DEFAULTS.port) };
 }
@@ -229,10 +227,6 @@ export function configPath(home = panHome()) {
   return nodePath.join(home, "config.json");
 }
 
-function isJson(value: unknown): value is Json {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** The file with missing defaults added and values whose default differs from `seen` set to the current one. */
 function withDefaults(file: Json, seen: Json, current: Json): Json {
   const next = { ...file };
@@ -245,10 +239,6 @@ function withDefaults(file: Json, seen: Json, current: Json): Json {
     }
   }
   return next;
-}
-
-function jsonText(value: unknown) {
-  return `${JSON.stringify(value, null, 2)}\n`;
 }
 
 /** Records the current defaults; when they changed since the last record, the file gets them (see `withDefaults`). */
@@ -272,44 +262,6 @@ async function readConfigFile(home: string): Promise<ConfigFile> {
     return {};
   }
   return syncDefaults(home, await file.json());
-}
-
-/** The published schema of `config.json`; editors fetch it from the repository. */
-export const SCHEMA_URL =
-  "https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json";
-
-function withSchema<T extends Json>(config: T) {
-  return { $schema: SCHEMA_URL, ...config };
-}
-
-/** The file with the patch's keys set, a `parent.key` one inside its parent beside the parent's other keys. */
-function patched(raw: Json, patch: ConfigPatch) {
-  const next = { ...raw };
-  for (const [key, value] of Object.entries(patch)) {
-    const [parent = key, child] = key.split(".");
-    const own = next[parent];
-    next[parent] = child ? childPatched(isJson(own) ? own : {}, child, value) : value;
-  }
-  return next;
-}
-
-/** `own` with `child` set; null removes it, and the parent with its last child. */
-function childPatched(own: Json, child: string, value: unknown) {
-  const kept = Object.entries(own).filter(([key]) => key !== child);
-  const next = value === null ? kept : [...kept, [child, value]];
-  return next.length > 0 ? Object.fromEntries(next) : null;
-}
-
-/** Sets the patch's keys in the config file (null removes one), keeping the rest of it as it is. */
-export async function saveConfig(home: string, patch: ConfigPatch) {
-  const file = Bun.file(configPath(home));
-  const exists = await file.exists();
-  if (!exists && Object.values(patch).every((value) => value === null)) {
-    return;
-  }
-  const raw: Json = exists ? await file.json() : {};
-  const next = Object.entries(patched(raw, patch)).filter(([, value]) => value !== null);
-  await Bun.write(file, jsonText(withSchema(Object.fromEntries(next))));
 }
 
 /** Keys whose value is one of a few names. */

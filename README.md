@@ -8,6 +8,14 @@
 curl -fsSL https://2p.gs/pan.sh | bash
 ```
 
+On Apple Silicon, add the [desktop app](#desktop) to the CLI and TUI install with
+
+```sh
+curl -fsSL https://github.com/panukettu/pan/releases/latest/download/install.sh | bash -s -- --desktop
+```
+
+This installs the CLI in `~/.pan/bin` and the app in `~/Applications/pan.app`. Run `pan serve` in a terminal, then open the app. Quit the app and repeat the install command to update both. Restart an older host with `pan kill` followed by `pan serve` when you’re ready to stop its sessions.
+
 ### Requirements
 
 - [Bun](https://bun.sh)
@@ -119,7 +127,7 @@ Plain `pan` opens the host TUI (OpenTUI).
   then `vi`. The TUI resumes when you quit a terminal editor or as soon as a GUI launcher returns.
 - `/rename [NAME]`: sets the selected session's name (shown in the list instead of its latest message); omit `NAME` to clear it.
 - `/curate FILTER|all`: asks the `handyman` model for a short name for each matching (non-archived) session using the same syntax as `/filter` (`all` targets every unarchived session) and applies it via `rename`; `instructions.curator` in `config.json` sets the naming instructions. With `TYPESAFE_API_KEY` set, the TUI's curator also files uncategorized sessions: Jev picks among the existing categories (or none) from the session's title, new name, folder and the user's latest messages, following `instructions.category`. When none fits, a new category the handyman names is made. `opt+0` (`≈`) curates the marked sessions, the selected category's, or the selected session. CLI: `pan curate FILTER|all` (names only).
-- `/category NAME|--clear`: puts the marked sessions (else the selected category's or session) in category `NAME`; `--clear` takes them out, which deletes a category once empty. `/rename NAME` on a selected category renames it (an existing name merges them). `c` in the sessions list toggles the categorized view: categories first, collapsed with a count (`-` / `opt+-` opens one), their sessions under them, uncategorized sessions after. Selecting a category lists its sessions; enter writes to all of them, space marks them. `/color [COLOR]` tints the selected category's row (`slate` default, `none`, `purple`, `blue`, `cyan`, `green`, `yellow`, `orange`, `red`); alone it steps to the next. Categories, their colors and the view are TUI-only, kept in `~/.pan/tui.json`.
+- `/category NAME|--clear`: puts the marked sessions (else the selected category's or session) in category `NAME`; `--clear` takes them out, which deletes a category once empty. `/rename NAME` on a selected category renames it (an existing name merges them). `c` in the sessions list toggles the categorized view: categories first, collapsed with a count (`-` / `opt+-` opens one), their sessions under them, uncategorized sessions after. Selecting a category lists its sessions; enter writes to all of them, space marks them. `/color [COLOR]` tints the selected category's row (`slate` default, `none`, `purple`, `blue`, `cyan`, `green`, `yellow`, `orange`, `red`); alone it steps to the next. The TUI keeps its categories, colors and view in `~/.pan/tui.json`.
 - `/filter` (`ctrl+f`): combines terms (`/filter` alone clears the list's filter):
   - Profile or provider (`codex`, `work,agy`): keeps matching sessions.
   - Age (`m`, `h`, `d`, `w`): keeps sessions active within it, including its last unit (`12h`: under 13 hours; `2d`: under 3 days).
@@ -194,6 +202,47 @@ The info line above names the target; the composer stays empty (suggesting `/new
 - `opt+u` steps through usage views: panel → one-line summary in the sessions box's bottom border → no usage → panel. Without enough rows for the panel, the summary moves to the border automatically.
 - On narrow screens the status line prioritizes alerts, the model bracket, and the first two key hints. The info line prioritizes the profile and name.
 - `q` in the list or `ctrl+c` outside search and the timeline quits.
+
+### desktop
+
+Install Erisevka Term locally for the intended typography. Desktop connects to a Pan host of the same version. The [installer](#install) checks both SHA-256 files and verifies the app’s ad hoc signature. The app has no Apple notarization. Updates use the installer.
+
+To run from source, use `bun install` and `bun install --cwd desktop` once. The desktop project pins Electrobun 2.0.8, which downloads Hutch 0.31.0 on first build. With the Pan daemon running (`bun run serve` in another terminal if needed), launch with `bun run desktop`. The client uses `PAN_HOME` when set. Closing the window leaves the daemon and regular sessions running. Pan remembers the window’s position and size on the same display.
+
+- **start** — choose one or more profiles under the title. Open a selected profile’s menu to set a model or effort for its first turn. Choose the folder and permissions at the prompt. Enter sends, including follow-ups while an agent is working. If an approval or question is waiting, answer it before sending the next message. Shift+Enter adds a line. The Git prompt shows the branch or detached commit, dirty state and upstream counts.
+- **organize** — expand children, switch between sessions, groups and the archive, or right-click a row to rename, file, curate or archive it. Archiving includes descendants. Mark several sessions or a group to send one message to all of them. Switching into or out of the archive clears marks. The filter accepts the [TUI syntax](#commands), including `codex 2d "phrase" 10`. Click a parent to show its sub-agents and click it again to fold them. Filing opens the destination category. In groups and the archive, the category appears beside the session’s profile. Pick a color when creating it, change it in the category’s context menu or use `/color [color]` on a session in it. Curation files uncategorized roots immediately when the host has `TYPESAFE_API_KEY`. Desktop categories, colors and saved filters stay in the app on this Mac, separately for each host. Names, groups and archive changes are shared with the host.
+- **appearance** — open settings with `Cmd+,`. Set Erisevka Term size (11–24 px), line height and weight separately for the sidebar, composer, transcript and other controls. Choose terminal (default), compact for an inline prompt or panel for a separate toolbar.
+- **compose** — type `/` to discover Pan commands and the selected agent’s skills. Tab completes a suggestion. Use `//name` for a provider command that shares a name with Pan. Paste, drop or pick images locally. The app saves imported images under `$PAN_HOME/desktop/attachments`. Each session has a draft. Prompt history lasts until the window closes.
+- **workflows** — open the chooser for ask, consult, handoff, panchestrator, image generation and shell commands. Ask replies can be kept, opened as sessions or discarded. Consult delivers peer answers to the source session. A line starting with `!` runs on the connected host in the prompt’s folder. The output panel streams progress and supports cancellation and expansion. If the connection drops before a reply, check the result before resending. Pan restores the command if the draft is still empty.
+- **follow** — click the waiting count to jump to a request. The Dock badge counts pending requests. Enable “notify when waiting” in settings for background alerts. Alerts identify the provider and a short session ID. Click an alert while Pan is running to open the requesting session. If a dialog has unsaved edits, Pan waits for you to finish or dismiss it first. macOS notification settings control alerts and badges. Messages and replies render Markdown, including tables and task lists. Raw HTML stays inert and remote images are never fetched. Search the transcript, open a timeline step or copy the original Markdown. In the timeline, click a tool run or press Enter to inspect its calls. Press `e` or click “tool calls” to switch the whole timeline. The title bar’s more menu includes usage, host settings and actions for the current session, including launching in Terminal or Rex locally.
+- **host** — set session permissions, worktree defaults, ask and image providers, handoff and consult limits and panchestrator defaults in settings. Changes apply immediately and persist in the local Pan config. The appearance tab controls the desktop session refresh interval. Keep-awake controls affect the daemon. To connect over SSH, launch with `PAN_DESKTOP_HOST=home-macbook bun run desktop` using an [SSH alias](#remote-host). The desktop starts in the remote home directory. Use `/cd` to change it. Host defaults are read-only there. Local attachments, opening the native CLI or editor and revealing generated files in Finder require a local host.
+
+| shortcut                        | action                                                 |
+| ------------------------------- | ------------------------------------------------------ |
+| `Cmd+,`                         | settings, host and keybindings                         |
+| `Cmd+Shift+P`                   | search actions and see active shortcuts                |
+| `Cmd+P`                         | switch sessions, or type `>` to search actions         |
+| `Cmd+N` / `Cmd+B` / `Cmd+R`     | new session, toggle sidebar, refresh                   |
+| `Cmd+L` / `Cmd+Shift+F`         | focus prompt or filter sessions                        |
+| `Cmd+[` / `Cmd+]`               | back or forward                                        |
+| `Opt+J` / `Opt+K`               | next or previous session                               |
+| `Opt+Space` / `Opt+D` / `Opt+0` | mark, archive or restore, curate                       |
+| `Cmd+K` / `Opt+Cmd+P`           | workflows or panchestrator                             |
+| `Cmd+Shift+J` / `Cmd+.`         | run a shell command or interrupt a session             |
+| `Ctrl+R` / `Opt+Shift+E`        | prompt history or enhance draft                        |
+| `Cmd+Shift+A` / `Opt+P`         | attach an image or cycle permissions                   |
+| `Ctrl+G` / `Ctrl+Y` / `Ctrl+N`  | next waiting request, accept or deny                   |
+| `Cmd+F` / `Opt+T` / `Cmd+E`     | find in transcript, timeline, expand or collapse steps |
+| `Cmd+Shift+C`                   | copy last reply                                        |
+| `Opt+U` / `Opt+Cmd+T`           | usage or Overload themes                               |
+
+Use the arrow keys and Enter in the palette. Escape closes it. Appearance changes apply immediately and persist in the desktop app.
+
+Pan creates `$PAN_HOME/desktop/keybindings.json` (normally `~/.pan/desktop/keybindings.json`) on first launch. Edit it in settings and save with `Cmd+S`, or edit it externally and return to Pan to reload it. Missing entries use [the defaults](desktop/default-keybindings.json). For example, `{"session.new":"Cmd+J","session.refresh":""}` remaps new session and disables the refresh shortcut. Each binding takes one keystroke. Invalid or conflicting entries keep the last valid shortcuts active.
+
+For a local development build, run `bun run --cwd desktop build`. This prepares the Electrobun 2 SDK for desktop linting and type checks. Run `bun check` inside `desktop/` to check the app. From the repository root, run `bun test ./desktop/test/{view,workspace,composer,sidebar,thread,workflows,notifications,requests,shutdown}.e2e.ts` with Google Chrome installed. After building on macOS, `bun test ./desktop/test/native.e2e.ts` opens a temporary copy of the app twice to exercise WebKit, launch controls, native RPC, navigation restrictions, window restoration and shutdown. Both suites use temporary hosts and fake providers.
+
+On Apple Silicon, `bun run build:release` builds the CLI and stable desktop app locally. Run `bun test ./desktop/test/install.e2e.ts` to check the packaged files in temporary homes. The tag workflow uploads `pan-darwin-arm64`, `pan-desktop-darwin-arm64.zip`, their `.sha256` files and `install.sh` to the same GitHub release. Pass `PAN_VERSION=vX.Y.Z` to the installer to select a tag that includes desktop.
 
 ### Remote host
 

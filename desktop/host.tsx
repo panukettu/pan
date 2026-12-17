@@ -1,0 +1,273 @@
+import { useEffect, useState, useTransition } from "react";
+
+import type { UsageReport, ModelCatalogMap, HostSettings } from "../src/client/client.ts";
+import {
+  HOST_ROWS,
+  orchestratorFollow,
+  type HostPanel,
+  type HostRow,
+} from "../src/shared/settings.ts";
+import { VERSION } from "../src/shared/version.ts";
+import type { Workspace } from "./desk.ts";
+import { Icon } from "./icons.tsx";
+
+interface Props {
+  desk: Workspace;
+}
+interface AwakeProps extends Props {
+  report: (error: string) => void;
+}
+
+function Awake({ desk, report }: AwakeProps) {
+  const { awake, connection } = desk.snapshot();
+  const [busy, start] = useTransition();
+  const change = (active: boolean) => {
+    start(async () => {
+      report("");
+      try {
+        await desk.api.amphetamine(active);
+      } catch (error) {
+        report(String(error));
+      }
+    });
+  };
+  return (
+    <Switch
+      name={awake.lidClosed ? "keep awake · lid closed" : "keep awake"}
+      checked={awake.active}
+      disabled={connection !== "connected" || busy}
+      change={change}
+    />
+  );
+}
+
+const names: Record<keyof HostSettings, string> = {
+  worktree: "new worktrees",
+  worktreeCleanup: "clean up merged worktrees",
+  permissions: "default permissions",
+  askProfile: "ask profile",
+  handoffChars: "handoff characters",
+  consultChars: "consult characters",
+  "img.provider": "image provider",
+  "panchestrator.profile": "profile",
+  "panchestrator.model": "model",
+  "panchestrator.effort": "effort",
+  "panchestrator.maxAgents": "max agents",
+  "panchestrator.worktree": "worker worktrees",
+};
+
+interface FieldProps {
+  panel: HostPanel;
+  row: HostRow;
+  disabled: boolean;
+  save: (patch: Partial<HostSettings>) => Promise<void>;
+}
+
+interface SwitchProps {
+  name: string;
+  checked: boolean;
+  disabled: boolean;
+  change: (active: boolean) => void;
+}
+
+function Switch({ name, checked, disabled, change }: SwitchProps) {
+  return (
+    <label>
+      {name}
+      <input
+        type="checkbox"
+        aria-label={name}
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => change(event.target.checked)}
+      />
+    </label>
+  );
+}
+function Field({ panel, row, disabled, save }: FieldProps) {
+  const { key } = row;
+  const name = names[key];
+  const value = panel.values[key];
+  const choices = [...new Set([...row.choices(panel), value])];
+  const label = key.startsWith("panchestrator.") ? `panchestrator ${name}` : name;
+  const select = async (index: number) => save({ [key]: choices[index] });
+  if (key === "worktree" || key === "worktreeCleanup" || key === "panchestrator.worktree") {
+    return (
+      <Switch
+        name={name}
+        checked={value === choices[1]}
+        disabled={disabled}
+        change={(active) => void select(Number(active))}
+      />
+    );
+  }
+  return (
+    <label>
+      {name}
+      <select
+        aria-label={label}
+        disabled={disabled || choices.length < 2}
+        value={value ?? ""}
+        onChange={(event) => void select(event.target.selectedIndex)}
+      >
+        {choices.map((option) => (
+          <option key={option ?? ""} value={option ?? ""}>
+            {typeof option === "number" ? option.toLocaleString() : (option ?? "default")}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function useHostDefaults(desk: Workspace, report: (error: string) => void) {
+  const [models, setModels] = useState<ModelCatalogMap>({});
+  const { connection, remote } = desk.snapshot();
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [catalog] = await Promise.all([remote ? {} : desk.api.catalog(), desk.settings()]);
+        if (active) {
+          setModels(catalog);
+        }
+      } catch (error) {
+        if (active) {
+          report(String(error));
+        }
+      }
+    };
+    if (connection === "connected") {
+      void load();
+    }
+    return () => {
+      active = false;
+    };
+  }, [desk, connection, report, remote]);
+  return models;
+}
+
+interface DefaultsProps extends Props {
+  panel: HostPanel;
+  report: (error: string) => void;
+}
+
+function Defaults({ desk, panel, report }: DefaultsProps) {
+  const { remote, connection, settingsBusy } = desk.snapshot();
+  const disabled = connection !== "connected" || Boolean(remote) || settingsBusy;
+  const save = async (patch: Partial<HostSettings>) => {
+    report("");
+    try {
+      await desk.settings({ ...patch, ...orchestratorFollow(panel, patch) });
+    } catch (error) {
+      report(String(error));
+    }
+  };
+  const fields = HOST_ROWS.map((row) => (
+    <Field key={row.key} row={row} panel={panel} disabled={disabled} save={save} />
+  ));
+  const split = HOST_ROWS.findIndex((row) => row.key.startsWith("panchestrator."));
+  return (
+    <>
+      {fields.slice(0, split)}
+      <h3>panchestrator</h3>
+      {fields.slice(split)}
+    </>
+  );
+}
+
+export function Host({ desk }: Props) {
+  const { hostSettings, profiles } = desk.snapshot();
+  const [error, setError] = useState("");
+  const models = useHostDefaults(desk, setError);
+  return (
+    <section className="preferences host-defaults">
+      <Versions desk={desk} />
+      {error && <p role="alert">{error}</p>}
+      <Awake desk={desk} report={setError} />
+      {hostSettings && (
+        <Defaults
+          desk={desk}
+          panel={{ values: hostSettings, models, profiles: profiles.map((p) => p.id) }}
+          report={setError}
+        />
+      )}
+    </section>
+  );
+}
+
+function Report({ report }: { report: UsageReport }) {
+  return (
+    <section>
+      <strong>{report.label}</strong>
+      {report.windows.map((w) => (
+        <div className="quota" key={w.label}>
+          <span>{w.label}</span>
+          <meter min={0} max={100} value={w.usedPercent} aria-label={w.label} />
+          <span>{Math.round(w.usedPercent)}%</span>
+          {w.resetsAt && <small>resets {new Date(w.resetsAt).toLocaleString()}</small>}
+        </div>
+      ))}
+      {report.note && <p>{report.note}</p>}
+      {report.error && <p role="alert">{report.error}</p>}
+    </section>
+  );
+}
+
+function useUsage(desk: Workspace) {
+  const [reports, setReports] = useState<UsageReport[] | null>(null);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const results = await desk.api.usage(refresh > 0);
+        if (active) {
+          setReports(results);
+          setError("");
+        }
+      } catch (error) {
+        if (active) {
+          setError(String(error));
+        }
+      }
+    };
+    void load();
+    const timer = setInterval(load, 120_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [desk, refresh]);
+  return { reports, error, refresh, setRefresh };
+}
+export function Usage({ desk }: Props) {
+  const { reports, error, refresh, setRefresh } = useUsage(desk);
+  return (
+    <div className="quotas">
+      {reports?.map((item) => (
+        <Report key={item.source} report={item} />
+      ))}
+      {!reports && !error && <p>loading…</p>}
+      {reports?.length === 0 && <p>no usage</p>}
+      {error && <p role="alert">{error}</p>}
+      <button type="button" onClick={() => setRefresh(refresh + 1)}>
+        <Icon name="refresh" />
+        refresh usage
+      </button>
+    </div>
+  );
+}
+
+function Versions({ desk }: Props) {
+  const { remote, version, connection } = desk.snapshot();
+  return (
+    <p className="host-versions">
+      <span>desktop {VERSION}</span>
+      <span>
+        {remote || "local"} · {version || connection}
+      </span>
+    </p>
+  );
+}

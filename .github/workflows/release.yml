@@ -40,7 +40,9 @@ jobs:
           bun-version: latest
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: |
+          bun install --frozen-lockfile
+          bun install --cwd desktop --frozen-lockfile
 
       - name: Tag matches package.json version
         run: |
@@ -54,20 +56,28 @@ jobs:
         run: |
           bun test test/
           bun run check
-          bun run lint
           bun run fmt:check
 
       - name: Build release artifacts
         run: |
-          bun run build
+          bun run build:release
           ./dist/pan-darwin-arm64 version | grep -qx "pan ${TAG#v}"
-          (cd dist && shasum -a 256 pan-darwin-arm64 > pan-darwin-arm64.sha256)
+
+      - name: Verify desktop and installer
+        run: |
+          bun run --cwd desktop check
+          bun run lint
+          bun test ./desktop/test/{requests,shutdown,install}.e2e.ts
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          FILES=(dist/pan-darwin-arm64 dist/pan-darwin-arm64.sha256 install.sh)
+          FILES=(
+            dist/pan-darwin-arm64 dist/pan-darwin-arm64.sha256
+            dist/pan-desktop-darwin-arm64.zip dist/pan-desktop-darwin-arm64.zip.sha256
+            install.sh
+          )
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else

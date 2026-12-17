@@ -20,5 +20,5 @@
     "noUnusedParameters": true,
     "noPropertyAccessFromIndexSignature": true
   },
-  "exclude": ["node_modules", "dist", ".agent-temp"]
+  "exclude": ["node_modules", "dist", ".agent-temp", "desktop"]
 }

@@ -1,7 +1,8 @@
 # Architecture
 
 ```
- TUI ─┐                                                             ┌─ claude -p --input/output-format stream-json  (one process per session)
+desk ─┐
+ TUI ─┤                                                             ┌─ claude -p --input/output-format stream-json  (one process per session)
  CLI ─┼─ WS /ws · POST /rpc/<method> · POST /mcp ─ host (Pan core) ─┼─ codex app-server  (JSON-RPC, one process, many threads)
  MCP ─┘               127.0.0.1:7433                      │         └─ agy acp           (Agent Client Protocol, one process)
  (agents)                                                 └─ ~/.pan/pan.db (profiles, groups, parent links, names, archived, last seen)
@@ -13,6 +14,12 @@
 - `src/shared/`: pure helpers shared across layers: `classify` question validation (`questions.ts`), formatting plus the glyph, color, and usage-level tables used by both terminal UIs (`format.ts`), markdown parsing and layout into styled segments (`markdown.ts`), ANSI rendering with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), session list filter parsing and matching (`filter.ts`), provider image types (`images.ts`), transcript text, Git status parsing, connection errors, RPC method list, and `wire`.
 - `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, and heartbeats.
 - `src/client/`: the typed remote client (`connect`), exported as `pan/client`; the only way UIs reach the core. Browser-safe: an `EndpointResolver` supplies the URL and token before every dial, `verify` gates each socket, and `PermanentConnectError`, `NotSentError` and `DeliveryUnknownError` (`src/shared/errors.ts`) tell stop-retrying, never-sent and sent-without-reply apart.
+- `src/native/` contains the Bun SSH connector shared by the CLI and desktop and the local config writer. Neither runs in the browser. The connector uses the same `PanClient` contract as a local connection.
+- `desktop/` is the optional Electrobun 2 client. It has its own dependencies and SDK so CLI builds run without Hutch. Import boundaries apply even before installing the SDK. The tag workflow builds an expanded Apple Silicon app with the root package version and ships its ZIP alongside the CLI. The installer handles updates.
+  - `main.ts` reads the local port and token from `daemon.json` on each dial or connects through `PAN_DESKTOP_HOST`. Both paths check the host version on every dial. Credentials stay in the Bun process. The host resolves folders, reads Git status and runs shell commands. Local file selection, attachments, clipboard writes, alerts, opening the editor or CLI and shortcut files are native desktop operations.
+  - The WebKit view loads only `views://desk/index.html`. Typed RPC uses Electrobun’s native transport. Only the Bun process opens a WebSocket to Pan. Reads time out after 30 seconds by default. Long operations, native dialogs and writes have no bridge deadline. `desk.ts` tracks sessions, marks, pending requests, navigation and the selected transcript. Reconnection reloads host settings, profiles, the session list, pending requests, groups and selection. The app keeps unsent drafts and prompt history in memory. Appearance (including type settings for each area and the composer layout) and the list refresh interval use WebKit storage. The desktop uses the Marked lexer and renders its tokens as React elements. Raw HTML stays text and only HTTP(S) links open externally. Categories, their colors and filters are stored there per host. Only changed local host defaults write to Pan’s config. Remote defaults are read-only. The TUI and desktop share host choices and dependent model resets in `src/shared/settings.ts` and tool grouping in `src/shared/timeline.ts`.
+  - The command palette, native menus and shortcuts use the same command IDs. `$PAN_HOME/desktop/keybindings.json` overrides the bundled defaults. The Dock badge and notification targets follow pending requests. Clicks are checked against the session, prompt ID and timestamp. Normal window bounds are saved relative to the display’s work area in `$PAN_HOME/desktop/window.json`.
+  - On quit, the app cancels its shells, discards unclaimed ask replies and waits up to two seconds for outstanding cleanup, including asks still awaiting an ID. The desktop opts into `discardIfUndelivered` so the WebSocket server also discards a late answer if sending it fails. This depends on the provider supporting deletion. A successful socket write does not confirm the client received the reply. Browser and native tests connect to a temporary host with fake providers.
 - `src/mcp/`: Streamable HTTP MCP handler mounted at `/mcp` on `pan serve`, allowing agents to ask or hand off to each other without per-session subprocesses.
 - `src/cli/`: composition root and `pan` commands:
   - Daemon startup (`ensureHost`): reads `<home>/daemon.json` (port + token, re-read before every redial) and checks `client.version()` on every connection; serializes launchers with a SQLite lock also held by shutdown until sessions release; fails immediately if the daemon dies while booting. One-shot commands run the core in-process when no host is running.
@@ -50,7 +57,7 @@ To remove the mascot, delete the `mountMascot` import and call in `app.ts`, then
 ```
 
 - `src/cli/commands.ts` branches on `--host` before `ensureHost()`: no local daemon, `daemon.json` or process control. The TUI gets `remote: {alias, homeDir, username}` and the host's `permissions` and `panchestrator` from `hostInfo()`; `saveConfig` keeps only `composerStyle`, `panLocation`, `listRefreshMs` and `filter`, and `tui.json` is neither read nor written.
-- `src/cli/remote.ts` (`connectRemote`) passes `connect` an `EndpointResolver` that runs on every dial:
+- `src/native/remote.ts` (`connectRemote`) passes `connect` an `EndpointResolver` that runs on every dial:
   - Discovery runs `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o ControlPersist=no -- ALIAS "sh -c 'PATH=… exec pan discover'"` with a 15 s timeout. The reported version must match the local one.
   - The client owns an `ssh -N` forward with the same private-connection options plus `ExitOnForwardFailure=yes` and `ServerAliveInterval=10`. It listens on a free loopback port and is ready once `/health` answers through it. Closing the endpoint sends `SIGTERM`, then `SIGKILL` after 300 ms if needed. Process exit, `SIGTERM` and `SIGHUP` kill all active forwards immediately.
   - `verify`: `version()` over the new socket must match before any call, on the first connection and after every reconnect.
@@ -115,11 +122,13 @@ Consults and CLI asks aren't saved by the provider (claude `--no-session-persist
 
 `oxlint.config.mts` forbids imports from sibling layers per folder:
 
-| layer                         | may not import                        |
-| ----------------------------- | ------------------------------------- |
-| `shared`, `types.ts`          | anything but `shared` and `types.ts`  |
-| `core`, `providers`           | `server`, `client`, `mcp`, `cli`, UIs |
-| `server`                      | `client`, `mcp`, `cli`, UIs           |
-| `client`, `mcp`, `tui`, `web` | `core`, `providers`, `server`, `cli`  |
+| layer                                       | may not import                                        |
+| ------------------------------------------- | ----------------------------------------------------- |
+| `shared`, `types.ts`                        | anything but `shared` and `types.ts`                  |
+| `core`, `providers`                         | `server`, `client`, `mcp`, `cli`, `native`, UIs       |
+| `server`                                    | `client`, `mcp`, `cli`, `native`, UIs                 |
+| `client`                                    | `core`, `providers`, `server`, `cli`, `native`, UIs   |
+| `native`, `mcp`, `tui`, `web`, `desktop/**` | `core`, `providers`, `server`, `cli`, other UI layers |
+| `native/preferences.ts`                     | additionally `client` and other `native` modules      |
 
 `cli` and `src/index.ts` are the only places that wire the core, server, and UIs together. Layers may not import `src/index.ts` or the package's own name (`pan`, `pan/…`), which re-export every layer. `shared`, `types.ts`, and `client` also run in browsers (no `node:*` or `bun:*` imports). `test/isolation.test.ts` lints a probe import per rule and bundles `src/client` for the browser.

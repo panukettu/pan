@@ -12,12 +12,14 @@
     "./client": "./src/client/client.ts"
   },
   "scripts": {
+    "desktop": "PAN_PROJECT=\"$PWD\" bun run --cwd desktop start",
     "pan": "bun src/cli/cli.ts",
     "serve": "bun src/cli/cli.ts serve",
     "build": "bun build --compile --minify --target=bun-darwin-arm64 src/cli/cli.ts --outfile dist/pan-darwin-arm64",
+    "build:release": "bash scripts/build-release.sh",
     "fmt": "oxfmt --disable-nested-config --write",
     "fmt:check": "oxfmt --disable-nested-config --check",
-    "lint": "oxlint --disable-nested-config --format=stylish",
+    "lint": "oxlint --disable-nested-config --format=stylish --type-aware --type-check --report-unused-disable-directives-severity=error src && oxlint --disable-nested-config --format=stylish desktop",
     "check": "tsgo --noEmit 2>/dev/null || bunx tsc --noEmit",
     "gen:codex": "bun scripts/gen-codex.ts",
     "release": "bun scripts/release.ts"

@@ -1,0 +1,388 @@
+/* sidebar: session browser */
+aside .filter {
+  gap: 5px;
+}
+aside .filter .chip {
+  width: auto;
+  height: 24px;
+  padding: 0 8px;
+  font:
+    12px caption,
+    var(--font);
+  color: var(--dim);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+aside .filter .chip.on {
+  color: var(--mint);
+  background: var(--tint);
+  border-color: transparent;
+}
+aside .views {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: -2px 0 5px;
+  font:
+    clamp(11px, calc(var(--sidebar-size) - 2px), 14px)/1.4 caption,
+    var(--font);
+  color: var(--dim);
+}
+aside .views button {
+  height: 26px;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+aside .views .fold-view {
+  margin-left: auto;
+}
+aside .views button[aria-pressed="true"] {
+  color: var(--mint);
+  background: var(--tint);
+}
+aside .views .fold-view {
+  width: 26px;
+  padding: 0;
+}
+aside .views .fold-view:disabled {
+  opacity: 0.4;
+}
+aside .shown {
+  margin: 0 8px 2px;
+  font:
+    12px/1.4 caption,
+    var(--font);
+  color: var(--mint);
+}
+aside .marks {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 2px 0 4px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--tint);
+  color: var(--mint);
+  font:
+    12px/1.4 caption,
+    var(--font);
+  white-space: nowrap;
+}
+aside .marks span {
+  margin-right: auto;
+  padding: 0 8px;
+}
+aside .marks button {
+  height: 24px;
+  padding: 0 6px;
+}
+aside .marks:not(.archived) {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+aside .marks:not(.archived) span {
+  grid-column: span 2;
+}
+aside .marks:not(.archived) button:last-child {
+  grid-area: 1 / 3;
+  justify-self: end;
+}
+aside .item {
+  position: relative;
+  margin: 3px 0;
+}
+aside .item .guide {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-left: 1px solid var(--line);
+  pointer-events: none;
+}
+aside .item:has(.fold) .row small {
+  padding-right: 42px;
+}
+aside .row .check,
+aside .folder .glyph {
+  width: 18px;
+  text-align: center;
+  color: var(--mint);
+}
+aside .row[data-marked] {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+aside .row.working:not([aria-current="true"]) {
+  background: color-mix(in srgb, #ffb573 5%, transparent);
+}
+aside .row .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+aside .status.live {
+  background: var(--mint);
+}
+aside .status.elsewhere {
+  background: var(--blue);
+  transform: rotate(45deg) scale(0.9);
+}
+aside .status.waiting {
+  animation: pulse 1.2s steps(2) infinite;
+}
+aside .item .actions,
+aside .item .fold {
+  position: absolute;
+  height: 20px;
+  font:
+    12px caption,
+    var(--font);
+  color: var(--dim);
+}
+aside .item .actions {
+  top: max(5px, calc(0.5lh - 3px));
+  right: 6px;
+  width: 24px;
+  font: inherit;
+  background: var(--hover);
+  visibility: hidden;
+}
+aside .item:is(:hover, :has(:focus-visible)) .actions {
+  visibility: visible;
+}
+aside .item:is(:hover, :has(:focus-visible)) .row time {
+  visibility: hidden;
+}
+aside .item .fold {
+  bottom: max(3px, calc((var(--sidebar-size) - 2px) * var(--sidebar-leading) / 2 - 3px));
+  right: 26px;
+  min-width: 26px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+}
+aside .item .fold.running {
+  color: #ffb573;
+  border-color: color-mix(in srgb, #ffb573 40%, transparent);
+}
+aside .item .fold.waiting {
+  color: #c387ff;
+  border-color: color-mix(in srgb, #c387ff 50%, transparent);
+}
+aside .folder {
+  width: 100%;
+  justify-content: start;
+  gap: 6px;
+  padding: 7px 36px 7px 10px;
+  font-size: var(--sidebar-size);
+  line-height: var(--sidebar-leading);
+  font-weight: 600;
+  text-align: left;
+  text-transform: lowercase;
+}
+aside .folder small,
+aside .folder time {
+  margin-left: auto;
+}
+aside .folder:focus-visible,
+aside .folder[aria-pressed="true"] {
+  color: var(--mint);
+  background: var(--hover);
+}
+aside .category,
+aside .group {
+  margin-top: 4px;
+}
+.sidebar-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+  padding: 4px;
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 12px 40px #0009;
+  font-size: 14px;
+}
+.sidebar-menu button {
+  justify-content: start;
+  padding: 6px 10px;
+  border-radius: 5px;
+  text-transform: lowercase;
+}
+.sidebar-menu .danger {
+  color: #ff837e;
+}
+.sidebar-menu kbd {
+  font-size: 12px;
+}
+.sidebar-ask {
+  width: min(420px, calc(100vw - 32px));
+  padding: 16px;
+}
+.sidebar-ask form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sidebar-ask h2 {
+  margin: 0;
+  font:
+    13px caption,
+    var(--font);
+  color: var(--dim);
+}
+.sidebar-ask input {
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--text);
+}
+.sidebar-ask input:focus {
+  outline: 1px solid var(--mint);
+}
+.sidebar-ask .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sidebar-ask .chips button {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.sidebar-ask footer {
+  justify-content: end;
+  gap: 4px;
+}
+.sidebar-ask footer button {
+  padding: 6px 12px;
+}
+.sidebar-ask footer button:first-child:not(:nth-last-child(2)) {
+  margin-right: auto;
+}
+.sidebar-ask .primary {
+  background: var(--tint);
+  color: var(--mint);
+}
+.sidebar-notice {
+  position: fixed;
+  left: 14px;
+  bottom: 66px;
+  z-index: 15;
+  max-width: 320px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  background: var(--base);
+  border: 1px solid var(--line);
+  color: var(--mint);
+  font:
+    clamp(11px, calc(var(--sidebar-size) - 2px), 14px)/1.4 caption,
+    var(--font);
+  box-shadow: 0 8px 24px #0007;
+}
+.sidebar-notice[hidden] {
+  display: none;
+}
+[data-tint="slate"] {
+  --category: #95a5c2;
+}
+[data-tint="none"] {
+  --category: transparent;
+}
+[data-tint="purple"] {
+  --category: #bb8bff;
+}
+[data-tint="blue"] {
+  --category: #56a4ff;
+}
+[data-tint="cyan"] {
+  --category: #56dbe8;
+}
+[data-tint="green"] {
+  --category: #5dde91;
+}
+[data-tint="yellow"] {
+  --category: #f5d960;
+}
+[data-tint="orange"] {
+  --category: #ff9f64;
+}
+[data-tint="red"] {
+  --category: #ff727f;
+}
+aside .folder[data-tint] {
+  background: color-mix(in srgb, var(--category) 13%, transparent);
+}
+aside .folder[data-tint]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--category) 23%, var(--hover));
+}
+aside .folder[data-tint]:not([data-tint="none"]) .glyph {
+  color: var(--category);
+}
+.sidebar-menu button:not([data-tint]) {
+  width: 100%;
+}
+:is(.sidebar-menu, .swatches) button[data-tint] {
+  width: 11.11%;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+}
+:is(.sidebar-menu, .swatches) button[data-tint]::before {
+  content: "";
+  background: var(--category);
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+:is(.sidebar-menu, .swatches) button[data-tint="none"]::before {
+  background: linear-gradient(135deg, transparent 43%, var(--dim) 44% 56%, transparent 57%);
+}
+:is(.sidebar-menu, .swatches)
+  button[data-tint]:is([aria-current="true"], [aria-pressed="true"])::before {
+  outline: 1px solid var(--ink);
+  outline-offset: 2px;
+}
+aside .row {
+  border-left: 2px solid color-mix(in srgb, var(--provider) 65%, transparent);
+  border-radius: 3px 7px 7px 3px;
+  padding-left: 8px;
+}
+aside .row[aria-current="true"] {
+  border-color: var(--provider);
+}
+aside .category:not([data-tint="none"]) .guide {
+  border-color: color-mix(in srgb, var(--category) 55%, transparent);
+}
+aside .filed:not([data-tint="none"]) {
+  color: var(--category);
+}
+aside .row :is(time, small),
+aside h2,
+aside .folder :is(time, small) {
+  font-size: max(11px, calc(var(--sidebar-size) - 2px));
+  line-height: var(--sidebar-leading);
+}
+
+.swatches {
+  display: flex;
+  justify-content: space-between;
+}
+.swatches button[data-tint]::before {
+  width: 20px;
+  height: 20px;
+}
+.sidebar-ask .chips button:not([data-tint="none"]) {
+  background: color-mix(in srgb, var(--category) 14%, transparent);
+  color: var(--category);
+}
+aside .filter input {
+  font-size: clamp(11px, 1em, 19px);
+}
+aside .category .folder:not([data-tint="none"]) .trim {
+  color: color-mix(in srgb, var(--category) 75%, var(--text));
+}

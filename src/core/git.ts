@@ -11,7 +11,7 @@ export async function gitStatus(cwd: string): Promise<GitInfo | null> {
       stdout: "pipe",
       stderr: "ignore",
     });
-    const text = await proc.stdout.text();
+    const text = await new Response(proc.stdout).text();
     return (await proc.exited) === 0 ? parseStatus(text) : null;
   } catch {
     return null;

@@ -1,0 +1,281 @@
+import { expect, test } from "bun:test";
+
+import type { Page } from "playwright-core";
+
+import type { Pan } from "../../src/core/pan.ts";
+import { withDesk } from "./harness.ts";
+
+function input(page: Page) {
+  return page.getByRole("textbox", { name: "message", exact: true });
+}
+
+async function enter(page: Page, text: string) {
+  await input(page).fill(text);
+  await input(page).press("Enter");
+}
+
+async function until(check: () => Promise<boolean>) {
+  for (let tries = 0; tries < 80; tries += 1) {
+    if (await check()) return;
+    await Bun.sleep(50);
+  }
+  throw new Error("condition never held");
+}
+
+async function only(pan: Pan) {
+  const [session] = await pan.sessions();
+  return session!;
+}
+
+test("slash suggestions complete commands and arguments, configure and route session commands", async () => {
+  await withDesk(async (page, pan) => {
+    await enter(page, "FAST hello");
+    await page.getByText("codex heard: FAST hello").waitFor();
+    await page.getByRole("meter", { name: "context" }).waitFor();
+    const box = input(page);
+    const list = page.getByRole("listbox", { name: "suggestions" });
+    await box.fill("/mo");
+    await list.getByRole("option", { name: /\/model/ }).waitFor();
+    await box.press("Tab");
+    expect(await box.inputValue()).toBe("/model ");
+    await list.getByRole("option", { name: /fake-haiku/ }).waitFor();
+    await box.pressSequentially("fake-h");
+    await box.press("Tab");
+    expect(await box.inputValue()).toBe("/model fake-haiku ");
+    await box.press("Enter");
+    await until(async () => (await only(pan)).model === "fake-haiku");
+    await until(async () => (await box.inputValue()) === "");
+    const model = page.getByRole("combobox", { name: "model", exact: true });
+    await until(async () => (await model.inputValue()) === "fake-haiku");
+    await model.selectOption("fake-opus");
+    await until(async () => (await only(pan)).model === "fake-opus");
+    await page.getByRole("combobox", { name: "effort", exact: true }).selectOption("high");
+    await until(async () => (await only(pan)).effort === "high");
+    await enter(page, "/perm full");
+    await until(async () => (await only(pan)).permissions === "full");
+    await until(async () => (await box.inputValue()) === "");
+    await box.fill("/rev");
+    await list.getByRole("option", { name: /\/review/ }).waitFor();
+    await box.press("Enter");
+    expect(await box.inputValue()).toBe("/review ");
+    await box.press("Enter");
+    await page.getByText("codex heard: /review", { exact: true }).waitFor();
+    await enter(page, "//compact now");
+    await page.getByText("codex heard: /compact now").waitFor();
+    await enter(page, "/nonsense");
+    await page
+      .getByText(/unknown command \/nonsense/)
+      .first()
+      .waitFor();
+    expect(await box.inputValue()).toBe("/nonsense");
+    await box.fill("/mo");
+    await list.waitFor();
+    await box.press("Escape");
+    await list.waitFor({ state: "hidden" });
+  });
+}, 20_000);
+
+test("launch several profiles with their own model, change folder with /cd", async () => {
+  await withDesk(async (page, pan) => {
+    await page.getByRole("button", { name: "claude", exact: true }).click();
+    await page.getByRole("button", { name: "tune codex" }).click();
+    const tune = page.getByRole("group", { name: "codex launch" });
+    await tune.getByLabel("model").fill("fake-opus");
+    await tune.getByLabel("effort").fill("high");
+    await tune.getByLabel("effort").press("Enter");
+    await page.getByRole("button", { name: "tune codex" }).getByText("fake-opus@high").waitFor();
+    await enter(page, "/cd /tmp");
+    await page.locator(".compose .path").getByText("/tmp").waitFor();
+    await page.getByRole("combobox", { name: "permissions" }).selectOption("auto");
+    await enter(page, "FAST plant");
+    await page
+      .getByText(/heard: FAST plant/)
+      .first()
+      .waitFor();
+    await until(async () => (await pan.sessions()).length === 2);
+    const sessions = await pan.sessions();
+    expect(sessions.map((s) => s.profile).toSorted()).toEqual(["claude", "codex"]);
+    expect(sessions.every((s) => s.cwd === "/tmp" && s.permissions === "auto")).toBe(true);
+    expect(sessions.find((s) => s.profile === "codex")?.model).toBe("fake-opus");
+  });
+}, 20_000);
+
+test("recall and search history, attach images and review an enhanced prompt", async () => {
+  await withDesk(async (page) => {
+    const box = input(page);
+    await enter(page, "FAST one");
+    await page.getByText("codex heard: FAST one").waitFor();
+    await enter(page, "FAST two");
+    await page.getByText("codex heard: FAST two").waitFor();
+    await box.fill("");
+    await box.pressSequentially("draft");
+    await box.press("ArrowUp");
+    expect(await box.inputValue()).toBe("FAST two");
+    await box.press("ArrowUp");
+    expect(await box.inputValue()).toBe("FAST one");
+    await box.press("ArrowDown");
+    await box.press("ArrowDown");
+    expect(await box.inputValue()).toBe("draft");
+    await page.getByRole("button", { name: "prompt history" }).click();
+    const search = page.getByRole("searchbox", { name: "search prompts" });
+    await search.press("ArrowDown");
+    expect(
+      await page
+        .getByRole("listbox", { name: "sent prompts" })
+        .getByRole("option", { selected: true })
+        .innerText(),
+    ).toBe("FAST one");
+    await search.fill("one");
+    await search.press("Enter");
+    expect(await box.inputValue()).toBe("FAST one");
+
+    await box.fill("");
+    await box.evaluate((node) => {
+      const data = new DataTransfer();
+      data.items.add(
+        new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }),
+      );
+      node.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    const images = page.getByRole("list", { name: "attachments" });
+    await images.getByText("shot.png").waitFor();
+    await box.evaluate((node) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "/Users/me/Desktop/board.jpg");
+      node.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await images.getByText("board.jpg").waitFor();
+    expect(await box.inputValue()).toBe("");
+    await page.getByLabel("attach image").setInputFiles({
+      name: "pick.webp",
+      mimeType: "image/webp",
+      buffer: Buffer.from("RIFF"),
+    });
+    await images.getByText("pick.webp").waitFor();
+    await box.press("Backspace");
+    await images.getByText("pick.webp").waitFor({ state: "hidden" });
+    await enter(page, "FAST look");
+    await page.getByText("codex heard: FAST look").waitFor();
+    await images.waitFor({ state: "hidden" });
+
+    await box.fill("make it better");
+    await page.getByRole("button", { name: "enhance prompt" }).click();
+    const review = page.getByRole("region", { name: "enhanced prompt" });
+    await review.waitFor();
+    await until(async () => (await box.inputValue()) !== "make it better");
+    await box.press("Escape");
+    await review.waitFor({ state: "hidden" });
+    expect(await box.inputValue()).toBe("make it better");
+  });
+}, 25_000);
+
+test("editing during enhancement retires the old suggestion", async () => {
+  await withDesk(async (page, pan) => {
+    const box = input(page);
+    pan.enhance = async () => {
+      await page.waitForFunction(() => document.querySelector("textarea")?.value === "new draft");
+      return "obsolete suggestion";
+    };
+    await box.fill("initial draft");
+    await page.getByRole("button", { name: "enhance prompt" }).click();
+    const panel = page.getByRole("region", { name: "enhanced prompt" });
+    await panel.waitFor();
+    await box.fill("new draft");
+    await panel.waitFor({ state: "hidden" });
+    await box.press("Escape");
+    expect(await box.inputValue()).toBe("new draft");
+  });
+}, 15000);
+
+test("a running session accepts a steering message while interrupt stays available", async () => {
+  await withDesk(async (page, pan) => {
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      const d = await detail(id);
+      return { ...d, session: { ...d.session, state: "running" } };
+    };
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST first" });
+    await page.getByRole("navigation").getByText("title codex").click();
+    await input(page).fill("FAST steer");
+    await page.getByRole("button", { name: "interrupt", exact: true }).waitFor();
+    await input(page).press("Enter");
+    await page.getByText("codex heard: FAST steer").waitFor();
+  });
+}, 15000);
+
+test("read-only transcripts allow commands and leave plain replies unsent", async () => {
+  await withDesk(async (page, pan) => {
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      const d = await detail(id);
+      return { ...d, session: { ...d.session, transcriptOnly: true } };
+    };
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST first" });
+    await page.getByRole("navigation").getByText("title codex").click();
+    await page.getByText("read only", { exact: true }).waitFor();
+    await enter(page, "plain text");
+    expect(await input(page).inputValue()).toBe("plain text");
+    await enter(page, "/rename garden");
+    await page.getByRole("heading", { name: "garden" }).waitFor();
+  });
+}, 15000);
+
+test("exact agent names win over longer suggestions on Enter", async () => {
+  await withDesk(async (page, pan) => {
+    const profiles = await pan.profiles();
+    pan.profiles = async () => [{ ...profiles[0]!, id: "claude-max" }, ...profiles];
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await enter(page, "FAST hello");
+    await page.getByText("codex heard: FAST hello").waitFor();
+    await enter(page, "/handoff claude");
+    await page.getByRole("heading", { name: "title claude" }).waitFor();
+  });
+}, 15000);
+
+test("launch controls stay visible together when tuning the last profile", async () => {
+  await withDesk(async (page) => {
+    await page.setViewportSize({ width: 785, height: 610 });
+    await page.getByRole("button", { name: "work", exact: true }).click();
+    const trigger = page.getByRole("button", { name: "tune work" });
+    await trigger.click();
+    const tune = page.getByRole("group", { name: "work launch" });
+    await tune.getByLabel("model").waitFor();
+    for (const control of [trigger, tune.getByLabel("model"), tune.getByLabel("effort")]) {
+      expect(
+        await control.evaluate((element) => {
+          const { left, top, width, height } = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        }),
+      ).toBe(true);
+    }
+    await tune.getByLabel("model").fill("a-very-long-model-name-for-a-small-window");
+    await page.setViewportSize({ width: 765, height: 610 });
+    await tune.getByLabel("effort").click();
+    await page.keyboard.press("Escape");
+    await tune.waitFor({ state: "hidden" });
+    expect(await trigger.evaluate((button) => button === document.activeElement)).toBe(true);
+    await trigger.click();
+    await trigger.click();
+    await tune.waitFor({ state: "hidden" });
+  });
+}, 15000);
+
+test("remote image paths paste as text", async () => {
+  await withDesk(async (page) => {
+    await page.goto(page.url() + "&remote=box");
+    await page.getByText("connected", { exact: true }).waitFor();
+    const allowed = await input(page).evaluate((box) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "/home/user/diagram.png");
+      return box.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(allowed).toBe(true);
+  });
+}, 15000);

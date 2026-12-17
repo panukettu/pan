@@ -5,8 +5,8 @@ import path from "node:path";
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
 import { removeDaemonInfo, writeDaemonInfo } from "../src/cli/daemon.ts";
-import * as remote from "../src/cli/remote.ts";
 import { Pan } from "../src/core/pan.ts";
+import * as remote from "../src/native/remote.ts";
 import { serve } from "../src/server/server.ts";
 import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { VERSION } from "../src/shared/version.ts";
@@ -127,7 +127,7 @@ const terminal: Terminal = {
 };
 
 /** `pan --host` itself; only the ssh executable and the TUI's terminal are the test's. */
-mock.module("../src/cli/remote.ts", () => ({
+mock.module("../src/native/remote.ts", () => ({
   ...remote,
   connectRemote: async (alias: string) =>
     realConnectRemote(alias, { ssh: path.join(sshDir, "ssh") }),

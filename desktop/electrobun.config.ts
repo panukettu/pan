@@ -1,0 +1,29 @@
+import type { ElectrobunConfig } from "electrobun";
+
+import { VERSION } from "../src/shared/version.ts";
+
+export default {
+  app: { name: "pan", identifier: "dev.pk.pan", version: VERSION },
+  runtime: { rpcTransport: "native" },
+  release: { updateAuthority: "external" },
+  build: {
+    mainProcess: "bun",
+    bun: { entrypoint: "main.ts" },
+    views: {
+      desk: {
+        entrypoint: "view.tsx",
+        define: { "process.env.NODE_ENV": JSON.stringify("production") },
+      },
+    },
+    copy: {
+      "pan.png": "views/desk/pan.png",
+      "sidebar.css": "views/desk/sidebar.css",
+      "composer.css": "views/desk/composer.css",
+      "thread.css": "views/desk/thread.css",
+      "workflows.css": "views/desk/workflows.css",
+      "index.html": "views/desk/index.html",
+      "style.css": "views/desk/style.css",
+    },
+    mac: { bundleCEF: false, bundleMode: "expanded", createDmg: false },
+  },
+} satisfies ElectrobunConfig;

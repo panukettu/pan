@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import { type DummyRuleMap, type OxlintConfig, defineConfig } from "oxlint";
 
 /** A relative specifier however spelled: `../x`, `./../x`, `../../src/x`. */
@@ -36,6 +38,8 @@ const CLIENT_LAYERS = ["core", "providers", "server", "cli", ...UI];
 const CLIENT_RULE =
   "clients and UIs reach the core only through src/client (the PanClient API) and src/shared";
 
+const desktopReady = existsSync("desktop/.hutch/devkit");
+
 export default defineConfig({
   env: {
     builtin: true,
@@ -50,13 +54,16 @@ export default defineConfig({
     "container/runner/**",
     "dist/**",
     "build/**",
+    "desktop/.hutch/**",
+    "desktop/build/**",
+    "desktop/test/**",
     ".next/**",
     "node_modules/**",
   ],
   options: {
-    reportUnusedDisableDirectives: "error",
-    typeAware: true,
-    typeCheck: true,
+    reportUnusedDisableDirectives: desktopReady ? "error" : "off",
+    typeAware: desktopReady,
+    typeCheck: desktopReady,
   },
   // `react` brings the react-hooks rules too.
   plugins: ["typescript", "unicorn", "oxc", "react", "jsx-a11y", "promise"],
@@ -538,7 +545,7 @@ export default defineConfig({
     {
       files: ["src/shared/**", "src/types.ts"],
       rules: forbid(
-        ["core", "providers", "server", "client", "mcp", "cli", ...UI],
+        ["core", "providers", "server", "client", "mcp", "cli", "native", ...UI],
         "shared code is pure: it imports only types and other shared modules",
         [RUNTIME],
       ),
@@ -546,23 +553,34 @@ export default defineConfig({
     {
       files: ["src/core/**", "src/providers/**"],
       rules: forbid(
-        ["server", "client", "mcp", "cli", ...UI],
+        ["server", "client", "mcp", "cli", "native", ...UI],
         "the core imports no transport, client or UI code",
       ),
     },
     {
       files: ["src/server/**"],
       rules: forbid(
-        ["client", "mcp", "cli", ...UI],
+        ["client", "mcp", "cli", "native", ...UI],
         "the server only exposes the core; it imports no client or UI",
       ),
     },
     {
       files: ["src/client/**"],
-      rules: forbid(CLIENT_LAYERS, CLIENT_RULE, [RUNTIME]),
+      rules: forbid([...CLIENT_LAYERS, "native"], CLIENT_RULE, [RUNTIME]),
     },
     {
-      files: ["src/mcp/**", "src/tui/**", "src/web/**", "src/desktop/**"],
+      files: ["src/native/**"],
+      rules: forbid(CLIENT_LAYERS, CLIENT_RULE),
+    },
+    {
+      files: ["src/native/preferences.ts"],
+      rules: forbid(
+        [...CLIENT_LAYERS, "client", "native"],
+        "local preferences are independent of transport",
+      ),
+    },
+    {
+      files: ["src/mcp/**", "src/tui/**", "src/web/**", "src/desktop/**", "desktop/**"],
       rules: forbid(CLIENT_LAYERS, CLIENT_RULE),
     },
   ],
