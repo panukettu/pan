@@ -158,6 +158,17 @@ function useFollow(ctx: Ctx) {
   useEffect(() => follow(selected), [selected]);
 }
 
+function useArchiveMarks({ desk, derived, snap, view }: Ctx) {
+  useLayoutEffect(() => {
+    const marked = snap.marked.filter(
+      (id) => derived.byId.get(id)?.archived === (view === "archived"),
+    );
+    if (marked.length !== snap.marked.length) {
+      desk.mark(marked);
+    }
+  }, [desk, derived.byId, snap.marked, view]);
+}
+
 function useSidebar(snap: SidebarProps): Ctx {
   const { desk, onSelect, bindings } = snap;
   const now = useNow();
@@ -184,14 +195,7 @@ function useSidebar(snap: SidebarProps): Ctx {
     bindings,
     now,
   };
-  useLayoutEffect(() => {
-    const marked = snap.marked.filter(
-      (id) => derived.byId.get(id)?.archived === (view === "archived"),
-    );
-    if (marked.length !== snap.marked.length) {
-      desk.mark(marked);
-    }
-  }, [desk, derived.byId, snap.marked, view]);
+  useArchiveMarks(ctx);
   useFollow(ctx);
   useAction((id, args) => actions(ctx)[id]?.(args));
   return ctx;

@@ -1,8 +1,11 @@
 import type { ElectrobunConfig } from "electrobun";
 
+import { VERSION } from "../src/shared/version.ts";
+
 export default {
-  app: { name: "pan", identifier: "dev.pk.pan", version: "0.1.0" },
+  app: { name: "pan", identifier: "dev.pk.pan", version: VERSION },
   runtime: { rpcTransport: "native" },
+  release: { updateAuthority: "external" },
   build: {
     mainProcess: "bun",
     bun: { entrypoint: "main.ts" },
@@ -21,6 +24,6 @@ export default {
       "index.html": "views/desk/index.html",
       "style.css": "views/desk/style.css",
     },
-    mac: { bundleCEF: false },
+    mac: { bundleCEF: false, bundleMode: "expanded", createDmg: false },
   },
 } satisfies ElectrobunConfig;

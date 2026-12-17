@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 
-import { connect, wsUrl, type PanClient } from "../../src/client/client.ts";
+import { wsUrl, type PanClient } from "../../src/client/client.ts";
 import { Pan } from "../../src/core/pan.ts";
 import { serve } from "../../src/server/server.ts";
 import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
-import { DesktopConnection } from "../connection.ts";
+import { connectLocal, DesktopConnection } from "../connection.ts";
 
 async function host() {
   const cwd = tempHome();
@@ -15,7 +15,7 @@ async function host() {
   const clients: PanClient[] = [];
   const desktop = new DesktopConnection(
     async () => {
-      const client = await connect({ url: wsUrl(daemon.port!), token });
+      const client = await connectLocal(async () => ({ url: wsUrl(daemon.port!), token }));
       clients.push(client);
       return client;
     },
@@ -214,4 +214,10 @@ test("quit cleans up an explicitly discarded answer after a transient discard fa
   const result = await Promise.allSettled([desktop.discard(id), quit(desktop)]);
   expect(result[0].status).toBe("rejected");
   expect(world.saved.size).toBe(0);
+});
+
+test("the desktop refuses to reconnect to a host running a different version", async () => {
+  await using app = await host();
+  app.pan.version = async () => "0.0.1";
+  await expect(app.desktop.connect()).rejects.toThrow("pan host is running 0.0.1");
 });

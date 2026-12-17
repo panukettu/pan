@@ -9,12 +9,12 @@ import Electrobun, {
   Utils,
 } from "electrobun/main";
 
-import { wsUrl, type HostSettings, connect, type DaemonInfo } from "../src/client/client.ts";
+import { wsUrl, type HostSettings, type DaemonInfo } from "../src/client/client.ts";
 import { saveConfig } from "../src/native/preferences.ts";
 import { connectRemote } from "../src/native/remote.ts";
 import { wire } from "../src/shared/wire.ts";
 import { type Bridge, webLink } from "./bridge.ts";
-import { DesktopConnection } from "./connection.ts";
+import { connectLocal, DesktopConnection } from "./connection.ts";
 import { keyStore } from "./keyfile.ts";
 import { isCommand } from "./keys.ts";
 import { openTarget, saveImage } from "./native.ts";
@@ -25,7 +25,7 @@ const home = process.env["PAN_HOME"] ?? path.join(homedir(), ".pan");
 const remote = process.env["PAN_DESKTOP_HOST"] ?? "";
 const keys = keyStore(home);
 const desktop: DesktopConnection = new DesktopConnection(
-  async () => (remote ? connectRemote(remote) : connect(endpoint)),
+  async () => (remote ? connectRemote(remote) : connectLocal(endpoint)),
   (event) => rpc.send.event(event),
 );
 const { current } = desktop;

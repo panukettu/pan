@@ -8,6 +8,14 @@
 curl -fsSL https://2p.gs/pan.sh | bash
 ```
 
+On Apple Silicon, add the [desktop app](#desktop) to the CLI and TUI install with
+
+```sh
+curl -fsSL https://github.com/panukettu/pan/releases/latest/download/install.sh | bash -s -- --desktop
+```
+
+This installs the CLI in `~/.pan/bin` and the app in `~/Applications/pan.app`. Run `pan serve` in a terminal, then open the app. Quit the app and repeat the install command to update both. Restart an older host with `pan kill` followed by `pan serve` when you’re ready to stop its sessions.
+
 ### Requirements
 
 - [Bun](https://bun.sh)
@@ -197,10 +205,12 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 ### desktop
 
-On macOS, install Hutch and Erisevka Term locally. The desktop project selects Hutch 0.31.0 and Electrobun 2.0.8. Run `bun install` and `bun install --cwd desktop` once. With the Pan daemon running (`bun run serve` in another terminal if needed), launch with `bun run desktop`. The client uses `PAN_HOME` when set. Closing the window leaves the daemon and regular sessions running. Pan remembers the window’s position and size on the same display.
+Install Erisevka Term locally for the intended typography. Desktop connects to a Pan host of the same version. The [installer](#install) checks both SHA-256 files and verifies the app’s ad hoc signature. The app has no Apple notarization. Updates use the installer.
+
+To run from source, use `bun install` and `bun install --cwd desktop` once. The desktop project pins Electrobun 2.0.8, which downloads Hutch 0.31.0 on first build. With the Pan daemon running (`bun run serve` in another terminal if needed), launch with `bun run desktop`. The client uses `PAN_HOME` when set. Closing the window leaves the daemon and regular sessions running. Pan remembers the window’s position and size on the same display.
 
 - **start** — choose one or more profiles under the title. Open a selected profile’s menu to set a model or effort for its first turn. Choose the folder and permissions at the prompt. Enter sends, including follow-ups while an agent is working. If an approval or question is waiting, answer it before sending the next message. Shift+Enter adds a line. The Git prompt shows the branch or detached commit, dirty state and upstream counts.
-- **organize** — expand children, switch between sessions, groups and the archive, or right-click a row to rename, file, curate or archive it. Archiving includes descendants. Mark several sessions or a group to send one message to all of them. The filter accepts the [TUI syntax](#commands), including `codex 2d "phrase" 10`. Click a parent to show its sub-agents and click it again to fold them. Filing opens the destination category. In groups and the archive, the category appears beside the session’s profile. Pick a color when creating it, change it in the category’s context menu or use `/color [color]` on a session in it. Curation files uncategorized roots immediately when the host has `TYPESAFE_API_KEY`. Desktop categories, colors and saved filters stay in the app on this Mac, separately for each host. Names, groups and archive changes are shared with the host.
+- **organize** — expand children, switch between sessions, groups and the archive, or right-click a row to rename, file, curate or archive it. Archiving includes descendants. Mark several sessions or a group to send one message to all of them. Switching into or out of the archive clears marks. The filter accepts the [TUI syntax](#commands), including `codex 2d "phrase" 10`. Click a parent to show its sub-agents and click it again to fold them. Filing opens the destination category. In groups and the archive, the category appears beside the session’s profile. Pick a color when creating it, change it in the category’s context menu or use `/color [color]` on a session in it. Curation files uncategorized roots immediately when the host has `TYPESAFE_API_KEY`. Desktop categories, colors and saved filters stay in the app on this Mac, separately for each host. Names, groups and archive changes are shared with the host.
 - **appearance** — open settings with `Cmd+,`. Set Erisevka Term size (11–24 px), line height and weight separately for the sidebar, composer, transcript and other controls. Choose terminal (default), compact for an inline prompt or panel for a separate toolbar.
 - **compose** — type `/` to discover Pan commands and the selected agent’s skills. Tab completes a suggestion. Use `//name` for a provider command that shares a name with Pan. Paste, drop or pick images locally. The app saves imported images under `$PAN_HOME/desktop/attachments`. Each session has a draft. Prompt history lasts until the window closes.
 - **workflows** — open the chooser for ask, consult, handoff, panchestrator, image generation and shell commands. Ask replies can be kept, opened as sessions or discarded. Consult delivers peer answers to the source session. A line starting with `!` runs on the connected host in the prompt’s folder. The output panel streams progress and supports cancellation and expansion. If the connection drops before a reply, check the result before resending. Pan restores the command if the draft is still empty.
@@ -231,6 +241,8 @@ Use the arrow keys and Enter in the palette. Escape closes it. Appearance change
 Pan creates `$PAN_HOME/desktop/keybindings.json` (normally `~/.pan/desktop/keybindings.json`) on first launch. Edit it in settings and save with `Cmd+S`, or edit it externally and return to Pan to reload it. Missing entries use [the defaults](desktop/default-keybindings.json). For example, `{"session.new":"Cmd+J","session.refresh":""}` remaps new session and disables the refresh shortcut. Each binding takes one keystroke. Invalid or conflicting entries keep the last valid shortcuts active.
 
 For a local development build, run `bun run --cwd desktop build`. This prepares the Electrobun 2 SDK for desktop linting and type checks. Run `bun check` inside `desktop/` to check the app. From the repository root, run `bun test ./desktop/test/{view,workspace,composer,sidebar,thread,workflows,notifications,requests,shutdown}.e2e.ts` with Google Chrome installed. After building on macOS, `bun test ./desktop/test/native.e2e.ts` opens a temporary copy of the app twice to exercise WebKit, launch controls, native RPC, navigation restrictions, window restoration and shutdown. Both suites use temporary hosts and fake providers.
+
+On Apple Silicon, `bun run build:release` builds the CLI and stable desktop app locally. Run `bun test ./desktop/test/install.e2e.ts` to check the packaged files in temporary homes. The tag workflow uploads `pan-darwin-arm64`, `pan-desktop-darwin-arm64.zip`, their `.sha256` files and `install.sh` to the same GitHub release. Pass `PAN_VERSION=vX.Y.Z` to the installer to select a tag that includes desktop.
 
 ### Remote host
 
