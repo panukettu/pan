@@ -439,3 +439,12 @@ test("code and tables respect the 11px transcript minimum", async () => {
     expect(sizes).toEqual(["11px", "11px"]);
   });
 }, 15000);
+
+test("paragraph breaks have more space than wrapped or single lines", async () => {
+  await withDesk(async (page) => {
+    const user = await sendMarkdown(page, "first line\nnext line\n\nnew paragraph");
+    const first = await user.getByText("first line", { exact: false }).boundingBox();
+    const next = await user.getByText("new paragraph").boundingBox();
+    expect(next!.y).toBeGreaterThan(first!.y + first!.height + 4);
+  });
+}, 15000);

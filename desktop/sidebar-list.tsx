@@ -1,7 +1,7 @@
 import type { Group, SessionInfo } from "../src/client/client.ts";
 import { ago, tildify } from "../src/shared/format.ts";
 import { title } from "./desk.ts";
-import { Mark } from "./icons.tsx";
+import { Icon, Mark } from "./icons.tsx";
 import { hint } from "./keys.ts";
 import type { MenuItem } from "./sidebar-dialogs.tsx";
 import { percent, tint, tints, type CategoryBlock, type TreeRow } from "./sidebar-model.ts";
@@ -189,7 +189,8 @@ function selectRow(ctx: Ctx, row: TreeRow) {
 
 function Subtitle({ ctx, row }: CtxProps & { row: TreeRow }) {
   const { session } = row;
-  const category = !ctx.shelf.categorized && ctx.shelf.categories[session.id];
+  const folders = ctx.shelf.categorized && ctx.view === "sessions";
+  const category = !folders && ctx.shelf.categories[session.id];
   return (
     <small className="trim">
       {category && (
@@ -415,8 +416,9 @@ export function Marks({ ctx }: CtxProps) {
     return null;
   }
   const archived = ctx.view === "archived";
+  const classes = archived ? "marks archived" : "marks";
   return (
-    <div className="marks" role="toolbar" aria-label="marked sessions">
+    <div className={classes} role="toolbar" aria-label="marked sessions">
       <span>{marked.length} marked</span>
       {!archived && (
         <button type="button" onClick={() => askCategory(ctx, marked)}>
@@ -437,7 +439,7 @@ export function Marks({ ctx }: CtxProps) {
         title="clear marks"
         onClick={() => ctx.desk.mark([])}
       >
-        ×
+        <Icon name="close" size={14} />
       </button>
     </div>
   );

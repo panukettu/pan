@@ -11,6 +11,16 @@ import { view } from "./pan.js";
 const timer = setInterval(async () => {
   if (!document.querySelector("aside")?.innerText.includes("title codex")) return;
   clearInterval(timer);
+  const trigger = document.querySelector('[aria-label="tune codex"]');
+  trigger?.click();
+  await new Promise(requestAnimationFrame);
+  const effort = document.querySelector('[aria-label="codex launch"] input[aria-label="effort"]');
+  const rect = effort?.getBoundingClientRect();
+  if (!rect || document.elementFromPoint(rect.x + 8, rect.y + 8) !== effort) {
+    document.title = "smoke:launch controls clipped";
+    return;
+  }
+  trigger.click();
   const {cwd} = await view.rpc.request.project();
   void view.rpc.request.ask({text:"SLOW", keep:true, cwd});
   location.href = "views://desk/style.css";

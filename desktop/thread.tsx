@@ -278,7 +278,7 @@ function Log({ detail, notice, mood, expanded, hidden }: LogProps) {
         }
       }}
     >
-      <div className="messages">
+      <div className="messages" data-provider={session.provider}>
         <History profile={session.profile} items={items} expanded={expanded} />
         <footer>
           <Status detail={detail} mood={mood} />

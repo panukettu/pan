@@ -130,6 +130,7 @@ test("rename, categories per host and curate filing", async () => {
 
 test("filter syntax, saved default, groups and group marks", async () => {
   await withDesk(async (page, pan) => {
+    await page.setViewportSize({ width: 840, height: 610 });
     await seed(pan);
     await pan.start({
       agents: [{ profile: "codex" }, { profile: "agy" }],
@@ -155,6 +156,9 @@ test("filter syntax, saved default, groups and group marks", async () => {
     const group = list(page).getByRole("button", { name: /^pair · 2/ });
     await group.click();
     await marks(page).getByText("2 marked").waitFor();
+    const category = await marks(page).getByRole("button", { name: "category" }).boundingBox();
+    const archive = await marks(page).getByRole("button", { name: "archive" }).boundingBox();
+    expect(category!.y).toBe(archive!.y);
     await group.click();
     expect(await marks(page).count()).toBe(0);
   });
@@ -240,5 +244,74 @@ test("parent selection reopens a collapsed subtree and rows keep provider indica
     await page.waitForFunction(
       () => document.querySelector<HTMLImageElement>(".brand img")?.naturalWidth,
     );
+  });
+}, 15000);
+
+test("category commands reveal the results and a neutral category keeps its tree guides", async () => {
+  await withDesk(async (page, pan) => {
+    const { solo } = await seed(pan);
+    await row(page, "root work").click();
+    const neutral = await list(page)
+      .locator(".guide")
+      .evaluate((line) => getComputedStyle(line).borderLeftColor);
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.fill("/category studio");
+    await message.press("Enter");
+    const folder = row(page, "studio · 1");
+    await folder.waitFor();
+    await page.getByRole("button", { name: "groups", exact: true }).click();
+    await message.fill("/color none");
+    await message.press("Enter");
+    await folder.waitFor({ timeout: 1500 });
+    expect(await folder.getAttribute("data-tint")).toBe("none");
+    await row(page, "sub work").waitFor();
+    const guides = await list(page)
+      .locator(".guide")
+      .evaluateAll((lines) => lines.map((line) => getComputedStyle(line).borderLeftColor));
+    expect(guides).toEqual([neutral, neutral]);
+    pan.curate = async () => ({
+      entries: [{ id: solo.id, name: "mint", category: "garden", error: null }],
+    });
+    await page.getByRole("button", { name: "archived", exact: true }).click();
+    await message.fill("/curate all");
+    await message.press("Enter");
+    await row(page, "garden · 1").waitFor({ timeout: 1500 });
+    await row(page, "solo work").waitFor();
+  });
+}, 15000);
+
+test("hovering a session replaces its age with actions without moving the title", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    const parent = row(page, "root work");
+    await parent.waitFor();
+    const title = parent.getByText("root work", { exact: true });
+    const initial = await title.boundingBox();
+    await parent.hover();
+    expect(await parent.locator("time").isVisible()).toBe(false);
+    expect(await title.boundingBox()).toMatchObject({ x: initial!.x, width: initial!.width });
+    await list(page).getByRole("button", { name: "actions · root work" }).click();
+    await page.getByRole("menuitem", { name: "rename" }).waitFor();
+  });
+}, 15000);
+
+test("recoloring an archived session keeps it visible with its category", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    const solo = row(page, "solo work");
+    await solo.click();
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.fill("/category garden");
+    await message.press("Enter");
+    await row(page, "garden · 1").waitFor();
+    await message.press("Alt+d");
+    await solo.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "archived", exact: true }).click();
+    await solo.click();
+    await message.fill("/color purple");
+    await message.press("Enter");
+    await page.getByText("garden · purple", { exact: true }).waitFor();
+    expect(await solo.isVisible()).toBe(true);
+    expect(await solo.innerText()).toContain("garden");
   });
 }, 15000);

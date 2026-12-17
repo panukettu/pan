@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 
 import type {
   PermissionMode,
@@ -90,22 +90,59 @@ function Field({ name, agent, options, onChange, onClose }: FieldProps) {
 
 interface TuneProps {
   agent: StartAgent;
+  trigger: RefObject<HTMLButtonElement | null>;
   models: string[];
   onChange: (agent: StartAgent) => void;
   onClose: () => void;
 }
 
-function Tune({ agent, models, onChange, onClose }: TuneProps) {
+function positionTune(panel: HTMLFieldSetElement, chip: HTMLElement) {
+  const { left, bottom } = chip.getBoundingClientRect();
+  panel.style.left = `${Math.max(8, Math.min(left, innerWidth - panel.offsetWidth - 8))}px`;
+  panel.style.top = `${bottom + 6}px`;
+}
+
+function followChip(panel: HTMLFieldSetElement, chip: HTMLElement, strip: HTMLElement) {
+  const place = () => positionTune(panel, chip);
+  chip.scrollIntoView({ block: "nearest", inline: "nearest" });
+  panel.showPopover();
+  place();
+  panel.querySelector("input")?.focus({ preventScroll: true });
+  const observer = new ResizeObserver(place);
+  observer.observe(chip);
+  observer.observe(strip);
+  strip.addEventListener("scroll", place);
+  return () => {
+    observer.disconnect();
+    strip.removeEventListener("scroll", place);
+    panel.hidePopover();
+  };
+}
+
+function useTunePanel(trigger: TuneProps["trigger"]) {
   const box = useRef<HTMLFieldSetElement>(null);
-  useEffect(() => box.current?.querySelector("input")?.focus(), []);
+  useLayoutEffect(() => {
+    const panel = box.current;
+    const chip = trigger.current?.closest<HTMLElement>(".agent");
+    const strip = chip?.closest<HTMLElement>(".agents");
+    return panel && chip && strip ? followChip(panel, chip, strip) : undefined;
+  }, [trigger]);
+  return box;
+}
+
+function Tune({ agent, models, onChange, onClose, trigger }: TuneProps) {
+  const box = useTunePanel(trigger);
   const close = (event?: FocusEvent) => {
-    if (!event || !box.current?.contains(event.relatedTarget)) {
+    if (!event) {
+      onClose();
+      trigger.current?.focus();
+    } else if (!box.current?.contains(event.relatedTarget)) {
       onClose();
     }
   };
   const shared = { agent, onChange, onClose: close };
   return (
-    <fieldset className="tune" ref={box} aria-label={`${agent.profile} launch`}>
+    <fieldset className="tune" popover="manual" ref={box} aria-label={`${agent.profile} launch`}>
       <Field name="model" options={models} {...shared} />
       <Field name="effort" options={EFFORTS} {...shared} />
     </fieldset>
@@ -127,9 +164,50 @@ interface ChipProps {
   onTuning: (open: boolean) => void;
 }
 
-function Chip({ profile, sessions, agents, onChange, tuning, onTuning }: ChipProps) {
+interface TuningProps extends Pick<ChipProps, "sessions" | "profile" | "tuning" | "onTuning"> {
+  agent: StartAgent;
+  update: (next: StartAgent) => void;
+}
+
+function Tuning({ profile, sessions, agent, update, tuning, onTuning }: TuningProps) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const label = agentLabel(agent);
+  return (
+    <>
+      <button
+        type="button"
+        className="tune-toggle"
+        ref={trigger}
+        aria-label={`tune ${profile.id}`}
+        aria-expanded={tuning}
+        title="model and effort for this launch"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => onTuning(!tuning)}
+      >
+        {label ? (
+          <span className="trim" title={label}>
+            {label}
+          </span>
+        ) : (
+          <Icon name="down" size={13} />
+        )}
+      </button>
+      {tuning && (
+        <Tune
+          trigger={trigger}
+          agent={agent}
+          models={knownModels(profile, sessions)}
+          onChange={update}
+          onClose={() => onTuning(false)}
+        />
+      )}
+    </>
+  );
+}
+
+function Chip({ agents, onChange, ...props }: ChipProps) {
+  const { profile } = props;
   const agent = agents.find((entry) => entry.profile === profile.id);
-  const label = agent ? agentLabel(agent) : "";
   const toggle = () =>
     onChange(
       agent ? agents.filter((entry) => entry !== agent) : [...agents, { profile: profile.id }],
@@ -141,23 +219,10 @@ function Chip({ profile, sessions, agents, onChange, tuning, onTuning }: ChipPro
         {profile.id}
       </button>
       {agent && (
-        <button
-          type="button"
-          className="tune-toggle"
-          aria-label={`tune ${profile.id}`}
-          aria-expanded={tuning}
-          title="model and effort for this launch"
-          onClick={() => onTuning(!tuning)}
-        >
-          {label ? <span>{label}</span> : <Icon name="down" size={13} />}
-        </button>
-      )}
-      {agent && tuning && (
-        <Tune
+        <Tuning
+          {...props}
           agent={agent}
-          models={knownModels(profile, sessions)}
-          onChange={(next) => onChange(agents.map((entry) => (entry === agent ? next : entry)))}
-          onClose={() => onTuning(false)}
+          update={(next) => onChange(agents.map((entry) => (entry === agent ? next : entry)))}
         />
       )}
     </span>

@@ -9,20 +9,23 @@
   flex-direction: column;
 }
 .thread-history article {
-  margin: 16px 0;
+  margin: 1em 0;
 }
 .thread-history .user {
-  font-weight: inherit;
+  display: flex;
   align-items: flex-start;
   gap: 9px;
-  padding-top: 15px;
+  margin: 1.4em -8px 0.9em;
+  padding: 0.65em 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--base));
 }
 .thread-history .user:first-child {
-  margin-top: 0;
-  border: none;
-  padding-top: 5px;
+  margin-top: 4px;
 }
 .thread-history .user::before {
+  content: "❯";
+  color: var(--mint);
   flex: none;
 }
 .thread-author,
@@ -35,6 +38,16 @@
 .thread-author {
   margin-bottom: 4px;
   font-size: max(11px, 0.94em);
+  color: var(--provider);
+}
+.thread-author::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
+.thread-author .thread-copy {
+  order: 1;
 }
 .thread-copy {
   margin-left: auto;
@@ -59,7 +72,7 @@ article:hover > .thread-author .thread-copy,
   -webkit-user-select: text;
   overflow-wrap: anywhere;
 }
-.thread-md p {
+.thread-md :where(p) {
   margin: 0;
 }
 .thread-md > * + *,
@@ -164,6 +177,7 @@ article:hover > .thread-author .thread-copy,
 }
 .thread-code {
   background: var(--side);
+  border: 1px solid var(--line);
   border-radius: 8px;
   margin: 0.35em 0;
   overflow: hidden;
@@ -175,7 +189,12 @@ article:hover > .thread-author .thread-copy,
   margin-bottom: 0;
 }
 .thread-code > div {
-  padding: 4px 6px 0 12px;
+  padding: 3px 6px 3px 12px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-bottom: 1px solid var(--line);
+}
+.thread-code small {
+  font-size: max(11px, 0.82em);
 }
 .thread-code pre,
 .thread-call pre,
@@ -189,6 +208,7 @@ article:hover > .thread-author .thread-copy,
   border-radius: 0;
 }
 .thread-code pre {
+  padding-top: 10px;
   font-size: max(11px, 0.94em);
   white-space: pre;
   color: var(--path);

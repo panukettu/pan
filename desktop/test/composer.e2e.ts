@@ -236,3 +236,31 @@ test("exact agent names win over longer suggestions on Enter", async () => {
     await page.getByRole("heading", { name: "title claude" }).waitFor();
   });
 }, 15000);
+
+test("launch controls stay visible together when tuning the last profile", async () => {
+  await withDesk(async (page) => {
+    await page.setViewportSize({ width: 785, height: 610 });
+    await page.getByRole("button", { name: "work", exact: true }).click();
+    const trigger = page.getByRole("button", { name: "tune work" });
+    await trigger.click();
+    const tune = page.getByRole("group", { name: "work launch" });
+    await tune.getByLabel("model").waitFor();
+    for (const control of [trigger, tune.getByLabel("model"), tune.getByLabel("effort")]) {
+      expect(
+        await control.evaluate((element) => {
+          const { left, top, width, height } = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        }),
+      ).toBe(true);
+    }
+    await tune.getByLabel("model").fill("a-very-long-model-name-for-a-small-window");
+    await page.setViewportSize({ width: 765, height: 610 });
+    await tune.getByLabel("effort").click();
+    await page.keyboard.press("Escape");
+    await tune.waitFor({ state: "hidden" });
+    expect(await trigger.evaluate((button) => button === document.activeElement)).toBe(true);
+    await trigger.click();
+    await trigger.click();
+    await tune.waitFor({ state: "hidden" });
+  });
+}, 15000);

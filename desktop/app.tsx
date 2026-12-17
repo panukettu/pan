@@ -38,14 +38,19 @@ interface BarProps {
 }
 function Bar({ desk, onToggle }: BarProps) {
   const { selected, detail, connection } = desk.snapshot();
-  const heading = detail ? title(detail.session) : "loading…";
+  const pending = selected ? "loading…" : "new session";
+  const heading = detail ? title(detail.session) : pending;
   return (
     <header className="bar">
       <button type="button" aria-label="toggle sidebar" onClick={onToggle}>
         <Icon name="sidebar" />
       </button>
-      <h1 className="trim">{selected ? heading : "new session"}</h1>
-      <span className={connection}>{connection}</span>
+      <h1 className="trim" title={heading}>
+        {heading}
+      </h1>
+      <span className={connection} title={connection}>
+        {connection}
+      </span>
       <Toolbar desk={desk} />
     </header>
   );

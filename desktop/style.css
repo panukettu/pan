@@ -320,12 +320,12 @@ section:first-child h2 {
   line-height: var(--sidebar-leading);
   width: 100%;
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-columns: 18px minmax(0, 1fr) minmax(18px, max-content);
+  grid-template-rows: minmax(16px, auto) minmax(15px, auto);
   gap: 2px 6px;
   padding: 7px 10px;
   text-align: left;
   font-weight: var(--sidebar-weight);
-  margin-bottom: 1px;
   text-transform: lowercase;
 }
 .row small {
@@ -334,9 +334,20 @@ section:first-child h2 {
 .row time {
   justify-self: end;
 }
-.row[aria-current="true"] {
-  background: var(--hover);
-  color: var(--mint);
+aside .row[aria-current="true"] {
+  background: color-mix(in srgb, var(--provider) 11%, var(--side));
+}
+aside .row[aria-current="true"] .name {
+  color: color-mix(in srgb, var(--provider) 55%, var(--text));
+}
+[data-provider="claude"] {
+  --provider: var(--claude);
+}
+[data-provider="codex"] {
+  --provider: var(--codex);
+}
+[data-provider="agy"] {
+  --provider: var(--agy);
 }
 .claude {
   color: var(--claude);
@@ -754,25 +765,8 @@ textarea::placeholder {
 .messages .pan {
   width: 40px;
 }
-article {
-  margin: 21px 0;
-}
-article b,
 .code,
 .link {
-  color: var(--mint);
-}
-.user {
-  display: flex;
-  gap: 12px;
-  font-weight: 500;
-  white-space: pre-wrap;
-  color: var(--text);
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
-}
-.user::before {
-  content: "❯";
   color: var(--mint);
 }
 p {
@@ -1092,12 +1086,6 @@ dialog header {
     width: 100%;
     gap: 8px;
   }
-  .location time {
-    display: none;
-  }
-  .bar > span {
-    font-size: 12px;
-  }
 }
 @media (max-height: 570px) {
   .lake {
@@ -1222,17 +1210,25 @@ dialog header {
 .quota meter::-webkit-meter-optimum-value {
   background: var(--mint);
 }
-@media (max-width: 940px) {
+@container (max-width: 680px) {
   .desk-tools button span {
     display: none;
   }
+  .desk-tools button,
+  .more summary {
+    font-size: clamp(11px, 0.875rem, 16px);
+  }
 }
-@media (max-width: 580px) {
+@container (max-width: 580px) {
   .bar {
-    gap: 4px;
+    gap: 6px;
   }
   .bar > span {
     font-size: 0;
+    gap: 0;
+  }
+  .location time {
+    display: none;
   }
   .desk-tools {
     gap: 0;

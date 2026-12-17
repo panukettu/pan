@@ -470,3 +470,23 @@ test("large transcript rows and composer prompt fit their line height", async ()
     expect(prompt!.y + prompt!.height / 2).toBeCloseTo(input!.y + input!.height / 2, 0);
   });
 }, 15000);
+
+test("the session title stays readable beside waiting controls at large type", async () => {
+  await withDesk(async (page) => {
+    await page.setViewportSize({ width: 765, height: 610 });
+    await page.keyboard.press("Meta+,");
+    for (const area of ["sidebar", "composer", "others"]) {
+      await page.getByLabel(area + " font size").selectOption("24");
+    }
+    await page.keyboard.press("Escape");
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.fill("PERMIT");
+    await message.press("Enter");
+    await page.getByRole("button", { name: "1 waiting" }).waitFor();
+    const title = page.getByRole("heading", { level: 1 });
+    expect((await title.boundingBox())!.width).toBeGreaterThan(80);
+    const stop = await page.getByRole("button", { name: "interrupt" }).boundingBox();
+    const send = await page.getByRole("button", { name: "send", exact: true }).boundingBox();
+    expect(stop!.y + stop!.height / 2).toBeCloseTo(send!.y + send!.height / 2, 0);
+  });
+}, 15000);

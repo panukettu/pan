@@ -208,19 +208,22 @@ export function file(ctx: Ctx, ids: string[], name: string | null, color?: Tint)
   }
   ctx.update(() => result.shelf);
   if (name) {
-    revealFolder(ctx, name);
+    revealFolders(ctx, [name], ids[0]);
   }
   ctx.desk.mark([]);
   ctx.notify(name ? `${result.count} in "${name}"` : `uncategorized ${result.count}`);
 }
 
-function revealFolder(ctx: Ctx, name: string) {
-  ctx.setView("sessions");
-  ctx.toggle(folderKey(name), true);
+function revealFolders(ctx: Ctx, names: string[], id?: string) {
+  const archived = id && ctx.derived.byId.get(id)?.archived;
+  const destination = archived ? "archived" : "sessions";
+  ctx.setView((view) => (view === ctx.view ? destination : view));
+  ctx.reveal(names.map(folderKey));
+  const target = archived
+    ? `.row[data-id="${CSS.escape(id)}"]`
+    : `[data-category="${CSS.escape(names[0] ?? "")}"]`;
   requestAnimationFrame(() =>
-    document
-      .querySelector(`aside [data-category="${CSS.escape(name)}"]`)
-      ?.scrollIntoView({ block: "nearest" }),
+    document.querySelector(`aside ${target}`)?.scrollIntoView({ block: "nearest" }),
   );
 }
 
@@ -242,29 +245,31 @@ export function askCategory(ctx: Ctx, ids: string[]) {
   });
 }
 
-export function setTint(ctx: Ctx, name: string, color: Tint) {
+export function setTint(ctx: Ctx, name: string, color: Tint, id?: string) {
   ctx.update((shelf) => ({
     ...shelf,
     categorized: true,
     colors: { ...shelf.colors, [name]: color },
   }));
-  ctx.toggle(folderKey(name), true);
+  revealFolders(ctx, [name], id);
   ctx.notify(`${name} · ${color}`);
 }
 
 function colorAction(ctx: Ctx, args?: string) {
   const { sessions, selected } = ctx.desk.snapshot();
   const shelf = ctx.latest();
-  const name = shelf.categories[ancestors(sessions, selected).at(-1) ?? selected];
+  const root = ancestors(sessions, selected).at(-1) ?? selected;
+  const name = shelf.categories[root];
   if (!name) {
     ctx.notify("select a categorized session");
     return;
   }
   const input = args?.trim().toLowerCase();
-  const next = (tints.indexOf(tint(shelf, name)) + 1) % tints.length;
-  const color = input ? tints.find((t) => t === input) : tints[next];
+  const color = input
+    ? tints.find((t) => t === input)
+    : tints[(tints.indexOf(tint(shelf, name)) + 1) % tints.length];
   if (color) {
-    setTint(ctx, name, color);
+    setTint(ctx, name, color, root);
   } else {
     ctx.notify(tints.join(" · "));
   }
@@ -310,7 +315,11 @@ function showCurated(ctx: Ctx, result: ReturnType<typeof applyCurated>) {
   const current = ctx.latest();
   const added = Object.entries(result.shelf.categories).filter(([id]) => !current.categories[id]);
   ctx.update(() => ({ ...result.shelf, categorized: true }));
-  ctx.reveal(added.map(([, name]) => folderKey(name)));
+  revealFolders(
+    ctx,
+    added.map(([, name]) => name),
+    added[0]?.[0],
+  );
 }
 
 export async function curate(ctx: Ctx, request: CurateRequest) {
