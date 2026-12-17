@@ -108,7 +108,12 @@ async function read(ctx: ToolContext, args: Record<string, unknown>) {
 
 async function send(ctx: ToolContext, args: Record<string, unknown>) {
   const ids = strings(args["session_ids"]);
-  await ctx.api.send({ ids, text: str(args["text"]), images: await imagesOf(ctx, args) });
+  await ctx.api.send({
+    ids,
+    text: str(args["text"]),
+    images: await imagesOf(ctx, args),
+    callerId: ctx.self,
+  });
   return `Sent to ${ids.join(", ")}.`;
 }
 
@@ -314,7 +319,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "start_sessions",
     description:
-      'Start new agent sessions with a prompt, without your context. Defaults to your working folder. They are listed under your session and you can read, wait for, message and release them. For a code review, start the reviewers here with worktree: "none" (a new worktree lacks your uncommitted changes), name what to review (e.g. `git diff`, `git diff main...HEAD`) and tell them not to edit; never run `codex review` or another agent CLI from your shell.',
+      'Start new agent sessions with a prompt, without your context. Defaults to your working folder. They are listed under your session and you can read, message and release them. When one finishes, needs an answer or fails, pan sends you a `[pan] worker update:` message with its final reply: once you have nothing else to do, end your turn instead of polling or waiting. For a code review, start the reviewers here with worktree: "none" (a new worktree lacks your uncommitted changes), name what to review (e.g. `git diff`, `git diff main...HEAD`) and tell them not to edit; never run `codex review` or another agent CLI from your shell.',
     inputSchema: {
       type: "object",
       properties: {
@@ -361,7 +366,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "send_to_sessions",
     description:
-      "Send a message to other sessions by id; they continue with it as a new user turn. Automatically resumes detached or released sessions (restoring removed worktrees on their original branch).",
+      "Send a message to other sessions by id; they continue with it as a new user turn. Automatically resumes detached or released sessions (restoring removed worktrees on their original branch). Sessions you started send their result back as a `[pan] worker update:` message.",
     inputSchema: {
       type: "object",
       properties: {
@@ -390,7 +395,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "wait_sessions",
     description:
-      "Wait for one or more sessions to finish their current turn (or stop for a user prompt / exit). Under panchestrator mode pan pushes worker updates automatically, so prefer ending your turn instead of blocking here.",
+      "Wait for one or more sessions to finish their current turn (or stop for a user prompt / exit). Pan sends you the results of sessions you started once your turn ends, so prefer ending your turn; wait here only when you need a result within this turn.",
     inputSchema: {
       type: "object",
       properties: {

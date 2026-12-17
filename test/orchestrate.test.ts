@@ -59,6 +59,24 @@ function tokenOf(world: ReturnType<typeof fakeDrivers>["world"], index = -1) {
   return world.opened.at(index)?.bridge?.headers["x-pan-session"] ?? "";
 }
 
+async function startOne(pan: Pan, text: string, parentId?: string) {
+  const { sessions } = await pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: "/work",
+    text,
+    ...(parentId ? { parentId } : {}),
+  });
+  return sessions[0]?.id ?? "";
+}
+
+function updatesTo(world: ReturnType<typeof fakeDrivers>["world"], id: string) {
+  return world.sent
+    .filter(
+      (m) => `${m.provider}:${m.nativeId}` === id && m.text.startsWith("[pan] worker update:"),
+    )
+    .map((m) => m.text);
+}
+
 async function gitRepo() {
   const dir = path.join(tempHome(), "repo");
   mkdirSync(dir, { recursive: true });
@@ -570,6 +588,145 @@ describe("panchestrator core and MCP", () => {
     await pan.release(w2.sessions[0]?.id ?? "");
     await Bun.sleep(100);
     expect(orchSent()).toHaveLength(3);
+    await pan.dispose();
+  });
+
+  test("an ordinary parent is sent the result of work it asked a sub-agent for, not of work the user asked for", async () => {
+    const { pan, world, handle } = rig();
+    const parent = await startOne(pan, "FAST parent");
+    const token = tokenOf(world);
+    await callTool(handle, token, "start_sessions", {
+      agents: [{ profile: "codex" }],
+      prompt: "FAST first job",
+    });
+    await Bun.sleep(100);
+    expect(updatesTo(world, parent)).toHaveLength(1);
+    expect(updatesTo(world, parent)[0]).toContain("codex heard: FAST first job");
+
+    const child = (await pan.sessions({})).find((s) => s.parentId === parent)?.id ?? "";
+    await pan.send({ ids: [child], text: "FAST from the user" });
+    await pan.runCommand({ id: child, name: "review", args: "FAST" });
+    await Bun.sleep(100);
+    expect(updatesTo(world, parent)).toHaveLength(1);
+
+    // A user message joining the turn the parent asked for leaves the result owed
+    await pan.send({ ids: [parent], text: "SLOW busy parent" });
+    await callTool(handle, token, "send_to_sessions", { session_ids: [child], text: "SLOW job" });
+    await pan.send({ ids: [child], text: "FAST user joins" });
+    await Bun.sleep(100);
+    expect(updatesTo(world, parent)).toHaveLength(1);
+    await Bun.sleep(400);
+    expect(updatesTo(world, parent)).toHaveLength(2);
+    expect(updatesTo(world, parent)[1]).toContain(child);
+
+    // Releasing the sub-agent within the batch window drops its queued update
+    await callTool(handle, token, "send_to_sessions", { session_ids: [child], text: "FAST drop" });
+    await pan.release(child);
+    await Bun.sleep(100);
+    expect(updatesTo(world, parent)).toHaveLength(2);
+
+    await callTool(handle, token, "send_to_sessions", { session_ids: [child], text: "FAST back" });
+    await Bun.sleep(100);
+    expect(updatesTo(world, parent)).toHaveLength(3);
+    await pan.dispose();
+  });
+
+  test("a sub-agent woken by its own sub-agent still reports its final answer to its parent", async () => {
+    const { pan, world } = rig();
+    const top = await startOne(pan, "FAST top");
+    const middle = await startOne(pan, "FAST middle", top);
+    await Bun.sleep(100);
+    const leaf = await startOne(pan, "FAST leaf", middle);
+    await Bun.sleep(200);
+    expect(updatesTo(world, middle)).toHaveLength(1);
+    expect(updatesTo(world, middle)[0]).toContain(leaf);
+    expect(updatesTo(world, top)).toHaveLength(2);
+    expect(updatesTo(world, top)[1]).toContain("claude heard: [pan] worker update:");
+    await pan.dispose();
+  });
+
+  test("a user message or failed send to a sub-agent awaiting its own sub-agent keeps its answer owed", async () => {
+    const { pan, world } = rig();
+    const top = await startOne(pan, "FAST top");
+    const middle = await startOne(pan, "FAST middle", top);
+    const leaf = await startOne(pan, "SLOW leaf", middle);
+    await Bun.sleep(100);
+    expect(updatesTo(world, top)).toHaveLength(1);
+    await expect(pan.send({ ids: [middle], text: "BADSEND" })).rejects.toThrow("send failed");
+    await pan.send({ ids: [middle], text: "FAST user asks" });
+    await Bun.sleep(800);
+    expect(updatesTo(world, middle)[0]).toContain(leaf);
+    expect(updatesTo(world, top).at(-1)).toContain("claude heard: [pan] worker update:");
+    await pan.dispose();
+  });
+
+  test("a user message sent while a nested result is queued keeps the answer owed", async () => {
+    const { pan, world } = rig();
+    const top = await startOne(pan, "FAST top");
+    const middle = await startOne(pan, "FAST middle", top);
+    await Bun.sleep(100);
+    await startOne(pan, "FAST leaf", middle);
+    await pan.send({ ids: [middle], text: "FAST user asks" });
+    await Bun.sleep(300);
+    expect(updatesTo(world, middle)).toHaveLength(1);
+    expect(updatesTo(world, top).at(-1)).toContain("claude heard: [pan] worker update:");
+    await pan.dispose();
+  });
+
+  test("a prompt answered before its update is sent does not wake the parent", async () => {
+    const { pan, world } = rig();
+    const parent = await startOne(pan, "FAST parent");
+    const child = await startOne(pan, "PERMIT_SLOW", parent);
+    while ((await pan.pending()).length === 0) {
+      await Bun.sleep(2);
+    }
+    await Bun.sleep(20);
+    await pan.answer({ sessionId: child, promptId: "p1", optionId: "allow" });
+    await Bun.sleep(200);
+    expect(updatesTo(world, parent)).toHaveLength(1);
+    expect(updatesTo(world, parent)[0]).toContain("PERMIT_SLOW (allow)");
+    await pan.dispose();
+  });
+
+  test("a sub-agent's process exiting while idle does not repeat its result", async () => {
+    const { pan, world } = rig();
+    const parent = await startOne(pan, "FAST parent");
+    const child = await startOne(pan, "FAST child", parent);
+    await Bun.sleep(100);
+    world.sinks.get(child)?.({ type: "exit", error: null });
+    await Bun.sleep(100);
+    expect(updatesTo(world, parent)).toHaveLength(1);
+    await pan.dispose();
+  });
+
+  test("an update queued before the sub-agent was sent more work says it is running again", async () => {
+    const { pan, world, handle } = rig();
+    const parent = await startOne(pan, "FAST parent");
+    const token = tokenOf(world);
+    await pan.send({ ids: [parent], text: "SLOW busy parent" });
+    const child = await startOne(pan, "FAST first", parent);
+    await Bun.sleep(150);
+    await callTool(handle, token, "send_to_sessions", { session_ids: [child], text: "SLOW next" });
+    await Bun.sleep(220);
+    expect(updatesTo(world, parent)).toHaveLength(1);
+    expect(updatesTo(world, parent)[0]).toContain("claude heard: FAST first");
+    expect(updatesTo(world, parent)[0]).toContain(`## ${child} (claude, running)`);
+    await Bun.sleep(250);
+    expect(updatesTo(world, parent)[1]).toContain(`## ${child} (claude, idle)`);
+    await pan.dispose();
+  });
+
+  test("a panchestrator's worker is sent its own sub-agent's result alongside the panchestrator", async () => {
+    const { pan, world } = rig({
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "none" },
+    });
+    const orch = await pan.orchestrate({ cwd: "/work", text: "FAST boss" });
+    const worker = await startOne(pan, "FAST worker", orch.id);
+    await Bun.sleep(100);
+    const leaf = await startOne(pan, "FAST leaf", worker);
+    await Bun.sleep(100);
+    expect(updatesTo(world, worker).join("\n")).toContain(leaf);
+    expect(updatesTo(world, orch.id).join("\n")).toContain(leaf);
     await pan.dispose();
   });
 

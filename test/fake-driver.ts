@@ -25,6 +25,8 @@ export interface FakeWorld {
   saved: Map<string, { session: NativeSession; items: Item[] }>;
   /** `provider:nativeId` of every handle whose process has not closed or crashed */
   alive: Set<string>;
+  /** by `provider:nativeId`: reports events the provider sends on its own */
+  sinks: Map<string, DriverSink>;
   /** `provider:nativeId` whose next send throws once */
   failNextSend: Set<string>;
 }
@@ -79,6 +81,7 @@ class FakeHandle implements Handle {
     this.cwd = opts.cwd;
     this.unsaved = opts.ephemeral;
     world.alive.add(this.key());
+    world.sinks.set(this.key(), sink);
     sink({ type: "commands", commands: FAKE_COMMANDS });
     sink({ type: "models", models: FAKE_MODELS });
   }
@@ -296,6 +299,7 @@ export function fakeDrivers() {
     opened: [],
     sent: [],
     saved: new Map(),
+    sinks: new Map(),
     alive: new Set(),
     failNextSend: new Set(),
   };

@@ -37,6 +37,8 @@ export class LiveSession {
   info: SessionInfo;
   handle: Handle | null = null;
   readonly token = crypto.randomUUID();
+  /** Whether the parent session gets the result of the work in progress. */
+  owesParent = false;
   private readonly items: Item[] = [];
   private readonly index = new Map<string, number>();
   private readonly prompts = new Map<string, PendingPrompt>();
@@ -254,8 +256,7 @@ export class LiveSession {
     if (!this.info.attached) {
       return;
     }
-    this.handle = null;
-    this.startingTurn = false;
+    this.dropHandle();
     const reason = error ?? "session process exited";
     this.turnError = error ?? this.turnError;
     if (this.running) {
@@ -265,6 +266,13 @@ export class LiveSession {
     this.dropPrompts();
     this.info = { ...this.info, attached: false };
     this.setState(error ? "error" : "closed");
+  }
+
+  /** An idle process that exits has nothing left to report. */
+  private dropHandle() {
+    this.handle = null;
+    this.owesParent &&= this.isInFlight();
+    this.startingTurn = false;
   }
 
   private flushWaiters(reason: string | null) {
