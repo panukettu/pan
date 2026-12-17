@@ -1,36 +1,34 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
-import Electrobun, { ApplicationMenu, BrowserView, BrowserWindow, Utils } from "electrobun/main";
+import Electrobun, {
+  ApplicationMenu,
+  BrowserView,
+  BrowserWindow,
+  Dock,
+  Utils,
+} from "electrobun/main";
 
-import {
-  wsUrl,
-  type HostSettings,
-  type AskRequest,
-  type ShellRequest,
-  connect,
-  type DaemonInfo,
-  type PanClient,
-  type Profile,
-} from "../src/client/client.ts";
+import { wsUrl, type HostSettings, connect, type DaemonInfo } from "../src/client/client.ts";
 import { saveConfig } from "../src/native/preferences.ts";
 import { connectRemote } from "../src/native/remote.ts";
 import { wire } from "../src/shared/wire.ts";
 import { type Bridge, webLink } from "./bridge.ts";
+import { DesktopConnection } from "./connection.ts";
 import { keyStore } from "./keyfile.ts";
 import { isCommand } from "./keys.ts";
 import { openTarget, saveImage } from "./native.ts";
+import { Notifications } from "./notifications.ts";
+import { rememberFrame, windowFrame } from "./window-frame.ts";
 
 const home = process.env["PAN_HOME"] ?? path.join(homedir(), ".pan");
 const remote = process.env["PAN_DESKTOP_HOST"] ?? "";
 const keys = keyStore(home);
-let client: PanClient | null = null;
-function current() {
-  if (!client) {
-    throw new Error("pan is offline");
-  }
-  return client;
-}
+const desktop: DesktopConnection = new DesktopConnection(
+  async () => (remote ? connectRemote(remote) : connect(endpoint)),
+  (event) => rpc.send.event(event),
+);
+const { current } = desktop;
 
 async function endpoint() {
   try {
@@ -41,34 +39,6 @@ async function endpoint() {
       throw new Error("run pan serve", { cause: error });
     }
     throw new Error("cannot read daemon.json", { cause: error });
-  }
-}
-
-let opening: Promise<Profile[]> | undefined;
-async function connectProfiles() {
-  if (opening) {
-    return opening;
-  }
-  opening = openClient();
-  try {
-    return await opening;
-  } finally {
-    opening = undefined;
-  }
-}
-
-async function openClient() {
-  client?.close();
-  client = null;
-  const connected = remote ? await connectRemote(remote) : await connect(endpoint);
-  try {
-    const available = await connected.profiles();
-    connected.subscribe((event) => rpc.send.event(event));
-    client = connected;
-    return available;
-  } catch (error) {
-    connected.close();
-    throw error;
   }
 }
 
@@ -100,50 +70,25 @@ async function settings(patch?: Partial<HostSettings>) {
   return next;
 }
 
-const temporary = new Set<string>();
-const shells = new Set<string>();
-async function shell(request: ShellRequest) {
-  const id = request.id ?? crypto.randomUUID();
-  shells.add(id);
-  try {
-    return await current().shell({ ...request, id });
-  } finally {
-    shells.delete(id);
-  }
-}
-
-async function ask(request: AskRequest) {
-  const result = await current().ask(request);
-  if (result.id) {
-    temporary.add(result.id);
-  }
-  return result;
-}
-
-async function settle(id: string, keep: boolean) {
-  await (keep ? current().keep(id) : current().discard(id));
-  temporary.delete(id);
-}
-
-async function closeClient() {
-  const connection = client;
-  if (connection) {
-    await Promise.allSettled([
-      ...[...temporary].map(async (id) => connection.discard(id)),
-      ...[...shells].map(async (id) => connection.cancelShell(id)),
-    ]);
-    connection.close();
-  }
-}
+const notifications = new Notifications(
+  {
+    setBadge: Dock.setBadge,
+    showNotification: Utils.showNotification,
+    open: (target) => {
+      if (window.isMinimized()) {
+        window.unminimize();
+      }
+      window.activate();
+      rpc.send.openPending(target);
+    },
+  },
+  remote,
+);
 
 const rpc = BrowserView.defineRPC<Bridge>({
   handlers: {
     messages: {
-      waiting: () =>
-        Utils.showNotification({
-          title: "pan",
-          body: remote ? `a session on ${remote} needs you` : "a session needs you",
-        }),
+      waiting: notifications.sync,
       title: (title) => {
         window.setTitle(title);
       },
@@ -154,7 +99,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
       },
     },
     requests: {
-      connect: connectProfiles,
+      connect: desktop.connect,
       profiles: async () => current().profiles(),
       readKeys: keys.read,
       saveKeys: keys.save,
@@ -173,9 +118,9 @@ const rpc = BrowserView.defineRPC<Bridge>({
         await openTarget(target, home);
       },
       settings,
-      ask,
-      keep: async (id) => settle(id, true),
-      discard: async (id) => settle(id, false),
+      ask: desktop.ask,
+      keep: desktop.keep,
+      discard: desktop.discard,
       project: () => ({ cwd: remote ? "" : (process.env["PAN_PROJECT"] ?? homedir()), remote }),
       sessions: async (query) => current().sessions(query),
       detail: async (id) => current().detail(id),
@@ -184,7 +129,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
       answer: async (request) => current().answer(request),
       resolveDir: async (input) => current().resolveDir(input),
       gitStatus: async (input) => current().gitStatus(input),
-      shell,
+      shell: desktop.shell,
       cancelShell: async (input) => current().cancelShell(input),
       orchestrate: async (input) => current().orchestrate(input),
       configure: async (input) => current().configure(input),
@@ -285,30 +230,20 @@ const url = "views://desk/index.html";
 export const window = new BrowserWindow({
   title: "pan",
   titleBarStyle: "hiddenInset",
-  frame: { width: 1180, height: 780 },
+  frame: await windowFrame(home),
   url,
+  navigationRules: JSON.stringify(["^*", url]),
   rpc,
 });
-window.webview.setNavigationRules(["^*", url]);
-let closing = false;
-async function quit() {
-  await Promise.race([closeClient(), Bun.sleep(2000)]);
-  temporary.clear();
-  shells.clear();
-  Utils.quit();
-}
+const stopNotifications = Utils.onNotificationClick(({ id }) => notifications.click(id));
+window.on("will-close", stopNotifications);
+rememberFrame(home, window);
 Electrobun.events.on(
   "before-quit",
   (event: ReturnType<typeof Electrobun.events.events.app.beforeQuit>) => {
-    if (temporary.size || shells.size) {
+    stopNotifications();
+    if (!desktop.beforeQuit(Utils.quit)) {
       event.response = { allow: false };
-      if (!closing) {
-        closing = true;
-        void quit();
-      }
-    } else {
-      client?.close();
     }
   },
 );
-window.on("close", () => Utils.quit());

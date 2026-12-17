@@ -9,10 +9,10 @@ interface Props {
   desk: Workspace;
 }
 
-function jump(desk: Workspace) {
+function jump(desk: Workspace, target?: string) {
   const { pending, selected } = desk.snapshot();
   const ids = [...new Set(pending.map((prompt) => prompt.sessionId))];
-  const next = ids[ids.indexOf(selected) + 1] ?? ids[0];
+  const next = target ?? ids[ids.indexOf(selected) + 1] ?? ids[0];
   if (next) {
     desk.mark([]);
     void desk.select(next);
@@ -66,7 +66,7 @@ function terminalKind(id: Command) {
 function useToolbar(desk: Workspace) {
   useAction((id, args) => {
     if (id === "session.waiting") {
-      jump(desk);
+      jump(desk, args);
     }
     if (id === "session.back" || id === "session.forward") {
       desk.navigate(id === "session.back");

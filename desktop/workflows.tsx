@@ -229,6 +229,9 @@ function LaunchForm({ desk, flow, choose, log }: FormProps & DialogProps) {
   return (
     <form
       className="wf-form"
+      onChange={(event) => {
+        event.currentTarget.dataset["draft"] = "true";
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         try {
@@ -292,7 +295,9 @@ export function Workflows({ desk }: Props) {
   const log = useMemo(() => new WorkflowRuns(desk, setRuns), [desk]);
   useLayoutEffect(() => install(desk, log), [desk, log]);
   useAction((id) => {
-    if (id === "flow.open") {
+    if (id === "session.waiting") {
+      setPanel(null);
+    } else if (id === "flow.open") {
       setPanel("open");
     } else {
       const flow = flows.find((name) => id === `flow.${name}`);

@@ -111,6 +111,7 @@ export function Ask({ spec, onClose }: AskProps) {
   return createPortal(
     <dialog ref={dialog} className="sidebar-ask" aria-label={spec.title} onClose={onClose}>
       <form
+        data-draft={value !== spec.value || undefined}
         onSubmit={(event) => {
           event.preventDefault();
           done(() => spec.submit(value.trim(), color));

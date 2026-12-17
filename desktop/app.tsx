@@ -1,7 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useEffectEvent } from "react";
 
 import type { SessionState } from "../src/client/client.ts";
-import type { DesktopApi } from "./bridge.ts";
+import { dispatch } from "./actions.ts";
+import { samePrompt, type DesktopApi, type PromptTarget, type Waiting } from "./bridge.ts";
 import { SessionPane, type Project } from "./composer.tsx";
 import { useControls, type Controls } from "./controls.ts";
 import { title, useDesk, type Workspace } from "./desk.ts";
@@ -17,6 +18,7 @@ import { Workflows } from "./workflows.tsx";
 
 interface AppProps extends Project {
   api: DesktopApi;
+  waiting: (state: Waiting | null) => void;
   remote?: string;
   keys: KeyStore;
 }
@@ -116,12 +118,13 @@ function sidebarProps({ desk, theme, controls }: ContentProps) {
   };
 }
 
-export function App({ api, keys, remote = "", ...project }: AppProps) {
+export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
   const { desk, state } = useDesk(api, project.initialFolder, remote);
   useWindowTitle(remote, state.pending.length);
   const { sessions } = state;
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "overload");
   const controls = useControls(desk, keys);
+  useNotifications(desk, controls, waiting);
   const { visible, overlay, run } = controls;
   const sidebar = sidebarProps({ desk, theme, controls });
   const panels = { desk, controls, sessions, theme, onTheme: setTheme };
@@ -142,6 +145,48 @@ export function App({ api, keys, remote = "", ...project }: AppProps) {
       {controls.panel && <Panels {...panels} panel={controls.panel} />}
     </div>
   );
+}
+
+function useNotifications(desk: Workspace, controls: Controls, waiting: AppProps["waiting"]) {
+  const { pending, connection } = desk.snapshot();
+  useEffect(() => {
+    if (connection !== "connected") {
+      waiting(null);
+      return;
+    }
+    waiting({
+      prompts: pending.map(({ sessionId, id, at }) => ({ sessionId, id, at })),
+      notify: !document.hasFocus() && localStorage.getItem("notify") === "true",
+    });
+  }, [pending, connection, waiting]);
+
+  const open = useEffectEvent((detail: PromptTarget) => {
+    const state = desk.snapshot();
+    if (state.connection === "connected" && state.pending.some((p) => samePrompt(p, detail))) {
+      controls.close();
+      dispatch("session.waiting", detail.sessionId);
+    }
+  });
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let queued: PromptTarget;
+    const follow = () => open(queued);
+    globalThis.addEventListener(
+      "pan-open-pending",
+      ({ detail }: CustomEvent<PromptTarget>) => {
+        queued = detail;
+        const dialog = document.querySelector("dialog[open]:has([data-draft])");
+        if (dialog) {
+          dialog.addEventListener("close", follow, { once: true, signal });
+        } else {
+          follow();
+        }
+      },
+      { signal },
+    );
+    return () => controller.abort();
+  }, []);
 }
 
 function useWindowTitle(remote: string, waiting: number) {

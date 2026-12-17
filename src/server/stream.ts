@@ -37,7 +37,7 @@ interface Replay {
 const streams = new WeakMap<Pan, Stream>();
 
 export function sendFrame(ws: Socket, frame: RpcResponse) {
-  ws.send(JSON.stringify(frame));
+  return ws.send(JSON.stringify(frame));
 }
 
 function sessionOf(event: PanEvent) {

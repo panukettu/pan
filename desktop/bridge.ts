@@ -1,6 +1,6 @@
 import type { RPCSchema } from "electrobun";
 
-import type { PanApi, PanClient, PanEvent } from "../src/client/client.ts";
+import type { PanApi, PanClient, PanEvent, PendingPrompt } from "../src/client/client.ts";
 import type { Command, KeyFile, SaveKeys } from "./keys.ts";
 
 export interface Attachment {
@@ -22,6 +22,26 @@ interface Native {
 type Actions = Omit<PanApi, "wait" | "terminal"> & Native;
 export type DesktopApi = Actions & Pick<PanClient, "subscribe">;
 
+export type PromptTarget = Pick<PendingPrompt, "id" | "sessionId" | "at">;
+export interface Waiting {
+  prompts: PromptTarget[];
+  notify: boolean;
+}
+
+export function samePrompt(a: PromptTarget, b: PromptTarget) {
+  return a.sessionId === b.sessionId && a.id === b.id && a.at === b.at;
+}
+
+declare global {
+  interface WindowEventMap {
+    "pan-open-pending": CustomEvent<PromptTarget>;
+  }
+}
+
+export function openPending(detail: PromptTarget) {
+  globalThis.dispatchEvent(new CustomEvent("pan-open-pending", { detail }));
+}
+
 type Requests = {
   [Method in keyof Actions]: {
     params: Method extends "interrupt"
@@ -33,7 +53,7 @@ type Requests = {
 
 export interface Bridge {
   bun: RPCSchema<{
-    messages: { openLink: string; title: string; waiting: boolean };
+    messages: { openLink: string; title: string; waiting: Waiting | null };
     requests: Requests & {
       readKeys: { params: undefined; response: KeyFile };
       saveKeys: { params: SaveKeys; response: KeyFile };
@@ -41,7 +61,9 @@ export interface Bridge {
       project: { params: undefined; response: { cwd: string; remote: string } };
     };
   }>;
-  webview: RPCSchema<{ messages: { event: PanEvent; command: Command } }>;
+  webview: RPCSchema<{
+    messages: { event: PanEvent; command: Command; openPending: PromptTarget };
+  }>;
 }
 
 export function webLink(url: string) {

@@ -203,7 +203,7 @@ export function Settings(props: SettingsProps) {
   const original = draft ?? props.controls.file;
   const [text, setText] = useState<string | null>(null);
   return (
-    <div className="settings">
+    <div className="settings" data-draft={(text !== null && text !== original.text) || undefined}>
       <div className="tabs">
         {["appearance", "host", "keybindings"].map((name) => (
           <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>

@@ -1,8 +1,46 @@
+import type { NotificationOptions } from "electrobun/main";
 import { createRoot } from "react-dom/client";
 
 import { connect } from "../../src/client/client.ts";
 import { App } from "../app.tsx";
+import { openPending } from "../bridge.ts";
 import type { KeyStore } from "../keys.ts";
+import { Notifications } from "../notifications.ts";
+
+interface Dock {
+  badge: string;
+  notifications: NotificationOptions[];
+  activations: number;
+  click: (index: number) => void;
+}
+
+declare global {
+  interface Window {
+    dock: Dock;
+  }
+}
+
+const remote = new URLSearchParams(location.search).get("remote") ?? "";
+window.dock = {
+  badge: "",
+  notifications: [],
+  activations: 0,
+  click: (index) => notifications.click(String(index)),
+};
+const notifications = new Notifications(
+  {
+    setBadge: (label) => {
+      window.dock.badge = label;
+      return true;
+    },
+    showNotification: (options) => String(window.dock.notifications.push(options) - 1),
+    open: (target) => {
+      window.dock.activations += 1;
+      openPending(target);
+    },
+  },
+  remote,
+);
 
 const keys: KeyStore = {
   read: async () => (await fetch("/keys")).json(),
@@ -35,7 +73,8 @@ createRoot(document.body).render(
       reveal: async () => {},
       openTarget: async () => {},
     }}
-    remote={new URLSearchParams(location.search).get("remote") ?? ""}
+    waiting={notifications.sync}
+    remote={remote}
     keys={keys}
     branch={async (cwd) =>
       cwd === "/studio"

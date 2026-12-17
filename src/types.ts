@@ -368,6 +368,8 @@ export interface AskRequest extends Input {
   cwd: string;
   /** the answer's session is saved, unlisted until `keep(id)` */
   keep?: boolean;
+  /** WebSocket only. Discard a saved answer if the socket drops the reply. */
+  discardIfUndelivered?: boolean;
   /** text files whose contents are appended to the prompt */
   files?: string[];
 }

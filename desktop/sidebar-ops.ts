@@ -404,6 +404,10 @@ export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => vo
     "session.next": () => step(ctx, 1),
     "session.previous": () => step(ctx, -1),
     "session.mark": () => markFocused(ctx),
+    "session.waiting": () => {
+      ctx.setMenu(null);
+      ctx.setAsk(null);
+    },
     "session.archive": () => void archive(ctx, targetsOf(ctx)),
     "session.rename": (args) =>
       args === undefined ? askRename(ctx) : void rename(ctx, args.trim()),
