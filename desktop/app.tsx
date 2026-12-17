@@ -124,7 +124,8 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
   const { sessions } = state;
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "overload");
   const controls = useControls(desk, keys);
-  useNotifications(desk, controls, waiting);
+  useWaitingRequests(desk, waiting);
+  useNotificationClicks(desk, controls);
   const { visible, overlay, run } = controls;
   const sidebar = sidebarProps({ desk, theme, controls });
   const panels = { desk, controls, sessions, theme, onTheme: setTheme };
@@ -147,7 +148,7 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
   );
 }
 
-function useNotifications(desk: Workspace, controls: Controls, waiting: AppProps["waiting"]) {
+function useWaitingRequests(desk: Workspace, waiting: AppProps["waiting"]) {
   const { pending, connection } = desk.snapshot();
   useEffect(() => {
     if (connection !== "connected") {
@@ -159,7 +160,9 @@ function useNotifications(desk: Workspace, controls: Controls, waiting: AppProps
       notify: !document.hasFocus() && localStorage.getItem("notify") === "true",
     });
   }, [pending, connection, waiting]);
+}
 
+function useNotificationClicks(desk: Workspace, controls: Controls) {
   const open = useEffectEvent((detail: PromptTarget) => {
     const state = desk.snapshot();
     if (state.connection === "connected" && state.pending.some((p) => samePrompt(p, detail))) {
