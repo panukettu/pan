@@ -411,3 +411,122 @@
     min-width: 38px;
   }
 }
+main {
+  container-type: inline-size;
+}
+.compose .location :is(.path, .branch) {
+  min-width: 0;
+}
+.compose .location button {
+  line-height: var(--composer-leading);
+}
+.compose .location time {
+  font-size: max(11px, calc(var(--composer-size) - 4px));
+}
+.compose .chevron {
+  font-size: var(--composer-size);
+}
+.compose .entry::after,
+.compose textarea {
+  min-height: max(38px, calc(var(--composer-size) * var(--composer-leading) + 14px));
+}
+:root:not([data-layout="terminal"]) .git::before {
+  display: none;
+}
+[data-layout="compact"] .compose {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: row;
+  margin: 0 var(--gutter) 10px;
+  padding: 7px 0 0;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+[data-layout="compact"] .compose:focus-within {
+  border-color: color-mix(in srgb, var(--mint) 38%, var(--line));
+}
+[data-layout="compact"] .location {
+  min-height: 38px;
+  max-width: 32%;
+  gap: 5px;
+}
+[data-layout="compact"] .location time {
+  display: none;
+}
+[data-layout="compact"] .branch::before {
+  display: none;
+}
+[data-layout="compact"] .command {
+  gap: 8px;
+}
+[data-layout="compact"] .compose .send {
+  width: 32px;
+  height: 32px;
+  margin-bottom: 3px;
+  border-radius: 7px;
+}
+[data-layout="panel"] .compose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-direction: row;
+  gap: 4px 10px;
+  margin: 4px var(--gutter) 14px;
+  padding: 7px 10px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--side) 65%, var(--base));
+}
+[data-layout="panel"] .compose:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+[data-layout="panel"] .command {
+  display: contents;
+}
+[data-layout="panel"] .entry {
+  order: -1;
+  flex: 0 0 100%;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+}
+[data-layout="panel"] .chevron {
+  display: none;
+}
+[data-layout="panel"] .location {
+  max-width: none;
+  flex: 1;
+  min-width: 0;
+}
+[data-layout="panel"] .location time {
+  display: none;
+}
+[data-layout="panel"] .send {
+  align-self: center;
+  width: 32px;
+  height: 32px;
+}
+@container (max-width:620px) {
+  [data-layout="compact"] .compose,
+  [data-layout="terminal"] .compose:not(.git) {
+    flex-direction: column;
+    gap: 0;
+  }
+  [data-layout="compact"] .location,
+  [data-layout="terminal"] .compose:not(.git) .location {
+    max-width: 100%;
+    min-height: 26px;
+  }
+  .command {
+    width: 100%;
+    gap: 6px;
+  }
+}
+@container (max-width:540px) {
+  [data-layout="panel"] .location {
+    flex-basis: 100%;
+    min-height: 24px;
+  }
+  [data-layout="panel"] .tools {
+    margin-right: auto;
+  }
+}

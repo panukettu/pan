@@ -21,7 +21,7 @@ aside .views {
   gap: 2px;
   margin: -2px 0 2px;
   font:
-    13px/1.4 caption,
+    clamp(11px, calc(var(--sidebar-size) - 2px), 14px)/1.4 caption,
     var(--font);
   color: var(--dim);
 }
@@ -84,7 +84,7 @@ aside .item .guide {
   pointer-events: none;
 }
 aside .item:has(.fold) .row small {
-  padding-right: 34px;
+  padding-right: 42px;
 }
 aside .row .check,
 aside .folder .glyph {
@@ -136,7 +136,7 @@ aside .item:is(:hover, :focus-within) .actions {
 }
 aside .item .fold {
   bottom: 6px;
-  right: 18px;
+  right: 26px;
   min-width: 26px;
   padding: 0 5px;
   border: 1px solid var(--line);
@@ -154,7 +154,8 @@ aside .folder {
   justify-content: start;
   gap: 6px;
   padding: 7px 36px 7px 10px;
-  font-size: 15px;
+  font-size: var(--sidebar-size);
+  line-height: var(--sidebar-leading);
   font-weight: 600;
   text-align: left;
   text-transform: lowercase;
@@ -259,7 +260,7 @@ aside .group {
   border: 1px solid var(--line);
   color: var(--mint);
   font:
-    13px/1.4 caption,
+    clamp(11px, calc(var(--sidebar-size) - 2px), 14px)/1.4 caption,
     var(--font);
   box-shadow: 0 8px 24px #0007;
 }
@@ -305,13 +306,13 @@ aside .folder[data-tint]:not([data-tint="none"]) .glyph {
 .sidebar-menu button:not([data-tint]) {
   width: 100%;
 }
-.sidebar-menu button[data-tint] {
+:is(.sidebar-menu, .swatches) button[data-tint] {
   width: 11.11%;
   height: 32px;
   padding: 0;
   justify-content: center;
 }
-.sidebar-menu button[data-tint]::before {
+:is(.sidebar-menu, .swatches) button[data-tint]::before {
   content: "";
   background: var(--category);
   width: 12px;
@@ -319,10 +320,62 @@ aside .folder[data-tint]:not([data-tint="none"]) .glyph {
   border-radius: 3px;
   border: 1px solid var(--line);
 }
-.sidebar-menu button[data-tint="none"]::before {
+:is(.sidebar-menu, .swatches) button[data-tint="none"]::before {
   background: linear-gradient(135deg, transparent 43%, var(--dim) 44% 56%, transparent 57%);
 }
-.sidebar-menu button[data-tint][aria-current="true"]::before {
+:is(.sidebar-menu, .swatches)
+  button[data-tint]:is([aria-current="true"], [aria-pressed="true"])::before {
   outline: 1px solid var(--ink);
   outline-offset: 2px;
+}
+aside .row[data-provider="claude"] {
+  --provider: var(--claude);
+}
+aside .row[data-provider="codex"] {
+  --provider: var(--codex);
+}
+aside .row[data-provider="agy"] {
+  --provider: var(--agy);
+}
+aside .row {
+  border-left: 2px solid color-mix(in srgb, var(--provider) 65%, transparent);
+  border-radius: 3px 7px 7px 3px;
+  padding-left: 8px;
+}
+aside .row[aria-current="true"] {
+  border-color: var(--provider);
+}
+aside .category .guide {
+  border-color: color-mix(in srgb, var(--category) 55%, transparent);
+}
+aside .filed:not([data-tint="none"]) {
+  color: var(--category);
+}
+aside .row :is(time, small),
+aside h2,
+aside .folder :is(time, small) {
+  font-size: max(11px, calc(var(--sidebar-size) - 2px));
+  line-height: var(--sidebar-leading);
+}
+aside .item .fold {
+  bottom: max(4px, calc(var(--sidebar-size) * var(--sidebar-leading) / 2 - 5px));
+}
+
+.swatches {
+  display: flex;
+  justify-content: space-between;
+}
+.swatches button[data-tint]::before {
+  width: 20px;
+  height: 20px;
+}
+.sidebar-ask .chips button:not([data-tint="none"]) {
+  background: color-mix(in srgb, var(--category) 14%, transparent);
+  color: var(--category);
+}
+aside .filter input {
+  font-size: clamp(11px, 1em, 19px);
+}
+aside .category .folder:not([data-tint="none"]) .trim {
+  color: color-mix(in srgb, var(--category) 75%, var(--text));
 }

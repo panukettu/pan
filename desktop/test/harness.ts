@@ -20,6 +20,7 @@ export async function serveView(keys: ReturnType<typeof keyStore>) {
     hostname: "127.0.0.1",
     port: 0,
     routes: {
+      "/pan.png": new Response(Bun.file(import.meta.dir + "/../pan.png")),
       "/keys": {
         GET: async () => Response.json(await keys.read()),
         POST: async (request) => {

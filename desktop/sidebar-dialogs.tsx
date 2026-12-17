@@ -1,15 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { tints, type Tint } from "./sidebar-model.ts";
+
+interface CategoryOption {
+  name: string;
+  color: Tint;
+}
 export interface AskSpec {
   title: string;
   value: string;
   placeholder: string;
   /** offered as one-click choices */
-  options?: string[];
+  categories?: CategoryOption[];
   /** a secondary button, e.g. "uncategorize" */
   extra?: { label: string; run: () => void };
-  submit: (value: string) => void;
+  submit: (value: string, color?: Tint) => void;
 }
 
 interface AskProps {
@@ -22,14 +28,19 @@ interface PartProps extends AskProps {
 }
 
 function Choices({ spec, done }: PartProps) {
-  if (!spec.options?.length) {
+  if (!spec.categories?.length) {
     return null;
   }
   return (
     <div className="chips" role="group" aria-label="existing">
-      {spec.options.map((option) => (
-        <button key={option} type="button" onClick={() => done(() => spec.submit(option))}>
-          {option}
+      {spec.categories.map(({ name, color }) => (
+        <button
+          key={name}
+          data-tint={color}
+          type="button"
+          onClick={() => done(() => spec.submit(name))}
+        >
+          {name}
         </button>
       ))}
     </div>
@@ -55,15 +66,43 @@ function Actions({ spec, done, onClose }: PartProps) {
   );
 }
 
-/** A one-line modal prompt, portaled to body so it works with the sidebar hidden. */
-export function Ask({ spec, onClose }: AskProps) {
+interface SwatchesProps {
+  chosen: Tint;
+  onPick: (color: Tint) => void;
+}
+function Swatches({ chosen, onPick }: SwatchesProps) {
+  return (
+    <div className="swatches" role="group" aria-label="category color">
+      {tints.map((color) => (
+        <button
+          type="button"
+          key={color}
+          title={color}
+          aria-label={color}
+          data-tint={color}
+          aria-pressed={chosen === color}
+          onClick={() => onPick(color)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function useDialog() {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [value, setValue] = useState(spec.value);
   useEffect(() => {
     const node = dialog.current;
     node?.showModal();
     return () => node?.close();
   }, []);
+  return dialog;
+}
+
+/** A one-line modal prompt, portaled to body so it works with the sidebar hidden. */
+export function Ask({ spec, onClose }: AskProps) {
+  const dialog = useDialog();
+  const [color, setColor] = useState<Tint>("slate");
+  const [value, setValue] = useState(spec.value);
   const done = (run: () => void) => {
     onClose();
     run();
@@ -74,7 +113,7 @@ export function Ask({ spec, onClose }: AskProps) {
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          done(() => spec.submit(value.trim()));
+          done(() => spec.submit(value.trim(), color));
         }}
       >
         <h2>{spec.title}</h2>
@@ -85,6 +124,9 @@ export function Ask({ spec, onClose }: AskProps) {
           spellCheck={false}
           onChange={(event) => setValue(event.target.value)}
         />
+        {spec.categories && !spec.categories.some((option) => option.name === value.trim()) && (
+          <Swatches chosen={color} onPick={setColor} />
+        )}
         <Choices {...parts} />
         <Actions {...parts} />
       </form>

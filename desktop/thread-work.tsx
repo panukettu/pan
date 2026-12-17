@@ -211,7 +211,7 @@ function Entry({ item, profile }: MessageProps) {
   if (item.kind === "user") {
     return (
       <article className="user">
-        <span data-find>{item.text}</span>
+        <Markdown text={item.text} />
         <Copy label="copy message" text={item.text} />
       </article>
     );

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 
+import type { Page } from "playwright-core";
+
 import type { DriverSink } from "../../src/types.ts";
 import { fakeDrivers } from "../../test/fake-driver.ts";
 import { withDesk } from "./harness.ts";
@@ -361,3 +363,66 @@ test("slow session refreshes still reach the sidebar when a poll is due", async 
     await page.getByRole("navigation").getByText("first snapshot").waitFor();
   });
 }, 15000);
+
+async function checkTypeSettings(page: Page) {
+  for (const [selector, px] of [
+    ["aside .row", "11px"],
+    [".entry textarea", "18px"],
+    [".thread-md", "20px"],
+    ["h1", "14px"],
+  ] as const) {
+    expect(
+      await page
+        .locator(selector)
+        .first()
+        .evaluate((n) => getComputedStyle(n).fontSize),
+    ).toBe(px);
+  }
+  expect(
+    await page
+      .locator(".thread-md")
+      .first()
+      .evaluate((n) => getComputedStyle(n).lineHeight),
+  ).toBe("36px");
+  expect(
+    await page.locator(".entry textarea").evaluate((n) => getComputedStyle(n).fontWeight),
+  ).toBe("600");
+}
+
+test("appearance persists independent type scales and composer layouts without losing drafts", async () => {
+  await withDesk(async (page) => {
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("FAST testing");
+    await message.press("Enter");
+    await page.getByText("codex heard: FAST testing").waitFor();
+    await message.fill("mint draft");
+    await page.keyboard.press("Meta+,");
+    const dialog = page.getByRole("dialog");
+    for (const [area, size] of [
+      ["sidebar", "11"],
+      ["composer", "18"],
+      ["transcript", "20"],
+      ["others", "14"],
+    ] as const) {
+      await dialog.getByLabel(area + " font size").selectOption(size);
+    }
+    await dialog.getByLabel("composer weight").selectOption("600");
+    await dialog.getByLabel("transcript line height").selectOption("1.8");
+    await dialog.getByRole("button", { name: "panel", exact: true }).click();
+    await page.keyboard.press("Escape");
+    expect(await message.inputValue()).toBe("mint draft");
+    await page.reload();
+    await page.locator("aside .row").first().click();
+    await page.getByText("codex heard: FAST testing").waitFor();
+    await checkTypeSettings(page);
+    await page.keyboard.press("Meta+,");
+    expect(
+      await dialog.getByRole("button", { name: "panel", exact: true }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    await dialog.getByRole("button", { name: "compact", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await message.fill("FAST changed");
+    await message.press("Enter");
+    await page.getByText("codex heard: FAST changed").waitFor();
+  });
+}, 20000);

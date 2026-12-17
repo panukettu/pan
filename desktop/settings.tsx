@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { tildify } from "../src/shared/format.ts";
 import { LIST_REFRESHES } from "../src/shared/settings.ts";
+import { Typography, Layout } from "./appearance.tsx";
 import { applyTheme, themes } from "./colors.ts";
 import type { Controls } from "./controls.ts";
 import type { Workspace } from "./desk.ts";
@@ -21,20 +22,17 @@ interface Preferences {
   clock: boolean;
   motion: boolean;
   notify: boolean;
-  size: number;
 }
 function apply(prefs: Preferences) {
   const root = document.documentElement;
   root.classList.toggle("still", !prefs.motion);
   root.classList.toggle("no-clock", !prefs.clock);
-  root.style.setProperty("--message-size", `${prefs.size}px`);
 }
 function preferences() {
   return {
     clock: localStorage.getItem("clock") !== "false",
     notify: localStorage.getItem("notify") === "true",
     motion: localStorage.getItem("motion") !== "false",
-    size: Number(localStorage.getItem("size")) || 16,
   };
 }
 apply(preferences());
@@ -95,56 +93,30 @@ function Refresh({ desk }: Pick<SettingsProps, "desk">) {
 function Appearance({ theme, onTheme, desk }: SettingsProps) {
   const { prefs, update } = useAppearance();
   return (
-    <section className="preferences">
+    <section className="preferences appearance">
       <ThemeChoice theme={theme} onTheme={onTheme} />
+      <Typography />
+      <Layout />
       <Refresh desk={desk} />
-      <FontSize value={prefs.size} onSize={(size) => update({ size })} />
-      <label>
-        prompt clock
-        <input
-          type="checkbox"
-          checked={prefs.clock}
-          onChange={(event) => update({ clock: event.target.checked })}
-        />
-      </label>
-      <label>
-        animations
-        <input
-          type="checkbox"
-          checked={prefs.motion}
-          onChange={(event) => update({ motion: event.target.checked })}
-        />
-      </label>
-      <label>
-        notify when waiting
-        <input
-          type="checkbox"
-          checked={prefs.notify}
-          onChange={(event) => update({ notify: event.target.checked })}
-        />
-      </label>
+      {toggles.map(([key, label]) => (
+        <label key={key}>
+          {label}
+          <input
+            type="checkbox"
+            checked={prefs[key]}
+            onChange={(event) => update({ [key]: event.target.checked })}
+          />
+        </label>
+      ))}
     </section>
   );
 }
 
-interface SizeProps {
-  value: number;
-  onSize: (size: number) => void;
-}
-function FontSize({ value, onSize }: SizeProps) {
-  return (
-    <label>
-      message size
-      <select value={value} onChange={(event) => onSize(Number(event.target.value))}>
-        {[13, 14, 15, 16, 17, 18, 19, 20, 22, 24].map((size) => (
-          <option key={size} value={size}>
-            {size} px
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
+const toggles = [
+  ["clock", "prompt clock"],
+  ["motion", "animations"],
+  ["notify", "notify when waiting"],
+] as const;
 
 interface EditorProps {
   controls: Controls;

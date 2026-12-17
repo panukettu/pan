@@ -183,7 +183,6 @@ function useSidebar(snap: SidebarProps): Ctx {
 function Brand({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
   return (
     <header className="brand">
-      <b>pan</b>
       <button
         className="new"
         type="button"
@@ -194,6 +193,10 @@ function Brand({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
         <Icon name="plus" size={16} />
         new
       </button>
+      <b>
+        <img src="pan.png" alt="" draggable={false} />
+        pan
+      </b>
     </header>
   );
 }

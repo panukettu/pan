@@ -98,10 +98,14 @@ test("rename, categories per host and curate filing", async () => {
     await page.getByRole("menuitem", { name: "category" }).click();
     const category = page.getByRole("dialog", { name: "move to category" });
     await category.getByRole("textbox").fill("garden");
+    await category.getByRole("button", { name: "cyan", exact: true }).click();
     await category.getByRole("textbox").press("Enter");
-    await page.getByRole("button", { name: "categories", exact: true }).click();
     const folder = list(page).getByRole("button", { name: /^garden · 1/ });
     await folder.waitFor();
+    expect(await folder.getAttribute("aria-expanded")).toBe("true");
+    expect(await folder.getAttribute("data-tint")).toBe("cyan");
+    await row(page, "garden notes").waitFor();
+    await folder.click();
     expect(await row(page, "garden notes").count()).toBe(0);
     await folder.click();
     await row(page, "garden notes").waitFor();
@@ -164,7 +168,7 @@ test("expanding another category leaves session actions on the active thread", a
     const field = page.getByRole("dialog", { name: "move to category" }).getByRole("textbox");
     await field.fill("garden");
     await field.press("Enter");
-    await page.getByRole("button", { name: "categories", exact: true }).click();
+    await row(page, "garden · 1").click();
     await row(page, "root work").click();
     await heading(page, "root work");
     await list(page)
@@ -195,7 +199,6 @@ test("curation files a single proposal, skips children and filed roots, and keep
     await message.press("Enter");
     await message.fill("/curate all");
     await message.press("Enter");
-    await page.getByRole("button", { name: "categories", exact: true }).click();
     const garden = row(page, "garden · 1");
     await garden.waitFor();
     expect(skipped.sort()).toEqual([parent.id, child.id].sort());
@@ -213,5 +216,29 @@ test("curation files a single proposal, skips children and filed roots, and keep
     await rename.fill("studio");
     await rename.press("Enter");
     expect(await row(page, "studio · 2").getAttribute("data-tint")).toBe("green");
+  });
+}, 15000);
+
+test("parent selection reopens a collapsed subtree and rows keep provider indicators", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    const parent = row(page, "root work");
+    await parent.click();
+    await row(page, "sub work").waitFor();
+    await list(page).getByRole("button", { name: "hide 1 sub-session" }).click();
+    expect(await row(page, "sub work").count()).toBe(0);
+    await parent.click();
+    await row(page, "sub work").waitFor();
+    await parent.click();
+    expect(await row(page, "sub work").count()).toBe(0);
+    await parent.click();
+    await row(page, "sub work").waitFor();
+    const borders = await list(page)
+      .locator(".row")
+      .evaluateAll((rows) => rows.map((r) => getComputedStyle(r).borderLeftColor));
+    expect(new Set(borders).size).toBe(3);
+    await page.waitForFunction(
+      () => document.querySelector<HTMLImageElement>(".brand img")?.naturalWidth,
+    );
   });
 }, 15000);

@@ -208,12 +208,17 @@ export function isRoot(sessions: SessionInfo[], id: string) {
   return !parentId || !sessions.some((s) => s.id === parentId);
 }
 
+interface Destination {
+  name: string | null;
+  color?: Tint;
+}
+
 /** Puts root sessions in `name` (null takes them out); returns the shelf and how many moved. */
 export function fileUnder(
   shelf: Shelf,
   sessions: SessionInfo[],
   ids: string[],
-  name: string | null,
+  { name, color }: Destination,
 ) {
   const roots = ids.filter((id) => isRoot(sessions, id));
   const moved = new Set(roots);
@@ -221,9 +226,17 @@ export function fileUnder(
   const added = name ? roots.map((id) => [id, name]) : [];
   const categories = Object.fromEntries([...kept, ...added]);
   const names = new Set(Object.values(categories));
-  const colors = Object.fromEntries(Object.entries(shelf.colors).filter(([key]) => names.has(key)));
+  const colors = Object.entries(shelf.colors).filter(([key]) => names.has(key));
+  if (name && color && !categoryNames(shelf).includes(name)) {
+    colors.push([name, color]);
+  }
   return {
-    shelf: { ...shelf, categories, colors },
+    shelf: {
+      ...shelf,
+      categories,
+      colors: Object.fromEntries(colors),
+      categorized: Boolean(name) || shelf.categorized,
+    },
     count: roots.length,
   };
 }

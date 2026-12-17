@@ -29,7 +29,7 @@ function Details({ item }: DetailsProps) {
   return (
     <div className="thread-detail">
       <Copy label="copy step" text={item.text} />
-      {item.kind === "assistant" || item.kind === "reasoning" ? (
+      {item.kind !== "notice" ? (
         <Markdown text={item.text} />
       ) : (
         <div className="thread-plain">{item.text}</div>

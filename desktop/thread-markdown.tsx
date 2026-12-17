@@ -1,7 +1,6 @@
-import { memo, useContext } from "react";
+import { marked, type MarkedToken, type Token, type Tokens } from "marked";
+import { Fragment, memo, useContext, type ReactNode } from "react";
 
-import type { CodeBlock, MdBlock, MdSpan } from "../src/client/client.ts";
-import { parseMarkdown } from "../src/shared/markdown.ts";
 import { webLink } from "./bridge.ts";
 import { Clipboard } from "./thread-clipboard.ts";
 
@@ -37,38 +36,11 @@ export function Copy({ text, label }: CopyProps) {
   );
 }
 
-function Span({ text, style, url }: MdSpan) {
-  if (url && webLink(url)) {
-    return (
-      <button type="button" className="link" data-url={url} title={url}>
-        {text}
-      </button>
-    );
-  }
-  if (style === "code") {
-    return <code>{text}</code>;
-  }
-  return (
-    <span className={style}>
-      {text}
-      {url && url !== text && ` (${url})`}
-    </span>
-  );
-}
-
-interface BlockProps {
-  block: MdBlock;
-}
-
-interface CodeProps {
-  block: CodeBlock;
-}
-function Code({ block }: CodeProps) {
-  const text = block.lines.join("\n");
+function Code({ text, lang }: Tokens.Code) {
   return (
     <div className="thread-code">
       <div>
-        <small>{block.lang}</small>
+        <small>{lang}</small>
         <Copy text={text} label="copy code" />
       </div>
       <pre data-find>
@@ -77,50 +49,164 @@ function Code({ block }: CodeProps) {
     </div>
   );
 }
-function Block({ block }: BlockProps) {
-  if (block.kind === "code") {
-    return <Code block={block} />;
-  }
-  if (block.kind === "rule") {
-    return <hr />;
-  }
-  if (block.kind === "blank") {
-    return <div className="md-gap" />;
-  }
-  const spans = block.spans.map((span, index) => <Span key={index} {...span} />);
-  if (block.kind === "heading") {
+
+function TableRow({ cells }: { cells: Tokens.TableCell[] }) {
+  return (
+    <tr>
+      {cells.map(({ header, tokens, align }, index) => {
+        const Cell = header ? "th" : "td";
+        return (
+          <Cell key={index} data-find style={{ textAlign: align ?? "left" }}>
+            {parts(tokens)}
+          </Cell>
+        );
+      })}
+    </tr>
+  );
+}
+
+function Table({ header, rows }: Tokens.Table) {
+  return (
+    <div className="thread-table">
+      <table>
+        <thead>
+          <TableRow cells={header} />
+        </thead>
+        <tbody>
+          {rows.map((cells, index) => (
+            <TableRow key={index} cells={cells} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function List({ ordered, start, items }: Tokens.List) {
+  const Tag = ordered ? "ol" : "ul";
+  return (
+    <Tag start={start === "" ? undefined : start}>
+      {items.map((item, index) => (
+        <li className={item.task ? "task" : undefined} key={index}>
+          {parts(item.tokens)}
+        </li>
+      ))}
+    </Tag>
+  );
+}
+
+function Link({ href, tokens, text }: Tokens.Link) {
+  if (!webLink(href)) {
     return (
-      <div className="heading" role="heading" aria-level={block.level} data-find>
-        {spans}
-      </div>
-    );
-  }
-  if (block.kind === "item") {
-    return (
-      <p className="item" data-find style={{ marginLeft: `${block.depth * 1.5}em` }}>
-        <span>{block.marker} </span>
-        {spans}
-      </p>
+      <span className="link">
+        {text}
+        {text !== href && ` (${href})`}
+      </span>
     );
   }
   return (
-    <p className={block.kind} data-find>
-      {spans}
-    </p>
+    <button type="button" className="link" data-url={href} title={href}>
+      {parts(tokens)}
+    </button>
   );
+}
+
+function inline(token: MarkedToken): ReactNode {
+  switch (token.type) {
+    case "strong": {
+      return <strong>{parts(token.tokens)}</strong>;
+    }
+    case "em": {
+      return <em>{parts(token.tokens)}</em>;
+    }
+    case "del": {
+      return <del>{parts(token.tokens)}</del>;
+    }
+    case "checkbox": {
+      return <input type="checkbox" disabled checked={token.checked} />;
+    }
+    case "codespan": {
+      return <code>{token.text}</code>;
+    }
+    case "link": {
+      return <Link {...token} />;
+    }
+    case "br": {
+      return <br />;
+    }
+    default: {
+      return literal(token);
+    }
+  }
+}
+
+function literal(token: MarkedToken) {
+  switch (token.type) {
+    case "text": {
+      return token.tokens ? <span data-find>{parts(token.tokens)}</span> : token.text;
+    }
+    case "image": {
+      return token.text || token.href;
+    }
+    case "escape": {
+      return token.text;
+    }
+    case "space":
+    case "def": {
+      return null;
+    }
+    default: {
+      return token.raw;
+    }
+  }
+}
+
+function block(token: MarkedToken): ReactNode {
+  switch (token.type) {
+    case "code": {
+      return <Code {...token} />;
+    }
+    case "table": {
+      return <Table {...token} />;
+    }
+    case "hr": {
+      return <hr />;
+    }
+    case "heading": {
+      return (
+        <div className="heading" role="heading" aria-level={token.depth} data-find>
+          {parts(token.tokens)}
+        </div>
+      );
+    }
+    case "paragraph": {
+      return <p data-find>{parts(token.tokens)}</p>;
+    }
+    case "list": {
+      return <List {...token} />;
+    }
+    case "blockquote": {
+      return <blockquote>{parts(token.tokens)}</blockquote>;
+    }
+    default: {
+      return inline(token);
+    }
+  }
+}
+
+function parts(tokens: Token[]): ReactNode {
+  return tokens.map((token, index) => (
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the lexer has no extension tokens
+    <Fragment key={index}>{block(token as MarkedToken)}</Fragment>
+  ));
 }
 
 interface MarkdownProps {
   text: string;
 }
+
 function DocumentBody({ text }: MarkdownProps) {
-  return (
-    <div className="thread-md">
-      {parseMarkdown(text).map((block, index) => (
-        <Block key={index} block={block} />
-      ))}
-    </div>
-  );
+  return <div className="thread-md">{parts(marked.lexer(text))}</div>;
 }
 
 export const Markdown = memo(DocumentBody);

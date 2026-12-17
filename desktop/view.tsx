@@ -35,8 +35,10 @@ document.addEventListener("click", (event) => {
   if (event.detail && globalThis.getSelection()?.toString()) {
     return;
   }
-  if (event.target instanceof HTMLButtonElement && event.target.dataset["url"]) {
-    rpc.send.openLink(event.target.dataset["url"]);
+  const link =
+    event.target instanceof Element && event.target.closest<HTMLButtonElement>("button[data-url]");
+  if (link && link.dataset["url"]) {
+    rpc.send.openLink(link.dataset["url"]);
   }
 });
 

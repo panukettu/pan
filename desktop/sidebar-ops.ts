@@ -196,19 +196,32 @@ export function askRename(ctx: Ctx, target: Target = {}) {
 }
 
 /** Files root sessions under `name`; null takes them out (an emptied category goes away). */
-export function file(ctx: Ctx, ids: string[], name: string | null) {
+export function file(ctx: Ctx, ids: string[], name: string | null, color?: Tint) {
   if (!ids.length) {
     ctx.notify("select a session first");
     return;
   }
-  const result = fileUnder(ctx.latest(), ctx.desk.snapshot().sessions, ids, name);
+  const result = fileUnder(ctx.latest(), ctx.desk.snapshot().sessions, ids, { name, color });
   if (!result.count) {
     ctx.desk.report("sub-sessions stay under their root session");
     return;
   }
   ctx.update(() => result.shelf);
+  if (name) {
+    revealFolder(ctx, name);
+  }
   ctx.desk.mark([]);
   ctx.notify(name ? `${result.count} in "${name}"` : `uncategorized ${result.count}`);
+}
+
+function revealFolder(ctx: Ctx, name: string) {
+  ctx.setView("sessions");
+  ctx.toggle(folderKey(name), true);
+  requestAnimationFrame(() =>
+    document
+      .querySelector(`aside [data-category="${CSS.escape(name)}"]`)
+      ?.scrollIntoView({ block: "nearest" }),
+  );
 }
 
 export function askCategory(ctx: Ctx, ids: string[]) {
@@ -220,14 +233,22 @@ export function askCategory(ctx: Ctx, ids: string[]) {
     title: "move to category",
     value: "",
     placeholder: "category name",
-    options: categoryNames(ctx.latest()),
+    categories: categoryNames(ctx.latest()).map((name) => ({
+      name,
+      color: tint(ctx.latest(), name),
+    })),
     extra: { label: "uncategorize", run: () => file(ctx, ids, null) },
-    submit: (name) => name && file(ctx, ids, name),
+    submit: (name, color) => name && file(ctx, ids, name, color),
   });
 }
 
 export function setTint(ctx: Ctx, name: string, color: Tint) {
-  ctx.update((shelf) => ({ ...shelf, colors: { ...shelf.colors, [name]: color } }));
+  ctx.update((shelf) => ({
+    ...shelf,
+    categorized: true,
+    colors: { ...shelf.colors, [name]: color },
+  }));
+  ctx.toggle(folderKey(name), true);
   ctx.notify(`${name} · ${color}`);
 }
 
@@ -282,6 +303,16 @@ export async function copyId(ctx: Ctx, id: string) {
   }
 }
 
+function showCurated(ctx: Ctx, result: ReturnType<typeof applyCurated>) {
+  if (!result.placed) {
+    return;
+  }
+  const current = ctx.latest();
+  const added = Object.entries(result.shelf.categories).filter(([id]) => !current.categories[id]);
+  ctx.update(() => ({ ...result.shelf, categorized: true }));
+  ctx.reveal(added.map(([, name]) => folderKey(name)));
+}
+
 export async function curate(ctx: Ctx, request: CurateRequest) {
   if (!request.filter && !request.ids?.length) {
     ctx.notify("select a session first");
@@ -296,7 +327,7 @@ export async function curate(ctx: Ctx, request: CurateRequest) {
       skipCategoryIds: [...skipCategoryIds(shelf, ctx.desk.snapshot().sessions)],
     });
     const result = applyCurated(ctx.latest(), ctx.desk.snapshot().sessions, entries);
-    ctx.update(() => result.shelf);
+    showCurated(ctx, result);
     ctx.notify(curated(entries, result));
   } catch (error) {
     ctx.notify("");

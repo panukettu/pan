@@ -220,7 +220,8 @@ async function links(page: Page) {
   const input = page.getByRole("textbox", { name: "message" });
   await input.fill("[help](https://example.org) [x](file:/a)");
   await input.press("Enter");
-  await page.getByRole("button", { name: "help", exact: true }).waitFor();
+  await page.getByRole("button", { name: "help", exact: true }).nth(1).waitFor();
+  expect(await page.getByRole("button", { name: "help", exact: true }).count()).toBe(2);
   expect(await page.getByRole("button", { name: "x", exact: true }).count()).toBe(0);
 }
 

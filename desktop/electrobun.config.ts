@@ -12,6 +12,7 @@ export default {
       },
     },
     copy: {
+      "pan.png": "views/desk/pan.png",
       "sidebar.css": "views/desk/sidebar.css",
       "composer.css": "views/desk/composer.css",
       "thread.css": "views/desk/thread.css",

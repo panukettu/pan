@@ -175,6 +175,33 @@ function Fold({ ctx, row }: CtxProps & { row: TreeRow }) {
   );
 }
 
+function selectRow(ctx: Ctx, row: TreeRow) {
+  const { id } = row.session;
+  if (row.descendants.length) {
+    if (ctx.snap.selected === id) {
+      ctx.toggle(id);
+      return;
+    }
+    ctx.toggle(id, true);
+  }
+  ctx.onSelect(id);
+}
+
+function Subtitle({ ctx, row }: CtxProps & { row: TreeRow }) {
+  const { session } = row;
+  const category = !ctx.shelf.categorized && ctx.shelf.categories[session.id];
+  return (
+    <small className="trim">
+      {category && (
+        <span className="filed" data-tint={tint(ctx.shelf, category)}>
+          {category} ·{" "}
+        </span>
+      )}
+      {subline(session, indicator(session, ctx.derived.waiting))}
+    </small>
+  );
+}
+
 function Row({ ctx, row }: CtxProps & { row: TreeRow }) {
   const { session } = row;
   const { id, provider, updatedAt } = session;
@@ -186,10 +213,12 @@ function Row({ ctx, row }: CtxProps & { row: TreeRow }) {
       type="button"
       className={working ? "row working" : "row"}
       data-id={id}
+      data-provider={provider}
+      aria-expanded={row.descendants.length ? row.open : undefined}
       data-marked={marked || undefined}
       aria-current={ctx.snap.selected === id}
       title={tooltip(session)}
-      onClick={() => ctx.onSelect(id)}
+      onClick={() => selectRow(ctx, row)}
       onKeyDown={(event) => listKeys(ctx, event)}
       onContextMenu={(event) => openMenu(ctx, event, title(session), sessionItems(ctx, row))}
     >
@@ -202,7 +231,7 @@ function Row({ ctx, row }: CtxProps & { row: TreeRow }) {
       )}
       <span className="trim name">{`${session.orchestrator ? "◈ " : ""}${title(session)}`}</span>
       <time>{ago(updatedAt, ctx.now)}</time>
-      <small className="trim">{subline(session, kind)}</small>
+      <Subtitle ctx={ctx} row={row} />
       <span className={`status ${kind}`} title={described[kind]} />
       {marked && <span className="sr"> · marked</span>}
     </button>
@@ -233,7 +262,7 @@ function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
   const marked = block.members.every((s) => ctx.snap.marked.includes(s.id));
   const items = () => categoryItems(ctx, block);
   return (
-    <section className="category">
+    <section className="category" data-tint={tint(ctx.shelf, block.name)}>
       <div className="item">
         <button
           type="button"

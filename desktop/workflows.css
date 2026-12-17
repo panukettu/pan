@@ -25,7 +25,7 @@
 }
 .wf-menu kbd {
   color: var(--dim);
-  font-size: 14px;
+  font-size: max(11px, 0.875rem);
 }
 .wf-menu button:is(:hover, :focus-visible):enabled,
 .wf-menu button:is(:hover, :focus-visible) kbd {
@@ -51,7 +51,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: max(11px, 0.875rem);
   min-width: 0;
 }
 .wf-location {
@@ -124,7 +124,7 @@
 }
 .wf-actions button {
   flex: none;
-  font-size: 15px;
+  font-size: max(11px, 0.9375rem);
   padding: 7px 12px;
   color: var(--side);
   font-weight: 600;
@@ -187,7 +187,7 @@
   user-select: text;
   -webkit-user-select: text;
   overflow-wrap: anywhere;
-  font-size: var(--message-size, 16px);
+  font-size: var(--transcript-size);
 }
 .wf-body:empty {
   display: none;
@@ -222,7 +222,7 @@
 .wf-output {
   width: min(94vw, 1080px);
   max-height: 90dvh;
-  font-size: var(--message-size, 16px);
+  font-size: var(--transcript-size);
   user-select: text;
   -webkit-user-select: text;
 }

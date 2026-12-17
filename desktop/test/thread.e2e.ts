@@ -316,3 +316,22 @@ test("the timeline keeps an inspected call visible as a run grows", async () => 
     expect(await timeline.getByText("src/file-4.ts").isVisible()).toBe(true);
   }, drivers);
 }, 15000);
+
+test("user and assistant Markdown render safe tables, tasks, nested styles and searchable text", async () => {
+  await withDesk(async (page) => {
+    const input = page.getByRole("textbox", { name: "message" });
+    await input.fill(
+      "VERBATIM notes\n\n| key | state |\n| --- | --- |\n| mint | **fresh** |\n\n- [x] ~~done~~\n- **a *hint***\n\n<img src=x onerror=alert(1)>\n\n![example](https://example.org/a.png)",
+    );
+    await input.press("Enter");
+    const history = page.locator(".thread-history");
+    await history.getByRole("table").nth(1).waitFor();
+    expect(await history.locator("td strong").allTextContents()).toEqual(["fresh", "fresh"]);
+    expect(await history.locator("li del").count()).toBe(2);
+    expect(await history.locator("li strong em").count()).toBe(2);
+    expect(await history.locator("img").count()).toBe(0);
+    await input.press("Meta+f");
+    await page.getByRole("searchbox", { name: "find in transcript" }).fill("fresh");
+    await page.getByText("1/2", { exact: true }).waitFor();
+  });
+}, 15000);
