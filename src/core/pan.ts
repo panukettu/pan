@@ -548,6 +548,7 @@ async function firstTurn(live: LiveSession, req: StartRequest) {
   if (model || effort) {
     await live.handle?.configure({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
   }
+  live.owesParent = live.info.parentId !== null;
   await live.send(req);
 }
 
@@ -754,9 +755,11 @@ export class Pan implements PanClient {
 
   async send(req: SendRequest) {
     const input: Input = { text: req.text, ...(req.images ? { images: req.images } : {}) };
+    const callerId = req.callerId ? this.resolveId(req.callerId) : null;
     const results = await Promise.allSettled(
       req.ids.map(async (id) => {
         const live = await this.ensureLive(id);
+        this.markSender(live, callerId);
         await live.send(input);
         this.wakeWaits(live.info.id);
       }),
@@ -957,6 +960,7 @@ export class Pan implements PanClient {
 
   async runCommand(req: CommandRequest) {
     const live = await this.ensureLive(req.id);
+    this.markSender(live, null);
     await live.handle?.runCommand(req.name, req.args ?? "");
   }
 
@@ -982,9 +986,7 @@ export class Pan implements PanClient {
 
   private async releaseOne(live: LiveSession, forceClean = false) {
     const rootId = orchestratorRoot(live.info.parentId, this.live, this.store);
-    if (rootId) {
-      this.notifier.clearFor(rootId, [live.info.id]);
-    }
+    this.clearUpdates(live);
     await this.releaseLive(live);
     const tree = this.store.worktree(live.info.id);
     const clean = forceClean || this.config.worktreeCleanup === "delete" || rootId !== null;
@@ -1357,10 +1359,7 @@ export class Pan implements PanClient {
     const info = writable(await this.findInfo(id));
     const live = this.live.get(info.id);
     if (live) {
-      const rootId = orchestratorRoot(live.info.parentId, this.live, this.store);
-      if (rootId) {
-        this.notifier.clearFor(rootId, [live.info.id]);
-      }
+      this.clearUpdates(live);
       await this.releaseLive(live);
     }
     const profile = this.profile(info.profile);
@@ -1835,22 +1834,21 @@ export class Pan implements PanClient {
     if (event.type === "turn" && event.phase === "ended") {
       this.cancelTurn(event.sessionId);
     }
-    this.notifyOrchestrator(live, event);
+    this.notifyParents(live, event);
     if (!live.info.ephemeral || !EPHEMERAL_HIDDEN.has(event.type)) {
       this.emit(event);
     }
   }
 
-  private notifyOrchestrator(live: LiveSession, event: PanEvent) {
+  private notifyParents(live: LiveSession, event: PanEvent) {
     if (this.disposed || live.info.ephemeral) {
       return;
     }
     if (
-      live.info.orchestrator &&
       event.type === "session" &&
       (event.session.state === "idle" || event.session.state === "error")
     ) {
-      this.notifier.onOrchestratorSettled(live.info.id);
+      this.notifier.onParentSettled(live.info.id);
     }
     this.enqueueWorkerUpdate(live, event);
   }
@@ -1860,9 +1858,42 @@ export class Pan implements PanClient {
       return;
     }
     const entry = settledEntry(live, event);
-    const rootId = entry ? orchestratorRoot(live.info.parentId, this.live, this.store) : null;
-    if (rootId && entry) {
-      this.notifier.enqueue(rootId, entry);
+    if (!entry) {
+      return;
+    }
+    for (const id of this.updateTargets(live, live.owesParent)) {
+      this.notifier.enqueue(id, entry);
+    }
+  }
+
+  /** A user message joining work the parent asked for leaves its result owed. */
+  private markSender(live: LiveSession, callerId: string | null) {
+    const byParent = callerId !== null && callerId === live.info.parentId;
+    live.owesParent = byParent || (live.owesParent && this.isWorking(live));
+  }
+
+  /** In a turn, or idle until a child it asked for work reports back. */
+  private isWorking(live: LiveSession): boolean {
+    return (
+      live.isInFlight() ||
+      this.notifier.hasPending(live.info.id) ||
+      [...this.live.values()].some(
+        (child) =>
+          child.info.parentId === live.info.id && child.owesParent && this.isWorking(child),
+      )
+    );
+  }
+
+  /** A panchestrator hears of every descendant; an ordinary parent only of work it asked for. */
+  private updateTargets(live: LiveSession, owed: boolean) {
+    const { parentId } = live.info;
+    const rootId = orchestratorRoot(parentId, this.live, this.store);
+    return new Set([rootId, owed ? parentId : null].filter((id) => id !== null));
+  }
+
+  private clearUpdates(live: LiveSession) {
+    for (const id of this.updateTargets(live, true)) {
+      this.notifier.clearFor(id, [live.info.id]);
     }
   }
 

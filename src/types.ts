@@ -278,6 +278,8 @@ export interface StartResult {
 
 export interface SendRequest extends Input {
   ids: string[];
+  /** calling session (`bridge:<token>` or id); a child it messages reports the result back */
+  callerId?: string;
 }
 
 /** A session's model, reasoning effort and permission mode for its next turns; a field left out stays as it is. */

@@ -4,7 +4,7 @@ import type { LiveSession } from "./live.ts";
 export interface NotifyHost {
   liveOf: (id: string) => LiveSession | undefined;
   isClosing: (id: string) => boolean;
-  isWaitedBy: (rootId: string, workerId: string) => boolean;
+  isWaitedBy: (parentId: string, workerId: string) => boolean;
   disposed: () => boolean;
 }
 
@@ -26,27 +26,34 @@ function formatEntry(entry: WaitEntry) {
   return `${head}\n${formatReply(entry.reply)}`;
 }
 
-export function formatWorkerUpdates(entries: WaitEntry[]) {
+/** Updates as they stand now: a worker may have been sent more work since, and an answered prompt is no news. */
+function currentUpdates(entries: WaitEntry[], host: NotifyHost) {
+  return entries
+    .map((entry) => ({ ...entry, state: host.liveOf(entry.id)?.info.state ?? entry.state }))
+    .filter((entry) => !entry.prompt || entry.state === "waiting");
+}
+
+function formatWorkerUpdates(entries: WaitEntry[]) {
   return `[pan] worker update:\n\n${entries.map(formatEntry).join("\n\n")}`;
 }
 
-function readyOrchestrator(rootId: string, host: NotifyHost): LiveSession | null {
-  if (host.disposed() || host.isClosing(rootId)) {
+function readyParent(parentId: string, host: NotifyHost): LiveSession | null {
+  if (host.disposed() || host.isClosing(parentId)) {
     return null;
   }
-  const orch = host.liveOf(rootId);
-  if (!orch || orch.isInFlight()) {
+  const parent = host.liveOf(parentId);
+  if (!parent || parent.isInFlight()) {
     return null;
   }
-  return orch.info.state === "idle" || orch.info.state === "error" ? orch : null;
+  return parent.info.state === "idle" || parent.info.state === "error" ? parent : null;
 }
 
-function logSendFailure(rootId: string, error: unknown) {
+function logSendFailure(parentId: string, error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`pan: failed sending worker update to ${rootId}: ${message}\n`);
+  process.stderr.write(`pan: failed sending worker update to ${parentId}: ${message}\n`);
 }
 
-/** Queues settled worker updates per orchestrator, batching bursts and flushing when the orchestrator is idle. */
+/** Queues settled worker updates per parent session, batching bursts and flushing when the parent is idle. */
 export class WorkerNotifier {
   private readonly host: NotifyHost;
   private readonly pending = new Map<string, Map<string, WaitEntry>>();
@@ -57,27 +64,31 @@ export class WorkerNotifier {
     this.host = host;
   }
 
-  enqueue(rootId: string, entry: WaitEntry) {
-    if (this.host.disposed() || this.host.isClosing(rootId) || !this.host.liveOf(rootId)) {
+  enqueue(parentId: string, entry: WaitEntry) {
+    if (this.host.disposed() || this.host.isClosing(parentId) || !this.host.liveOf(parentId)) {
       return;
     }
-    if (this.host.isWaitedBy(rootId, entry.id)) {
+    if (this.host.isWaitedBy(parentId, entry.id)) {
       return;
     }
-    const batch = this.pending.get(rootId) ?? new Map<string, WaitEntry>();
+    const batch = this.pending.get(parentId) ?? new Map<string, WaitEntry>();
     batch.set(entry.id, entry);
-    this.pending.set(rootId, batch);
-    this.schedule(rootId);
+    this.pending.set(parentId, batch);
+    this.schedule(parentId);
   }
 
-  onOrchestratorSettled(rootId: string) {
-    if (this.pending.has(rootId)) {
-      this.schedule(rootId);
+  hasPending(parentId: string) {
+    return this.pending.has(parentId);
+  }
+
+  onParentSettled(parentId: string) {
+    if (this.pending.has(parentId)) {
+      this.schedule(parentId);
     }
   }
 
-  clearFor(rootId: string, workerIds: string[]) {
-    const batch = this.pending.get(rootId);
+  clearFor(parentId: string, workerIds: string[]) {
+    const batch = this.pending.get(parentId);
     if (!batch) {
       return;
     }
@@ -85,17 +96,17 @@ export class WorkerNotifier {
       batch.delete(id);
     }
     if (batch.size === 0) {
-      this.drop(rootId);
+      this.drop(parentId);
     }
   }
 
-  drop(rootId: string) {
-    const timer = this.timers.get(rootId);
+  drop(parentId: string) {
+    const timer = this.timers.get(parentId);
     if (timer) {
       clearTimeout(timer);
-      this.timers.delete(rootId);
+      this.timers.delete(parentId);
     }
-    this.pending.delete(rootId);
+    this.pending.delete(parentId);
   }
 
   transfer(fromId: string, toId: string) {
@@ -117,55 +128,62 @@ export class WorkerNotifier {
     this.pending.clear();
   }
 
-  private schedule(rootId: string) {
-    if (this.timers.has(rootId)) {
+  private schedule(parentId: string) {
+    if (this.timers.has(parentId)) {
       return;
     }
-    const orch = readyOrchestrator(rootId, this.host);
-    if (!orch || this.flushing.has(orch)) {
+    const parent = readyParent(parentId, this.host);
+    if (!parent || this.flushing.has(parent)) {
       return;
     }
     const timer = setTimeout(() => {
-      void this.flush(rootId);
+      void this.flush(parentId);
     }, NOTIFY_BATCH_MS);
-    this.timers.set(rootId, timer);
+    this.timers.set(parentId, timer);
   }
 
-  private async flush(rootId: string) {
-    this.timers.delete(rootId);
-    const orch = readyOrchestrator(rootId, this.host);
-    const batch = this.pending.get(rootId);
-    if (!orch || this.flushing.has(orch) || !batch || batch.size === 0) {
+  private async flush(parentId: string) {
+    this.timers.delete(parentId);
+    const parent = readyParent(parentId, this.host);
+    const batch = this.pending.get(parentId);
+    if (!parent || this.flushing.has(parent) || !batch || batch.size === 0) {
       return;
     }
-    await this.deliver(rootId, orch, batch);
+    await this.deliver(parentId, parent, batch);
   }
 
-  private async deliver(rootId: string, orch: LiveSession, batch: Map<string, WaitEntry>) {
+  private async deliver(parentId: string, parent: LiveSession, batch: Map<string, WaitEntry>) {
     const sent = new Map(batch);
-    this.flushing.add(orch);
+    this.flushing.add(parent);
     try {
-      await orch.send({ text: formatWorkerUpdates([...sent.values()]) });
+      await this.sendCurrent(parent, [...sent.values()]);
     } catch (error) {
-      this.flushing.delete(orch);
-      logSendFailure(rootId, error);
+      this.flushing.delete(parent);
+      logSendFailure(parentId, error);
       return;
     }
-    this.pruneSent(rootId, batch, sent);
-    this.flushing.delete(orch);
-    if (this.pending.has(rootId)) {
-      this.schedule(rootId);
+    this.pruneSent(parentId, batch, sent);
+    this.flushing.delete(parent);
+    if (this.pending.has(parentId)) {
+      this.schedule(parentId);
     }
   }
 
-  private pruneSent(rootId: string, batch: Map<string, WaitEntry>, sent: Map<string, WaitEntry>) {
+  private async sendCurrent(parent: LiveSession, entries: WaitEntry[]) {
+    const updates = currentUpdates(entries, this.host);
+    if (updates.length > 0) {
+      await parent.send({ text: formatWorkerUpdates(updates) });
+    }
+  }
+
+  private pruneSent(parentId: string, batch: Map<string, WaitEntry>, sent: Map<string, WaitEntry>) {
     for (const [id, entry] of sent) {
       if (batch.get(id) === entry) {
         batch.delete(id);
       }
     }
-    if (batch.size === 0 && this.pending.get(rootId) === batch) {
-      this.pending.delete(rootId);
+    if (batch.size === 0 && this.pending.get(parentId) === batch) {
+      this.pending.delete(parentId);
     }
   }
 }
