@@ -363,3 +363,32 @@ test("archiving a folded parent clears its hidden child from the composer", asyn
     await heading(page, "new session");
   });
 }, 15000);
+
+test("refresh sits beside categories and reloads the list with polling off", async () => {
+  await withDesk(async (page, pan) => {
+    await page.setViewportSize({ width: 1000, height: 720 });
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("session refresh").selectOption("0");
+    await page.getByLabel("sidebar font size").selectOption("16");
+    await page.keyboard.press("Escape");
+    const { solo } = await seed(pan);
+    await row(page, "solo work").waitFor();
+    const refresh = page.getByRole("button", { name: "refresh sessions" });
+    const categories = page.getByRole("button", { name: "categories", exact: true });
+    const folder = (await categories.boundingBox())!;
+    const reload = (await refresh.boundingBox())!;
+    expect(reload.y).toBe(folder.y);
+    expect(reload.x).toBeGreaterThanOrEqual(folder.x + folder.width);
+    const tabs = page.locator("aside .views > button");
+    expect(
+      await tabs.evaluateAll((items) =>
+        items.every((tab) => tab.scrollWidth <= tab.clientWidth + 1),
+      ),
+    ).toBe(true);
+    const sessions = await pan.sessions();
+    pan.sessions = async () =>
+      sessions.map((s) => (s.id === solo.id ? { ...s, name: "refreshed work" } : s));
+    await refresh.click();
+    await row(page, "refreshed work").waitFor();
+  });
+}, 15000);

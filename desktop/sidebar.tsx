@@ -200,17 +200,9 @@ function useSidebar(snap: SidebarProps): Ctx {
   return ctx;
 }
 
-function Brand({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
+function Brand() {
   return (
     <header className="brand">
-      <button
-        type="button"
-        aria-label="refresh sessions"
-        title={`refresh sessions ${hint(bindings["session.refresh"])}`}
-        onClick={() => run("session.refresh")}
-      >
-        <Icon name="refresh" size={16} />
-      </button>
       <b>
         <img src="pan.png" alt="" draggable={false} />
         pan
@@ -321,8 +313,35 @@ function Shown({ ctx }: CtxProps) {
   );
 }
 
-function Views({ ctx }: CtxProps) {
+type ViewProps = CtxProps & Pick<SidebarProps, "run">;
+
+function ViewTools({ ctx, run }: ViewProps) {
   const { categorized } = ctx.shelf;
+  return (
+    <div className="view-tools">
+      <button
+        type="button"
+        aria-label="categories"
+        title={`${categorized ? "hide" : "show"} categories`}
+        aria-pressed={categorized}
+        disabled={ctx.view !== "sessions"}
+        onClick={() => ctx.update((shelf) => ({ ...shelf, categorized: !categorized }))}
+      >
+        <Icon name="categories" size={16} />
+      </button>
+      <button
+        type="button"
+        aria-label="refresh sessions"
+        title={`refresh sessions ${hint(ctx.bindings["session.refresh"])}`}
+        onClick={() => run("session.refresh")}
+      >
+        <Icon name="refresh" size={16} />
+      </button>
+    </div>
+  );
+}
+
+function Views({ ctx, run }: ViewProps) {
   return (
     <div className="views">
       {views.map((view) => (
@@ -336,17 +355,7 @@ function Views({ ctx }: CtxProps) {
           {view}
         </button>
       ))}
-      <button
-        type="button"
-        className="fold-view"
-        aria-label="categories"
-        title={`${categorized ? "hide" : "show"} categories`}
-        aria-pressed={categorized}
-        disabled={ctx.view !== "sessions"}
-        onClick={() => ctx.update((shelf) => ({ ...shelf, categorized: !categorized }))}
-      >
-        <Icon name="categories" size={16} />
-      </button>
+      <ViewTools ctx={ctx} run={run} />
     </div>
   );
 }
@@ -390,9 +399,9 @@ function SidebarPanel(props: SidebarProps) {
   const { run, bindings } = props;
   return (
     <aside>
-      <Brand run={run} bindings={bindings} />
+      <Brand />
       <Launch run={run} bindings={bindings} />
-      <Views ctx={ctx} />
+      <Views ctx={ctx} run={run} />
       <Marks ctx={ctx} />
       <List ctx={ctx} />
       {ctx.filter && (

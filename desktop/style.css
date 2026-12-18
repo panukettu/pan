@@ -186,8 +186,7 @@ header button {
   -webkit-app-region: no-drag;
 }
 .brand {
-  padding-left: 72px;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 .brand img {
   width: 36px;

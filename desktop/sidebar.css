@@ -44,6 +44,7 @@ aside .filter .chip.on {
   border-color: transparent;
 }
 aside .views {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -54,28 +55,32 @@ aside .views {
     var(--font);
   color: var(--dim);
 }
-aside .views button {
-  height: 32px;
-  padding: 0 6px;
-  white-space: nowrap;
+aside .view-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
 }
 aside .views button[aria-pressed="true"] {
   color: var(--mint);
 }
-aside .views button:not(.fold-view) {
+aside .views > button {
+  font-size: min(1em, 4.8cqw);
+  height: 32px;
+  padding: 0 3px;
+  white-space: nowrap;
   border-radius: 0;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
 }
-aside .views button:not(.fold-view)[aria-pressed="true"] {
+aside .views > button[aria-pressed="true"] {
   border-color: var(--mint);
 }
-aside .views .fold-view {
+aside .view-tools button {
   width: 26px;
   height: 26px;
   padding: 0;
 }
-aside .views .fold-view:disabled {
+aside .view-tools button:disabled {
   opacity: 0.4;
 }
 aside .shown {
