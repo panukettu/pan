@@ -55,7 +55,7 @@ import {
   type Tone,
   chunk,
   clipRow,
-  CATEGORY_TINT,
+  categoryPalette,
   levelTone,
   meter,
   over,
@@ -157,14 +157,15 @@ function badgeTone(info: ChildSummary, expanded: boolean) {
   return info.running ? TONE.cyan : TONE.accent;
 }
 
-function badgeChunk(id: string, room: number, marks: RowMarks): TextChunk[] {
+function badgeChunk(id: string, room: number, marks: RowMarks, accent?: Tone): TextChunk[] {
   const info = marks.groups.get(id);
   if (!info || room <= 0) {
     return [];
   }
   const expanded = marks.expanded.has(id);
   const tag = clipCells(`${expanded ? "▾" : "▸"}${info.count} `, room);
-  return tag ? [badgeTone(info, expanded).fg(tag)] : [];
+  const ink = accent && !info.waiting && !info.running ? accent : badgeTone(info, expanded);
+  return tag ? [ink.fg(tag)] : [];
 }
 
 function showLiveStatus(session: SessionInfo) {
@@ -235,35 +236,36 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, mar
 
 const CATEGORY_MARK = "≡";
 
-function categoryMark(state: TuiState, info: ChildSummary | undefined) {
+function categoryMark(state: TuiState, info: ChildSummary | undefined, accent: Tone) {
   if (info?.waiting) {
     return WAITING;
   }
-  return info?.running ? TONE.cyan.fg(spinner(state.spin)) : TONE.accent.fg(CATEGORY_MARK);
+  return info?.running ? TONE.cyan.fg(spinner(state.spin)) : accent.fg(CATEGORY_MARK);
 }
 
 /** A category's row: its mark, newest activity, open/closed badge with the count, and name. */
 function categoryRow(state: TuiState, row: SessionInfo, layout: Layout, marks: RowMarks) {
   const selected = row.id === state.selected;
   const info = marks.groups.get(row.id);
-  const meta = TONE.subtle.fg(` ${cell(ago(row.updatedAt), layout.columns.meta)}`);
+  const { accent, backdrop, time } = categoryPalette(
+    row.title,
+    state.categoryColors.get(row.title),
+    state.sessionTones,
+    selected && state.focus === "list",
+  );
+  const meta = time.fg(` ${cell(ago(row.updatedAt), layout.columns.meta)}`);
   const room = Math.max(1, layout.list - 2 - widthOf([meta]));
-  const badge = badgeChunk(row.id, room, marks);
+  const badge = badgeChunk(row.id, room, marks, accent);
   const title = fit(row.title, Math.max(0, room - widthOf(badge)));
   const line = [
     leadChunk(state, false, selected),
-    categoryMark(state, info),
+    categoryMark(state, info, accent),
     meta,
     ...badge,
-    info?.running || info?.waiting ? bold(title) : chunk(title),
+    accent.fg(info?.running || info?.waiting ? bold(title) : chunk(title)),
     chunk(NL),
   ];
-  if (selected && state.focus === "list") {
-    return over(line, state.sessionTones.selected);
-  }
-  const override = state.categoryColors.get(row.title);
-  const tint = override ? CATEGORY_TINT[override] : state.sessionTones.category;
-  return over(line, tint);
+  return over(line, backdrop);
 }
 
 /** The slice of `count` rows that keeps `index` in view. */

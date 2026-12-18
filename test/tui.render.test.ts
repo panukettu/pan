@@ -10,7 +10,7 @@ import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { TuiApp } from "../src/tui/app.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import type { TuiStore } from "../src/tui/state.ts";
-import { CATEGORY_TINT, TONE } from "../src/tui/theme.ts";
+import { TONE } from "../src/tui/theme.ts";
 import type {
   Config,
   ConfigPatch,
@@ -2346,11 +2346,13 @@ describe("transcript", () => {
     );
     expect(filed).toMatch(/≡ .*▾1 release/u);
     expect(filed).toContain("└─ ");
+    const accent = rowSpan(r, "release")!.fg;
 
     r.t.mockInput.pressKey("-");
     const closed = await r.until((f) => f.includes("sessions (1) · categorized"), "closed");
     expect(closed).toMatch(/▌≡ .*▸1 release/u);
     expect(closed).toContain("release · 1 sessions");
+    expect(rowSpan(r, "release")!.fg.equals(accent)).toBe(true);
 
     r.t.mockInput.pressKey("-");
     await r.until((f) => f.includes("sessions (2) · categorized"), "opened again");
@@ -2359,6 +2361,7 @@ describe("transcript", () => {
     await r.t.mockInput.typeText("/rename shipping");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("▾1 shipping"), "the category renamed");
+    expect(rowSpan(r, "shipping")!.fg.equals(accent)).toBe(false);
     expect(stores.at(-1)).toEqual({
       categorized: true,
       categories: { [only!.id]: "shipping" },
@@ -2398,16 +2401,21 @@ describe("transcript", () => {
     await r.t.mockInput.typeText("/color blue");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes('category "release" · blue'), "tinted");
-    expect(rowSpan(r, "release")?.bg.equals(CATEGORY_TINT.blue.color)).toBe(true);
+    const blue = rowSpan(r, "release")!;
+    expect(blue.bg.equals(RGBA.fromHex("#132f59"))).toBe(true);
+    expect(blue.fg.equals(RGBA.fromHex("#80bcff"))).toBe(true);
     await r.t.mockInput.typeText("/color");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes('category "release" · cyan'), "stepped");
-    expect(rowSpan(r, "release")?.bg.equals(CATEGORY_TINT.cyan.color)).toBe(true);
+    const cyan = rowSpan(r, "release")!;
+    expect(cyan.bg.equals(RGBA.fromHex("#063c46"))).toBe(true);
+    expect(cyan.fg.equals(RGBA.fromHex("#4dedee"))).toBe(true);
     expect(stores.at(-1)?.categoryColors).toEqual({ release: "cyan" });
     await r.t.mockInput.typeText("/color default");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes('category "release" · default'), "reset");
     expect(rowSpan(r, "release")?.bg.equals(RGBA.fromHex("#403120"))).toBe(true);
+    expect(rowSpan(r, "release")?.fg.equals(header.fg)).toBe(true);
     expect(stores.at(-1)?.categoryColors).toEqual({});
   });
 
