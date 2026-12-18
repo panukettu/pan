@@ -8,13 +8,15 @@
 curl -fsSL https://2p.gs/pan.sh | bash
 ```
 
-On Apple Silicon, add the [desktop app](#desktop) to the CLI and TUI install with
+On Apple Silicon, run `pan` for the TUI or launch the [desktop app](#desktop) with
 
 ```sh
-curl -fsSL https://github.com/panukettu/pan/releases/latest/download/install.sh | bash -s -- --desktop
+pan --desktop
 ```
 
-This installs the CLI in `~/.pan/bin` and the app in `~/Applications/pan.app`. Run `pan serve` in a terminal, then open the app. Quit the app and repeat the install command to update both. Restart an older host with `pan kill` followed by `pan serve` when you’re ready to stop its sessions.
+`pan desktop` works too. The first launch installs the matching app in `~/Applications/pan.app` and starts the local host if needed. Each launch opens a new window for the current folder. A matching installation needs no download. CLI and TUI users only need the regular installer.
+
+To update, quit the app, rerun the curl command and run `pan --desktop`. If an older host is still running, Pan leaves its sessions alone. Run `pan kill` when you’re ready to stop them, then rerun `pan --desktop`.
 
 ### Requirements
 
@@ -37,6 +39,7 @@ The MCP server `pan` provides:
 
 ```sh
 pan                                   # TUI
+pan --desktop                         # install or update and open the desktop app
 pan --host home-macbook               # TUI here, host + agents on an SSH alias (also `pan tui --host ALIAS`)
 pan ls                                # list, latest first, short id
 pan new -p claude,codex,agy -w "review src/parser.ts"     # group + watch (1-line/agent)
@@ -205,7 +208,7 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 ### desktop
 
-Install Erisevka Term locally for the intended typography. Desktop connects to a Pan host of the same version. The [installer](#install) checks both SHA-256 files and verifies the app’s ad hoc signature. The app has no Apple notarization. Updates use the installer.
+Install Erisevka Term locally for the intended typography. Desktop connects to a Pan host of the same version. The CLI downloads the desktop ZIP from its own release tag and verifies the SHA-256 checksum, bundle identity, version and ad hoc signature. The app has no Apple notarization. For a combined install without launching, pass `--desktop` to the release’s `install.sh`.
 
 To run from source, use `bun install` and `bun install --cwd desktop` once. The desktop project pins Electrobun 2.0.8, which downloads Hutch 0.31.0 on first build. With the Pan daemon running (`bun run serve` in another terminal if needed), launch with `bun run desktop`. The client uses `PAN_HOME` when set. Closing the window leaves the daemon and regular sessions running. Pan remembers the window’s position and size on the same display.
 
@@ -215,7 +218,7 @@ To run from source, use `bun install` and `bun install --cwd desktop` once. The 
 - **compose** — type `/` to discover Pan commands and the selected agent’s skills. Tab completes a suggestion. Use `//name` for a provider command that shares a name with Pan. Paste, drop or pick images locally. The app saves imported images under `$PAN_HOME/desktop/attachments`. Each session has a draft. Prompt history lasts until the window closes.
 - **workflows** — open the chooser for ask, consult, handoff, panchestrator, image generation and shell commands. Ask replies can be kept, opened as sessions or discarded. Consult delivers peer answers to the source session. A line starting with `!` runs on the connected host in the prompt’s folder. The output panel streams progress and supports cancellation and expansion. If the connection drops before a reply, check the result before resending. Pan restores the command if the draft is still empty.
 - **follow** — click the waiting count to jump to a request. The Dock badge counts pending requests. Enable “notify when waiting” in settings for background alerts. Alerts identify the provider and a short session ID. Click an alert while Pan is running to open the requesting session. If a dialog has unsaved edits, Pan waits for you to finish or dismiss it first. macOS notification settings control alerts and badges. Messages and replies render Markdown, including tables and task lists. Raw HTML stays inert and remote images are never fetched. Search the transcript, open a timeline step or copy the original Markdown. In the timeline, click a tool run or press Enter to inspect its calls. Press `e` or click “tool calls” to switch the whole timeline. The title bar’s more menu includes usage, host settings and actions for the current session, including launching in Terminal or Rex locally.
-- **host** — set session permissions, worktree defaults, ask and image providers, handoff and consult limits and panchestrator defaults in settings. Changes apply immediately and persist in the local Pan config. The appearance tab controls the desktop session refresh interval. Keep-awake controls affect the daemon. To connect over SSH, launch with `PAN_DESKTOP_HOST=home-macbook bun run desktop` using an [SSH alias](#remote-host). The desktop starts in the remote home directory. Use `/cd` to change it. Host defaults are read-only there. Local attachments, opening the native CLI or editor and revealing generated files in Finder require a local host.
+- **host** — set session permissions, worktree defaults, ask and image providers, handoff and consult limits and panchestrator defaults in settings. Changes apply immediately and persist in the local Pan config. The appearance tab controls the desktop session refresh interval. Keep-awake controls affect the daemon. To connect over SSH, launch with `PAN_DESKTOP_HOST=home-macbook pan --desktop` using an [SSH alias](#remote-host). The desktop starts in the remote home directory. Use `/cd` to change it. Host defaults are read-only there. Local attachments, opening the native CLI or editor and revealing generated files in Finder require a local host.
 
 | shortcut                        | action                                                 |
 | ------------------------------- | ------------------------------------------------------ |

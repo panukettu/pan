@@ -34,6 +34,7 @@ import {
   NO_HOST,
   SELF,
 } from "./daemon.ts";
+import { launchDesktop } from "./desktop.ts";
 import type { Host } from "./host.ts";
 import {
   answerText,
@@ -1016,6 +1017,17 @@ const curate: Command = {
 
 export const COMMANDS: Record<string, Command> = {
   tui,
+  desktop: {
+    group: "sessions",
+    args: "",
+    about: "install or update and open the desktop app (also pan --desktop)",
+    run: async (argv, config) => {
+      if (argv.length) {
+        throw new UsageError("desktop takes no arguments");
+      }
+      await launchDesktop(config);
+    },
+  },
   ls,
   new: start,
   send,
@@ -1182,7 +1194,7 @@ function commandArgs(argv: string[]) {
   if (arg !== "tui" && options.some(hostFlag)) {
     throw new UsageError(TUI_ONLY);
   }
-  return { arg, rest };
+  return { arg: arg === "--desktop" ? "desktop" : arg, rest };
 }
 
 export async function main(argv: string[]) {

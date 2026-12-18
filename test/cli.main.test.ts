@@ -391,3 +391,16 @@ describe("pan CLI", () => {
     expect(schema.properties).toHaveProperty("handyman");
   });
 });
+
+test("desktop help and invalid arguments never launch the app or a host", async () => {
+  const home = tempHome();
+  for (const command of ["--desktop", "desktop"]) {
+    const help = await cli([command, "--help"], home);
+    expect(help.code).toBe(0);
+    expect(help.stdout).toContain("usage: pan desktop");
+    const bad = await cli([command, "unexpected"], home);
+    expect(bad.code).toBe(1);
+    expect(bad.stderr).toContain("usage: pan desktop");
+  }
+  expect(existsSync(path.join(home, "daemon.json"))).toBe(false);
+});

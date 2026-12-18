@@ -150,10 +150,10 @@ async function waitLive(home: string, proc: Subprocess) {
 }
 
 /** An IMMEDIATE transaction on `<home>/launch.db`: one holder per home across processes, the rest queue. */
-export function lockLaunch(home: string) {
+export function lockLaunch(home: string, waitMs = LOCK_WAIT_MS) {
   mkdirSync(home, { recursive: true });
   const lock = new Database(nodePath.join(home, "launch.db"));
-  lock.run(`PRAGMA busy_timeout = ${LOCK_WAIT_MS}`);
+  lock.run(`PRAGMA busy_timeout = ${waitMs}`);
   lock.run("BEGIN IMMEDIATE");
   return lock;
 }
