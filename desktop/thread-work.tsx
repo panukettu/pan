@@ -1,9 +1,10 @@
-import { memo, useState } from "react";
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { Item, TextItem, ToolAction, ToolItem } from "../src/client/client.ts";
 import { stripTerminalEscapes } from "../src/shared/ansi.ts";
 import { TOOL_MARK } from "../src/shared/format.ts";
 import { clip } from "../src/shared/text.ts";
+import { useAction } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { Copy, Markdown } from "./thread-markdown.tsx";
 
@@ -231,21 +232,74 @@ function Entry({ item, profile }: MessageProps) {
 }
 const Message = memo(Entry);
 
+const PAGE = 32;
+
+interface Anchor {
+  row: Element;
+  top: number;
+}
+
+function restoreAnchor(pane: Element, anchor: Anchor | null) {
+  if (anchor?.row.isConnected) {
+    pane.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top;
+  }
+}
+
+function useEarlier(count: number) {
+  const history = useRef<HTMLDivElement>(null);
+  const anchor = useRef<Anchor | null>(null);
+  const [offset, setOffset] = useState(() => Math.max(0, count - PAGE));
+  const start = Math.min(offset, Math.max(0, count - PAGE));
+  useAction((id) => {
+    if (id === "thread.find") {
+      setOffset(0);
+    }
+  });
+  useLayoutEffect(() => {
+    const row = history.current?.firstElementChild;
+    const pane = row?.closest(".thread-scroll");
+    if (!row || !pane) {
+      return undefined;
+    }
+    restoreAnchor(pane, anchor.current);
+    anchor.current = null;
+    if (!start) {
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting && pane.clientHeight) {
+          anchor.current = { row, top: row.getBoundingClientRect().top };
+          setOffset((before) => Math.min(before, Math.max(0, start - PAGE)));
+        }
+      },
+      { root: pane, rootMargin: "320px 0px 0px" },
+    );
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [start]);
+  return { history, start };
+}
+
 interface HistoryProps {
   items: Item[];
   profile: string;
   expanded: boolean;
 }
 function Transcript({ items, profile, expanded }: HistoryProps) {
+  const entries = useMemo(() => collect(items), [items]);
+  const { history, start } = useEarlier(entries.length);
   return (
-    <div className="thread-history">
-      {collect(items).map((entry) =>
+    <div className="thread-history" ref={history}>
+      {entries.slice(start).map((entry) =>
         entry.kind === "work" ? (
-          <div key={`${entry.id}:${String(expanded)}`}>
-            <Thoughts thoughts={entry.thoughts} expanded={expanded} />
-            {entry.runs.map((run) => (
-              <Run key={run[0]?.id} run={run} expanded={expanded} />
-            ))}
+          <div key={entry.id}>
+            <Fragment key={String(expanded)}>
+              <Thoughts thoughts={entry.thoughts} expanded={expanded} />
+              {entry.runs.map((run) => (
+                <Run key={run[0]?.id} run={run} expanded={expanded} />
+              ))}
+            </Fragment>
           </div>
         ) : (
           <Message item={entry} key={entry.id} profile={profile} />

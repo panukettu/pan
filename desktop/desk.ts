@@ -11,12 +11,12 @@ import type {
   Profile,
   SessionDetail,
   SessionInfo,
-  Item,
   StartRequest,
   AnswerRequest,
 } from "../src/client/client.ts";
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
 import type { DesktopApi } from "./bridge.ts";
+import { Transcripts, update } from "./transcripts.ts";
 
 interface State {
   refreshMs: number;
@@ -47,56 +47,6 @@ function message(error: unknown) {
 
 function recent(sessions: SessionInfo[]) {
   return sessions.toSorted((a, b) => b.updatedAt - a.updatedAt);
-}
-
-function upsert(items: Item[], next: Item) {
-  const index = items.findIndex((item) => item.id === next.id);
-  return index === -1 ? [...items, next] : items.with(index, next);
-}
-
-function update(detail: SessionDetail, event: PanEvent): SessionDetail {
-  const { session, prompts } = detail;
-  if (event.type === "session" && event.session.id === session.id) {
-    return { ...detail, session: event.session };
-  }
-  if (event.type === "prompt" && event.prompt.sessionId === session.id) {
-    return {
-      ...detail,
-      prompts: [...prompts.filter((prompt) => prompt.id !== event.prompt.id), event.prompt],
-    };
-  }
-  if (!("sessionId" in event) || event.sessionId !== session.id) {
-    return detail;
-  }
-  return updateSession(detail, event);
-}
-function updateSession(detail: SessionDetail, event: PanEvent) {
-  const { prompts } = detail;
-  if (event.type === "commands") {
-    return { ...detail, commands: event.commands };
-  }
-  if (event.type === "models") {
-    return { ...detail, models: event.models };
-  }
-  if (event.type === "prompt_resolved") {
-    return { ...detail, prompts: prompts.filter((prompt) => prompt.id !== event.promptId) };
-  }
-  return updateItems(detail, event);
-}
-
-function updateItems(detail: SessionDetail, event: PanEvent) {
-  const { items } = detail;
-  if (event.type === "item") {
-    return { ...detail, items: upsert(items, event.item) };
-  }
-  if (event.type === "delta") {
-    const index = items.findLastIndex((item) => item.id === event.itemId);
-    const item = items[index];
-    if (item && "text" in item) {
-      return { ...detail, items: items.with(index, { ...item, text: item.text + event.text }) };
-    }
-  }
-  return detail;
 }
 
 export function title(session: SessionInfo) {
@@ -160,7 +110,7 @@ class Desk {
   };
   private readonly listeners = new Set<() => void>();
   private selection = 0;
-  private loading: PanEvent[] | null = null;
+  private readonly transcripts = new Transcripts();
   private epoch = 0;
 
   private readonly trail: string[] = [];
@@ -297,6 +247,7 @@ class Desk {
       Object.assign(snapshot, apply(snapshot, event));
     }
     this.changes = null;
+    this.transcripts.refresh(snapshot.sessions);
     this.patch(snapshot);
   }
   navigate = (back: boolean) => {
@@ -317,46 +268,30 @@ class Desk {
     await this.load(selected);
   };
 
-  private begin(selected: string) {
+  private begin(selected: string, detail: SessionDetail | null) {
     if (!selected && this.state.marked.length) {
       this.mark([]);
     }
-    this.loading = selected ? [] : null;
     if (this.state.selected !== selected) {
-      this.patch({ selected, detail: null, error: "" });
+      this.patch({ selected, detail, error: "" });
     }
-  }
-
-  private loaded(snapshot: SessionDetail) {
-    let detail = snapshot;
-    const live = new Set<string>();
-    for (const event of this.loading ?? []) {
-      if (event.type === "item" && event.sessionId === snapshot.session.id) {
-        live.add(event.item.id);
-      }
-      if (event.type !== "delta" || live.has(event.itemId)) {
-        detail = update(detail, event);
-      }
-    }
-    this.loading = null;
-    this.patch({ detail });
   }
 
   private async load(selected: string) {
     this.selection += 1;
     const request = this.selection;
-    this.begin(selected);
-    if (!selected) {
+    const cached = this.transcripts.get(selected);
+    this.begin(selected, cached);
+    if (!selected || cached) {
       return;
     }
     try {
-      const detail = await this.api.detail(selected);
+      const detail = await this.transcripts.read(this.api, selected);
       if (request === this.selection) {
-        this.loaded(detail);
+        this.patch({ detail });
       }
     } catch (error) {
       if (request === this.selection) {
-        this.loading = null;
         this.patch({ selected: "", detail: null, error: message(error) });
       }
     }
@@ -373,7 +308,7 @@ class Desk {
 
     this.epoch += 1;
     this.selection += 1;
-    this.loading = null;
+    this.transcripts.clear();
     this.changes = null;
     if (event.state === "disconnected") {
       this.patch({ connection: "offline", error: event.reason ?? "disconnected" });
@@ -382,6 +317,7 @@ class Desk {
     }
   }
   private async resync(open = false) {
+    this.transcripts.clear();
     this.epoch += 1;
     const { epoch } = this;
     try {
@@ -402,8 +338,8 @@ class Desk {
       return this.connection(event);
     }
     const { detail } = this.state;
-    this.loading?.push(event);
     const next = detail && update(detail, event);
+    this.transcripts.receive(event, next);
     const patch = apply(this.state, event);
     if (Object.keys(patch).length) {
       this.changes?.push(event);

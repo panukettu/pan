@@ -329,7 +329,10 @@ function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
           data-tint={tint(ctx.shelf, block.name)}
           aria-expanded={open}
           aria-label={`${block.name} · ${n} session${n === 1 ? "" : "s"}${marked ? " · marked" : ""}`}
-          onClick={() => ctx.toggle(key)}
+          onClick={(event) => {
+            event.currentTarget.focus();
+            ctx.toggle(key);
+          }}
           onKeyDown={(event) => listKeys(ctx, event)}
           onContextMenu={(event) => openMenu(ctx, event, block.name, items())}
         >

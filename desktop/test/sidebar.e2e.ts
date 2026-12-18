@@ -475,3 +475,40 @@ test("the session menu moves and removes sessions directly in the category subme
     await row(page, "studio · 1").waitFor();
   });
 }, 20_000);
+
+test("option j and k visit folded categories, their visible members and loose sessions", async () => {
+  await withDesk(async (page, pan) => {
+    for (const [profile, folder] of [
+      ["codex", "studio"],
+      ["agy", "garden"],
+    ] as const) {
+      await pan.start({ agents: [{ profile }], cwd: "/studio", text: "FAST mint" });
+      await row(page, "title " + profile).click();
+      const input = page.getByRole("textbox", { name: "message", exact: true });
+      await input.fill("/category " + folder);
+      await input.press("Enter");
+      await row(page, folder + " · 1").click();
+    }
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "FAST loose" });
+    await row(page, "title claude").click();
+    await heading(page, "title claude");
+    const folders = list(page).locator("[data-category]");
+    await page.keyboard.press("Alt+k");
+    expect(await folders.nth(1).evaluate((b) => b === document.activeElement)).toBe(true);
+    await page.keyboard.press("Alt+k");
+    expect(await folders.first().evaluate((b) => b === document.activeElement)).toBe(true);
+    expect(await folders.first().getAttribute("aria-expanded")).toBe("false");
+    await page.keyboard.press("Alt+Minus");
+    expect(await folders.first().getAttribute("aria-expanded")).toBe("true");
+    await page.keyboard.press("Alt+j");
+    await heading(page, "title agy");
+    await page.keyboard.press("Alt+Minus");
+    expect(await folders.first().getAttribute("aria-expanded")).toBe("false");
+    await page.keyboard.down("Alt");
+    await page.keyboard.down("j");
+    await page.keyboard.down("j");
+    await page.keyboard.up("j");
+    await page.keyboard.up("Alt");
+    await heading(page, "title claude");
+  });
+}, 15000);

@@ -188,6 +188,7 @@ function useSidebar(snap: SidebarProps): Ctx {
     reveal,
     derived,
     onSelect,
+    showSidebar: () => snap.run("view.toggleSidebar"),
     bindings,
     now,
   };

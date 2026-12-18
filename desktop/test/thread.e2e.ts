@@ -452,3 +452,46 @@ test("paragraph breaks have more space than wrapped or single lines", async () =
     expect(next!.y).toBeGreaterThan(first!.y + first!.height + 4);
   });
 }, 15000);
+
+test("long threads open at the latest reply, keep the scroll anchor and find the oldest text", async () => {
+  await withDesk(async (page, pan) => {
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => ({
+      ...(await detail(id)),
+      items: Array.from({ length: 240 }, (_, index) => ({
+        kind: "assistant" as const,
+        id: String(index),
+        at: Date.now(),
+        text: "chapter " + index,
+      })),
+    });
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST mint" });
+    await page.getByText("title codex").click();
+    const log = page.locator(".thread-scroll");
+    await page.waitForFunction(() => {
+      const node = document.querySelector(".thread-scroll");
+      return (
+        node && node.scrollTop > 0 && node.scrollHeight - node.clientHeight - node.scrollTop < 2
+      );
+    });
+    const first = log.locator("article").first();
+    const anchor = (await first.locator("p").innerText())!;
+    expect(anchor).not.toBe("chapter 0");
+    await log.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    await page.waitForFunction(
+      (text) => document.querySelector(".thread-history article p")?.textContent !== text,
+      anchor,
+    );
+    const top = (await log.boundingBox())!.y;
+    expect(
+      Math.abs((await log.getByText(anchor, { exact: true }).boundingBox())!.y - top),
+    ).toBeLessThan(80);
+    await page.keyboard.press("Meta+f");
+    await page.getByRole("searchbox", { name: "find in transcript" }).fill("chapter 0");
+    await page.getByText("1/1", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await log.getByText("chapter 0", { exact: true }).waitFor();
+  });
+}, 15000);

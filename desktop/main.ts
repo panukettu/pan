@@ -189,7 +189,7 @@ ApplicationMenu.setApplicationMenu([
       { label: "new session", action: "session.new" },
       { label: "workflows…", action: "flow.open" },
       { label: "next request", action: "session.waiting" },
-      { label: "toggle sub-sessions", action: "session.toggleChildren" },
+      { label: "toggle category or sub-sessions", action: "session.toggleChildren" },
       { type: "separator" },
       { label: "prompt history…", action: "prompt.history" },
       { label: "attach image…", action: "prompt.attach" },

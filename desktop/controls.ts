@@ -107,7 +107,7 @@ function useKeys(run: Run, bindings: ReturnType<typeof parseBindings>, hide: () 
     const id = shortcut(event, bindings);
     if (id && !historyShortcut(id)) {
       event.preventDefault();
-      if (!event.repeat) {
+      if (!event.repeat || ["session.next", "session.previous"].includes(id)) {
         run(id);
       }
     }

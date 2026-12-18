@@ -152,7 +152,11 @@ function placeholder(c: Composer) {
 
 function Input({ c }: { c: Composer }) {
   const { entry, refs, rows, active } = c;
-  useEffect(() => refs.input.current?.focus(), [refs.input]);
+  useEffect(() => {
+    if (!document.activeElement?.matches("aside [data-category]")) {
+      refs.input.current?.focus();
+    }
+  }, [refs.input]);
   return (
     <textarea
       ref={refs.input}

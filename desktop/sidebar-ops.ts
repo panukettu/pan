@@ -62,6 +62,7 @@ export interface Ctx {
   handleMenuClose: () => void;
   handleNoticeDone: () => void;
   onSelect: (id: string) => void;
+  showSidebar: () => void;
   bindings: Bindings;
   now: number;
 }
@@ -381,38 +382,92 @@ function filterAction(ctx: Ctx, args?: string) {
   }
 }
 
-function step(ctx: Ctx, delta: number) {
-  const { order } = ctx.derived;
-  const { selected } = ctx.desk.snapshot();
-  const at = order.indexOf(selected);
-  const start = delta > 0 ? -1 : order.length;
-  const next = order[Math.max(0, Math.min(order.length - 1, (at === -1 ? start : at) + delta))];
-  if (next && next !== selected) {
-    ctx.onSelect(next);
+function focusCategory(ctx: Ctx, folder: HTMLButtonElement) {
+  if (!folder.getClientRects().length) {
+    ctx.showSidebar();
+    requestAnimationFrame(() => folder.focus());
+  } else {
+    folder.focus();
   }
+}
+
+function adjacentRow(selected: string, delta: number) {
+  const rows = [
+    ...document.querySelectorAll<HTMLButtonElement>("aside nav :is(.row, [data-category])"),
+  ];
+  const active = document.activeElement;
+  const focus = active instanceof HTMLButtonElement ? rows.indexOf(active) : -1;
+  const at = focus === -1 ? rows.findIndex((row) => row.dataset["id"] === selected) : focus;
+  const next = rows[Math.max(0, Math.min(rows.length - 1, at + delta))];
+  return next === rows[at] ? undefined : next;
+}
+
+function step(ctx: Ctx, delta: number) {
+  const { selected } = ctx.desk.snapshot();
+  const next = adjacentRow(selected, delta);
+  if (!next) {
+    return;
+  }
+  const { id } = next.dataset;
+  if (!id) {
+    focusCategory(ctx, next);
+  } else {
+    next.focus({ preventScroll: true });
+    ctx.onSelect(id);
+    if (id === selected) {
+      focusPrompt();
+    }
+  }
+}
+
+function focusedCategory() {
+  return document.activeElement?.closest<HTMLButtonElement>("aside button[data-category]")?.dataset[
+    "category"
+  ];
 }
 
 function toggleChildren(ctx: Ctx) {
   if (ctx.view === "groups") {
     return;
   }
-  const row = ctx.derived.rows.find(({ session }) => session.id === ctx.snap.selected);
-  if (!row) {
+  const category = focusedCategory();
+  if (category) {
+    ctx.toggle(folderKey(category));
     return;
   }
+  const row = ctx.derived.rows.find(({ session }) => session.id === ctx.snap.selected);
+  if (row) {
+    toggleRow(ctx, row);
+  }
+}
+
+function toggleRow(ctx: Ctx, row: TreeRow) {
   const { id, parentId } = row.session;
   if (row.descendants.length) {
     ctx.toggle(id);
   } else if (row.depth && parentId) {
     ctx.toggle(parentId, false);
     ctx.onSelect(parentId);
+  } else {
+    closeCategory(ctx, id);
+  }
+}
+
+function closeCategory(ctx: Ctx, id: string) {
+  const folder = document
+    .querySelector<HTMLButtonElement>(`aside .row[data-id="${CSS.escape(id)}"]`)
+    ?.closest(".category")
+    ?.querySelector<HTMLButtonElement>("[data-category]");
+  const name = folder?.dataset["category"];
+  if (folder && name) {
+    ctx.toggle(folderKey(name), false);
+    focusCategory(ctx, folder);
   }
 }
 
 function markFocused(ctx: Ctx) {
   const { selected } = ctx.desk.snapshot();
-  const folder = document.activeElement?.closest<HTMLButtonElement>("aside button[data-category]")
-    ?.dataset["category"];
+  const folder = focusedCategory();
   if (folder) {
     toggleMarks(ctx, members(ctx, folder));
   } else if (ctx.derived.order.includes(selected)) {

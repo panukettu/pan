@@ -591,3 +591,45 @@ test("a pending broadcast protects every recipient when switching sessions", asy
     await input.fill("another draft");
   });
 }, 15000);
+
+test("switching back shows the draft and background output without waiting for another read", async () => {
+  await withDesk(async (page, pan) => {
+    const {
+      sessions: [first],
+    } = await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST original" });
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "FAST second" });
+    const sidebar = page.getByRole("navigation");
+    await sidebar.getByText("title codex").click();
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.fill("codex draft");
+    const detail = pan.detail.bind(pan);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let available = true;
+    pan.detail = async (id) => {
+      if (!available) throw new Error("host detail unavailable");
+      available = false;
+      await gate;
+      return detail(id);
+    };
+    try {
+      await sidebar.getByText("title claude").click();
+      await page.keyboard.press("Meta+[");
+      await page.getByText("codex heard: FAST original").waitFor();
+      await page.keyboard.press("Meta+]");
+    } finally {
+      release();
+    }
+    await page.getByText("claude heard: FAST second").waitFor();
+    await message.fill("claude draft");
+    await pan.send({ ids: [first!.id], text: "FAST updated" });
+    await page.keyboard.press("Meta+[");
+    await page.getByText("codex heard: FAST updated").waitFor();
+    expect(await message.inputValue()).toBe("codex draft");
+    await page.keyboard.press("Meta+]");
+    await page.getByText("claude heard: FAST second").waitFor();
+    expect(await message.inputValue()).toBe("claude draft");
+  });
+}, 15000);
