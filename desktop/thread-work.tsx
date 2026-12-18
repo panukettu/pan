@@ -197,6 +197,20 @@ function Thoughts({ thoughts, expanded }: ThoughtsProps) {
   );
 }
 
+const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const fullTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "medium" });
+
+export function Timestamp({ at }: Pick<Item, "at">) {
+  if (!at) {
+    return <time />;
+  }
+  return (
+    <time dateTime={new Date(at).toISOString()} title={fullTime.format(at)}>
+      {clock.format(at)}
+    </time>
+  );
+}
+
 interface MessageProps {
   item: Item;
   profile: string;
@@ -214,6 +228,7 @@ function Entry({ item, profile }: MessageProps) {
       <article className="user">
         <Markdown text={item.text} />
         <Copy label="copy message" text={item.text} />
+        <Timestamp at={item.at} />
       </article>
     );
   }
@@ -223,6 +238,7 @@ function Entry({ item, profile }: MessageProps) {
         <div className="thread-author">
           <b>{profile}</b>
           <Copy label="copy reply" text={item.text} />
+          <Timestamp at={item.at} />
         </div>
         <Markdown text={item.text} />
       </article>

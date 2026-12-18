@@ -25,14 +25,13 @@ function call(index: number): ToolItem {
   };
 }
 
-async function openThread(page: Page, pan: Pan) {
-  const at = Date.now();
+async function openThread(page: Page, pan: Pan, at = Date.now()) {
   const items: Item[] = [
     { id: "u", kind: "user", text: "mint here\n" + "line\n".repeat(75), at },
     { id: "r1", kind: "reasoning", text: "earlier thought", at },
     { id: "r2", kind: "reasoning", text: "final thought", at },
     ...Array.from({ length: 8 }, (_, index) => call(index)),
-    { id: "a", kind: "assistant", text: reply, at },
+    { id: "a", kind: "assistant", text: reply, at: at + 120_000 },
   ];
   const detail = pan.detail.bind(pan);
   pan.detail = async (id) => {
@@ -46,6 +45,22 @@ async function openThread(page: Page, pan: Pan) {
   await message.fill("draft");
   return message;
 }
+
+test("message and reply divider show their own local times aligned on the right", async () => {
+  await withDesk(async (page, pan) => {
+    const at = await page.evaluate(() => new Date(2026, 5, 15, 9, 7).getTime());
+    await openThread(page, pan, at);
+    const rows = page.locator(".thread-history .user, .thread-author");
+    expect(await rows.locator("time").allInnerTexts()).toEqual(["09:07", "09:09"]);
+    for (const row of await rows.all()) {
+      const bounds = await row.boundingBox();
+      const stamp = await row.locator("time").boundingBox();
+      const gap = bounds!.x + bounds!.width - stamp!.x - stamp!.width;
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThan(12);
+    }
+  });
+}, 15000);
 
 test("find in rendered text, leave at the match and jump back to streamed output", async () => {
   await withDesk(async (page, pan) => {

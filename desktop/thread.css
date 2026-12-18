@@ -46,8 +46,21 @@
   flex: 1;
   background: var(--line);
 }
-.thread-author .thread-copy {
+.thread-author .thread-copy,
+.thread-author time {
   order: 1;
+}
+.thread-history time {
+  flex: none;
+  font-size: max(11px, calc(var(--transcript-size) * 0.82));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.thread-history .user time {
+  line-height: calc(var(--transcript-size) * var(--transcript-leading));
+}
+.thread-history time:empty {
+  display: none;
 }
 .thread-copy {
   margin-left: auto;

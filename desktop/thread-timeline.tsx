@@ -6,7 +6,7 @@ import { TOOL_MARK } from "../src/shared/format.ts";
 import { containsId, steps, type Step } from "../src/shared/timeline.ts";
 import { Icon } from "./icons.tsx";
 import { Copy, Markdown } from "./thread-markdown.tsx";
-import { Call } from "./thread-work.tsx";
+import { Call, Timestamp } from "./thread-work.tsx";
 
 interface Position {
   folded?: boolean;
@@ -38,7 +38,6 @@ function Details({ item }: DetailsProps) {
   );
 }
 
-const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 function label(item: Item) {
   if (item.kind === "tool") {
     return `${TOOL_MARK[item.status].text} ${item.name}`;
@@ -80,7 +79,7 @@ function Preview({ step }: PreviewProps) {
   );
   return (
     <>
-      <time>{step.at ? clock.format(step.at) : ""}</time>
+      <Timestamp at={step.at} />
       <span className={`trim step-label ${step.kind === "tool" ? step.status : label(step)}`}>
         {label(step)}
       </span>
