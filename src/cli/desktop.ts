@@ -4,13 +4,17 @@ import path from "node:path";
 import installer from "../../install.sh" with { type: "text" };
 import { VERSION } from "../shared/version.ts";
 import type { Config } from "../types.ts";
-import { ensureHost, lockLaunch } from "./daemon.ts";
+import { checkHostVersion, daemonVersion, ensureHost, liveDaemon, lockLaunch } from "./daemon.ts";
 
 const INSTALL_WAIT_MS = 300_000;
 
-async function installDesktop() {
+async function installDesktop(localHome: string | undefined) {
   const lock = lockLaunch(path.join(homedir(), "Library/Caches/dev.pk.pan"), INSTALL_WAIT_MS);
   try {
+    const running = localHome ? await liveDaemon(localHome) : null;
+    if (running) {
+      checkHostVersion(await daemonVersion(running));
+    }
     const script = Bun.spawn(["/bin/bash", "-c", installer, "pan-desktop.sh", "--desktop-only"], {
       env: { ...process.env, PAN_VERSION: `v${VERSION}` },
       stdio: ["ignore", "inherit", "inherit"],
@@ -27,8 +31,8 @@ export async function launchDesktop(config: Config) {
   if (process.platform !== "darwin" || process.arch !== "arm64") {
     throw new Error("pan desktop requires an Apple Silicon Mac");
   }
-  await installDesktop();
   const remote = process.env["PAN_DESKTOP_HOST"] ?? "";
+  await installDesktop(remote ? undefined : config.home);
   if (!remote) {
     const host = await ensureHost(config);
     host.close();

@@ -15,7 +15,7 @@
     "desktop": "PAN_PROJECT=\"$PWD\" bun run --cwd desktop start",
     "pan": "bun src/cli/cli.ts",
     "serve": "bun src/cli/cli.ts serve",
-    "build": "bun build --compile --minify --target=bun-darwin-arm64 src/cli/cli.ts --outfile dist/pan-darwin-arm64",
+    "build": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-darwin-arm64 src/cli/cli.ts --outfile dist/pan-darwin-arm64",
     "build:release": "bash scripts/build-release.sh",
     "fmt": "oxfmt --disable-nested-config --write",
     "fmt:check": "oxfmt --disable-nested-config --check",

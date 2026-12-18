@@ -185,13 +185,16 @@ export interface EnsureHostOptions {
   checkVersion?: boolean;
 }
 
-async function verifyHostVersion(client: PanApi) {
-  const hostVersion = await client.version();
+export function checkHostVersion(hostVersion: string) {
   if (hostVersion !== VERSION) {
     throw new PermanentConnectError(
       `pan host is running ${hostVersion}, CLI is ${VERSION}; run \`pan kill\` to restart it`,
     );
   }
+}
+
+async function verifyHostVersion(client: PanApi) {
+  checkHostVersion(await client.version());
 }
 
 /**

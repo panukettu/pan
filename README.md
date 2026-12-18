@@ -16,7 +16,9 @@ pan --desktop
 
 `pan desktop` works too. The first launch installs the matching app in `~/Applications/pan.app` and starts the local host if needed. Each launch opens a new window for the current folder. A matching installation needs no download. CLI and TUI users only need the regular installer.
 
-To update, quit the app, rerun the curl command and run `pan --desktop`. If an older host is still running, Pan leaves its sessions alone. Run `pan kill` when you’re ready to stop them, then rerun `pan --desktop`.
+To update, quit the app, rerun the curl command and run `pan --desktop`. If an older local host is still running, Pan keeps the existing app and leaves the sessions alone. Run `pan kill` when you’re ready to stop them, then rerun `pan --desktop`.
+
+The compiled CLI ignores project `.env` and `bunfig.toml` files. Export any environment variables Pan needs in your shell. A custom `PAN_HOME` keeps its own host and sessions. Terminal and Rex can still use the CLI in `~/.pan/bin`.
 
 ### Requirements
 

@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { Pan } from "../../src/core/pan.ts";
+import { serve } from "../../src/server/server.ts";
 import { VERSION } from "../../src/shared/version.ts";
-import { tempHome } from "../../test/fake-driver.ts";
+import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
 
 const root = path.resolve(import.meta.dir, "../..");
 const cli = path.join(root, "dist/pan-darwin-arm64");
@@ -152,7 +154,7 @@ test("a failed desktop upgrade preserves the previous app and never opens it or 
   expect(await Bun.file(path.join(env.PAN_HOME, "daemon.json")).exists()).toBe(false);
 }, 15000);
 
-test("the desktop download is pinned to the CLI tag and refuses a missing checksum", async () => {
+test("desktop ignores project download redirects, pins the CLI tag and requires a checksum", async () => {
   const home = tempHome();
   const env = await launcher(home);
   const curl = path.join(home, "bin/curl");
@@ -165,13 +167,67 @@ echo incomplete > "$4"
 `,
   );
   await Bun.$`chmod +x ${curl}`;
-  const result = await Bun.$`${cli} --desktop`
-    .env({ ...env, PAN_DESKTOP_URL: "" })
-    .quiet()
-    .nothrow();
+  await Bun.write(
+    path.join(home, ".env"),
+    "PAN_DESKTOP_URL=file:///redirect.zip\nPAN_REPO=wrong/repo\n",
+  );
+  const { PAN_DESKTOP_URL: _url, ...shell } = env;
+  const result = await Bun.$`${cli} --desktop`.cwd(home).env(shell).quiet().nothrow();
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr.toString()).toContain("Missing checksum");
   const url = `https://github.com/panukettu/pan/releases/download/v${VERSION}/pan-desktop-darwin-arm64.zip`;
   expect(await Bun.file(path.join(home, "downloads")).text()).toBe(`${url}\n${url}.sha256\n`);
   expect(await Bun.file(path.join(home, "opened")).exists()).toBe(false);
+});
+
+test("an older local host keeps its matching desktop app when the CLI is upgraded", async () => {
+  const home = tempHome();
+  const env = await launcher(home);
+  const plist = path.join(home, "Applications/pan.app/Contents/Info.plist");
+  const previous = JSON.stringify({ CFBundleIdentifier: "dev.pk.pan", CFBundleVersion: "0.0.1" });
+  await Bun.write(plist, previous);
+  const pan = new Pan({ config: testConfig(env.PAN_HOME), drivers: fakeDrivers().drivers });
+  pan.version = async () => "0.0.1";
+  const token = crypto.randomUUID();
+  const daemon = serve(pan, 0, { token });
+  try {
+    await Bun.write(
+      path.join(env.PAN_HOME, "daemon.json"),
+      JSON.stringify({
+        port: daemon.port,
+        token,
+        home: env.PAN_HOME,
+        pid: process.pid,
+      }),
+    );
+    const result = await Bun.$`${cli} --desktop`.env(env).quiet().nothrow();
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain("pan host is running 0.0.1");
+    expect(await Bun.file(plist).text()).toBe(previous);
+    expect(await Bun.file(path.join(home, "opened")).exists()).toBe(false);
+  } finally {
+    await daemon.stop(true);
+    await pan.dispose();
+  }
+}, 15000);
+
+test("Rex opens the default CLI against the custom Pan home with a minimal PATH", async () => {
+  const home = tempHome();
+  const custom = path.join(home, "other home");
+  const rex = path.join(home, "bin/rex");
+  const pan = path.join(home, ".pan/bin/pan");
+  await Bun.write(rex, '#!/bin/sh\nshift 4\nexec "$@"\n');
+  await Bun.write(pan, '#!/bin/sh\nprintf "%s\\n" "$PAN_HOME" "$@" > "$HOME/call"\n');
+  await Bun.$`chmod +x ${rex} ${pan}`;
+  const run =
+    'import { openTarget } from "./desktop/native.ts"; await openTarget({kind:"rex",cwd:process.cwd(),id:"example"}, process.env.PAN_HOME)';
+  await Bun.$`${process.execPath} -e ${run}`
+    .cwd(root)
+    .env({
+      HOME: home,
+      PAN_HOME: custom,
+      PATH: path.dirname(rex) + ":/usr/bin:/bin",
+    })
+    .quiet();
+  expect(await Bun.file(path.join(home, "call")).text()).toBe(`${custom}\nopen\nexample\n`);
 });

@@ -41,6 +41,7 @@ function executable(name: string, home: string) {
   const directories = [
     process.env["PATH"],
     path.join(home, "bin"),
+    path.join(homedir(), ".pan/bin"),
     path.join(homedir(), ".local/bin"),
     path.join(homedir(), ".bun/bin"),
     "/opt/homebrew/bin",
