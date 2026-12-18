@@ -12,6 +12,7 @@ import { Lake } from "./lake.tsx";
 import type { Mood } from "./mascot.tsx";
 import { Panels } from "./panels.tsx";
 import { Sidebar } from "./sidebar.tsx";
+import { LinkHost } from "./thread-links.ts";
 import { Thread } from "./thread.tsx";
 import { Toolbar, ToolPanels } from "./toolbar.tsx";
 import { Workflows } from "./workflows.tsx";
@@ -136,21 +137,23 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
   const panels = { desk, controls, sessions, theme, onTheme: setTheme };
   const toggle = () => run("view.toggleSidebar");
   return (
-    <div className={visible ? "workspace" : "workspace wide"}>
-      <Sidebar {...sidebar} />
-      {overlay && (
-        <button className="backdrop" aria-label="close sidebar" type="button" onClick={toggle} />
-      )}
-      <main inert={overlay}>
-        <Bar desk={desk} onToggle={toggle} />
-        <Workflows desk={desk} />
-        <SessionPane desk={desk} {...project}>
-          <Content desk={desk} theme={theme} controls={controls} />
-        </SessionPane>
-      </main>
-      <ToolPanels desk={desk} />
-      {controls.panel && <Panels {...panels} panel={controls.panel} />}
-    </div>
+    <LinkHost value={desk}>
+      <div className={visible ? "workspace" : "workspace wide"}>
+        <Sidebar {...sidebar} />
+        {overlay && (
+          <button className="backdrop" aria-label="close sidebar" type="button" onClick={toggle} />
+        )}
+        <main inert={overlay}>
+          <Bar desk={desk} onToggle={toggle} />
+          <Workflows desk={desk} />
+          <SessionPane desk={desk} {...project}>
+            <Content desk={desk} theme={theme} controls={controls} />
+          </SessionPane>
+        </main>
+        <ToolPanels desk={desk} />
+        {controls.panel && <Panels {...panels} panel={controls.panel} />}
+      </div>
+    </LinkHost>
   );
 }
 

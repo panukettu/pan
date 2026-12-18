@@ -102,7 +102,10 @@ article:hover > .thread-author .thread-copy,
   accent-color: var(--mint);
 }
 .thread-md li > :is(ul, ol) {
-  margin-block: 0.15em;
+  margin-block: 0.3em;
+}
+.thread-md li:has(> :is(ul, ol)) + li {
+  margin-top: 0.8em;
 }
 .thread-md del {
   color: var(--dim);
@@ -174,6 +177,15 @@ article:hover > .thread-author .thread-copy,
   color: var(--blue);
   text-underline-offset: 3px;
   overflow-wrap: anywhere;
+}
+.thread-md button.link.source {
+  color: color-mix(in srgb, var(--blue) 68%, var(--dim));
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
+}
+.thread-md button.link.source:is(:hover, :focus-visible) {
+  color: var(--blue);
+  text-decoration: underline;
 }
 .thread-code {
   background: var(--side);

@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { editorArgv } from "../src/shared/env.ts";
-import type { Attachment, OpenTarget } from "./bridge.ts";
+import { sourceLocation, type Attachment, type OpenTarget } from "./bridge.ts";
 
 const formats = new Map([
   ["image/png", "png"],
@@ -46,6 +46,7 @@ function executable(name: string, home: string) {
     path.join(homedir(), ".bun/bin"),
     "/opt/homebrew/bin",
     "/usr/local/bin",
+    "/Applications/Visual Studio Code.app/Contents/Resources/app/bin",
     path.join(
       homedir(),
       "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS",
@@ -71,13 +72,31 @@ function command(target: OpenTarget, home: string) {
 }
 
 export async function openTarget(target: OpenTarget, home: string) {
-  const child = Bun.spawn(command(target, home), {
+  await launch(command(target, home), "could not open terminal");
+}
+
+export async function openSource(href: string, home: string) {
+  const location = sourceLocation(href);
+  if (!location) {
+    throw new Error("invalid file link");
+  }
+  const file = location.replace(/(?::\d+){1,2}$/u, "");
+  if (!(await Bun.file(file).exists())) {
+    throw new Error(`file not found · ${file}`);
+  }
+  const code = executable("code", home);
+  const args = file === location ? [code, file] : [code, "--goto", location];
+  await launch(args, "could not open VS Code");
+}
+
+async function launch(args: string[], error: string) {
+  const child = Bun.spawn(args, {
     stdin: "ignore",
     stdout: "ignore",
     stderr: "pipe",
   });
   const errors = await new Response(child.stderr).text();
   if ((await child.exited) !== 0) {
-    throw new Error(errors.trim() || "could not open terminal");
+    throw new Error(errors.trim() || error);
   }
 }

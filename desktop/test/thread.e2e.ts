@@ -392,8 +392,12 @@ test("Markdown resolves character references once outside code and automatic lin
     expect(await user.innerText()).not.toContain("[ref]:");
     const links = user.getByRole("button").and(user.locator(".link"));
     expect(await links.allTextContents()).toEqual(["a & b", url]);
-    expect(await links.first().getAttribute("data-url")).toBe("https://example.org/a?x=1&y=2");
-    expect(await links.last().getAttribute("data-url")).toBe(url);
+    await links.first().click();
+    await links.last().click();
+    expect(await page.evaluate(() => window.openedLinks)).toEqual([
+      "https://example.org/a?x=1&y=2",
+      url,
+    ]);
   });
 }, 15000);
 
@@ -495,5 +499,46 @@ test("long threads open at the latest reply, keep the scroll anchor and find the
     await page.getByText("1/1", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await log.getByText("chapter 0", { exact: true }).waitFor();
+  });
+}, 15000);
+
+test("review links show the short label and open the exact local source location", async () => {
+  await withDesk(async (page) => {
+    const file = "/Users/pk/.pan/worktrees/pan/long%20branch/desktop/sidebar.tsx";
+    const href = "vscode://file" + file + ":332:1";
+    const user = await sendMarkdown(
+      page,
+      [
+        "See [sidebar.tsx:332](" + href + ") and [`sidebar.tsx:94`](file://" + file + "#L94).",
+        "[command](vscode://command/example) [other](file://host/a.ts) [query](vscode://file/a.ts?x=y)",
+      ].join("\n"),
+    );
+    expect(await user.innerText()).toStartWith("See sidebar.tsx:332 and sidebar.tsx:94.");
+    const links = user.locator("button.link");
+    expect(await links.allTextContents()).toEqual(["sidebar.tsx:332", "sidebar.tsx:94"]);
+    expect(await links.first().getAttribute("title")).toContain(
+      "long branch/desktop/sidebar.tsx:332:1",
+    );
+    await links.first().click();
+    await links.last().press("Enter");
+    expect(await page.evaluate(() => window.openedLinks)).toEqual([
+      href,
+      "file://" + file + "#L94",
+    ]);
+  });
+}, 15000);
+
+test("remote reviews keep file labels compact without opening local files", async () => {
+  await withDesk(async (page) => {
+    await page.goto(page.url() + "&remote=studio-box");
+    await page.getByText("connected", { exact: true }).waitFor();
+    const user = await sendMarkdown(
+      page,
+      "[desk.ts:90](vscode://file/tmp/desk.ts:90:1) [docs](https://example.org)",
+    );
+    expect(await user.innerText()).not.toContain("vscode://");
+    expect(await user.locator("button.link").allTextContents()).toEqual(["docs"]);
+    await user.locator("button.link").click();
+    expect(await page.evaluate(() => window.openedLinks)).toEqual(["https://example.org"]);
   });
 }, 15000);

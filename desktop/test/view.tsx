@@ -17,9 +17,11 @@ interface Dock {
 declare global {
   interface Window {
     dock: Dock;
+    openedLinks: string[];
   }
 }
 
+window.openedLinks = [];
 const remote = new URLSearchParams(location.search).get("remote") ?? "";
 window.dock = {
   badge: "",
@@ -88,6 +90,9 @@ createRoot(document.body).render(
       copyText: async (text) => navigator.clipboard.writeText(text),
       reveal: async () => {},
       openTarget: async () => {},
+      openLink: async (url) => {
+        window.openedLinks.push(url);
+      },
     }}
     waiting={notifications.sync}
     remote={remote}

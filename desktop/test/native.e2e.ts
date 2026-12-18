@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cp, rename } from "node:fs/promises";
+import { chmod, cp, rename } from "node:fs/promises";
 import path from "node:path";
 
 import { Pan } from "../../src/core/pan.ts";
@@ -38,6 +38,9 @@ const timer = setInterval(async () => {
     return;
   }
   document.querySelector('[aria-label="close files"]').click();
+  document.querySelector('aside .row').click();
+  const link = await waitFor('.thread-history .user button.link');
+  link.click();
   const {cwd} = await view.rpc.request.project();
   void view.rpc.request.ask({text:"SLOW", keep:true, cwd});
   location.href = "views://desk/style.css";
@@ -84,6 +87,7 @@ async function launch(home: string, cwd: string, resize: boolean) {
       PAN_HOME: home,
       PAN_PROJECT: home,
       PAN_DESKTOP_HOST: "",
+      PATH: home + ":" + process.env["PATH"],
       RESIZE: resize ? "1" : "",
     },
     stdout: "inherit",
@@ -110,9 +114,16 @@ test.skipIf(process.platform !== "darwin")(
     try {
       await Bun.write(path.join(home, "daemon.json"), JSON.stringify({ port: daemon.port, token }));
       await Bun.write(path.join(home, "orchard.txt"), "plum trees");
-      await pan.start({ agents: [{ profile: "codex" }], text: "FAST", cwd: home });
+      const file = path.join(home, "plum tree.ts");
+      await Bun.write(file, "const plum = 1;");
+      const code = path.join(home, "code");
+      await Bun.write(code, '#!/bin/sh\nprintf "%s\\n" "$@" > "$PAN_HOME/opened"\n');
+      await chmod(code, 0o700);
+      const text = `FAST [tree.ts:1](vscode://file${encodeURI(file)}:1:7)`;
+      await pan.start({ agents: [{ profile: "codex" }], text, cwd: home });
       const first = await launch(home, cwd, true);
       expect(first.title).toBe("smoke:0");
+      expect(await Bun.file(path.join(home, "opened")).text()).toBe(`--goto\n${file}:1:7\n`);
       expect(world.sent).toHaveLength(2);
       expect(world.saved.size).toBe(1);
       const second = await launch(home, cwd, false);

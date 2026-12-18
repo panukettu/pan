@@ -2,8 +2,8 @@ import { decodeHTMLStrict } from "entities/decode";
 import { marked, type MarkedToken, type Token, type Tokens } from "marked";
 import { Fragment, memo, useContext, type ReactNode } from "react";
 
-import { webLink } from "./bridge.ts";
 import { Clipboard } from "./thread-clipboard.ts";
+import { useLink } from "./thread-links.ts";
 
 interface CopyProps {
   text: string;
@@ -98,17 +98,14 @@ function List({ ordered, start, items }: Tokens.List) {
 
 function Link({ href: destination, tokens, text, autolink }: Tokens.Link) {
   const href = autolink ? destination : decodeHTMLStrict(destination);
-  const label = autolink ? text : parts(tokens);
-  if (!webLink(href)) {
-    return (
-      <span className="link">
-        {label}
-        {text !== destination && ` (${href})`}
-      </span>
-    );
+  const { source, title, click } = useLink(href);
+  const content = autolink ? text : parts(tokens);
+  const label = source && text === destination ? source.split("/").at(-1) : content;
+  if (!click) {
+    return <span title={title}>{label}</span>;
   }
   return (
-    <button type="button" className="link" data-url={href} title={href}>
+    <button type="button" className={source ? "link source" : "link"} title={title} onClick={click}>
       {label}
     </button>
   );

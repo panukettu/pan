@@ -16,6 +16,7 @@ interface Native {
   connect: PanApi["profiles"];
   saveImage: (image: Attachment) => Promise<string>;
   copyText: (text: string) => Promise<void>;
+  openLink: (url: string) => Promise<void>;
   reveal: (path: string) => Promise<void>;
   openTarget: (target: OpenTarget) => Promise<void>;
 }
@@ -53,7 +54,7 @@ type Requests = {
 
 export interface Bridge {
   bun: RPCSchema<{
-    messages: { openLink: string; title: string; waiting: Waiting | null };
+    messages: { title: string; waiting: Waiting | null };
     requests: Requests & {
       readKeys: { params: undefined; response: KeyFile };
       saveKeys: { params: SaveKeys; response: KeyFile };
@@ -68,4 +69,23 @@ export interface Bridge {
 
 export function webLink(url: string) {
   return URL.canParse(url) && ["https:", "http:"].includes(new URL(url).protocol);
+}
+
+const SOURCE =
+  /^(?:vscode:\/\/file|file:\/\/)?(?<path>\/[^?#]+)(?:#L(?<line>\d+)(?:C(?<column>\d+))?)?$/iu;
+
+export function sourceLocation(href: string) {
+  const match = SOURCE.exec(href)?.groups;
+  if (!match?.["path"]) {
+    return null;
+  }
+  try {
+    const path = decodeURIComponent(match["path"]);
+    if (/^(?:\/\/)|[\\\p{Cc}]/u.test(path)) {
+      return null;
+    }
+    return [path, match["line"], match["column"]].filter(Boolean).join(":");
+  } catch {
+    return null;
+  }
 }

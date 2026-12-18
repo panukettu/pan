@@ -17,7 +17,7 @@ import { type Bridge, webLink } from "./bridge.ts";
 import { connectLocal, DesktopConnection } from "./connection.ts";
 import { keyStore } from "./keyfile.ts";
 import { isCommand } from "./keys.ts";
-import { openTarget, saveImage } from "./native.ts";
+import { openSource, openTarget, saveImage } from "./native.ts";
 import { Notifications } from "./notifications.ts";
 import { rememberFrame, windowFrame } from "./window-frame.ts";
 
@@ -92,11 +92,6 @@ const rpc = BrowserView.defineRPC<Bridge>({
       title: (title) => {
         window.setTitle(title);
       },
-      openLink: (url) => {
-        if (webLink(url)) {
-          Utils.openExternal(url);
-        }
-      },
     },
     requests: {
       connect: desktop.connect,
@@ -109,6 +104,16 @@ const rpc = BrowserView.defineRPC<Bridge>({
         return saveImage(home, image);
       },
       copyText: (text) => Utils.clipboardWriteText(text),
+      openLink: async (url) => {
+        if (webLink(url)) {
+          if (!Utils.openExternal(url)) {
+            throw new Error("could not open link");
+          }
+          return;
+        }
+        local();
+        await openSource(url, home);
+      },
       reveal: (file) => {
         local();
         Utils.showItemInFolder(file);

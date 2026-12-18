@@ -29,6 +29,7 @@ function actions(request: Requests) {
     discard: async (input) => request.discard(input, noDeadline),
     saveImage: async (input) => request.saveImage(input, noDeadline),
     copyText: async (input) => request.copyText(input, noDeadline),
+    openLink: async (input) => request.openLink(input, noDeadline),
     reveal: async (input) => request.reveal(input, noDeadline),
     openTarget: async (input) => request.openTarget(input, noDeadline),
     classify: async (input) => request.classify(input, noDeadline),

@@ -26,16 +26,6 @@ export const view = new Electroview({ rpc });
 
 document.addEventListener("dragover", (event) => event.preventDefault());
 document.addEventListener("drop", (event) => event.preventDefault());
-document.addEventListener("click", (event) => {
-  if (event.detail && globalThis.getSelection()?.toString()) {
-    return;
-  }
-  const link =
-    event.target instanceof Element && event.target.closest<HTMLButtonElement>("button[data-url]");
-  if (link && link.dataset["url"]) {
-    rpc.send.openLink(link.dataset["url"]);
-  }
-});
 
 const api: DesktopApi = {
   ...desktopRequests(rpc.request),
