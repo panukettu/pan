@@ -16,6 +16,7 @@ export const labels: Record<Command, string> = {
   "session.back": "go back",
   "session.forward": "go forward",
   "session.mark": "mark session",
+  "session.toggleChildren": "toggle sub-sessions",
   "session.archive": "archive or restore",
   "session.rename": "rename session",
   "session.color": "cycle session category color",
@@ -145,6 +146,9 @@ function shortcutKey(event: KeyboardEvent) {
   const { code, key, altKey } = event;
   if (code === "Space" || key === " ") {
     return "space";
+  }
+  if (altKey && key === "–") {
+    return "-";
   }
   if (altKey && /^(?:Key[A-Z]|Digit\d)$/u.test(code)) {
     return code.slice(-1).toLowerCase();

@@ -88,7 +88,11 @@ test("launch a coordinator from workflows and inspect mixed image results", asyn
       cwd: "/studio",
       worktree: "none",
     });
-    await page.getByRole("navigation").getByText("title codex").waitFor();
+    const sidebar = page.getByRole("navigation");
+    await sidebar.getByRole("button", { name: "show 1 sub-session" }).waitFor();
+    expect(await sidebar.getByText("title codex").count()).toBe(0);
+    await page.keyboard.press("Alt+Minus");
+    await sidebar.getByText("title codex").waitFor();
     await enter(page, "/img apples");
     const results = page.getByRole("region", { name: "workflow results" });
     await results.getByText("/studio/apples.png").waitFor();

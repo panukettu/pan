@@ -223,24 +223,35 @@ test("curation files a single proposal, skips children and filed roots, and keep
   });
 }, 15000);
 
-test("parent selection reopens a collapsed subtree and rows keep provider indicators", async () => {
+test("parent selection leaves sub-sessions folded and option-minus toggles them from the composer", async () => {
   await withDesk(async (page, pan) => {
     await seed(pan);
     const parent = row(page, "root work");
+    const child = row(page, "sub work");
     await parent.click();
-    await row(page, "sub work").waitFor();
-    await list(page).getByRole("button", { name: "hide 1 sub-session" }).click();
-    expect(await row(page, "sub work").count()).toBe(0);
+    await heading(page, "root work");
+    expect(await parent.getAttribute("aria-expanded")).toBe("false");
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.fill("a draft");
+    await message.press("Alt+Minus");
+    await child.waitFor();
+    await message.dispatchEvent("keydown", { key: "–", code: "Slash", altKey: true });
+    await child.waitFor({ state: "hidden" });
+    expect(await message.inputValue()).toBe("a draft");
+    await row(page, "solo work").click();
     await parent.click();
-    await row(page, "sub work").waitFor();
-    await parent.click();
-    expect(await row(page, "sub work").count()).toBe(0);
-    await parent.click();
-    await row(page, "sub work").waitFor();
+    expect(await parent.getAttribute("aria-expanded")).toBe("false");
+    await list(page).getByRole("button", { name: "show 1 sub-session" }).click();
+    await child.waitFor();
     const borders = await list(page)
       .locator(".row")
       .evaluateAll((rows) => rows.map((r) => getComputedStyle(r).borderLeftColor));
     expect(new Set(borders).size).toBe(3);
+    await child.click();
+    await heading(page, "sub work");
+    await page.keyboard.press("Alt+Minus");
+    await heading(page, "root work");
+    expect(await parent.getAttribute("aria-expanded")).toBe("false");
     await page.waitForFunction(
       () => document.querySelector<HTMLImageElement>(".brand img")?.naturalWidth,
     );
@@ -251,6 +262,7 @@ test("category commands reveal the results and a neutral category keeps its tree
   await withDesk(async (page, pan) => {
     const { solo } = await seed(pan);
     await row(page, "root work").click();
+    await list(page).getByRole("button", { name: "show 1 sub-session" }).click();
     const neutral = await list(page)
       .locator(".guide")
       .evaluate((line) => getComputedStyle(line).borderLeftColor);

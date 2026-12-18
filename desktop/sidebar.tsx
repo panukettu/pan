@@ -122,13 +122,13 @@ function derive({ snap, shelf, view, filter, open, now }: DeriveSpec): Derived {
   const rows = [
     ...list.categories.flatMap((c) => (open.has(folderKey(c.name)) ? c.rows : [])),
     ...sections.flatMap((s) => s.rows),
-  ].map((r) => r.session.id);
+  ];
   const grouped = groups.flatMap((g) =>
     g.sessionIds.filter((id) => byId.get(id)?.archived === false),
   );
-  const order = view === "groups" ? [...new Set(grouped)] : rows;
+  const order = view === "groups" ? [...new Set(grouped)] : rows.map((r) => r.session.id);
   const waiting = new Set(snap.pending.map((p) => p.sessionId));
-  return { list, sections, groups, order, waiting, byId };
+  return { list, sections, groups, rows, order, waiting, byId };
 }
 
 /** On a new selection: show its view, open its ancestors and category, and scroll to it. */
@@ -143,9 +143,6 @@ function useFollow(ctx: Ctx) {
     }
     const up = ancestors(ctx.snap.sessions, selected);
     const name = ctx.shelf.categories[up.at(-1) ?? selected];
-    if (session.orchestrator) {
-      up.push(selected);
-    }
     ctx.reveal(name ? [...up, folderKey(name)] : up);
     requestAnimationFrame(() =>
       document

@@ -13,6 +13,7 @@
   "session.back": "Cmd+[",
   "session.forward": "Cmd+]",
   "session.mark": "Opt+Space",
+  "session.toggleChildren": "Opt+-",
   "session.archive": "Opt+D",
   "session.rename": "",
   "session.color": "",

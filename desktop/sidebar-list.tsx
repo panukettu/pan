@@ -120,8 +120,21 @@ function destinations(ctx: Ctx, ids: string[]): MenuItem[] {
   ];
 }
 
+function foldItems(ctx: Ctx, row: TreeRow): MenuItem[] {
+  if (!row.descendants.length) {
+    return [];
+  }
+  return [
+    {
+      label: `${row.open ? "hide" : "show"} sub-sessions`,
+      hint: hint(ctx.bindings["session.toggleChildren"]),
+      run: () => ctx.toggle(row.session.id),
+    },
+  ];
+}
+
 function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
-  const { session, descendants, open } = row;
+  const { session } = row;
   const ids = targetsOf(ctx, session.id);
   const many = ids.length > 1 ? ` ${ids.length}` : "";
   const keys = ctx.bindings;
@@ -144,9 +157,7 @@ function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
             run: () => void curate(ctx, { filter: "", ids }),
           },
         ]),
-    ...(descendants.length
-      ? [{ label: `${open ? "hide" : "show"} sub-sessions`, run: () => ctx.toggle(session.id) }]
-      : []),
+    ...foldItems(ctx, row),
     { label: "copy id", run: () => void copyId(ctx, session.id) },
     {
       label: `${archived ? "restore" : "archive"}${many}`,
@@ -214,18 +225,6 @@ function Fold({ ctx, row }: CtxProps & { row: TreeRow }) {
   );
 }
 
-function selectRow(ctx: Ctx, row: TreeRow) {
-  const { id } = row.session;
-  if (row.descendants.length) {
-    if (ctx.snap.selected === id) {
-      ctx.toggle(id);
-      return;
-    }
-    ctx.toggle(id, true);
-  }
-  ctx.onSelect(id);
-}
-
 function Subtitle({ ctx, row }: CtxProps & { row: TreeRow }) {
   const { session } = row;
   const folders = ctx.shelf.categorized && ctx.view === "sessions";
@@ -258,7 +257,7 @@ function Row({ ctx, row }: CtxProps & { row: TreeRow }) {
       data-marked={marked || undefined}
       aria-current={ctx.snap.selected === id}
       title={tooltip(session)}
-      onClick={() => selectRow(ctx, row)}
+      onClick={() => ctx.onSelect(id)}
       onKeyDown={(event) => listKeys(ctx, event)}
       onContextMenu={(event) => openMenu(ctx, event, title(session), sessionItems(ctx, row))}
     >
@@ -428,7 +427,11 @@ function rowKey(ctx: Ctx, event: React.KeyboardEvent, current: HTMLButtonElement
   if (event.key === " " && id) {
     event.preventDefault();
     toggleMarks(ctx, [id]);
-  } else if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && key) {
+  } else if (
+    ["ArrowRight", "ArrowLeft"].includes(event.key) &&
+    key &&
+    current.hasAttribute("aria-expanded")
+  ) {
     event.preventDefault();
     ctx.toggle(key, event.key === "ArrowRight");
   }

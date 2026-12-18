@@ -18,6 +18,7 @@ import {
   type ListView,
   type Section,
   type Shelf,
+  type TreeRow,
 } from "./sidebar-model.ts";
 
 export type Snap = Pick<
@@ -29,6 +30,7 @@ export interface Derived {
   list: Listing;
   sections: Section[];
   groups: Group[];
+  rows: TreeRow[];
   /** session ids as the list shows them, top to bottom */
   order: string[];
   waiting: Set<string>;
@@ -389,6 +391,23 @@ function step(ctx: Ctx, delta: number) {
   }
 }
 
+function toggleChildren(ctx: Ctx) {
+  if (ctx.view === "groups") {
+    return;
+  }
+  const row = ctx.derived.rows.find(({ session }) => session.id === ctx.snap.selected);
+  if (!row) {
+    return;
+  }
+  const { id, parentId } = row.session;
+  if (row.descendants.length) {
+    ctx.toggle(id);
+  } else if (row.depth && parentId) {
+    ctx.toggle(parentId, false);
+    ctx.onSelect(parentId);
+  }
+}
+
 function markFocused(ctx: Ctx) {
   const { selected } = ctx.desk.snapshot();
   const folder = document.activeElement?.closest<HTMLButtonElement>("aside button[data-category]")
@@ -417,6 +436,7 @@ export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => vo
     "session.next": () => step(ctx, 1),
     "session.previous": () => step(ctx, -1),
     "session.mark": () => markFocused(ctx),
+    "session.toggleChildren": () => toggleChildren(ctx),
     "session.waiting": () => {
       ctx.setMenu(null);
       ctx.setAsk(null);
