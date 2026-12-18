@@ -103,7 +103,7 @@ function walk(
   seen: Set<string>,
 ): TreeRow[] {
   seen.add(session.id);
-  const descendants = descendantsOf(session.id, children, new Set(seen));
+  const descendants = descendantsOf(session.id, children);
   const self = { session, depth, descendants, open: open.has(session.id) };
   if (!self.open) {
     return [self];
@@ -127,35 +127,42 @@ interface ListSpec {
   now: number;
 }
 
-function folders(shown: SessionInfo[], roots: SessionInfo[], shelf: Shelf, open: Set<string>) {
-  const placed = Map.groupBy(roots, (s) => shelf.categories[s.id] ?? "");
+function folders(rows: TreeRow[], shelf: Shelf) {
+  let name = "";
+  const placed = Map.groupBy(rows, (row) => {
+    if (row.depth === 0) {
+      name = shelf.categories[row.session.id] ?? "";
+    }
+    return name;
+  });
   const categories = [...placed]
-    .filter(([name]) => name)
-    .map(([name, members]) => ({
-      name,
-      members,
-      rows: tree(shown, open, members),
-      updatedAt: Math.max(...members.map((m) => m.updatedAt)),
-    }))
+    .filter(([category]) => category)
+    .map(([category, items]) => {
+      const members = items.filter((row) => row.depth === 0).map((row) => row.session);
+      return {
+        name: category,
+        members,
+        rows: items,
+        updatedAt: Math.max(...members.map((m) => m.updatedAt)),
+      };
+    })
     .toSorted((a, b) => b.updatedAt - a.updatedAt);
-  return { categories, loose: placed.get("") ?? [] };
+  return { categories, rows: placed.get("") ?? [] };
 }
 
 export function listing({ sessions, view, filter, shelf, open, now }: ListSpec): Listing {
-  const shown = filtered(sessions, view, filter, now);
-  const total = tree(
-    sessions.filter((s) => inView(view, s)),
-    open,
-  ).length;
-  const roots = rootsOf(shown);
+  const rows = tree(filtered(sessions, view, filter, now), open);
+  const total = filter
+    ? tree(
+        sessions.filter((s) => inView(view, s)),
+        open,
+      ).length
+    : rows.length;
+  const counts = { total, shown: rows.length };
   if (!shelf.categorized || view !== "sessions") {
-    const rows = tree(shown, open, roots);
-    return { categories: [], rows, total, shown: rows.length };
+    return { categories: [], rows, ...counts };
   }
-  const { categories, loose } = folders(shown, roots, shelf, open);
-  const rows = tree(shown, open, loose);
-  const count = categories.reduce((sum, c) => sum + c.rows.length, rows.length);
-  return { categories, rows, total, shown: count };
+  return { ...folders(rows, shelf), ...counts };
 }
 
 function bucket(session: SessionInfo, now: number): Section["key"] {

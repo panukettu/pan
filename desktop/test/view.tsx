@@ -63,6 +63,22 @@ async function connectProfiles() {
   return client.profiles();
 }
 
+async function branch(cwd: string) {
+  if (cwd === "/studio") {
+    return { branch: "feature/mint", dirty: false, ahead: 0, behind: 0, upstream: false };
+  }
+  if (cwd.includes("/worktrees/")) {
+    return {
+      branch: "pan/main/codex/12-12/02-23",
+      dirty: true,
+      ahead: 3,
+      behind: 1,
+      upstream: true,
+    };
+  }
+  return null;
+}
+
 createRoot(document.body).render(
   <App
     api={{
@@ -76,11 +92,7 @@ createRoot(document.body).render(
     waiting={notifications.sync}
     remote={remote}
     keys={keys}
-    branch={async (cwd) =>
-      cwd === "/studio"
-        ? { branch: "feature/mint", dirty: false, ahead: 0, behind: 0, upstream: false }
-        : null
-    }
+    branch={branch}
     folder={async () => {
       await new Promise((resolve) =>
         globalThis.addEventListener("folder-picked", resolve, { once: true }),

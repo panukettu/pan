@@ -398,6 +398,9 @@
   color: var(--mint);
   font-size: 12px;
 }
+.compose .send[aria-busy="true"] {
+  animation: composer-pulse 1.2s ease-in-out infinite;
+}
 .compose[data-drop] {
   outline: 1px dashed var(--mint);
   outline-offset: -6px;
@@ -433,42 +436,47 @@ main {
   min-height: var(--prompt-height);
 }
 :root:not([data-layout="panel"]) .command > .tool {
-  align-self: end;
-  margin-bottom: calc((var(--prompt-height) - 28px) / 2);
+  margin-top: calc((var(--prompt-height) - 28px) / 2);
 }
 [data-layout="terminal"] .compose .send {
-  margin-bottom: calc((var(--prompt-height) - 38px) / 2);
+  margin-top: calc((var(--prompt-height) - 38px) / 2);
 }
 [data-layout="compact"] .compose {
   display: flex;
   align-items: flex-start;
-  flex-direction: row;
+  flex-wrap: wrap;
   margin: 0 var(--gutter) 10px;
   padding: 7px 0 0;
-  gap: 12px;
+  gap: 0 12px;
   border-top: 1px solid var(--line);
 }
 [data-layout="compact"] .compose:focus-within {
   border-color: color-mix(in srgb, var(--mint) 38%, var(--line));
 }
 [data-layout="compact"] .location {
-  min-height: 38px;
-  max-width: 32%;
-  gap: 5px;
+  min-height: var(--prompt-height);
+  max-width: 100%;
+  gap: 8px;
 }
+.location .short-label,
+[data-layout="compact"] .location .full-label,
 [data-layout="compact"] .location time {
   display: none;
+}
+[data-layout="compact"] .location .short-label {
+  display: inline;
 }
 [data-layout="compact"] .branch::before {
   display: none;
 }
 [data-layout="compact"] .command {
+  flex: 1 1 calc(260px + 22ch);
   gap: 8px;
 }
 [data-layout="compact"] .compose .send {
   width: 32px;
   height: 32px;
-  margin-bottom: calc((var(--prompt-height) - 32px) / 2);
+  margin-top: calc((var(--prompt-height) - 32px) / 2);
   border-radius: 7px;
 }
 [data-layout="panel"] .compose {
@@ -512,14 +520,18 @@ main {
   height: 32px;
 }
 @container (max-width:620px) {
-  [data-layout="compact"] .compose,
+  [data-layout="compact"] .command {
+    flex-basis: 100%;
+  }
   [data-layout="terminal"] .compose:not(.git) {
     flex-direction: column;
     gap: 0;
   }
-  [data-layout="compact"] .location,
   [data-layout="terminal"] .compose:not(.git) .location {
     max-width: 100%;
+  }
+  [data-layout="compact"] .location,
+  [data-layout="terminal"] .compose:not(.git) .location {
     min-height: 26px;
   }
   .command {

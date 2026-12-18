@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 import type { Group, SessionInfo } from "../src/client/client.ts";
 import { ago, tildify } from "../src/shared/format.ts";
 import { title } from "./desk.ts";
@@ -282,7 +284,22 @@ interface ItemProps extends CtxProps {
   indent?: number;
 }
 
-function Item({ ctx, row, indent = 0 }: ItemProps) {
+function sameItem(before: ItemProps, after: ItemProps) {
+  const { ctx, row, indent } = before;
+  const next = after.ctx;
+  const { id } = row.session;
+  return (
+    row === after.row &&
+    indent === after.indent &&
+    ctx.derived === next.derived &&
+    ctx.snap.marked === next.snap.marked &&
+    ctx.bindings === next.bindings &&
+    ctx.onSelect === next.onSelect &&
+    (ctx.snap.selected === id) === (next.snap.selected === id)
+  );
+}
+
+function SessionItem({ ctx, row, indent = 0 }: ItemProps) {
   const depth = row.depth + indent;
   return (
     <div className="item" style={{ paddingLeft: depth * 14 }}>
@@ -293,6 +310,8 @@ function Item({ ctx, row, indent = 0 }: ItemProps) {
     </div>
   );
 }
+
+const Item = memo(SessionItem, sameItem);
 
 function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
   const key = folderKey(block.name);

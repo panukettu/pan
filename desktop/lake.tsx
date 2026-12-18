@@ -211,22 +211,39 @@ interface LakeProps {
   theme: string;
 }
 
+function landscape(paint: Paint) {
+  const colors = getComputedStyle(document.documentElement);
+  sky(paint, colors.getPropertyValue("--blue").trim());
+  atmosphere(paint);
+  ridges(paint);
+  cabin(paint);
+  water(paint);
+  ripples(paint);
+  pines(paint);
+  shore(paint, colors.getPropertyValue("--base").trim());
+}
+
+let backdrop: { theme: string; canvas: HTMLCanvasElement } | undefined;
+
+function background(theme: string) {
+  if (backdrop?.theme === theme) {
+    return backdrop.canvas;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 384;
+  canvas.height = 128;
+  const paint = canvas.getContext("2d");
+  if (paint) {
+    landscape(paint);
+    backdrop = { theme, canvas };
+  }
+  return canvas;
+}
+
 function LakeView({ mood, theme }: LakeProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
-    const paint = canvas.current?.getContext("2d");
-    if (!paint) {
-      return;
-    }
-    const colors = getComputedStyle(document.documentElement);
-    sky(paint, colors.getPropertyValue("--blue").trim());
-    atmosphere(paint);
-    ridges(paint);
-    cabin(paint);
-    water(paint);
-    ripples(paint);
-    pines(paint);
-    shore(paint, colors.getPropertyValue("--base").trim());
+    canvas.current?.getContext("2d")?.drawImage(background(theme), 0, 0);
   }, [theme]);
   return (
     <div className="scene" aria-hidden="true">

@@ -524,3 +524,70 @@ test("the session title stays readable beside waiting controls at large type", a
     expect(stop!.y + stop!.height / 2).toBeCloseTo(send!.y + send!.height / 2, 0);
   });
 }, 15000);
+
+test("a slow launch leaves other sessions editable and never steals the selection", async () => {
+  await withDesk(async (page, pan) => {
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "FAST original" });
+    const start = pan.start.bind(pan);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    pan.start = async (request) => {
+      await gate;
+      return start(request);
+    };
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST background");
+    await input.press("Enter");
+    try {
+      await page.getByText("title claude").click();
+      await page.getByText("claude heard: FAST original").waitFor();
+      expect(await input.isEditable()).toBe(true);
+      await input.fill("FAST next");
+      await input.press("Enter");
+      await page.getByText("claude heard: FAST next").waitFor();
+    } finally {
+      release();
+    }
+    await page.locator("aside").getByText("title codex").waitFor();
+    await page.getByText("claude heard: FAST next").waitFor();
+  });
+}, 15000);
+
+test("a pending broadcast protects every recipient when switching sessions", async () => {
+  await withDesk(async (page, pan) => {
+    await pan.start({
+      agents: [{ profile: "claude" }, { profile: "codex" }],
+      cwd: "/studio",
+      text: "FAST pair",
+    });
+    const send = pan.send.bind(pan);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    pan.send = async (request) => {
+      await gate;
+      return send(request);
+    };
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    const sidebar = page.locator("aside");
+    await sidebar.getByText("title claude").click();
+    await page.keyboard.press("Alt+Space");
+    await sidebar.getByText("title codex").click();
+    await page.keyboard.press("Alt+Space");
+    await sidebar.getByText("2 marked").waitFor();
+    await input.fill("FAST team");
+    await input.press("Enter");
+    try {
+      await sidebar.getByText("title claude").click();
+      await page.getByText("claude heard: FAST pair").waitFor();
+      expect(await input.isEditable()).toBe(false);
+    } finally {
+      release();
+    }
+    await page.getByText("claude heard: FAST team").waitFor();
+    await input.fill("another draft");
+  });
+}, 15000);

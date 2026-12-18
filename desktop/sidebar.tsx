@@ -80,7 +80,7 @@ function useOpen() {
 
 function useUi(saved: string) {
   const [view, setView] = useState<ListView>("sessions");
-  const [filter, setFilter] = useState(saved);
+  const [query, setQuery] = useState(saved);
   const [ask, setAsk] = useState<AskSpec | null>(null);
   const [menu, setMenu] = useState<MenuSpec | null>(null);
   const [notice, setNotice] = useState("");
@@ -90,8 +90,9 @@ function useUi(saved: string) {
   return {
     view,
     setView,
-    filter,
-    setFilter,
+    query,
+    filter: query.trim() || saved,
+    setFilter: setQuery,
     ask,
     setAsk,
     menu,
@@ -104,8 +105,7 @@ function useUi(saved: string) {
   };
 }
 
-interface DeriveSpec {
-  snap: Snap;
+interface DeriveSpec extends Pick<Snap, "sessions" | "groups" | "pending"> {
   shelf: Shelf;
   view: ListView;
   filter: string;
@@ -113,12 +113,12 @@ interface DeriveSpec {
   now: number;
 }
 
-function derive({ snap, shelf, view, filter, open, now }: DeriveSpec): Derived {
-  const { sessions } = snap;
+function derive(spec: DeriveSpec): Derived {
+  const { sessions, shelf, view, filter, open, now } = spec;
   const list = listing({ sessions, view, filter, shelf, open, now });
   const sections = sectioned(list.rows, now);
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  const groups = view === "groups" ? visibleGroups(snap.groups, sessions, filter, now) : [];
+  const groups = view === "groups" ? visibleGroups(spec.groups, sessions, filter, now) : [];
   const rows = [
     ...list.categories.flatMap((c) => (open.has(folderKey(c.name)) ? c.rows : [])),
     ...sections.flatMap((s) => s.rows),
@@ -127,7 +127,7 @@ function derive({ snap, shelf, view, filter, open, now }: DeriveSpec): Derived {
     g.sessionIds.filter((id) => byId.get(id)?.archived === false),
   );
   const order = view === "groups" ? [...new Set(grouped)] : rows.map((r) => r.session.id);
-  const waiting = new Set(snap.pending.map((p) => p.sessionId));
+  const waiting = new Set(spec.pending.map((p) => p.sessionId));
   return { list, sections, groups, rows, order, waiting, byId };
 }
 
@@ -166,15 +166,15 @@ function useArchiveMarks({ desk, derived, snap, view }: Ctx) {
 }
 
 function useSidebar(snap: SidebarProps): Ctx {
-  const { desk, onSelect, bindings } = snap;
+  const { desk, onSelect, bindings, sessions, groups, pending } = snap;
   const now = useNow();
   const { shelf, update, latest } = useShelf(snap.remote);
-  const ui = useUi(shelf.filter);
+  const ui = useUi(shelf.filter.trim());
   const { open, toggle, reveal } = useOpen();
   const { view, filter } = ui;
   const derived = useMemo(
-    () => derive({ snap, shelf, view, filter, open, now }),
-    [snap, shelf, view, filter, open, now],
+    () => derive({ sessions, groups, pending, shelf, view, filter, open, now }),
+    [sessions, groups, pending, shelf, view, filter, open, now],
   );
   const ctx: Ctx = {
     ...ui,
@@ -231,7 +231,7 @@ interface CtxProps {
 }
 
 function DefaultChip({ ctx }: CtxProps) {
-  const saved = ctx.shelf.filter;
+  const saved = ctx.shelf.filter.trim();
   const { filter } = ctx;
   if (filter && filter !== saved) {
     return (
@@ -239,7 +239,7 @@ function DefaultChip({ ctx }: CtxProps) {
         type="button"
         className="chip"
         aria-label="save as default"
-        title="start with this filter"
+        title="save as default"
         onClick={() => ctx.update((shelf) => ({ ...shelf, filter }))}
       >
         save
@@ -254,8 +254,11 @@ function DefaultChip({ ctx }: CtxProps) {
       type="button"
       className="chip on"
       aria-label="clear default"
-      title="the list starts with this filter · clear it"
-      onClick={() => ctx.update((shelf) => ({ ...shelf, filter: "" }))}
+      title="clear default"
+      onClick={() => {
+        ctx.update((shelf) => ({ ...shelf, filter: "" }));
+        ctx.setFilter("");
+      }}
     >
       default ×
     </button>
@@ -271,7 +274,7 @@ function Filter({ ctx }: CtxProps) {
         type="search"
         placeholder="filter sessions"
         spellCheck={false}
-        value={ctx.filter}
+        value={ctx.query}
         onChange={(event) => ctx.setFilter(event.target.value)}
       />
     </label>
@@ -289,16 +292,13 @@ function counts({ view, derived }: Ctx, tab: ListView) {
     : "";
 }
 
-/** Only while filtering: how many of the view's sessions it shows. */
 function Shown({ ctx }: CtxProps) {
-  const text = ctx.filter.trim();
-  if (!text || ctx.view === "groups") {
-    return null;
-  }
+  const text = ctx.filter;
   const { shown, total } = ctx.derived.list;
+  const count = ctx.view === "groups" ? ctx.derived.groups.length : `${shown}/${total}`;
   return (
     <p className="shown trim" title={text}>
-      {`${shown}/${total} · ${text}`}
+      {`${count} · ${text}`}
     </p>
   );
 }

@@ -279,3 +279,47 @@ test("remote image paths paste as text", async () => {
     expect(allowed).toBe(true);
   });
 }, 15000);
+
+test("terminal keeps send and interrupt aligned with the first line of a long draft", async () => {
+  await withDesk(async (page) => {
+    await enter(page, "PERMIT");
+    const stop = page.getByRole("button", { name: "interrupt", exact: true });
+    await stop.waitFor();
+    await input(page).fill("a long message\n".repeat(12));
+    const prompt = (await page.locator(".chevron").boundingBox())!;
+    expect((await input(page).boundingBox())!.height).toBeGreaterThan(prompt.height * 2);
+    for (const control of [stop, page.getByRole("button", { name: "send", exact: true })]) {
+      const box = (await control.boundingBox())!;
+      expect(box.y + box.height / 2).toBeCloseTo(prompt.y + prompt.height / 2, 0);
+    }
+  });
+}, 15000);
+
+test("compact keeps the workspace, worktree branch and draft readable together", async () => {
+  await withDesk(async (page, pan) => {
+    const cwd = "/Users/pk/.pan/worktrees/pan/main-codex-12-12-02-23";
+    await pan.start({ agents: [{ profile: "codex" }], cwd, text: "FAST mint" });
+    await page.locator("aside .row").first().click();
+    const folder = page.locator(".compose .path");
+    const branch = page.locator(".compose .branch");
+    await branch.waitFor();
+    expect(await folder.innerText()).toContain("main-codex-12-12-02-23");
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "compact", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await input(page).fill("check the branch");
+    expect(await folder.innerText()).toBe("pan");
+    expect(await folder.getAttribute("title")).toBe(cwd);
+    expect(await branch.innerText()).toContain("codex/12-12/02-23");
+    expect(await branch.getAttribute("title")).toContain("pan/main/codex/12-12/02-23");
+    for (const width of [1152, 900, 810]) {
+      await page.setViewportSize({ width, height: 680 });
+      expect((await input(page).boundingBox())!.width).toBeGreaterThan(180);
+      expect(
+        await page
+          .locator(".location .trim")
+          .evaluateAll((labels) => labels.every((el) => el.scrollWidth <= el.clientWidth + 1)),
+      ).toBe(true);
+    }
+  });
+}, 15000);

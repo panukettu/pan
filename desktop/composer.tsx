@@ -163,7 +163,7 @@ function Input({ c }: { c: Composer }) {
       aria-controls={rows.length ? SUGGESTIONS_ID : undefined}
       spellCheck={!isCommand(entry.text)}
       value={entry.text}
-      readOnly={c.desk.snapshot().busy}
+      readOnly={c.desk.sending()}
       onChange={(event) => {
         c.setText(event.target.value);
         c.setRecall(NO_RECALL);
@@ -245,6 +245,7 @@ function SendButton({ c }: { c: Composer }) {
         className="send"
         disabled={!canSend(c)}
         aria-label="send"
+        aria-busy={desk.sending()}
         onClick={() => void submit(c)}
       >
         <Icon name="send" size={22} />

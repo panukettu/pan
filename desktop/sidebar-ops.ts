@@ -45,6 +45,7 @@ export interface Ctx {
   update: (change: (shelf: Shelf) => Shelf) => void;
   view: ListView;
   setView: (view: ListView | ((view: ListView) => ListView)) => void;
+  query: string;
   filter: string;
   setFilter: (filter: string) => void;
   open: Set<string>;
@@ -360,7 +361,7 @@ function focusFilter(ctx: Ctx) {
     }
     ctx.setAsk({
       title: "filter sessions",
-      value: ctx.filter,
+      value: ctx.query,
       placeholder: 'codex 2d "phrase" 10',
       submit: ctx.setFilter,
     });

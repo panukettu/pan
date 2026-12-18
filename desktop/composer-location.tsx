@@ -30,14 +30,52 @@ function gitMarks(info: GitInfo) {
   return { marks: marks.filter(Boolean).join(" "), about: about.filter(Boolean).join(" · ") };
 }
 
+interface LabelProps {
+  full: string;
+  short: string;
+}
+
+function LocationLabel({ full, short }: LabelProps) {
+  if (full === short) {
+    return (
+      <span className="trim">
+        <bdi dir="ltr">{full}</bdi>
+      </span>
+    );
+  }
+  return (
+    <span className="trim">
+      <bdi dir="ltr" className="full-label">
+        {full}
+      </bdi>
+      <bdi dir="ltr" className="short-label">
+        {short}
+      </bdi>
+    </span>
+  );
+}
+
+function compactFolder(path: string) {
+  const tree =
+    /\/worktrees\/(?<repo>[^/]+)\/[^/]+-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?(?<suffix>\/.*)?$/u.exec(
+      path,
+    )?.groups;
+  if (tree) {
+    return tree["repo"] + (tree["suffix"] ?? "");
+  }
+  return path.split("/").at(-1) || path;
+}
+
 function Branch({ info }: { info: GitInfo }) {
   const { marks, about } = gitMarks(info);
+  const short = info.branch.replace(
+    /^pan\/.+\/(?<tail>[^/]+\/\d{2}-\d{2}\/\d{2}-\d{2}(?:-\d+)?)$/u,
+    "$<tail>",
+  );
   return (
     <span className="branch" title={about}>
       <Icon name="branch" size={15} />
-      <span className="trim">
-        <bdi dir="ltr">{info.branch}</bdi>
-      </span>
+      <LocationLabel full={info.branch} short={short} />
       {marks && <span className="git-marks">{marks}</span>}
     </span>
   );
@@ -91,9 +129,7 @@ function FolderLabel({ c, path }: { c: Composer; path: string }) {
     <>
       <Icon name="folder" size={16} />
       {remote && <span className="host">{remote}</span>}
-      <span className="trim">
-        <bdi dir="ltr">{shown}</bdi>
-      </span>
+      <LocationLabel full={shown} short={compactFolder(shown)} />
     </>
   );
 }

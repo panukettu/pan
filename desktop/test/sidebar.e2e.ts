@@ -145,11 +145,23 @@ test("filter syntax, saved default, groups and group marks", async () => {
     expect(await row(page, "root work").count()).toBe(0);
     await page.getByText(/^2\/4 /).waitFor();
     await page.getByRole("button", { name: "save as default" }).click();
+    await search.fill("");
+    expect(await row(page, "root work").count()).toBe(0);
+    await search.fill("codex");
+    await row(page, "root work").waitFor();
+    await search.press("Escape");
+    expect(await search.inputValue()).toBe("");
+    await row(page, "solo work").waitFor();
+    expect(await row(page, "root work").count()).toBe(0);
+    await page.getByText(/^2\/4 · agy/).waitFor();
+    await page.getByRole("button", { name: "groups", exact: true }).click();
+    expect(await page.locator("aside .shown").isVisible()).toBe(true);
+    expect(await page.locator("aside .shown").innerText()).toContain("agy");
     await page.reload();
     await page.getByText("connected", { exact: true }).waitFor();
     expect(await page.getByRole("searchbox").inputValue()).toBe("agy");
     await page.getByRole("button", { name: "clear default" }).click();
-    await page.getByRole("searchbox").fill("");
+    expect(await search.inputValue()).toBe("");
     await row(page, "root work").waitFor();
 
     await page.getByRole("button", { name: "groups", exact: true }).click();

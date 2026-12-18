@@ -39,9 +39,9 @@ function hasTarget(c: Composer) {
 }
 
 export function canSend(c: Composer) {
-  const { busy, connection } = c.desk.snapshot();
+  const { connection } = c.desk.snapshot();
   const content = Boolean(c.entry.text.trim() || c.entry.images.length);
-  const ready = !busy && !c.sending && connection === "connected";
+  const ready = !c.desk.sending() && !c.sending && connection === "connected";
   return ready && content && hasTarget(c) && canWrite(c);
 }
 

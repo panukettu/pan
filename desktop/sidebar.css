@@ -149,8 +149,19 @@ aside .folder .glyph {
 aside .row[data-marked] {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
+aside .row.working {
+  --activity: #ffb573;
+}
+aside .row.working:has(.status.waiting) {
+  --activity: #c387ff;
+}
 aside .row.working:not([aria-current="true"]) {
-  background: color-mix(in srgb, #ffb573 5%, transparent);
+  background: color-mix(in srgb, var(--activity) 13%, var(--side));
+}
+aside .row.working .status {
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--activity) 18%, transparent);
 }
 aside .row .sr {
   position: absolute;
@@ -393,6 +404,17 @@ aside .row {
 }
 aside .row[aria-current="true"] {
   border-color: var(--provider);
+  background: color-mix(in srgb, var(--provider) 21%, var(--side));
+  box-shadow:
+    inset 2px 0 var(--provider),
+    inset 0 0 0 1px color-mix(in srgb, var(--provider) 46%, transparent);
+}
+aside .row[aria-current="true"] .name {
+  color: color-mix(in srgb, var(--provider) 45%, white);
+  font-weight: max(600, var(--sidebar-weight));
+}
+aside .row[aria-current="true"] :is(small, time) {
+  color: var(--ink);
 }
 aside .category:not([data-tint="none"]) .guide {
   border-color: color-mix(in srgb, var(--category) 55%, transparent);

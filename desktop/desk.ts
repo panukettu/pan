@@ -37,7 +37,7 @@ interface State {
   detail: SessionDetail | null;
   connection: "connecting" | "connected" | "offline" | "reconnecting";
   error: string;
-  busy: boolean;
+  sending: Set<string>;
   responding: boolean;
 }
 
@@ -155,7 +155,7 @@ class Desk {
     detail: null,
     connection: "connecting",
     error: "",
-    busy: false,
+    sending: new Set(),
     responding: false,
   };
   private readonly listeners = new Set<() => void>();
@@ -318,7 +318,7 @@ class Desk {
   };
 
   private begin(selected: string) {
-    if (!selected) {
+    if (!selected && this.state.marked.length) {
       this.mark([]);
     }
     this.loading = selected ? [] : null;
@@ -419,7 +419,9 @@ class Desk {
       errors,
     } = await this.api.start(request);
     if (first && selection === this.selection) {
-      this.mark([]);
+      if (this.state.marked.length) {
+        this.mark([]);
+      }
       await this.select(first.id);
     }
     if (errors.length) {
@@ -428,35 +430,45 @@ class Desk {
     return Boolean(first);
   }
 
-  private recipients() {
+  private targets(launch = false) {
     const { selected, marked } = this.state;
-    if (marked.length) {
-      return marked;
-    }
-    return selected ? [selected] : [];
+    return !launch && marked.length ? marked : [selected];
   }
+
+  sending(ids = this.targets()) {
+    return ids.some((id) => this.state.sending.has(id));
+  }
+
+  private async send(ids: string[], { text, images }: StartRequest) {
+    await this.api.send({ ids, text, images });
+    return true;
+  }
+
+  private finishSend(ids: string[]) {
+    const sending = new Set(this.state.sending);
+    for (const id of ids) {
+      sending.delete(id);
+    }
+    this.patch({ sending });
+  }
+
   launch = async (request: StartRequest) => this.submit(request, true);
   submit = async (request: StartRequest, launch = false) => {
-    if (this.state.busy || this.state.connection !== "connected") {
+    const ids = this.targets(launch);
+    if (this.sending(ids) || this.state.connection !== "connected") {
       return false;
     }
-    const ids = this.recipients();
-    this.patch({ busy: true, error: "" });
+    this.patch({ sending: new Set([...this.state.sending, ...ids]), error: "" });
     try {
-      if (launch || !ids.length) {
+      if (launch || !ids[0]) {
         return await this.start(request);
       }
-      await this.api.send({
-        ids,
-        text: request.text,
-        images: request.images,
-      });
-      return true;
+      return await this.send(ids, request);
     } catch (error) {
       this.report(error);
       return false;
     } finally {
-      this.patch({ busy: false });
+      this.finishSend(ids);
     }
   };
 

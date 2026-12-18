@@ -315,12 +315,6 @@ section:first-child h2 {
 .row time {
   justify-self: end;
 }
-aside .row[aria-current="true"] {
-  background: color-mix(in srgb, var(--provider) 11%, var(--side));
-}
-aside .row[aria-current="true"] .name {
-  color: color-mix(in srgb, var(--provider) 55%, var(--text));
-}
 [data-provider="claude"] {
   --provider: var(--claude);
 }
@@ -520,6 +514,7 @@ button.error {
   scrollbar-width: thin;
 }
 .identity {
+  border-bottom: 1px solid var(--line);
   color: var(--ink);
   font-size: max(11px, 0.9375rem);
 }
@@ -554,7 +549,6 @@ button.error {
   height: 38px;
   flex: none;
   border-radius: 10px;
-  align-self: end;
 }
 .send:disabled {
   opacity: 0.65;
@@ -1048,19 +1042,6 @@ dialog header {
 
   .palettes {
     grid-template-columns: repeat(2, 1fr);
-  }
-}
-@media (max-width: 580px) {
-  .compose:not(.git) {
-    flex-direction: column;
-    gap: 0;
-  }
-  .compose:not(.git) .location {
-    max-width: 100%;
-  }
-  .command {
-    width: 100%;
-    gap: 8px;
   }
 }
 @media (max-height: 570px) {

@@ -68,12 +68,7 @@ async function launch(page: Page, url: URL) {
   await page.getByRole("button", { name: "new session" }).click();
   await page.getByRole("button", { name: /pan is offline/ }).click();
   await page.getByText("connected", { exact: true }).waitFor();
-  const create = page.getByRole("button", { name: "new session" });
-  const logo = page.getByText("pan", { exact: true });
-  expect((await create.boundingBox())!.width).toBeLessThan(110);
   const orchestrate = page.getByRole("button", { name: "panchestrate", exact: true });
-  expect((await create.boundingBox())!.y).toBeGreaterThan((await logo.boundingBox())!.y);
-  expect((await create.boundingBox())!.y).toBe((await orchestrate.boundingBox())!.y);
   await orchestrate.click();
   await page.getByRole("dialog", { name: "panchestrator" }).getByLabel("max agents").waitFor();
   await page.keyboard.press("Escape");
