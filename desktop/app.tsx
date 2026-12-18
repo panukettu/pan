@@ -119,6 +119,7 @@ function sidebarProps({ desk, controls }: Omit<ContentProps, "theme">) {
     marked: state.marked,
     groups: state.groups,
     onSelect: controls.select,
+    showSidebar: controls.showSidebar,
   };
 }
 

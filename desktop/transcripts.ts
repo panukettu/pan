@@ -68,6 +68,7 @@ function replay(snapshot: SessionDetail, events: PanEvent[]) {
 interface Read {
   request: Promise<SessionDetail>;
   events: PanEvent[];
+  cached: SessionDetail | null;
 }
 
 function target(event: PanEvent) {
@@ -103,7 +104,7 @@ export class Transcripts {
     }
     this.recent.delete(id);
     this.recent.set(id, entry);
-    return "request" in entry ? null : entry;
+    return "request" in entry ? entry.cached : entry;
   }
 
   async read(api: DesktopApi, id: string) {
@@ -113,7 +114,7 @@ export class Transcripts {
     }
     const events: PanEvent[] = [];
     const request = this.fetch(api, id, events);
-    this.recent.set(id, { request, events });
+    this.recent.set(id, { request, events, cached: existing ?? null });
     if (this.recent.size > 2) {
       const oldest = this.recent.keys().next().value;
       if (oldest) {

@@ -484,12 +484,14 @@ test("long threads open at the latest reply, keep the scroll anchor and find the
       (text) => document.querySelector(".thread-history article p")?.textContent !== text,
       anchor,
     );
-    const top = (await log.boundingBox())!.y;
-    expect(
-      Math.abs((await log.getByText(anchor, { exact: true }).boundingBox())!.y - top),
-    ).toBeLessThan(80);
+    const position = log.getByText(anchor, { exact: true });
+    const before = (await position.boundingBox())!.y;
+    expect(Math.abs(before - (await log.boundingBox())!.y)).toBeLessThan(80);
     await page.keyboard.press("Meta+f");
-    await page.getByRole("searchbox", { name: "find in transcript" }).fill("chapter 0");
+    const find = page.getByRole("searchbox", { name: "find in transcript" });
+    await find.waitFor();
+    expect(Math.abs((await position.boundingBox())!.y - before)).toBeLessThan(80);
+    await find.fill("chapter 0");
     await page.getByText("1/1", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await log.getByText("chapter 0", { exact: true }).waitFor();

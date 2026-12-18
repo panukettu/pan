@@ -633,3 +633,28 @@ test("switching back shows the draft and background output without waiting for a
     expect(await message.inputValue()).toBe("claude draft");
   });
 }, 15000);
+
+test("returning to a saved thread picks up external replies even with polling off", async () => {
+  await withDesk(async (page, pan) => {
+    await page.evaluate(() => localStorage.setItem("refreshMs", "0"));
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST mint" });
+    const detail = pan.detail.bind(pan);
+    let text = "original saved reply";
+    pan.detail = async (id) => {
+      const current = await detail(id);
+      return {
+        ...current,
+        session: { ...current.session, attached: false },
+        items: [{ kind: "assistant", id: "saved", text, at: Date.now() }],
+      };
+    };
+    await page.getByRole("navigation").getByText("title codex").click();
+    await page.getByText(text).waitFor();
+    await page.keyboard.press("Meta+n");
+    text = "new external reply";
+    await page.keyboard.press("Meta+[");
+    await page.getByText(text).waitFor();
+  });
+}, 15000);

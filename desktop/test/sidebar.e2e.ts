@@ -476,6 +476,18 @@ test("the session menu moves and removes sessions directly in the category subme
   });
 }, 20_000);
 
+async function stepTwiceFromHiddenSidebar(page: Page) {
+  await page.keyboard.press("Meta+b");
+  await page.evaluate(() => {
+    for (const repeat of [false, true]) {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { altKey: true, key: "k", code: "KeyK", repeat }),
+      );
+    }
+  });
+  await list(page).locator("[data-category]:focus").waitFor();
+}
+
 test("option j and k visit folded categories, their visible members and loose sessions", async () => {
   await withDesk(async (page, pan) => {
     for (const [profile, folder] of [
@@ -510,5 +522,10 @@ test("option j and k visit folded categories, their visible members and loose se
     await page.keyboard.up("j");
     await page.keyboard.up("Alt");
     await heading(page, "title claude");
+    await stepTwiceFromHiddenSidebar(page);
+    expect(await folders.first().evaluate((b) => b === document.activeElement)).toBe(true);
+    await page.keyboard.press("Meta+[");
+    await heading(page, "title agy");
+    await page.locator(".entry textarea:focus").waitFor();
   });
 }, 15000);

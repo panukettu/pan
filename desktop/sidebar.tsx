@@ -28,11 +28,10 @@ import {
 } from "./sidebar-model.ts";
 import { actions, folderKey, type Ctx, type Derived, type Snap } from "./sidebar-ops.ts";
 
-interface SidebarProps extends Snap {
+interface SidebarProps extends Snap, Pick<Ctx, "onSelect" | "showSidebar"> {
   run: Run;
   bindings: Bindings;
   desk: Workspace;
-  onSelect: (id: string) => void;
 }
 
 function useNow() {
@@ -151,6 +150,12 @@ function useFollow(ctx: Ctx) {
     );
   });
   const { selected } = ctx.snap;
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.matches("aside [data-category]")) {
+      active.blur();
+    }
+  }, [selected]);
   useEffect(() => follow(selected), [selected]);
 }
 
@@ -188,7 +193,7 @@ function useSidebar(snap: SidebarProps): Ctx {
     reveal,
     derived,
     onSelect,
-    showSidebar: () => snap.run("view.toggleSidebar"),
+    showSidebar: snap.showSidebar,
     bindings,
     now,
   };

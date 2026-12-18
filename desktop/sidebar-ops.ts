@@ -61,7 +61,7 @@ export interface Ctx {
   handleAskClose: () => void;
   handleMenuClose: () => void;
   handleNoticeDone: () => void;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, repeat?: boolean) => void;
   showSidebar: () => void;
   bindings: Bindings;
   now: number;
@@ -383,12 +383,10 @@ function filterAction(ctx: Ctx, args?: string) {
 }
 
 function focusCategory(ctx: Ctx, folder: HTMLButtonElement) {
-  if (!folder.getClientRects().length) {
+  if (folder.closest(".wide")) {
     ctx.showSidebar();
-    requestAnimationFrame(() => folder.focus());
-  } else {
-    folder.focus();
   }
+  folder.focus();
 }
 
 function adjacentRow(selected: string, delta: number) {
@@ -402,7 +400,7 @@ function adjacentRow(selected: string, delta: number) {
   return next === rows[at] ? undefined : next;
 }
 
-function step(ctx: Ctx, delta: number) {
+function step(ctx: Ctx, delta: number, repeat: boolean) {
   const { selected } = ctx.desk.snapshot();
   const next = adjacentRow(selected, delta);
   if (!next) {
@@ -413,10 +411,7 @@ function step(ctx: Ctx, delta: number) {
     focusCategory(ctx, next);
   } else {
     next.focus({ preventScroll: true });
-    ctx.onSelect(id);
-    if (id === selected) {
-      focusPrompt();
-    }
+    ctx.onSelect(id, repeat);
   }
 }
 
@@ -489,8 +484,8 @@ async function prune(ctx: Ctx) {
 export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => void>> {
   return {
     "host.prune": () => void prune(ctx),
-    "session.next": () => step(ctx, 1),
-    "session.previous": () => step(ctx, -1),
+    "session.next": (args) => step(ctx, 1, args === "repeat"),
+    "session.previous": (args) => step(ctx, -1, args === "repeat"),
     "session.mark": () => markFocused(ctx),
     "session.toggleChildren": () => toggleChildren(ctx),
     "session.waiting": () => {

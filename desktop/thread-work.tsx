@@ -245,13 +245,30 @@ function restoreAnchor(pane: Element, anchor: Anchor | null) {
   }
 }
 
-function useEarlier(count: number) {
+function observeTop(row: Element, pane: Element, earlier: () => void) {
+  const observer = new IntersectionObserver(
+    ([entry]) => {
+      if (entry?.isIntersecting && pane.clientHeight && row.isConnected) {
+        earlier();
+      }
+    },
+    { root: pane, rootMargin: "320px 0px 0px" },
+  );
+  observer.observe(row);
+  return () => observer.disconnect();
+}
+
+function useEarlier(entries: (Item | Work)[]) {
+  const count = entries.length;
   const history = useRef<HTMLDivElement>(null);
   const anchor = useRef<Anchor | null>(null);
   const [offset, setOffset] = useState(() => Math.max(0, count - PAGE));
   const start = Math.min(offset, Math.max(0, count - PAGE));
+  const first = entries[start]?.id;
   useAction((id) => {
-    if (id === "thread.find") {
+    const row = history.current?.firstElementChild;
+    if (id === "thread.find" && start && row) {
+      anchor.current = { row, top: row.getBoundingClientRect().top };
       setOffset(0);
     }
   });
@@ -266,18 +283,11 @@ function useEarlier(count: number) {
     if (!start) {
       return undefined;
     }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting && pane.clientHeight) {
-          anchor.current = { row, top: row.getBoundingClientRect().top };
-          setOffset((before) => Math.min(before, Math.max(0, start - PAGE)));
-        }
-      },
-      { root: pane, rootMargin: "320px 0px 0px" },
-    );
-    observer.observe(row);
-    return () => observer.disconnect();
-  }, [start]);
+    return observeTop(row, pane, () => {
+      anchor.current = { row, top: row.getBoundingClientRect().top };
+      setOffset((before) => Math.min(before, Math.max(0, start - PAGE)));
+    });
+  }, [start, first]);
   return { history, start };
 }
 
@@ -288,7 +298,7 @@ interface HistoryProps {
 }
 function Transcript({ items, profile, expanded }: HistoryProps) {
   const entries = useMemo(() => collect(items), [items]);
-  const { history, start } = useEarlier(entries.length);
+  const { history, start } = useEarlier(entries);
   return (
     <div className="thread-history" ref={history}>
       {entries.slice(start).map((entry) =>

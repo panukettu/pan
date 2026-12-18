@@ -6,6 +6,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { dispatch, useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
@@ -95,6 +96,14 @@ function closeTool(event: KeyboardEvent) {
   return true;
 }
 
+function runKey(run: Run, id: Command, repeat: boolean) {
+  if (!repeat) {
+    run(id);
+  } else if (id === "session.next" || id === "session.previous") {
+    dispatch(id, "repeat");
+  }
+}
+
 function useKeys(run: Run, bindings: ReturnType<typeof parseBindings>, hide: () => void) {
   const press = useEffectEvent((event: KeyboardEvent) => {
     if (ignoreKey(event)) {
@@ -107,9 +116,7 @@ function useKeys(run: Run, bindings: ReturnType<typeof parseBindings>, hide: () 
     const id = shortcut(event, bindings);
     if (id && !historyShortcut(id)) {
       event.preventDefault();
-      if (!event.repeat || ["session.next", "session.previous"].includes(id)) {
-        run(id);
-      }
+      runKey(run, id, event.repeat);
     }
   });
   const menu = useEffectEvent((event: Event) => {
@@ -143,23 +150,28 @@ export function useControls(desk: Workspace, keys: KeyStore) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const shortcuts = useFile(keys);
   const select = useCallback(
-    (id: string) => {
+    (id: string, repeat = false) => {
       if (narrow.matches) {
         setVisible(false);
       }
       setPanel(null);
-      void desk.select(id);
+      const current = desk.snapshot().selected;
+      void desk.select(id, repeat);
       if (!id) {
         focusPrompt();
+      } else if (current === id) {
+        document.querySelector<HTMLTextAreaElement>(".entry textarea")?.focus();
       }
     },
     [desk],
   );
   const run = useRun({ desk, select, setPanel, setVisible });
+  const showSidebar = useCallback(() => flushSync(() => setVisible(true)), []);
   usePanelActions(setPanel, setVisible);
   useKeys(run, shortcuts.bindings, () => setVisible(false));
   return {
     visible,
+    showSidebar,
     overlay: compact && visible,
     select,
     panel,

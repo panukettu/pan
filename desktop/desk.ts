@@ -260,12 +260,12 @@ class Desk {
     void this.load(target);
   };
 
-  select = async (selected: string) => {
+  select = async (selected: string, repeat = false) => {
     if (this.state.selected !== selected) {
       this.trail.push(this.state.selected);
       this.forward = [];
     }
-    await this.load(selected);
+    await this.load(selected, repeat);
   };
 
   private begin(selected: string, detail: SessionDetail | null) {
@@ -277,21 +277,36 @@ class Desk {
     }
   }
 
-  private async load(selected: string) {
+  private async load(selected: string, repeat = false) {
     this.selection += 1;
     const request = this.selection;
     const cached = this.transcripts.get(selected);
     this.begin(selected, cached);
-    if (!selected || cached) {
+    if (!selected || cached?.session.attached) {
       return;
     }
+    if (repeat || cached) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 60));
+      if (request !== this.selection) {
+        return;
+      }
+    }
+    await this.readTranscript(selected, request);
+  }
+
+  private async readTranscript(selected: string, request: number) {
     try {
       const detail = await this.transcripts.read(this.api, selected);
       if (request === this.selection) {
         this.patch({ detail });
       }
     } catch (error) {
-      if (request === this.selection) {
+      if (request !== this.selection) {
+        return;
+      }
+      if (this.state.detail) {
+        this.report(error);
+      } else {
         this.patch({ selected: "", detail: null, error: message(error) });
       }
     }
