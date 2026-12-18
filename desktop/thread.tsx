@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { Item, PendingPrompt, SessionDetail } from "../src/client/client.ts";
 import { twoDigits } from "../src/shared/format.ts";
@@ -91,43 +91,63 @@ function useView(desk: Workspace) {
   return { mode, close };
 }
 
-function nearBottom(pane: HTMLElement) {
-  return pane.scrollHeight - pane.clientHeight - pane.scrollTop < 24;
+function position(pane: HTMLElement) {
+  const top = pane.scrollTop;
+  return { top, bottom: top + pane.clientHeight };
 }
 
-function useFollow(items: Item[]) {
+type Position = ReturnType<typeof position>;
+
+function stillPinned(pin: Position | null, pane: HTMLElement) {
+  if (!pin) {
+    return false;
+  }
+  // WebKit can clamp the top to the old bottom before ResizeObserver sees a taller pane.
+  const clamped = Math.max(0, pin.bottom - pane.clientHeight);
+  return pane.scrollTop === pin.top || Math.abs(pane.scrollTop - clamped) <= 1;
+}
+
+function observeSize(node: HTMLElement | null, pin: RefObject<Position | null>, jump: () => void) {
+  if (!node?.firstElementChild) {
+    return undefined;
+  }
+  const resize = new ResizeObserver(() => {
+    if (pin.current && node.clientHeight) {
+      jump();
+    }
+  });
+  resize.observe(node);
+  resize.observe(node.firstElementChild);
+  return () => resize.disconnect();
+}
+
+function useFollow(items: Item[], sending: boolean) {
   const pane = useRef<HTMLDivElement>(null);
-  const pinnedRef = useRef<number | null>(0);
+  const pinnedRef = useRef<Position | null>({ top: 0, bottom: 0 });
   const [paused, setPaused] = useState<Item[] | null>(null);
   const jump = useCallback(() => {
     const node = pane.current;
     if (node) {
       node.scrollTop = node.scrollHeight;
-      pinnedRef.current = node.scrollTop;
+      pinnedRef.current = position(node);
       setPaused(null);
     }
   }, []);
   useLayoutEffect(() => {
-    const node = pane.current;
-    if (!node?.firstElementChild) {
-      return undefined;
+    if (sending) {
+      jump();
     }
-    const resize = new ResizeObserver(() => {
-      if (pinnedRef.current !== null && node.clientHeight) {
-        jump();
-      }
-    });
-    resize.observe(node);
-    resize.observe(node.firstElementChild);
-    return () => resize.disconnect();
-  }, [jump]);
+  }, [jump, sending]);
+  useLayoutEffect(() => observeSize(pane.current, pinnedRef, jump), [jump]);
   const check = () => {
     const node = pane.current;
-    if (node?.clientHeight && node.scrollTop !== pinnedRef.current) {
-      const live = nearBottom(node);
-      pinnedRef.current = live ? node.scrollTop : null;
-      setPaused((before) => (live ? null : (before ?? items)));
+    if (!node?.clientHeight || stillPinned(pinnedRef.current, node)) {
+      return;
     }
+    const current = position(node);
+    const live = node.scrollHeight - current.bottom < 24;
+    pinnedRef.current = live ? current : null;
+    setPaused((before) => (live ? null : (before ?? items)));
   };
   return { pane, paused, jump, check, pinnedRef };
 }
@@ -261,10 +281,11 @@ function Jump({ onClick, updated }: JumpProps) {
 
 interface LogProps extends StatusProps {
   hidden: boolean;
+  sending: boolean;
 }
-function Log({ detail, notice, mood, expanded, hidden }: LogProps) {
+function Log({ detail, notice, mood, expanded, hidden, sending }: LogProps) {
   const { items, session } = detail;
-  const { pane, paused, jump, check, pinnedRef } = useFollow(items);
+  const { pane, paused, jump, check, pinnedRef } = useFollow(items, sending);
   return (
     <div
       className="scroll thread-scroll"
@@ -303,7 +324,14 @@ export function Thread({ detail, mood, desk }: ThreadProps) {
     <Clipboard value={copy}>
       {mode === "find" && <Find onClose={close} />}
       {timeline && <Timeline items={detail.items} notice={notice} onClose={close} />}
-      <Log mood={mood} detail={detail} notice={notice} expanded={expanded} hidden={timeline} />
+      <Log
+        mood={mood}
+        detail={detail}
+        notice={notice}
+        expanded={expanded}
+        hidden={timeline}
+        sending={mode === "transcript" && desk.snapshot().sending.has(detail.session.id)}
+      />
       {detail.prompts.length > 0 && (
         <div className="thread-prompts" hidden={mode !== "transcript"}>
           {detail.prompts.map((prompt, index) => (

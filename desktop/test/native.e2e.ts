@@ -8,6 +8,10 @@ import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
 
 const browser = `
 import { view } from "./pan.js";
+async function afterLayout() {
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+}
 async function waitFor(selector) {
   for (let i=0; i<80; i++) {
     const element = document.querySelector(selector);
@@ -17,8 +21,23 @@ async function waitFor(selector) {
   document.title = "smoke:missing " + selector;
   throw new Error(selector);
 }
+async function checkReply() {
+  const deny = document.querySelector(".thread-prompts .deny");
+  if (deny) {
+    await afterLayout();
+    deny.click();
+  }
+  await waitFor(".thread-history article:not(.user)");
+  await afterLayout();
+  const log = document.querySelector(".thread-scroll");
+  const gap = log.scrollHeight - log.clientHeight - log.scrollTop;
+  if (gap > 1 || log.querySelector(".thread-jump")) {
+    document.title = "smoke:reply below viewport " + gap;
+    throw new Error(document.title);
+  }
+}
 const timer = setInterval(async () => {
-  if (!document.querySelector("aside")?.innerText.includes("title codex")) return;
+  if (!document.querySelector("aside .row")) return;
   clearInterval(timer);
   const trigger = document.querySelector('[aria-label="tune codex"]');
   trigger?.click();
@@ -41,6 +60,7 @@ const timer = setInterval(async () => {
   document.querySelector('aside .row').click();
   const link = await waitFor('.thread-history .user button.link');
   link.click();
+  await checkReply();
   const {cwd} = await view.rpc.request.project();
   void view.rpc.request.ask({text:"SLOW", keep:true, cwd});
   location.href = "views://desk/style.css";
@@ -103,7 +123,7 @@ async function launch(home: string, cwd: string, resize: boolean) {
 }
 
 test.skipIf(process.platform !== "darwin")(
-  "WebKit reaches a local host, blocks navigation and restores window size",
+  "WebKit reaches a local host, follows replies after approvals, blocks navigation and restores window size",
   async () => {
     const home = tempHome();
     const cwd = await prepare(home);
@@ -119,7 +139,7 @@ test.skipIf(process.platform !== "darwin")(
       const code = path.join(home, "code");
       await Bun.write(code, '#!/bin/sh\nprintf "%s\\n" "$@" > "$PAN_HOME/opened"\n');
       await chmod(code, 0o700);
-      const text = `FAST [tree.ts:1](vscode://file${encodeURI(file)}:1:7)`;
+      const text = `PERMIT [tree.ts:1](vscode://file${encodeURI(file)}:1:7)\n${"line\n".repeat(75)}`;
       await pan.start({ agents: [{ profile: "codex" }], text, cwd: home });
       const first = await launch(home, cwd, true);
       expect(first.title).toBe("smoke:0");

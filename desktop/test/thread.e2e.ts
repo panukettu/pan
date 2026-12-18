@@ -472,12 +472,7 @@ test("long threads open at the latest reply, keep the scroll anchor and find the
     await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST mint" });
     await page.getByText("title codex").click();
     const log = page.locator(".thread-scroll");
-    await page.waitForFunction(() => {
-      const node = document.querySelector(".thread-scroll");
-      return (
-        node && node.scrollTop > 0 && node.scrollHeight - node.clientHeight - node.scrollTop < 2
-      );
-    });
+    await waitForLatest(page);
     const first = log.locator("article").first();
     const anchor = (await first.locator("p").innerText())!;
     expect(anchor).not.toBe("chapter 0");
@@ -540,5 +535,35 @@ test("remote reviews keep file labels compact without opening local files", asyn
     expect(await user.locator("button.link").allTextContents()).toEqual(["docs"]);
     await user.locator("button.link").click();
     expect(await page.evaluate(() => window.openedLinks)).toEqual(["https://example.org"]);
+  });
+}, 15000);
+
+async function waitForLatest(page: Page) {
+  await page.waitForFunction(() => {
+    const pane = document.querySelector(".thread-scroll");
+    return pane && pane.scrollTop > 0 && pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
+  });
+  expect(await page.getByRole("button", { name: "jump to latest" }).count()).toBe(0);
+}
+
+test("scrolling up pauses incoming replies until I send from this composer", async () => {
+  await withDesk(async (page, pan) => {
+    const message = await openThread(page, pan);
+    await waitForLatest(page);
+    const log = page.locator(".thread-scroll");
+    await log.evaluate((node) => {
+      node.scrollTop -= 350;
+    });
+    const jump = page.getByRole("button", { name: "jump to latest" });
+    await jump.waitFor();
+    const before = await log.evaluate((node) => node.scrollTop);
+    const [session] = await pan.sessions();
+    await pan.send({ ids: [session!.id], text: "FAST background" });
+    await jump.getByText("new output").waitFor();
+    expect(await log.evaluate((node) => node.scrollTop)).toBe(before);
+    await message.fill("SLOW follow-up");
+    await message.press("Enter");
+    await page.getByText("codex heard: SLOW follow-up", { exact: true }).waitFor();
+    await waitForLatest(page);
   });
 }, 15000);
