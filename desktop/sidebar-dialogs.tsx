@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { Icon } from "./icons.tsx";
 import { tints, type Tint } from "./sidebar-model.ts";
 
 interface CategoryOption {
@@ -136,7 +137,9 @@ export function Ask({ spec, onClose }: AskProps) {
   );
 }
 
-export interface MenuItem {
+interface MenuAction {
+  color?: Tint;
+  create?: boolean;
   label: string;
   hint?: string;
   danger?: boolean;
@@ -144,6 +147,12 @@ export interface MenuItem {
   active?: boolean;
   run: () => void;
 }
+
+interface Branch {
+  label: string;
+  submenu: MenuAction[];
+}
+export type MenuItem = MenuAction | Branch;
 
 export interface MenuSpec {
   x: number;
@@ -161,14 +170,12 @@ const MENU_WIDTH = 200;
 const ITEM_HEIGHT = 31;
 
 /** Where the menu fits on screen: flipped above or left of the point when it would overflow. */
-function place(spec: MenuSpec) {
-  const height =
-    spec.items.filter((item) => !item.swatch).length * ITEM_HEIGHT +
-    10 +
-    (spec.items.some((item) => item.swatch) ? 32 : 0);
+function place(spec: MenuSpec, maxHeight = innerHeight) {
+  const swatches = spec.items.filter((item) => "swatch" in item && item.swatch).length;
+  const height = (spec.items.length - swatches) * ITEM_HEIGHT + 10 + (swatches ? 32 : 0);
   return {
     left: Math.max(4, Math.min(spec.x, innerWidth - MENU_WIDTH - 4)),
-    top: Math.max(4, Math.min(spec.y, innerHeight - height - 4)),
+    top: Math.max(4, Math.min(spec.y, innerHeight - Math.min(height, maxHeight) - 4)),
     width: MENU_WIDTH,
   };
 }
@@ -190,7 +197,10 @@ function useDismiss(menu: React.RefObject<HTMLDivElement | null>, onClose: () =>
 }
 
 function menuKeys(event: React.KeyboardEvent<HTMLDivElement>, onClose: () => void) {
-  const items = [...event.currentTarget.querySelectorAll("button")];
+  event.stopPropagation();
+  const items = [...event.currentTarget.querySelectorAll("button")].filter(
+    (button) => button.closest('[role="menu"]') === event.currentTarget,
+  );
   const at = items.findIndex((item) => item.matches(":focus"));
   const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[event.key];
   if (step) {
@@ -198,14 +208,160 @@ function menuKeys(event: React.KeyboardEvent<HTMLDivElement>, onClose: () => voi
     items.at((at + step) % items.length)?.focus();
   } else if (event.key === "Escape" || event.key === "Tab") {
     event.preventDefault();
-    event.stopPropagation();
     onClose();
   }
 }
 
-function choose(item: MenuItem, close: () => void) {
+function choose(item: MenuAction, close: () => void) {
   close();
   item.run();
+}
+
+interface MenuButtonProps {
+  item: MenuAction;
+  onClose: () => void;
+}
+
+function MenuLabel({ item }: Pick<MenuButtonProps, "item">) {
+  return (
+    <>
+      {" "}
+      {item.color && (
+        <span className="folder-icon" data-tint={item.color}>
+          <Icon name="folder" size={16} />
+        </span>
+      )}
+      {item.create && <Icon name="plus" size={16} />}
+      {!item.swatch && <span className="trim">{item.label}</span>}
+      {item.color && item.active && (
+        <span aria-hidden="true" className="tick">
+          ✓
+        </span>
+      )}
+    </>
+  );
+}
+
+function MenuButton({ item, onClose }: MenuButtonProps) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      data-tint={item.swatch ? item.label : undefined}
+      title={item.swatch || item.color ? item.label : undefined}
+      aria-label={item.label}
+      aria-current={item.active}
+      className={item.danger ? "danger" : undefined}
+      onClick={() => choose(item, onClose)}
+    >
+      <MenuLabel item={item} />
+      {item.hint && <kbd>{item.hint}</kbd>}
+    </button>
+  );
+}
+
+interface FlyoutProps {
+  item: Branch;
+  onClose: () => void;
+}
+
+function flyoutPosition(anchor: HTMLButtonElement, item: Branch) {
+  const box = anchor.getBoundingClientRect();
+  const x = box.right + MENU_WIDTH + 4 <= innerWidth ? box.right : box.left - MENU_WIDTH;
+  const maxHeight = Math.min(innerHeight - 8, 360);
+  const spec = { x, y: box.top - 5, items: item.submenu, label: item.label };
+  return { ...place(spec, maxHeight), maxHeight };
+}
+
+function openFlyout(event: React.KeyboardEvent<HTMLButtonElement>) {
+  if (event.key === "ArrowRight") {
+    event.stopPropagation();
+    event.preventDefault();
+    event.currentTarget.click();
+  }
+}
+
+function Flyout({ item, onClose }: FlyoutProps) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+
+  return (
+    <div
+      className="menu-branch"
+      role="none"
+      onPointerLeave={(event) => deferClose(event.currentTarget, setAnchor)}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+          setAnchor(null);
+        }
+      }}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(anchor)}
+        onPointerEnter={(event) => setAnchor(event.currentTarget)}
+        onClick={(event) => {
+          const button = event.currentTarget;
+          setAnchor(button);
+          requestAnimationFrame(() => button.nextElementSibling?.querySelector("button")?.focus());
+        }}
+        onKeyDown={openFlyout}
+      >
+        {item.label}
+        <Icon name="down" size={15} />
+      </button>
+      {anchor && <FlyoutPanel anchor={anchor} item={item} onClose={onClose} back={setAnchor} />}
+    </div>
+  );
+}
+
+interface PanelProps extends FlyoutProps {
+  anchor: HTMLButtonElement;
+  back: (value: null) => void;
+}
+
+function FlyoutPanel({ anchor, item, onClose, back }: PanelProps) {
+  return (
+    <div
+      role="menu"
+      tabIndex={-1}
+      aria-label={item.label}
+      className="sidebar-menu destinations"
+      style={flyoutPosition(anchor, item)}
+      onKeyDown={(event) => flyoutKeys(event, onClose, back)}
+    >
+      {item.submenu.map((action) => (
+        <MenuButton
+          key={(action.color ? "folder:" : "action:") + action.label}
+          item={action}
+          onClose={onClose}
+        />
+      ))}
+    </div>
+  );
+}
+
+function deferClose(branch: HTMLDivElement, close: (value: null) => void) {
+  setTimeout(() => {
+    if (!branch.matches(":hover") && !branch.querySelector(".destinations:focus-within")) {
+      close(null);
+    }
+  }, 180);
+}
+
+function flyoutKeys(
+  event: React.KeyboardEvent<HTMLDivElement>,
+  onClose: () => void,
+  close: (value: null) => void,
+) {
+  if (event.key !== "ArrowLeft" && event.key !== "Escape") {
+    return menuKeys(event, onClose);
+  }
+  event.stopPropagation();
+  event.preventDefault();
+  event.currentTarget.parentElement?.querySelector("button")?.focus();
+  close(null);
 }
 
 /** A context menu at a point: arrows move, enter runs, escape or a click outside closes. */
@@ -223,22 +379,13 @@ export function Menu({ spec, onClose }: MenuProps) {
       style={place(spec)}
       onKeyDown={(event) => menuKeys(event, onClose)}
     >
-      {spec.items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          data-tint={item.swatch ? item.label : undefined}
-          title={item.swatch ? item.label : undefined}
-          aria-label={item.label}
-          aria-current={item.active}
-          className={item.danger ? "danger" : undefined}
-          onClick={() => choose(item, onClose)}
-        >
-          {!item.swatch && item.label}
-          {item.hint && <kbd>{item.hint}</kbd>}
-        </button>
-      ))}
+      {spec.items.map((item) =>
+        "submenu" in item ? (
+          <Flyout key={item.label} item={item} onClose={onClose} />
+        ) : (
+          <MenuButton key={item.label} item={item} onClose={onClose} />
+        ),
+      )}
     </div>,
     document.body,
   );

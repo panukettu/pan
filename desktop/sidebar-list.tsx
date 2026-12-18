@@ -4,7 +4,15 @@ import { title } from "./desk.ts";
 import { Icon, Mark } from "./icons.tsx";
 import { hint } from "./keys.ts";
 import type { MenuItem } from "./sidebar-dialogs.tsx";
-import { percent, tint, tints, type CategoryBlock, type TreeRow } from "./sidebar-model.ts";
+import {
+  categoryNames,
+  isRoot,
+  percent,
+  tint,
+  tints,
+  type CategoryBlock,
+  type TreeRow,
+} from "./sidebar-model.ts";
 import {
   archive,
   askCategory,
@@ -81,6 +89,37 @@ function openMenu(ctx: Ctx, event: React.MouseEvent, label: string, items: MenuI
   });
 }
 
+function destinations(ctx: Ctx, ids: string[]): MenuItem[] {
+  const roots = ids.filter((id) => isRoot(ctx.snap.sessions, id));
+  if (!roots.length) {
+    return [];
+  }
+  const label = roots.length > 1 ? `category ${roots.length}` : "category";
+  const names = categoryNames(ctx.shelf).toSorted((a, b) => a.localeCompare(b));
+  if (!names.length) {
+    return [{ label, run: () => askCategory(ctx, roots) }];
+  }
+  const assigned = new Set(roots.map((id) => ctx.shelf.categories[id]));
+  const choices = names.map((name) => ({
+    label: name,
+    color: tint(ctx.shelf, name),
+    active: assigned.size === 1 && assigned.has(name),
+    run: () => file(ctx, roots, name),
+  }));
+  return [
+    {
+      label,
+      submenu: [
+        ...choices,
+        { label: "new category", create: true, run: () => askCategory(ctx, roots, "new") },
+        ...(roots.some((id) => ctx.shelf.categories[id])
+          ? [{ label: "uncategorize", run: () => file(ctx, roots, null) }]
+          : []),
+      ],
+    },
+  ];
+}
+
 function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
   const { session, descendants, open } = row;
   const ids = targetsOf(ctx, session.id);
@@ -98,7 +137,7 @@ function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
     ...(archived
       ? []
       : [
-          { label: `category${many}`, run: () => askCategory(ctx, ids) },
+          ...destinations(ctx, ids),
           {
             label: `curate${many}`,
             hint: hint(keys["session.curate"]),

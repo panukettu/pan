@@ -228,20 +228,23 @@ function revealFolders(ctx: Ctx, names: string[], id?: string) {
   );
 }
 
-export function askCategory(ctx: Ctx, ids: string[]) {
+export function askCategory(ctx: Ctx, ids: string[], mode: "move" | "new" = "move") {
   if (!ids.length) {
     ctx.notify("select a session first");
     return;
   }
+  const shelf = ctx.latest();
+  const names = mode === "new" ? [] : categoryNames(shelf);
+  const removable = mode === "move" && ids.some((id) => shelf.categories[id]);
   ctx.setAsk({
-    title: "move to category",
+    title: mode === "new" ? "new category" : "move to category",
     value: "",
     placeholder: "category name",
-    categories: categoryNames(ctx.latest()).map((name) => ({
+    categories: names.map((name) => ({
       name,
-      color: tint(ctx.latest(), name),
+      color: tint(shelf, name),
     })),
-    extra: { label: "uncategorize", run: () => file(ctx, ids, null) },
+    extra: removable ? { label: "uncategorize", run: () => file(ctx, ids, null) } : undefined,
     submit: (name, color) => name && file(ctx, ids, name, color),
   });
 }

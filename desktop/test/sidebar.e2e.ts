@@ -392,3 +392,42 @@ test("refresh sits beside categories and reloads the list with polling off", asy
     await row(page, "refreshed work").waitFor();
   });
 }, 15000);
+
+test("the session menu moves and removes sessions directly in the category submenu", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    await row(page, "solo work").click();
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.fill("/category garden");
+    await message.press("Enter");
+    await row(page, "garden · 1").waitFor();
+    await message.fill("/color green");
+    await message.press("Enter");
+
+    const category = page.getByRole("menuitem", { name: "category", exact: true });
+    const choices = page.getByRole("menu", { name: "category", exact: true });
+    const garden = choices.getByRole("menuitem", { name: "garden", exact: true });
+    await row(page, "root work").click({ button: "right" });
+    await category.hover();
+    await garden.click();
+    await row(page, "garden · 2").waitFor();
+    expect(await page.getByRole("dialog").count()).toBe(0);
+
+    await row(page, "root work").click({ button: "right" });
+    await category.press("ArrowRight");
+    expect(await garden.getAttribute("aria-current")).toBe("true");
+    await page.keyboard.press("ArrowLeft");
+    expect(await choices.count()).toBe(0);
+    await category.click();
+    await choices.getByRole("menuitem", { name: "uncategorize" }).click();
+    expect(await row(page, "garden · 1").getAttribute("data-tint")).toBe("green");
+
+    await row(page, "root work").click({ button: "right" });
+    await category.click();
+    await choices.getByRole("menuitem", { name: "new category" }).click();
+    const input = page.getByRole("dialog", { name: "new category" }).getByRole("textbox");
+    await input.fill("studio");
+    await input.press("Enter");
+    await row(page, "studio · 1").waitFor();
+  });
+}, 20_000);

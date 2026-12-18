@@ -429,3 +429,33 @@ aside .search input {
 aside .category .folder:not([data-tint="none"]) .trim {
   color: color-mix(in srgb, var(--category) 75%, var(--text));
 }
+
+.menu-branch {
+  width: 100%;
+}
+.menu-branch > button > svg {
+  margin-left: auto;
+  transform: rotate(-90deg);
+}
+.menu-branch > button[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.destinations button {
+  text-transform: none;
+}
+.destinations .folder-icon:not([data-tint="none"]) {
+  color: var(--category);
+}
+.destinations .folder-icon svg {
+  fill: color-mix(in srgb, currentColor 18%, transparent);
+}
+.destinations .tick {
+  margin-left: auto;
+  color: var(--mint);
+}
+.destinations button:has(> svg) {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  color: var(--mint);
+}
