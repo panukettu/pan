@@ -63,9 +63,10 @@ jobs:
         run: |
           if [[ -f dist/publish/pan-desktop-darwin-arm64.zip ]]; then
             bun run --cwd desktop check
+            bun test ./desktop/test/requests.e2e.ts
           fi
           bun run lint
-          bun test ./desktop/test/{requests,shutdown,install}.e2e.ts
+          bun test ./desktop/test/{shutdown,install}.e2e.ts
 
       - name: Publish GitHub Release
         env:
