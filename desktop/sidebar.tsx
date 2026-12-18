@@ -197,20 +197,13 @@ function useSidebar(snap: SidebarProps): Ctx {
   return ctx;
 }
 
-function Brand() {
+function Launch({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
   return (
-    <header className="brand">
-      <b>
+    <header className="launch">
+      <b className="brand">
         <img src="pan.png" alt="" draggable={false} />
         pan
       </b>
-    </header>
-  );
-}
-
-function Launch({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
-  return (
-    <div className="launch">
       <button
         className="new"
         type="button"
@@ -218,7 +211,7 @@ function Launch({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
         title={hint(bindings["session.new"])}
         onClick={() => run("session.new")}
       >
-        <Icon name="plus" size={16} />
+        <Icon name="plus" size={14} />
         new
       </button>
       <button
@@ -226,10 +219,10 @@ function Launch({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
         title={hint(bindings["flow.chestrator"])}
         onClick={() => run("flow.chestrator")}
       >
-        <Icon name="plus" size={16} />
+        <Icon name="plus" size={14} />
         panchestrate
       </button>
-    </div>
+    </header>
   );
 }
 
@@ -396,7 +389,6 @@ function SidebarPanel(props: SidebarProps) {
   const { run, bindings } = props;
   return (
     <aside>
-      <Brand />
       <Launch run={run} bindings={bindings} />
       <Views ctx={ctx} run={run} />
       <Marks ctx={ctx} />

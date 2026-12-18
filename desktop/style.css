@@ -185,14 +185,11 @@ header button {
   color: var(--dim);
   -webkit-app-region: no-drag;
 }
-.brand {
-  justify-content: flex-end;
-}
 .brand img {
-  width: 36px;
-  height: 28px;
+  width: 30px;
+  height: 24px;
   image-rendering: pixelated;
-  margin-right: 4px;
+  margin-right: 1px;
   align-self: center;
   clip-path: polygon(
     4% 12%,
@@ -221,22 +218,22 @@ header button {
     4% 28%
   );
 }
-.brand b {
+.brand {
   display: flex;
   align-items: baseline;
   font:
-    25px wide,
+    clamp(18px, 7cqw, 22px) wide,
     var(--font);
   color: var(--text);
   letter-spacing: -0.06em;
 }
-.brand b::after {
+.brand::after {
   content: "";
   display: inline-block;
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   background: var(--mint);
-  margin-left: 4px;
+  margin-left: 3px;
 }
 kbd {
   margin-left: auto;

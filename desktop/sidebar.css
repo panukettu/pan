@@ -1,15 +1,18 @@
 /* sidebar: session browser */
 aside .launch {
-  display: grid;
-  grid-template-columns: 1fr 1.75fr;
-  gap: 8px;
-  margin: 3px 1px 12px;
-  font-size: clamp(13px, var(--sidebar-size), 17px);
+  container-type: inline-size;
+  gap: 6px;
+  height: auto;
+  padding-top: 38px;
+  margin-bottom: 8px;
   font-weight: 600;
 }
 aside .launch button {
+  flex: 1 0 auto;
+  width: auto;
   height: 33px;
-  gap: 4px;
+  gap: 2px;
+  font-size: clamp(12px, var(--sidebar-size), min(17px, 5.2cqw));
   color: var(--ink);
   border: 1px solid var(--line);
 }

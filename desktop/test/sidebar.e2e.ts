@@ -252,9 +252,29 @@ test("parent selection leaves sub-sessions folded and option-minus toggles them 
     await page.keyboard.press("Alt+Minus");
     await heading(page, "root work");
     expect(await parent.getAttribute("aria-expanded")).toBe("false");
+  });
+}, 15000);
+
+test("the pan logo and both launch buttons fit on one sidebar row", async () => {
+  await withDesk(async (page) => {
+    await page.setViewportSize({ width: 1000, height: 720 });
     await page.waitForFunction(
       () => document.querySelector<HTMLImageElement>(".brand img")?.naturalWidth,
     );
+    const sidebar = page.getByRole("complementary");
+    for (const size of ["15", "24"]) {
+      await page.keyboard.press("Meta+,");
+      await page.getByLabel("sidebar font size").selectOption(size);
+      await page.keyboard.press("Escape");
+      const logo = (await sidebar.locator(".brand img").boundingBox())!;
+      const start = (await sidebar.getByRole("button", { name: "new session" }).boundingBox())!;
+      const plan = (await sidebar.getByRole("button", { name: "panchestrate" }).boundingBox())!;
+      expect(Math.abs(logo.y + logo.height / 2 - start.y - start.height / 2)).toBeLessThan(1);
+      expect(start.y).toBe(plan.y);
+      expect(logo.x + logo.width).toBeLessThan(start.x);
+      expect(start.x + start.width).toBeLessThan(plan.x);
+      expect(plan.x + plan.width).toBeLessThan((await sidebar.boundingBox())!.width);
+    }
   });
 }, 15000);
 
