@@ -1,5 +1,5 @@
 {
-  "core": "v0.21.0",
-  "tui": "v0.21.0",
-  "desktop": "desktop-v0.21.1"
+  "core": "v0.21.2",
+  "tui": "v0.21.2",
+  "desktop": "v0.21.2"
 }
