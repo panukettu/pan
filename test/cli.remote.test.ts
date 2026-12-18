@@ -250,21 +250,19 @@ test("a private SSH forward carries authenticated RPCs and dies on close", async
   await stopped(ssh, 1);
 });
 
-test("both discovery and the first socket must match the local version", async () => {
+test("a remote release can differ, but the authenticated socket must speak our protocol", async () => {
   await using host = daemon();
   const ssh = await fakeSsh({
-    stdout: JSON.stringify({ port: host.port, token: TOKEN, version: "old" }),
+    stdout: JSON.stringify({ port: host.port, token: TOKEN, version: "1.2.3" }),
   });
-  const error = await failure(ssh);
-  expect(error).toBeInstanceOf(PermanentConnectError);
-  expect(error.message).toBe(
-    `${ALIAS}: remote pan is old, local is ${VERSION}; upgrade pan so both match`,
-  );
-  await stopped(ssh, 0);
-  await setReply(ssh, host.reply);
-  host.pan.version = async () => `old-${TOKEN}`;
+  host.pan.version = async () => "1.2.3";
+  const client = await connectRemote(ALIAS, { ssh });
+  expect(await client.version()).toBe("1.2.3");
+  client.close();
+  const info = await host.pan.hostInfo();
+  host.pan.hostInfo = async () => ({ ...info, protocol: 99 });
   expect(await failure(ssh)).toBeInstanceOf(PermanentConnectError);
-  await stopped(ssh, 1);
+  await stopped(ssh, 2);
 });
 
 test("a rejected WebSocket, a dead forward and a hung forward release their children", async () => {
@@ -308,13 +306,12 @@ test("an incompatible socket on reconnect disconnects without opening and releas
   const client = await connectRemote(ALIAS, { ssh });
   const events = connections(client);
   try {
-    host.pan.version = async () => "0.1.0";
+    const info = await host.pan.hostInfo();
+    host.pan.hostInfo = async () => ({ ...info, protocol: 99 });
     process.kill(calls(ssh)[1]!.pid, "SIGKILL");
     await until(() => events.at(-1)?.state === "disconnected");
     expect(events.map((e) => e.state)).toEqual(["reconnecting", "disconnected"]);
-    expect(events.at(-1)?.reason).toBe(
-      `${ALIAS}: remote pan is 0.1.0, local is ${VERSION}; upgrade pan so both match`,
-    );
+    expect(events.at(-1)?.reason).toContain(`${ALIAS}: remote pan: incompatible protocol`);
     await stopped(ssh, 2);
   } finally {
     client.close();
@@ -331,7 +328,6 @@ test("permanent discovery failures on redial stay disconnected until manual retr
     { code: 255, stderr: "Permission denied" },
     { code: 127 },
     { code: 1, stderr: 'unknown command "discover"' },
-    { stdout: JSON.stringify({ port: host.port, token: TOKEN, version: "older" }) },
   ];
   try {
     for (const [index, reply] of failures.entries()) {
@@ -369,13 +365,13 @@ test("close cancels a reconnect before its forward becomes healthy", async () =>
   await stopped(ssh, 2);
 });
 
-test("a remote version RPC failure cannot echo credentials in diagnostics", async () => {
+test("a remote handshake failure cannot echo credentials in diagnostics", async () => {
   await using host = daemon();
   const ssh = await fakeSsh(host.reply);
-  host.pan.version = async () => {
+  host.pan.hostInfo = async () => {
     throw new Error(`${ALIAS}: ${TOKEN} pan kill`);
   };
-  expect((await failure(ssh)).message).toContain("version");
+  expect((await failure(ssh)).message).toContain("host information");
   await stopped(ssh, 1);
 });
 

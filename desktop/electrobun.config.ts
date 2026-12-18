@@ -1,9 +1,9 @@
 import type { ElectrobunConfig } from "electrobun";
 
-import { VERSION } from "../src/shared/version.ts";
+import { DESKTOP_VERSION } from "../src/shared/version.ts";
 
 export default {
-  app: { name: "pan", identifier: "dev.pk.pan", version: VERSION },
+  app: { name: "pan", identifier: "dev.pk.pan", version: DESKTOP_VERSION },
   runtime: { rpcTransport: "native" },
   release: { updateAuthority: "external" },
   build: {

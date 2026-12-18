@@ -29,7 +29,12 @@ async function makeRepoWithOrigin(version = "0.13.0") {
     path.join(repo, "package.json"),
     `${JSON.stringify({ name: "pan", version }, null, 2)}\n`,
   );
-  git(repo, "add", "package.json");
+  const tag = "v" + version;
+  await Bun.write(
+    path.join(repo, "versions.json"),
+    JSON.stringify({ core: tag, tui: tag, desktop: tag }),
+  );
+  git(repo, "add", "package.json", "versions.json");
   git(repo, "commit", "-q", "-m", `chore: ${version}`);
   git(repo, "tag", `v${version}`);
   git(repo, "push", "-q", "-u", "origin", "main", `v${version}`);
@@ -92,4 +97,51 @@ test("preflight fails on side branch, dirty tree, behind origin, or unmerged v* 
   expect(dirtyAndBehind.ok).toBe(false);
   expect(dirtyAndBehind.errors.some((e) => e.includes("clean"))).toBe(true);
   expect(dirtyAndBehind.errors.some((e) => e.includes("behind origin/main"))).toBe(true);
+});
+
+test("desktop and TUI tags advance independently of core and one another", async () => {
+  const { repo } = await makeRepoWithOrigin("1.2.3");
+  await Bun.write(
+    path.join(repo, "versions.json"),
+    JSON.stringify({
+      core: "v1.2.3",
+      tui: "tui-v1.3.0",
+      desktop: "desktop-v1.0.0",
+    }),
+  );
+  git(repo, "add", "versions.json");
+  git(repo, "commit", "-qm", "components");
+  git(repo, "tag", "desktop-v1.0.0");
+  git(repo, "tag", "tui-v1.3.0");
+  git(repo, "tag", "tui-v1.3.1");
+  expect(await preflight(repo, "patch", "desktop")).toMatchObject({
+    ok: true,
+    tag: "desktop-v1.0.1",
+  });
+  expect((await preflight(repo, "patch", "tui")).tag).toBe("tui-v1.3.2");
+  expect((await preflight(repo, "patch", "core")).tag).toBe("v1.2.4");
+});
+
+test("the first split release must publish all three artifacts", async () => {
+  const { repo } = await makeRepoWithOrigin();
+  await Bun.write(
+    path.join(repo, "versions.json"),
+    JSON.stringify({
+      core: "v0.13.0",
+      tui: "v0.12.0",
+      desktop: "v0.12.0",
+    }),
+  );
+  git(repo, "commit", "-qam", "prepare first release");
+  const partial = await preflight(repo, "patch", "desktop");
+  expect(partial.errors.join(" ")).toContain("release all");
+  expect((await preflight(repo, "minor")).ok).toBe(true);
+});
+
+test("preflight rejects a manifest whose core disagrees with the package", async () => {
+  const { repo } = await makeRepoWithOrigin();
+  await Bun.write(path.join(repo, "package.json"), JSON.stringify({ version: "3.0.0" }));
+  git(repo, "commit", "-qam", "drift");
+  const release = await preflight(repo, "patch", "desktop");
+  expect(release.errors.join(" ")).toContain("package.json");
 });

@@ -7,7 +7,6 @@ import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testin
 
 import { DeliveryUnknownError, NotSentError } from "../src/shared/errors.ts";
 import { COMPOSER_STYLES } from "../src/shared/modes.ts";
-import { VERSION } from "../src/shared/version.ts";
 import { TuiApp } from "../src/tui/app.ts";
 import type {
   ComposerStyle,
@@ -304,9 +303,9 @@ describe("connection gating", () => {
     await r.until((f) => f.includes(`${ALIAS} is reconnecting…`), "the notice");
     expect(r.remote.count("sessions")).toBe(sessions);
     const held = gate();
-    r.remote.overrides.set("version", async () => {
+    r.remote.overrides.set("profiles", async () => {
       await held.opened;
-      return VERSION;
+      return [{ id: "codex", provider: "codex" }];
     });
     r.remote.emit({ type: "connection", state: "open", resync: true });
     await r.until((f) => f.includes(`⚠ ${ALIAS} · syncing…`), "syncing");
@@ -325,46 +324,26 @@ describe("connection gating", () => {
     await r.until((f) => f.includes("codex heard: too soon"), "the send after syncing");
   });
 
-  test("a reconnect to another pan version disconnects with an upgrade message, never pan kill", async () => {
+  test("a compatible release change leaves the remote TUI usable", async () => {
     const r = await rig(160);
     r.remote.emit({ type: "connection", state: "reconnecting" });
-    r.remote.overrides.set("version", async () => Promise.resolve("0.0.1"));
-    const sessions = r.remote.count("sessions");
+    r.remote.overrides.set("version", async () => "1.2.3");
     r.remote.emit({ type: "connection", state: "open", resync: true });
-    const frame = await r.until((f) => f.includes(`✗ ${ALIAS} · disconnected`), "disconnected");
-    expect(frame).toContain(`remote pan is 0.0.1, local is ${VERSION}`);
-    expect(frame).not.toContain("pan kill");
-    expect(r.remote.closes).toBe(0);
-    expect(r.remote.count("sessions")).toBe(sessions);
+    await r.until((f) => f.includes("reconnected"), "reconnected");
     r.t.mockInput.pressTab();
-    await submit(r, "hello");
-    await r.until((f) => f.includes("upgrade pan so both match · r retries"), "blocked");
-    expect(r.remote.count("send")).toBe(0);
-    await toList(r);
-    r.t.mockInput.pressKey("r");
-    await r.until((f) => f.includes(`reconnecting to ${ALIAS}…`), "manual retry");
-    expect(r.remote.reconnects).toBe(1);
-  });
-
-  test("a version mismatch without disconnect closes without offering retry", async () => {
-    const r = await rig(180);
-    r.remote.disconnect = undefined;
-    r.remote.overrides.set("version", async () => "0.0.1");
-    r.remote.emit({ type: "connection", state: "open", resync: true });
-    const frame = await r.until((f) => f.includes("upgrade pan so both match"), "version mismatch");
-    expect(r.remote.closes).toBe(1);
-    expect(frame).not.toContain("r retries");
+    await submit(r, "/version");
+    await r.until((f) => f.includes("host 1.2.3"), "independent versions");
   });
 
   test("an earlier reload finishing cannot unblock actions during the next reload", async () => {
     const r = await rig(140);
     const first = gate();
     const second = gate();
-    const versions = r.remote.count("version");
-    r.remote.overrides.set("version", async () => {
-      const held = r.remote.count("version") === versions + 1 ? first : second;
+    const loads = r.remote.count("profiles");
+    r.remote.overrides.set("profiles", async () => {
+      const held = r.remote.count("profiles") === loads + 1 ? first : second;
       await held.opened;
-      return VERSION;
+      return [{ id: "codex", provider: "codex" }];
     });
     for (let i = 0; i < 2; i += 1) {
       r.remote.emit({ type: "connection", state: "reconnecting" });

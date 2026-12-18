@@ -1,42 +1,28 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
-import installer from "../../install.sh" with { type: "text" };
-import { VERSION } from "../shared/version.ts";
 import type { Config } from "../types.ts";
-import { checkHostVersion, daemonVersion, ensureHost, liveDaemon, lockLaunch } from "./daemon.ts";
-
-const INSTALL_WAIT_MS = 300_000;
-
-async function installDesktop(localHome: string | undefined) {
-  const lock = lockLaunch(path.join(homedir(), "Library/Caches/dev.pk.pan"), INSTALL_WAIT_MS);
-  try {
-    const running = localHome ? await liveDaemon(localHome) : null;
-    if (running) {
-      checkHostVersion(await daemonVersion(running));
-    }
-    const script = Bun.spawn(["/bin/bash", "-c", installer, "pan-desktop.sh", "--desktop-only"], {
-      env: { ...process.env, PAN_VERSION: `v${VERSION}` },
-      stdio: ["ignore", "inherit", "inherit"],
-    });
-    if ((await script.exited) !== 0) {
-      throw new Error(`could not install pan desktop v${VERSION}`);
-    }
-  } finally {
-    lock.close();
-  }
-}
+import { ensureHost, liveDaemon } from "./daemon.ts";
+import { install } from "./install.ts";
 
 export async function launchDesktop(config: Config) {
   if (process.platform !== "darwin" || process.arch !== "arm64") {
     throw new Error("pan desktop requires an Apple Silicon Mac");
   }
   const remote = process.env["PAN_DESKTOP_HOST"] ?? "";
-  await installDesktop(remote ? undefined : config.home);
+  if (!remote && (await liveDaemon(config.home))) {
+    const existing = await ensureHost(config);
+    existing.close();
+  }
+  await install("--ensure-desktop");
   if (!remote) {
     const host = await ensureHost(config);
     host.close();
   }
+  await openDesktop(config, remote);
+}
+
+async function openDesktop(config: Config, remote: string) {
   const app = path.join(homedir(), "Applications/pan.app");
   const args = [
     "open",

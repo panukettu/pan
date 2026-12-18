@@ -1,5 +1,9 @@
 import nodePath from "node:path";
 
+type Component = "core" | "tui" | "desktop";
+type Target = Component | "all";
+type Manifest = Record<Component, string>;
+
 export type Bump = "patch" | "minor" | "major";
 
 export interface ReleaseCheck {
@@ -79,7 +83,7 @@ async function git(repo: string, args: string[]) {
 async function unmergedTags(repo: string, tags: string[]) {
   const bad: string[] = [];
   for (const tag of tags) {
-    if (!parseSemver(tag)) {
+    if (!parseSemver(tag.replace(/^(?:tui|desktop)-/u, ""))) {
       continue;
     }
     const anc = await git(repo, ["merge-base", "--is-ancestor", tag, "HEAD"]);
@@ -143,7 +147,44 @@ async function checkNextTag(repo: string, tag: string, tags: string[], errors: s
   }
 }
 
-export async function preflight(repo: string, bump: Bump): Promise<ReleaseCheck> {
+async function readManifest(repo: string): Promise<Manifest> {
+  return Bun.file(nodePath.join(repo, "versions.json")).json();
+}
+
+function nextTag(manifest: Manifest, tags: string[], target: Target, bump: Bump) {
+  const versions = target === "all" ? Object.values(manifest) : [manifest[target]];
+  const prefix = target === "desktop" || target === "tui" ? target + "-" : "";
+  const relevant = tags.filter((tag) => target === "all" || tag.startsWith(prefix + "v"));
+  const current = highestVersion(
+    "0.0.0",
+    [...versions, ...relevant].map((tag) => tag.replace(/^(?:desktop|tui)-/u, "")),
+  );
+  const next = bumpVersion(current, bump);
+  return { current, next, tag: `${prefix}v${next}` };
+}
+
+async function checkDependencies(
+  repo: string,
+  manifest: Manifest,
+  target: Component,
+  errors: string[],
+) {
+  for (const [component, tag] of Object.entries(manifest)) {
+    if (component === target) continue;
+    const source = await git(repo, ["cat-file", "-e", `refs/tags/${tag}:versions.json`]);
+    if (!source.ok) {
+      errors.push(
+        `no component manifest for ${component} at ${tag}, release all components together first`,
+      );
+    }
+  }
+}
+
+export async function preflight(
+  repo: string,
+  bump: Bump,
+  target: Target = "all",
+): Promise<ReleaseCheck> {
   const errors: string[] = [];
   const branch = await git(repo, ["rev-parse", "--abbrev-ref", "HEAD"]);
   if (!branch.ok || branch.out !== "main") {
@@ -154,19 +195,47 @@ export async function preflight(repo: string, bump: Bump): Promise<ReleaseCheck>
     errors.push("working tree must be clean before releasing");
   }
   await checkRemoteSync(repo, errors);
-  const tagList = await git(repo, ["tag", "-l", "v*"]);
+  const tagList = await git(repo, ["tag", "-l", "v*", "tui-v*", "desktop-v*"]);
   const tags = tagList.ok && tagList.out ? tagList.out.split("\n").filter(Boolean) : [];
   const unmerged = await unmergedTags(repo, tags);
   if (unmerged.length > 0) {
     errors.push(`unmerged release tag(s) not on main: ${unmerged.join(", ")}`);
   }
+  const manifest = await readManifest(repo);
   const pkg = (await Bun.file(nodePath.join(repo, "package.json")).json()) as { version: string };
-  const current = highestVersion(pkg.version, tags);
-  const next = bumpVersion(current, bump);
-  const tag = `v${next}`;
+  if (manifest.core !== "v" + pkg.version)
+    errors.push("versions.json core must match package.json version");
+  if (target !== "all") await checkDependencies(repo, manifest, target, errors);
+  const { current, next, tag } = nextTag(manifest, tags, target, bump);
   await checkNextTag(repo, tag, tags, errors);
   const warnings = await siblingWarnings(repo);
   return { ok: errors.length === 0, errors, warnings, current, next, tag };
+}
+
+async function verifyPublished(repo: string, target: Target) {
+  if (target === "all") return;
+  const manifest = await readManifest(repo);
+  const tags = new Set(
+    Object.entries(manifest)
+      .filter(([component]) => component !== target)
+      .map(([, tag]) => tag),
+  );
+  for (const tag of tags) {
+    const release = await runCmd(repo, [
+      "gh",
+      "release",
+      "view",
+      tag,
+      "--json",
+      "isDraft",
+      "--jq",
+      ".isDraft",
+    ]);
+    if (!release.ok || release.out !== "false")
+      throw new Error(
+        `verify that ${tag} has finished publishing before releasing ${target}: ${release.err}`,
+      );
+  }
 }
 
 async function verifyAll(repo: string) {
@@ -194,11 +263,20 @@ async function writeVersion(repo: string, next: string) {
   await Bun.write(pkgPath, updated);
 }
 
-async function cutAndPush(repo: string, next: string, tag: string) {
-  await writeVersion(repo, next);
+async function cutAndPush(repo: string, target: Target, next: string, tag: string) {
+  const manifest = await readManifest(repo);
+  if (target === "all" || target === "core") await writeVersion(repo, next);
+  if (target === "all") {
+    manifest.core = tag;
+    manifest.tui = tag;
+    manifest.desktop = tag;
+  } else {
+    manifest[target] = tag;
+  }
+  await Bun.write(nodePath.join(repo, "versions.json"), JSON.stringify(manifest, null, 2) + "\n");
   const steps = [
-    ["add", "package.json"],
-    ["commit", "-m", `chore: ${next}`],
+    ["add", "package.json", "versions.json"],
+    ["commit", "-m", `chore: release ${tag}`],
     ["tag", tag],
   ];
   for (const args of steps) {
@@ -216,21 +294,25 @@ async function cutAndPush(repo: string, next: string, tag: string) {
   }
 }
 
-function parseCli(argv: string[]): { bump: Bump; dryRun: boolean } {
-  const flags = new Set(argv.filter((a) => a.startsWith("--")));
-  const positional = argv.filter((a) => !a.startsWith("--"));
-  const [bump] = positional;
-  if (bump === "patch" || bump === "minor" || bump === "major") {
-    return { bump, dryRun: flags.has("--dry-run") };
+function parseCli(argv: string[]) {
+  const positional = argv.filter((a) => a !== "--dry-run");
+  const [bump, target = "all"] = positional;
+  if (
+    positional.length > 2 ||
+    (bump !== "patch" && bump !== "minor" && bump !== "major") ||
+    (target !== "core" && target !== "tui" && target !== "desktop" && target !== "all")
+  ) {
+    throw new Error(
+      "usage: bun run release <patch|minor|major> [core|tui|desktop|all] [--dry-run]",
+    );
   }
-  process.stderr.write("usage: bun run release <patch|minor|major> [--dry-run]\n");
-  process.exit(1);
+  return { bump, target, dryRun: argv.includes("--dry-run") } as const;
 }
 
 async function main() {
-  const { bump, dryRun } = parseCli(process.argv.slice(2));
+  const { bump, target, dryRun } = parseCli(process.argv.slice(2));
   const repo = process.cwd();
-  const check = await preflight(repo, bump);
+  const check = await preflight(repo, bump, target);
   for (const warning of check.warnings) {
     process.stderr.write(`warning: ${warning}\n`);
   }
@@ -244,8 +326,9 @@ async function main() {
   if (dryRun) {
     return;
   }
+  await verifyPublished(repo, target);
   await verifyAll(repo);
-  await cutAndPush(repo, check.next, check.tag);
+  await cutAndPush(repo, target, check.next, check.tag);
   process.stdout.write(`pushed main and ${check.tag}\n`);
 }
 

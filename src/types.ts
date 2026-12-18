@@ -488,6 +488,8 @@ export interface GitInfo {
 }
 
 export interface HostInfo {
+  protocol: number;
+  capabilities: string[];
   homeDir: string;
   username: string;
   permissions: PermissionMode;

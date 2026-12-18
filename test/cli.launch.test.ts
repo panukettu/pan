@@ -115,7 +115,7 @@ describe("daemon launcher", () => {
     expect(await readDaemonInfo(dir)).toEqual(info);
   });
 
-  test("version mismatch with a running host fails normal commands with pan kill advice while `version` still reports both", async () => {
+  test("a compatible host can differ in version, but incompatible protocols block commands", async () => {
     const dir = tempHome();
     const pan = new Pan({ config: testConfig(dir), drivers: fakeDrivers().drivers });
     pan.version = async () => Promise.resolve("0.4.3");
@@ -128,6 +128,9 @@ describe("daemon launcher", () => {
       const discovered = await panCli(dir, ["discover"]);
       expect(discovered.trim().split("\n")).toHaveLength(1);
       expect(JSON.parse(discovered)).toEqual({ port: server.port, version: "0.4.3", token });
+      await panCli(dir, ["ls"]);
+      const info = await pan.hostInfo();
+      pan.hostInfo = async () => ({ ...info, protocol: 99 });
       const proc = Bun.spawn([process.execPath, CLI, "ls"], {
         env: { ...process.env, PAN_HOME: dir },
         stdout: "pipe",
@@ -135,7 +138,7 @@ describe("daemon launcher", () => {
       });
       const stderr = await new Response(proc.stderr).text();
       expect(await proc.exited).toBe(1);
-      expect(stderr).toContain("0.4.3");
+      expect(stderr).toContain("protocol");
       expect(stderr).toContain("pan kill");
     } finally {
       await server.stop(true);

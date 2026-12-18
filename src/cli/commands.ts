@@ -4,18 +4,14 @@ import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 
 import { wsUrl } from "../client/client.ts";
 import { configPath, filledConfigFile, loadConfig } from "../core/config.ts";
-import { saveConfig } from "../native/preferences.ts";
-import { connectRemote } from "../native/remote.ts";
 import { painter } from "../shared/ansi.ts";
 import { editorArgv, maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
 import { isImgProvider, isPermissionMode, isProvider, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
-import type { TuiInit, TuiStore } from "../tui/state.ts";
 import type {
   Group,
   Config,
-  ConfigPatch,
   OrchestrateRequest,
   PanClient,
   PermissionMode,
@@ -24,18 +20,10 @@ import type {
   StartRequest,
   StartResult,
 } from "../types.ts";
-import {
-  type EnsureHostOptions,
-  daemonVersion,
-  ensureHost,
-  healthy,
-  killHost,
-  liveDaemon,
-  NO_HOST,
-  SELF,
-} from "./daemon.ts";
+import { daemonVersion, ensureHost, healthy, killHost, liveDaemon, NO_HOST } from "./daemon.ts";
 import { launchDesktop } from "./desktop.ts";
 import type { Host } from "./host.ts";
+import { launchTui, update } from "./install.ts";
 import {
   answerText,
   groupRef,
@@ -47,6 +35,7 @@ import {
   transcriptLines,
   usageLines,
 } from "./output.ts";
+import type * as Terminal from "./terminal.ts";
 import { COLOR, follow, out, startWatch, watch } from "./watch.ts";
 
 type CommandGroup = "sessions" | "multi-agent" | "one-shot" | "info" | "internal";
@@ -118,12 +107,8 @@ function outLines(lines: string[]) {
 }
 
 /** Session commands go through the host so sessions outlive this process. */
-async function withHost(
-  config: Config,
-  fn: (client: PanClient) => Promise<void>,
-  options?: EnsureHostOptions,
-) {
-  const client = await ensureHost(config, options);
+async function withHost(config: Config, fn: (client: PanClient) => Promise<void>) {
+  const client = await ensureHost(config);
   try {
     await fn(client);
   } finally {
@@ -567,54 +552,6 @@ const discover: Command = {
   },
 };
 
-function laptopPatch({
-  composerStyle,
-  panLocation,
-  listRefreshMs,
-  filter,
-}: ConfigPatch): ConfigPatch {
-  return {
-    ...(composerStyle === undefined ? {} : { composerStyle }),
-    ...(panLocation === undefined ? {} : { panLocation }),
-    ...(listRefreshMs === undefined ? {} : { listRefreshMs }),
-    ...(filter === undefined ? {} : { filter }),
-  };
-}
-
-async function remoteHostInfo(client: PanClient, alias: string) {
-  try {
-    return await client.hostInfo();
-  } catch {
-    throw new Error(`${alias}: could not read remote pan host information`);
-  }
-}
-
-function tuiPreferences(config: Config) {
-  const { listRefreshMs, filter = "", composerStyle, panLocation, sessionBackgrounds } = config;
-  return { listRefreshMs, filter, composerStyle, panLocation, sessionBackgrounds };
-}
-
-async function remoteTui(host: string, config: Config) {
-  const { runTui } = await import("../tui/app.ts");
-  const client = await connectRemote(host);
-  try {
-    const { homeDir, username, permissions, panchestrator } = await remoteHostInfo(client, host);
-    const init: TuiInit = {
-      remote: { alias: host, homeDir, username },
-      cwd: homeDir,
-      permissions,
-      panchestrator,
-      ...tuiPreferences(config),
-      saveConfig: async (patch) => saveConfig(config.home, laptopPatch(patch)),
-      store: { categorized: false, categories: {}, categoryColors: {} },
-      saveStore: async () => Promise.resolve(),
-    };
-    await runTui(client, init, SELF);
-  } finally {
-    client.close();
-  }
-}
-
 function hostFlag(arg: string) {
   return arg === "--host" || arg.startsWith("--host=");
 }
@@ -641,30 +578,18 @@ const tui: Command = {
   group: "sessions",
   args: "[--host ALIAS]",
   about: "the terminal UI (the default)",
-  run: async (argv, config) => {
+  noConfig: true,
+  run: async (argv) => {
     const host = tuiHost(argv);
-    if (host) {
-      return remoteTui(host, config);
+    if (!host && argv.length) {
+      throw new UsageError("unexpected TUI argument");
     }
-    const { runTui } = await import("../tui/app.ts");
-    const { loadTuiStore, saveTuiStore } = await import("../tui/persist.ts");
-    const client = await ensureHost(config);
-    try {
-      const { permissions, home, panchestrator } = config;
-      const save = async (patch: ConfigPatch) => saveConfig(home, patch);
-      const init = {
-        cwd: process.cwd(),
-        permissions,
-        panchestrator,
-        ...tuiPreferences(config),
-        saveConfig: save,
-        store: await loadTuiStore(home),
-        saveStore: async (store: TuiStore) => saveTuiStore(home, store),
-      };
-      await runTui(client, init, SELF);
-    } finally {
-      client.close();
+    if (Bun.main.startsWith("/$bunfs/")) {
+      return launchTui(host);
     }
+    const source = nodePath.join(import.meta.dir, "terminal.ts");
+    const { runTerminal }: typeof Terminal = await import(source);
+    await runTerminal(host);
   },
 };
 
@@ -785,17 +710,8 @@ const version: Command = {
   about: "this CLI's version and the running host's",
   run: async (_argv, config) => {
     out(`pan ${VERSION}`);
-    if (!(await healthy(config))) {
-      out("host not running");
-      return;
-    }
-    await withHost(
-      config,
-      async (client) => {
-        out(`host ${await client.version()}`);
-      },
-      { checkVersion: false },
-    );
+    const running = await liveDaemon(config.home);
+    out(running ? `host ${await daemonVersion(running)}` : "host not running");
   },
 };
 
@@ -1010,7 +926,7 @@ export const COMMANDS: Record<string, Command> = {
   desktop: {
     group: "sessions",
     args: "",
-    about: "install or update and open the desktop app (also pan --desktop)",
+    about: "open the desktop app, installing if missing (also pan --desktop)",
     run: async (argv, config) => {
       if (argv.length) {
         throw new UsageError("desktop takes no arguments");
@@ -1151,6 +1067,22 @@ export const COMMANDS: Record<string, Command> = {
   config: configCmd,
   amphetamine: amphetamineCmd,
   version,
+  update: {
+    group: "info",
+    args: "[core|tui|desktop]",
+    about: "update installed components or install a specific component",
+    noConfig: true,
+    run: async (args) => {
+      const [target] = args;
+      if (
+        args.length > 1 ||
+        (target !== undefined && target !== "core" && target !== "tui" && target !== "desktop")
+      ) {
+        throw new UsageError("expected core, tui or desktop");
+      }
+      await update(target);
+    },
+  },
   help,
   serve: serveCmd,
   discover,

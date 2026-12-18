@@ -10,7 +10,7 @@ import { knownSources, newestTrees, parseFilter, sessionMatches } from "../share
 import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
 import { questionsOf } from "../shared/questions.ts";
 import { clip, splitTranscript } from "../shared/text.ts";
-import { VERSION } from "../shared/version.ts";
+import { HOST_PROTOCOL, VERSION } from "../shared/version.ts";
 import type {
   AnswerRequest,
   ArchiveRequest,
@@ -1323,7 +1323,14 @@ export class Pan implements PanClient {
 
   async hostInfo(): Promise<HostInfo> {
     const { permissions, panchestrator } = this.config;
-    return { homeDir: homedir(), username: userInfo().username, permissions, panchestrator };
+    return {
+      protocol: HOST_PROTOCOL,
+      capabilities: ["files"],
+      homeDir: homedir(),
+      username: userInfo().username,
+      permissions,
+      panchestrator,
+    };
   }
 
   // oxlint-disable-next-line class-methods-use-this -- PanApi method; the version is this process's

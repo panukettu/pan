@@ -125,7 +125,7 @@ export function ToolPanels({ desk }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   return (
     <>
-      <Files desk={desk} />
+      {desk.snapshot().host?.capabilities.includes("files") && <Files desk={desk} />}
       <div id="actions" className="tool-panel" popover="auto" ref={ref}>
         {options(desk).map((group) => (
           <div key={group[0]?.[0]}>
@@ -149,7 +149,7 @@ export function ToolPanels({ desk }: Props) {
   );
 }
 
-function Tools() {
+function Tools({ desk }: Props) {
   return (
     <div className="tool-strip">
       <button
@@ -160,9 +160,11 @@ function Tools() {
       >
         <Icon name="flows" />
       </button>
-      <button type="button" aria-label="files" title="files and changes" popoverTarget="files">
-        <Icon name="folder" size={20} />
-      </button>
+      {desk.snapshot().host?.capabilities.includes("files") && (
+        <button type="button" aria-label="files" title="files and changes" popoverTarget="files">
+          <Icon name="folder" size={20} />
+        </button>
+      )}
       <button type="button" aria-label="more actions" title="more actions" popoverTarget="actions">
         <Icon name="more" />
       </button>
@@ -190,7 +192,7 @@ export function Toolbar({ desk }: Props) {
           {pending.length} waiting
         </button>
       )}
-      <Tools />
+      <Tools desk={desk} />
     </div>
   );
 }

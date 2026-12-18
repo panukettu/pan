@@ -1,7 +1,6 @@
 import {
   connect,
   type EndpointResolver,
-  PermanentConnectError,
   DeliveryUnknownError,
   type AskRequest,
   type Listener,
@@ -9,19 +8,10 @@ import {
   type PanEvent,
   type ShellRequest,
 } from "../src/client/client.ts";
-import { VERSION } from "../src/shared/version.ts";
+import { verifyHost } from "../src/client/protocol.ts";
 
 export async function connectLocal(endpoint: EndpointResolver) {
-  return connect(endpoint, {
-    verify: async (api) => {
-      const version = await api.version();
-      if (version !== VERSION) {
-        throw new PermanentConnectError(
-          `pan host is running ${version}, desktop is ${VERSION} · update both and restart the host`,
-        );
-      }
-    },
-  });
+  return connect(endpoint, { verify: verifyHost });
 }
 
 const QUIT_TIMEOUT = 2000;

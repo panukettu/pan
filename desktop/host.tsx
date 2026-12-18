@@ -7,7 +7,7 @@ import {
   type HostPanel,
   type HostRow,
 } from "../src/shared/settings.ts";
-import { VERSION } from "../src/shared/version.ts";
+import { DESKTOP_VERSION } from "../src/shared/version.ts";
 import type { Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
 
@@ -263,7 +263,7 @@ function Versions({ desk }: Props) {
   const { remote, version, connection } = desk.snapshot();
   return (
     <p className="host-versions">
-      <span>desktop {VERSION}</span>
+      <span>desktop {DESKTOP_VERSION}</span>
       <span>
         {remote || "local"} · {version || connection}
       </span>

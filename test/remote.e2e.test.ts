@@ -9,7 +9,7 @@ import { Pan } from "../src/core/pan.ts";
 import * as remote from "../src/native/remote.ts";
 import { serve } from "../src/server/server.ts";
 import { COMPOSER_STYLES } from "../src/shared/modes.ts";
-import { VERSION } from "../src/shared/version.ts";
+import { HOST_PROTOCOL } from "../src/shared/version.ts";
 import { type Terminal, TuiApp } from "../src/tui/app.ts";
 import type { TuiInit } from "../src/tui/state.ts";
 import type { Driver, PanClient, ProviderId } from "../src/types.ts";
@@ -205,7 +205,7 @@ class Machine {
   }
 
   /** A fresh daemon: new port, new token, the same sessions on disk. */
-  async start(version = VERSION) {
+  async start(protocol = HOST_PROTOCOL) {
     const config = testConfig(this.panHome, {
       bridge: false,
       permissions: "ask",
@@ -216,8 +216,12 @@ class Machine {
     const pan = new Pan({ config, drivers: this.agents.drivers });
     const info = pan.hostInfo.bind(pan);
     // The test process is both machines; the host reports its own account.
-    pan.hostInfo = async () => ({ ...(await info()), homeDir: this.home, username: REMOTE_USER });
-    pan.version = async () => Promise.resolve(version);
+    pan.hostInfo = async () => ({
+      ...(await info()),
+      protocol,
+      homeDir: this.home,
+      username: REMOTE_USER,
+    });
     this.token = crypto.randomUUID();
     await setNetwork({ secrets: [...net.secrets, this.token] });
     const server = serve(pan, 0, { token: this.token });
@@ -238,9 +242,9 @@ class Machine {
   }
 }
 
-async function machine(alias = ALIAS, version = VERSION) {
+async function machine(alias = ALIAS, protocol = HOST_PROTOCOL) {
   const m = await new Machine(alias).setup();
-  await m.start(version);
+  await m.start(protocol);
   return m;
 }
 
@@ -503,7 +507,7 @@ test("recover from a drop: delivery unknown keeps the draft, sends wait for the 
   await noSshSurvives();
 }, 30_000);
 
-test("restart the host: a new port and token refresh everything; another version disconnects", async () => {
+test("restart the host: a new port and token refresh everything; another protocol disconnects", async () => {
   const home = await machine();
   const tui = await launch();
   tui.t.mockInput.pressTab();
@@ -525,13 +529,13 @@ test("restart the host: a new port and token refresh everything; another version
   expect(await home.pan.pending()).toEqual([]);
   expect(await tui.client.sessions()).toMatchObject([{ id, attached: false }]);
   await home.stop();
-  await home.start("0.0.1");
+  await home.start(99);
   const gone = await tui.until(
     (f) => f.includes(`✗ ${ALIAS} · disconnected`),
-    "the version mismatch",
+    "the protocol mismatch",
     10_000,
   );
-  expect(gone).toContain(`remote pan is 0.0.1, local is ${VERSION}; upgrade pan so both match`);
+  expect(gone).toContain(`remote pan: incompatible protocol`);
   expect(gone).not.toContain("pan kill");
   await submit(tui, "still there?");
   expect(composerRow(await tui.frame())).toContain("still there?");
@@ -568,13 +572,11 @@ test("race an approval: the provider hears one answer, both clients clear it, th
   await noSshSurvives();
 }, 30_000);
 
-test("fail safely: unknown host, another version and a missing project start nothing local and leak nothing", async () => {
+test("fail safely: unknown host, another protocol and a missing project start nothing local and leak nothing", async () => {
   const home = await machine();
-  await machine("old-mac", "0.0.1");
+  await machine("old-mac", 99);
   await expect(launch("nowhere")).rejects.toThrow("nowhere: Could not resolve hostname");
-  await expect(launch("old-mac")).rejects.toThrow(
-    `old-mac: remote pan is 0.0.1, local is ${VERSION}; upgrade pan so both match`,
-  );
+  await expect(launch("old-mac")).rejects.toThrow(`old-mac: remote pan: incompatible protocol`);
   const tui = await launch();
   tui.t.mockInput.pressTab();
   await submit(tui, "/cd projects/app");

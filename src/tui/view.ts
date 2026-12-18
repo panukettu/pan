@@ -1,5 +1,6 @@
 import { StyledText, type TextChunk, bold, italic } from "@opentui/core";
 
+import { cells, clipCells, clipStart, fit, splitCells, wrapWords } from "../native/cells.ts";
 import {
   NOTICE_MARK,
   PROVIDER_COLOR,
@@ -28,7 +29,6 @@ import type {
   UsageWindow,
 } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
-import { cells, clipCells, clipStart, fit, splitCells, wrapWords } from "./cells.ts";
 import type { Columns, Layout } from "./layout.ts";
 import { TAB, markdownRows } from "./md.ts";
 import { settingsText } from "./settings.ts";

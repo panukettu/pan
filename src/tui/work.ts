@@ -1,8 +1,8 @@
 import { type TextChunk, bold, italic } from "@opentui/core";
 
+import { clipCells } from "../native/cells.ts";
 import { TOOL_MARK } from "../shared/format.ts";
 import type { Item, TextItem, ToolAction, ToolItem, ToolStatus } from "../types.ts";
-import { clipCells } from "./cells.ts";
 import { TONE, chunk, clipRow, segmentChunk } from "./theme.ts";
 
 const NL = "\n";

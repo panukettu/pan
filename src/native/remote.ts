@@ -1,13 +1,12 @@
 import type { Subprocess } from "bun";
 
 import { wsUrl, connect, PermanentConnectError } from "../client/client.ts";
+import { verifyHost } from "../client/protocol.ts";
 import { parseFrame } from "../shared/methods.ts";
-import { VERSION } from "../shared/version.ts";
-import type { Endpoint, PanApi, PanClient } from "../types.ts";
+import type { Endpoint, PanClient } from "../types.ts";
 
 export interface RemoteOps {
   ssh: string;
-  expectedVersion: string;
   timeoutMs: number;
 }
 
@@ -32,7 +31,7 @@ function targetFor(alias: string, ops: Partial<RemoteOps>, signal: AbortSignal):
   if (!alias || alias.startsWith("-") || /[\s\p{Cc}]/u.test(alias)) {
     throw new PermanentConnectError(`${JSON.stringify(alias)}: invalid host alias`);
   }
-  return { ssh: "ssh", expectedVersion: VERSION, timeoutMs: 15_000, ...ops, alias, signal };
+  return { ssh: "ssh", timeoutMs: 15_000, ...ops, alias, signal };
 }
 
 function forwardArgs(alias: string, localPort: number, remotePort: number) {
@@ -95,25 +94,6 @@ function parseDiscovery(alias: string, stdout: string): Discovery {
   return { port, version, token };
 }
 
-function verifyVersion({ alias, expectedVersion }: Target, version: string, token: string) {
-  if (version !== expectedVersion) {
-    const remote = nonempty(version)
-      ? version.replaceAll(token, "[redacted]").replaceAll(/pan kill/giu, "[redacted]")
-      : "unknown";
-    throw new PermanentConnectError(
-      `${alias}: remote pan is ${remote}, local is ${expectedVersion}; upgrade pan so both match`,
-    );
-  }
-}
-
-async function socketVersion(api: PanApi, alias: string) {
-  try {
-    return await api.version();
-  } catch {
-    throw new Error(`${alias}: could not read remote pan version`);
-  }
-}
-
 async function sshDiagnostics(stream: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
   let tail = "";
@@ -143,7 +123,6 @@ async function discover(target: Target) {
     throw sshFailure(alias, code, stderr);
   }
   const info = parseDiscovery(alias, stdout);
-  verifyVersion(target, info.version, info.token);
   return info;
 }
 
@@ -286,18 +265,10 @@ export async function connectRemote(
 ): Promise<PanClient> {
   const shutdown = new AbortController();
   const target = targetFor(alias, ops, shutdown.signal);
-  let endpoint: Endpoint;
   try {
-    const client = await connect(
-      async () => {
-        endpoint = await forward(target, await discover(target));
-        return endpoint;
-      },
-      {
-        verify: async (api) =>
-          verifyVersion(target, await socketVersion(api, alias), endpoint.token),
-      },
-    );
+    const client = await connect(async () => forward(target, await discover(target)), {
+      verify: async (api) => verifyHost(api, alias),
+    });
     client.subscribe((event) => {
       if (event.type === "connection" && event.state === "closed") {
         shutdown.abort();

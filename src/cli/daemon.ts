@@ -4,12 +4,12 @@ import nodePath from "node:path";
 
 import type { Subprocess } from "bun";
 
-import { wsUrl, connect, PermanentConnectError } from "../client/client.ts";
+import { wsUrl, connect } from "../client/client.ts";
+import { verifyHost } from "../client/protocol.ts";
 import { headlessEnv } from "../shared/env.ts";
 import { parseFrame } from "../shared/methods.ts";
-import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
-import type { Config, DaemonInfo, PanApi, PanClient } from "../types.ts";
+import type { Config, DaemonInfo, PanClient } from "../types.ts";
 
 const CLI_PATH = nodePath.resolve(import.meta.dir, "cli.ts");
 /** `process.execPath` runs this CLI again: a compiled binary is the CLI itself, bun needs the script. */
@@ -116,9 +116,9 @@ function logPath(home: string) {
   return nodePath.join(home, "daemon.log");
 }
 
-function spawnDaemon(config: Config) {
+function spawnDaemon(config: Config, launcher: string[]) {
   const log = openSync(logPath(config.home), "a");
-  const proc = Bun.spawn([process.execPath, ...SELF_ARGS, "serve"], {
+  const proc = Bun.spawn([...launcher, "serve"], {
     stdio: ["ignore", log, log],
     env: headlessEnv(process.env, { PAN_HOME: config.home, PAN_PORT: String(config.port) }),
     detached: true,
@@ -159,11 +159,11 @@ export function lockLaunch(home: string, waitMs = LOCK_WAIT_MS) {
 }
 
 /** One launcher at a time: the others wait on the lock, then find the daemon it started. */
-async function launch(config: Config) {
+async function launch(config: Config, launcher: string[]) {
   const lock = lockLaunch(config.home);
   try {
     if (!(await liveDaemon(config.home))) {
-      await waitLive(config.home, spawnDaemon(config));
+      await waitLive(config.home, spawnDaemon(config, launcher));
     }
     lock.run("COMMIT");
   } finally {
@@ -182,19 +182,7 @@ async function currentEndpoint(home: string) {
 }
 
 export interface EnsureHostOptions {
-  checkVersion?: boolean;
-}
-
-export function checkHostVersion(hostVersion: string) {
-  if (hostVersion !== VERSION) {
-    throw new PermanentConnectError(
-      `pan host is running ${hostVersion}, CLI is ${VERSION}; run \`pan kill\` to restart it`,
-    );
-  }
-}
-
-async function verifyHostVersion(client: PanApi) {
-  checkHostVersion(await client.version());
+  launcher?: string[];
 }
 
 /**
@@ -206,8 +194,7 @@ export async function ensureHost(
   options: EnsureHostOptions = {},
 ): Promise<PanClient> {
   if (!(await liveDaemon(config.home))) {
-    await launch(config);
+    await launch(config, options.launcher ?? SELF);
   }
-  const checks = options.checkVersion === false ? {} : { verify: verifyHostVersion };
-  return connect(async () => currentEndpoint(config.home), checks);
+  return connect(async () => currentEndpoint(config.home), { verify: verifyHost });
 }

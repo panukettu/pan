@@ -1,6 +1,6 @@
+import { cells, wrapCells } from "../native/cells.ts";
 import { CODE_GUTTER, markdownLines } from "../shared/markdown.ts";
 import type { CodeBlock, MdBlock, Segment } from "../types.ts";
-import { cells, wrapCells } from "./cells.ts";
 import { expandOversizeLinks, segmentChunk } from "./theme.ts";
 
 export const TAB = "    ";

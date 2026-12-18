@@ -2,10 +2,10 @@ import nodePath from "node:path";
 
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
+import { cells, clipCells, wrapCells } from "../native/cells.ts";
 import { PROVIDER_COLOR } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
 import type { PendingPrompt } from "../types.ts";
-import { cells, clipCells, wrapCells } from "./cells.ts";
 import { wrappedMarkdownRows } from "./md.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {

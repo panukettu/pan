@@ -1,3 +1,4 @@
+import { cells, clipCells, fit } from "../native/cells.ts";
 import { type Paint, painter, paintSegments, stripTerminalEscapes } from "../shared/ansi.ts";
 import {
   NOTICE_MARK,
@@ -12,7 +13,6 @@ import {
   until,
 } from "../shared/format.ts";
 import { markdownLines, parseMarkdown } from "../shared/markdown.ts";
-import { cells, clipCells, fit } from "../tui/cells.ts";
 import type {
   AskResult,
   ColorMode,

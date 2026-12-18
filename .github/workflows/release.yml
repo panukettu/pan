@@ -4,12 +4,18 @@ on:
   push:
     tags:
       - "v*"
+      - "desktop-v*"
+      - "tui-v*"
   workflow_dispatch:
     inputs:
       tag:
         description: "Release tag (e.g. v0.1.0)"
         required: true
         type: string
+
+concurrency:
+  group: pan-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -44,28 +50,22 @@ jobs:
           bun install --frozen-lockfile
           bun install --cwd desktop --frozen-lockfile
 
-      - name: Tag matches package.json version
-        run: |
-          VERSION="v$(bun -p 'require("./package.json").version')"
-          if [[ "$TAG" != "$VERSION" ]]; then
-            echo "Tag $TAG does not match package.json version $VERSION" >&2
-            exit 1
-          fi
-
       - name: Verify
         run: |
           bun test test/
           bun run check
           bun run fmt:check
 
-      - name: Build release artifacts
-        run: |
-          bun run build:release
-          ./dist/pan-darwin-arm64 version | grep -qx "pan ${TAG#v}"
+      - name: Stage changed components and fetch the published dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/stage-release.sh "$TAG"
 
       - name: Verify desktop and installer
         run: |
-          bun run --cwd desktop check
+          if [[ -f dist/publish/pan-desktop-darwin-arm64.zip ]]; then
+            bun run --cwd desktop check
+          fi
           bun run lint
           bun test ./desktop/test/{requests,shutdown,install}.e2e.ts
 
@@ -73,13 +73,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          FILES=(
-            dist/pan-darwin-arm64 dist/pan-darwin-arm64.sha256
-            dist/pan-desktop-darwin-arm64.zip dist/pan-desktop-darwin-arm64.zip.sha256
-            install.sh
-          )
+          git fetch --quiet origin main
+          latest=false
+          if git show origin/main:versions.json | cmp -s - versions.json; then latest=true; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${FILES[@]}" --clobber
-          else
-            gh release create "$TAG" "${FILES[@]}" --title "$TAG" --generate-notes
+            echo "Release $TAG already exists" >&2
+            exit 1
           fi
+          gh release create "$TAG" dist/publish/* --verify-tag --latest="$latest" --title "$TAG" --generate-notes

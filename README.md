@@ -8,15 +8,25 @@
 curl -fsSL https://2p.gs/pan.sh | bash
 ```
 
-On Apple Silicon, run `pan` for the TUI or launch the [desktop app](#desktop) with
+The default Apple Silicon installer puts core (`pan`, including the CLI and daemon) and the terminal client (`pan-tui`) in `~/.pan/bin`. Run `pan` to open the TUI. Run `pan --desktop` or `pan desktop` for the [desktop app](#desktop). Each client installs on first use if missing. Both clients can use the same running daemon. Closing a client leaves the daemon and sessions running.
+
+For a headless Mac, install just core and start the foreground daemon.
 
 ```sh
-pan --desktop
+curl -fsSL https://2p.gs/pan.sh | bash -s -- --core-only
+pan serve
 ```
 
-`pan desktop` works too. The first launch installs the matching app in `~/Applications/pan.app` and starts the local host if needed. Each launch opens a new window for the current folder. A matching installation needs no download. CLI and TUI users only need the regular installer.
+Connect from another Mac with `pan --host ALIAS` or `PAN_DESKTOP_HOST=ALIAS pan --desktop` over [SSH](#remote-host). To install all three together, pass `--desktop` in place of `--core-only`.
 
-To update, quit the app, rerun the curl command and run `pan --desktop`. If an older local host is still running, Pan keeps the existing app and leaves the sessions alone. Run `pan kill` when you’re ready to stop them, then rerun `pan --desktop`.
+```sh
+pan update           # refresh installed components
+pan update desktop   # install or update only desktop
+pan update tui       # install or update only the terminal client
+pan update core      # update the CLI and daemon executable
+```
+
+Quit desktop before replacing the app. `pan update` skips current versions. An explicit component update reinstalls that component. Updates leave the running daemon alone. Client versions can differ from core when they share the same protocol. When upgrading from 0.20.2 or earlier, rerun the installer once to get the new launcher and separate TUI. A host from before the split needs a one-time restart. Check `pan version` and wait for active work to finish before using `pan kill`, which stops the host and its sessions. Start `pan serve` again or launch either local client.
 
 The compiled CLI ignores project `.env` and `bunfig.toml` files. Export any environment variables Pan needs in your shell. A custom `PAN_HOME` keeps its own host and sessions. Terminal and Rex can still use the CLI in `~/.pan/bin`.
 
@@ -41,7 +51,7 @@ The MCP server `pan` provides:
 
 ```sh
 pan                                   # TUI
-pan --desktop                         # install or update and open the desktop app
+pan --desktop                         # open desktop, installing if missing
 pan --host home-macbook               # TUI here, host + agents on an SSH alias (also `pan tui --host ALIAS`)
 pan ls                                # list, latest first, short id
 pan new -p claude,codex,agy -w "review src/parser.ts"     # group + watch (1-line/agent)
@@ -215,13 +225,13 @@ The info line above names the target; the composer stays empty (suggesting `/new
 
 ### desktop
 
-Install Erisevka Term locally for the intended typography. Desktop connects to a Pan host of the same version. The CLI downloads the desktop ZIP from its own release tag and verifies the SHA-256 checksum, bundle identity, version and ad hoc signature. The app has no Apple notarization. For a combined install without launching, pass `--desktop` to the release’s `install.sh`.
+Install Erisevka Term locally for the intended typography. Each local launch opens a new window for the current folder. The CLI installs `~/Applications/pan.app` from the published desktop tag and verifies the SHA-256 checksum, bundle identity, version and ad hoc signature. The app has no Apple notarization.
 
 To run from source, use `bun install` and `bun install --cwd desktop` once. The desktop project pins Electrobun 2.0.8, which downloads Hutch 0.31.0 on first build. With the Pan daemon running (`bun run serve` in another terminal if needed), launch with `bun run desktop`. The client uses `PAN_HOME` when set. Closing the window leaves the daemon and regular sessions running. Pan remembers the window’s position and size on the same display.
 
 - **start** — choose **+ new** or **+ panchestrate** at the top of the sidebar. For a regular session, choose one or more profiles under the title. Open a selected profile’s menu to set a model or effort for its first turn. Choose the folder and permissions at the prompt. Enter sends, including follow-ups while an agent is working. If an approval or question is waiting, answer it before sending the next message. Shift+Enter adds a line. The Git prompt shows the branch or detached commit, dirty state and upstream counts.
 - **organize** — expand children, switch between sessions, groups and the archive, or right-click a row to rename, file, curate or archive it. Archiving includes descendants. Mark several sessions or a group to send one message to all of them. Switching into or out of the archive clears marks. The filter at the foot of the sidebar accepts the [TUI syntax](#commands), including `codex 2d "phrase" 10`. Click a parent to show its sub-agents and click it again to fold them. Filing opens the destination category. In groups and the archive, the category appears beside the session’s profile. Pick a color when creating it, change it in the category’s context menu or use `/color [color]` on a session in it. Curation files uncategorized roots immediately when the host has `TYPESAFE_API_KEY`. Desktop categories, colors and saved filters stay in the app on this Mac, separately for each host. Names, groups and archive changes are shared with the host.
-- **files** — open the folder icon between workflows and more actions to browse the selected session’s working folder or the new session’s launch folder. In a Git working tree, **changes** shows staged, unstaged and untracked files under that folder. Select a path to preview text or its diff. Refresh updates the listing and preview. The browser is read-only, skips symbolic links and limits text and diff previews to 256 KiB. It works over SSH too.
+- **files** — on hosts advertising the `files` capability, open the folder icon between workflows and more actions to browse the selected session’s working folder or the new session’s launch folder. In a Git working tree, **changes** shows staged, unstaged and untracked files under that folder. Select a path to preview text or its diff. Refresh updates the listing and preview. The browser is read-only, skips symbolic links and limits text and diff previews to 256 KiB. It works over SSH too.
 - **appearance** — open settings with `Cmd+,` to choose a theme. Set Erisevka Term size (11–24 px), line height and weight separately for the sidebar, composer, transcript and other controls. Choose terminal (default), compact for an inline prompt or panel for a separate toolbar.
 - **compose** — type `/` to discover Pan commands and the selected agent’s skills. Tab completes a suggestion. Use `//name` for a provider command that shares a name with Pan. Paste, drop or pick images locally. The app saves imported images under `$PAN_HOME/desktop/attachments`. Each session has a draft. Prompt history lasts until the window closes.
 - **workflows** — open the chooser for ask, consult, handoff, panchestrator, image generation and shell commands. Ask replies can be kept, opened as sessions or discarded. Consult delivers peer answers to the source session. A line starting with `!` runs on the connected host in the prompt’s folder. The output panel streams progress and supports cancellation and expansion. If the connection drops before a reply, check the result before resending. Pan restores the command if the draft is still empty.
@@ -253,20 +263,26 @@ Pan creates `$PAN_HOME/desktop/keybindings.json` (normally `~/.pan/desktop/keybi
 
 For a local development build, run `bun run --cwd desktop build`. This prepares the Electrobun 2 SDK for desktop linting and type checks. Run `bun check` inside `desktop/` to check the app. From the repository root, run `bun test ./desktop/test/{view,workspace,composer,sidebar,thread,workflows,files,notifications,requests,shutdown}.e2e.ts` with Google Chrome installed. After building on macOS, `bun test ./desktop/test/native.e2e.ts` opens a temporary copy of the app twice to exercise WebKit, launch controls, file previews, native RPC, navigation restrictions, window restoration and shutdown. Both suites use temporary hosts and fake providers.
 
-On Apple Silicon, `bun run build:release` builds the CLI and stable desktop app locally. Run `bun test ./desktop/test/install.e2e.ts` to check the packaged files in temporary homes. The tag workflow uploads `pan-darwin-arm64`, `pan-desktop-darwin-arm64.zip`, their `.sha256` files and `install.sh` to the same GitHub release. Pass `PAN_VERSION=vX.Y.Z` to the installer to select a tag that includes desktop.
+### Component releases
+
+`bun run build:release` builds all three Apple Silicon artifacts locally. Pass `core`, `tui` or `desktop` to build one. Run `bun test ./desktop/test/install.e2e.ts` against the full build to exercise installation in temporary homes.
+
+The first release after the split must include all components. `bun run release minor` advances all three together. Later, use e.g. `bun run release patch desktop` for a desktop-only release. Add `--dry-run` to check the tag on main without publishing. For a single-component release, the release script uses the GitHub CLI to check that the other pinned releases have finished publishing before it pushes. Core and joint tags use `vX.Y.Z`, TUI tags use `tui-vX.Y.Z` and desktop tags use `desktop-vX.Y.Z`.
+
+Each release publishes `install.sh`, `versions.json` and the changed artifacts with SHA-256 checksums. The manifest pins all three artifact tags. CI tests the combination with the other components downloaded from their published tags. The installer reads the latest published manifest once per install. Set `PAN_VERSION` to a release tag containing a manifest to pin a snapshot for the installer or an explicit update. First-use downloads follow the latest manifest. The launcher runs its bundled installer. Rerun the curl installer to pick up installer changes directly.
 
 ### Remote host
 
 `pan --host ALIAS` (or `pan tui --host ALIAS`, `--host=ALIAS`) runs the TUI here and the host and agents on `ALIAS`, an existing alias of the system `ssh` (batch mode: keys or an agent, no password prompts). Only the TUI accepts `--host` as an option. To include it in a prompt, use `pan new -- document --host`.
 
-- The remote machine needs a running pan host (`pan serve`, or a session command there) of the same pan version, with `pan` in `~/.pan/bin`, `~/.local/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or the login `PATH`.
+- The remote machine needs a running pan host (`pan serve`, or a session command there) with a compatible protocol, with `pan` in `~/.pan/bin`, `~/.local/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or the login `PATH`.
 - `pan discover` over SSH returns the host's port, version and token; the TUI then talks to it through its own loopback forward (`ControlMaster=no`, `ControlPath=none`, `ControlPersist=no`, so a shared connection can't keep it alive). The token stays in memory. Quitting closes the forward; remote sessions keep running. A failed connection never starts a local host.
 - Folders and Git are the host's: the TUI starts in the remote home, `/cd` resolves there (a missing folder keeps the current one), and `folder@branch` shows the remote branch. `!COMMAND` runs on the host; its panel names the alias (`[ALIAS] $ …`).
 - Settings: `permissions` and `panchestrator` come from the host; `/settings` shows the host's rows read-only. Only `composerStyle`, `panLocation`, `listRefreshMs` and `filter` are saved to this machine's `config.json`. Categories aren't saved.
 - Not supported (each says so): file drops, clipboard images, `o` native CLI, `O` Rex panes, `/editor`.
 - Connection, in the status line (the terminal title names the alias): `⇄ ALIAS · connected`, `⚠ ALIAS · syncing…` while a reconnect reloads, `⚠ ALIAS · reconnecting…`, `✗ ALIAS · disconnected`. Until connected and synced, sends, approvals and other host actions are blocked and the draft stays.
-  - Reconnecting: transient failures retry with backoff (200 ms to 5 s), rediscovering the port and token, so a restarted host is found again; the version is checked, then sessions, prompts and the open transcript reload.
-  - Disconnected: a rejected SSH host key or login, a missing remote pan or another pan version stops retrying and shows the cause; `r` in the list retries. Upgrade pan so both sides match; `pan kill` doesn't help.
+  - Reconnecting: transient failures retry with backoff (200 ms to 5 s), rediscovering the port and token, so a restarted host is found again; the protocol is checked, then sessions, prompts and the open transcript reload.
+  - Disconnected: a rejected SSH host key or login, a missing remote pan or an incompatible protocol stops retrying and shows the cause; `r` in the list retries. For a protocol mismatch, update the remote core or the local client.
   - A send whose connection drops before the host replies shows `Delivery unknown` (`Not sent` if it never left); the draft stays and nothing is resent automatically.
 
 ### Dev

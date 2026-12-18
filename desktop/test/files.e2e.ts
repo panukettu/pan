@@ -99,3 +99,15 @@ test("inspect staged, unstaged and untracked changes within a repo subfolder", a
     await files.getByLabel("staged new.md", { exact: true }).waitFor();
   });
 }, 15000);
+
+test("reconnecting to a core without files leaves the other tools available", async () => {
+  await withDesk(async (page, pan, restart) => {
+    const info = await pan.hostInfo();
+    pan.hostInfo = async () => ({ ...info, capabilities: [] });
+    await restart();
+    await page.getByLabel("files", { exact: true }).waitFor({ state: "detached" });
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.getByLabel("more actions").click();
+    await page.getByRole("button", { name: "open folder in editor" }).waitFor();
+  });
+}, 15000);

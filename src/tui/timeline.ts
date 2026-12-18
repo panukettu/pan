@@ -1,12 +1,12 @@
 import { bold, StyledText } from "@opentui/core";
 
+import { fit, wrapCells, wrapWords } from "../native/cells.ts";
 import { stripTerminalEscapes } from "../shared/ansi.ts";
 import { TOOL_MARK } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
 import { containsId, steps, type Step, type ToolsGroup } from "../shared/timeline.ts";
 import type { Item } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
-import { fit, wrapCells, wrapWords } from "./cells.ts";
 import { TAB, wrappedMarkdownRows } from "./md.ts";
 import { chunk, clipRow, over, segmentChunk, TONE } from "./theme.ts";
 import { clock, windowStart } from "./view.ts";

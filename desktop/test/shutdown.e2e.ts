@@ -216,8 +216,11 @@ test("quit cleans up an explicitly discarded answer after a transient discard fa
   expect(world.saved.size).toBe(0);
 });
 
-test("the desktop refuses to reconnect to a host running a different version", async () => {
+test("desktop can reconnect across versions but refuses incompatible protocols", async () => {
   await using app = await host();
   app.pan.version = async () => "0.0.1";
-  await expect(app.desktop.connect()).rejects.toThrow("pan host is running 0.0.1");
+  await app.desktop.connect();
+  const hostInfo = await app.pan.hostInfo();
+  app.pan.hostInfo = async () => ({ ...hostInfo, protocol: 99 });
+  await expect(app.desktop.connect()).rejects.toThrow("protocol");
 });

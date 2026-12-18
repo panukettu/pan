@@ -1,9 +1,9 @@
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
+import { cells, clipCells } from "../native/cells.ts";
 import { COMPOSER_STYLES, PAN_LOCATIONS } from "../shared/modes.ts";
 import { counts, HOST_ROWS, LIST_REFRESHES, dependentSettings } from "../shared/settings.ts";
 import type { ModelCatalogMap, Settings } from "../types.ts";
-import { cells, clipCells } from "./cells.ts";
 import { TONE, chunk } from "./theme.ts";
 
 /** The `/settings` panel: the values it shows, the row its cursor is on, the profiles a profile row cycles through. */

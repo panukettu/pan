@@ -1,5 +1,6 @@
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
+import { cells, clipCells, clipStart } from "../native/cells.ts";
 import {
   BUSY_MARK,
   PROVIDER_COLOR,
@@ -11,7 +12,6 @@ import {
 } from "../shared/format.ts";
 import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
-import { cells, clipCells, clipStart } from "./cells.ts";
 import type { Layout } from "./layout.ts";
 import {
   composerCwd,

@@ -4,12 +4,12 @@ import { RGBA, TextAttributes, type StyledText } from "@opentui/core";
 
 import { SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { eachLine } from "../src/core/proc.ts";
+import * as cellsMod from "../src/native/cells.ts";
+import { cells, clipCells, clipStart, fit, wrapCells, wrapWords } from "../src/native/cells.ts";
 import { PROVIDER_COLOR, bar } from "../src/shared/format.ts";
 import { parseStatus } from "../src/shared/git.ts";
 import * as markdown from "../src/shared/markdown.ts";
 import { promptBar } from "../src/tui/bars.ts";
-import * as cellsMod from "../src/tui/cells.ts";
-import { cells, clipCells, clipStart, fit, wrapCells, wrapWords } from "../src/tui/cells.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
 import { FRAMES, footGeometry, frameTexts } from "../src/tui/frame.ts";
 import { keyName, optionLetter } from "../src/tui/keys.ts";

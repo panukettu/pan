@@ -9,7 +9,7 @@ import {
   TextRenderable,
 } from "@opentui/core";
 
-import { cells, clipCells, clipStart } from "./cells.ts";
+import { cells, clipCells, clipStart } from "../native/cells.ts";
 import { TONE, chunk } from "./theme.ts";
 
 export type SearchMode = "find" | "history";

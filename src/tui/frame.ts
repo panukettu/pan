@@ -1,10 +1,10 @@
 import { RGBA, StyledText, type TextChunk, bg, bold, fg } from "@opentui/core";
 
+import { clipCells } from "../native/cells.ts";
 import { PROVIDER_COLOR, contextPercent } from "../shared/format.ts";
 import type { ComposerStyle, PanLocation, SessionInfo } from "../types.ts";
 import type { SideSlot } from "./app.ts";
 import type { Row } from "./bars.ts";
-import { clipCells } from "./cells.ts";
 import { BORDER, type FootShape, classicShape } from "./layout.ts";
 import {
   BOTTOM,

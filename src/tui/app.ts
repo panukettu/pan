@@ -19,11 +19,11 @@ import {
   TextRenderable,
 } from "@opentui/core";
 
+import { clipCells } from "../native/cells.ts";
 import { editorArgv, terminalEnv } from "../shared/env.ts";
 import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
 import { panchestratorWith } from "../shared/panchestrator.ts";
-import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type {
   HostSettings,
@@ -38,7 +38,6 @@ import type {
 } from "../types.ts";
 import { clipboardImage, pastedImages } from "./attach.ts";
 import { composerPlaceholder, promptBar, shellBody, shellText, terminalTitle } from "./bars.ts";
-import { clipCells } from "./cells.ts";
 import {
   answerPrompt,
   type CommandResult,
@@ -585,7 +584,6 @@ export class TuiApp {
   private sessionGitSeq = 0;
   private reloads = 0;
   private title = "";
-  private hostVersion: string | null = null;
   /** a native CLI or editor has the terminal */
   private suspended = false;
   /** the program status last reported */
@@ -815,19 +813,13 @@ export class TuiApp {
     this.guard(this.reload());
   }
 
-  /** The version first, then the snapshots and the open transcript unless it is loaded. */
+  /** Reload the snapshots and the open transcript unless it is loaded. */
   private async reload() {
     this.reloads += 1;
     const run = this.reloads;
-    this.hostVersion = null;
     try {
       const loaded = await this.reloadHost(run);
-      if (
-        run === this.reloads &&
-        loaded &&
-        this.state.connection === "open" &&
-        this.versionMatches()
-      ) {
+      if (run === this.reloads && loaded && this.state.connection === "open") {
         this.state.notice = "reconnected";
       }
     } catch (error) {
@@ -843,9 +835,6 @@ export class TuiApp {
   }
 
   private async reloadHost(run: number) {
-    if (!(await this.checkHostVersion()) || run !== this.reloads) {
-      return false;
-    }
     await this.refresh();
     if (run !== this.reloads) {
       return false;
@@ -872,9 +861,7 @@ export class TuiApp {
   private async refresh() {
     this.refreshes += 1;
     const run = this.refreshes;
-    if (!(await this.refreshMeta())) {
-      return;
-    }
+    await this.refreshMeta();
     const sessions = await this.client.sessions({ limit: 300 });
     if (run !== this.refreshes) {
       return;
@@ -919,11 +906,7 @@ export class TuiApp {
     return !current || current.archived !== (this.state.view === "archived");
   }
 
-  /** False when the host's version keeps the TUI from going on. */
   private async refreshMeta() {
-    if (!(await this.checkHostVersion())) {
-      return false;
-    }
     const profiles = await this.client.profiles();
     this.state.profiles = profiles.map((p) => p.id);
     this.state.profileProviders = new Map(profiles.map((p) => [p.id, p.provider]));
@@ -931,7 +914,6 @@ export class TuiApp {
     this.state.prompts = await this.client.pending();
     this.state.amphetamine = await this.readAmphetamine();
     await this.readHostInfo();
-    return true;
   }
 
   /** A remote host's panchestrator defaults; the cwd stays the TUI's. */
@@ -940,56 +922,6 @@ export class TuiApp {
       const { panchestrator } = await this.client.hostInfo();
       this.state.panchestrator = panchestrator;
     }
-  }
-
-  /** Checked once per connection; false when a remote host runs another version. */
-  private async checkHostVersion() {
-    const run = this.reloads;
-    if (this.hostVersion !== null) {
-      return this.state.connection === "open";
-    }
-    try {
-      const version = await this.client.version();
-      if (run !== this.reloads) {
-        return false;
-      }
-      this.hostVersion = version;
-    } catch {
-      return true;
-    }
-    if (this.versionMatches()) {
-      return true;
-    }
-    return this.versionMismatch(this.hostVersion);
-  }
-
-  private versionMatches() {
-    return !this.hostVersion || this.hostVersion === VERSION;
-  }
-
-  /** A local host can be restarted; a remote one disconnects: only upgrading pan on a side fixes it. */
-  private versionMismatch(version: string) {
-    const { remote } = this.state;
-    if (!remote) {
-      this.state.notice ||= `host ${version} ≠ tui ${VERSION} — pan kill to restart`;
-      return true;
-    }
-    this.disconnectRemote(
-      `${remote.alias}: remote pan is ${version}, local is ${VERSION}; upgrade pan so both match`,
-    );
-    return false;
-  }
-
-  private disconnectRemote(reason: string) {
-    if (this.client.disconnect) {
-      this.client.disconnect(reason);
-    } else {
-      this.client.close();
-      this.state.connection = "closed";
-      this.state.connectionReason = reason;
-      this.state.notice = reason;
-    }
-    this.state.syncing = false;
   }
 
   /** Host-changing actions wait while the host is lost or reloading; the notice says why. */

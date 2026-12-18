@@ -5,9 +5,9 @@ import nodePath from "node:path";
 import { getLinkId, RGBA, TextAttributes, type CapturedFrame } from "@opentui/core";
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
+import { cells } from "../src/native/cells.ts";
 import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { TuiApp } from "../src/tui/app.ts";
-import { cells } from "../src/tui/cells.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import type { TuiStore } from "../src/tui/state.ts";
 import { CATEGORY_TINT, TONE } from "../src/tui/theme.ts";
@@ -2411,7 +2411,7 @@ describe("transcript", () => {
     expect(stores.at(-1)?.categoryColors).toEqual({});
   });
 
-  test("a host with a different version shows a mismatch notice on connect", async () => {
+  test("a different host version is available on request", async () => {
     const wrap = (client: PanClient): PanClient =>
       new Proxy(client, {
         get: (target, key, receiver) =>
@@ -2420,7 +2420,10 @@ describe("transcript", () => {
             : Reflect.get(target, key, receiver),
       });
     const r = await rig(120, { wrap });
-    await r.until((f) => f.includes("host 0.5.0 ≠ tui"), "version mismatch notice");
+    r.t.mockInput.pressEnter();
+    await r.t.mockInput.typeText("/version");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("host 0.5.0"), "host version");
   });
 
   test("opt+p toggles panchestrator mode, isolates drafts and shift+tab permissions, and launches on enter", async () => {

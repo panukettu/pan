@@ -10,9 +10,9 @@ import {
   underline,
 } from "@opentui/core";
 
+import { cells, clipCells, splitCells } from "../native/cells.ts";
 import { isHex } from "../shared/format.ts";
 import type { Hex, NamedStyle, Segment, SessionBackgrounds, Style } from "../types.ts";
-import { cells, clipCells, splitCells } from "./cells.ts";
 
 type Paint = (input: TextChunk | string) => TextChunk;
 

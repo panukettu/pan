@@ -1,4 +1,4 @@
-import { wrapCells } from "./cells.ts";
+import { wrapCells } from "../native/cells.ts";
 
 /** Column widths for one session row, each including its trailing space; 0 hides the column. */
 export interface Columns {
