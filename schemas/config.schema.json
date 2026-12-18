@@ -79,6 +79,37 @@
       "type": "string",
       "description": "The TUI's session-list filter at start, as /filter takes it: words, quoted phrases, profiles or providers (\"codex\", \"claude,agy\"), an age (\"12h\": active in under 13 hours, \"2d\": under 3 days; m, h, d, w). /filter --set-default writes it."
     },
+    "sessionBackgrounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Local TUI session list backgrounds. Use #RRGGBB or none for the terminal background.",
+      "properties": {
+        "category": {
+          "type": "string",
+          "pattern": "^(none|#[0-9a-fA-F]{6})$",
+          "default": "#392a1b",
+          "description": "Category headers without a /color override."
+        },
+        "active": {
+          "type": "string",
+          "pattern": "^(none|#[0-9a-fA-F]{6})$",
+          "default": "#10362b",
+          "description": "Starting, running or waiting sessions."
+        },
+        "inactive": {
+          "type": "string",
+          "pattern": "^(none|#[0-9a-fA-F]{6})$",
+          "default": "none",
+          "description": "Idle and other inactive sessions."
+        },
+        "selected": {
+          "type": "string",
+          "pattern": "^(none|#[0-9a-fA-F]{6})$",
+          "default": "#2e3452",
+          "description": "The selected session or focused category header."
+        }
+      }
+    },
     "composerStyle": {
       "enum": [
         "classic",

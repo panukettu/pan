@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import nodePath from "node:path";
 
-import { getLinkId, RGBA, type CapturedFrame } from "@opentui/core";
+import { getLinkId, RGBA, TextAttributes, type CapturedFrame } from "@opentui/core";
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
 import { COMPOSER_STYLES } from "../src/shared/modes.ts";
@@ -12,6 +12,7 @@ import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
 import type { TuiStore } from "../src/tui/state.ts";
 import { CATEGORY_TINT, TONE } from "../src/tui/theme.ts";
 import type {
+  Config,
   ConfigPatch,
   ComposerStyle,
   GitInfo,
@@ -68,6 +69,7 @@ interface RigOptions {
   saveStore?: (store: TuiStore) => Promise<void>;
   composerStyle?: ComposerStyle;
   panLocation?: PanLocation;
+  sessionBackgrounds?: Partial<Config["sessionBackgrounds"]>;
 }
 
 /** When a held-back detail() takes its snapshot: before or after the events that arrive while it is held. */
@@ -198,6 +200,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       filter,
       composerStyle,
       panLocation,
+      sessionBackgrounds: { ...pan.config.sessionBackgrounds, ...options.sessionBackgrounds },
       panchestrator: pan.config.panchestrator,
       saveConfig,
       store: { categorized: false, categories: {}, categoryColors: {} },
@@ -2366,6 +2369,7 @@ describe("transcript", () => {
   test("/color tints the selected category's row at once and steps without an argument, kept for the next run", async () => {
     const stores: TuiStore[] = [];
     const r = await rig(100, {
+      sessionBackgrounds: { category: "#403120", inactive: "#151515", selected: "#554466" },
       saveStore: async (store) => {
         stores.push(store);
       },
@@ -2382,20 +2386,29 @@ describe("transcript", () => {
     await r.until((f) => !statusRow(f).includes("enter send"), "the list focused");
     r.t.mockInput.pressKey("c");
     await r.until((f) => f.includes("sessions (2) · categorized"), "categorized");
-    expect(rowBg(r, "release")?.equals(CATEGORY_TINT.slate.color)).toBe(true);
+    const header = rowSpan(r, "release")!;
+    expect(header.attributes & TextAttributes.BOLD).toBe(0);
+    expect(header.bg.equals(RGBA.fromHex("#403120"))).toBe(true);
 
     r.t.mockInput.pressArrow("up");
     await r.until((f) => /▌≡ .*release/u.test(f), "the category selected");
+    expect(rowSpan(r, "release")?.bg.equals(RGBA.fromHex("#554466"))).toBe(true);
+    expect(rowSpan(r, "日本語")?.bg.equals(RGBA.fromHex("#151515"))).toBe(true);
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("/color blue");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes('category "release" · blue'), "tinted");
-    expect(rowBg(r, "release")?.equals(CATEGORY_TINT.blue.color)).toBe(true);
+    expect(rowSpan(r, "release")?.bg.equals(CATEGORY_TINT.blue.color)).toBe(true);
     await r.t.mockInput.typeText("/color");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes('category "release" · cyan'), "stepped");
-    expect(rowBg(r, "release")?.equals(CATEGORY_TINT.cyan.color)).toBe(true);
+    expect(rowSpan(r, "release")?.bg.equals(CATEGORY_TINT.cyan.color)).toBe(true);
     expect(stores.at(-1)?.categoryColors).toEqual({ release: "cyan" });
+    await r.t.mockInput.typeText("/color default");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes('category "release" · default'), "reset");
+    expect(rowSpan(r, "release")?.bg.equals(RGBA.fromHex("#403120"))).toBe(true);
+    expect(stores.at(-1)?.categoryColors).toEqual({});
   });
 
   test("a host with a different version shows a mismatch notice on connect", async () => {
@@ -2546,11 +2559,11 @@ function rowHasColor(line: CapturedFrame["lines"][number], colors: RGBA[]) {
 }
 
 /** The background behind the first span showing `text`. */
-function rowBg(r: Rig, text: string) {
+function rowSpan(r: Rig, text: string) {
   return r.t
     .captureSpans()
     .lines.flatMap((line) => line.spans)
-    .find((span) => span.text.includes(text))?.bg;
+    .find((span) => span.text.includes(text));
 }
 
 function mascotHasColor(r: Rig, hexes: string[]) {

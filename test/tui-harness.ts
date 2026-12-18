@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync } from "node:fs";
 import path from "node:path";
 
-import { INSTRUCTIONS_DEFAULTS } from "../src/core/config.ts";
+import { INSTRUCTIONS_DEFAULTS, SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import type { Config, Item, NativeSession } from "../src/types.ts";
 import { fakeDrivers } from "./fake-driver.ts";
@@ -23,6 +23,7 @@ export function testConfig(home: string): Config {
     listRefreshMs: 10_000,
     composerStyle: "classic",
     panLocation: "left",
+    sessionBackgrounds: SESSION_BACKGROUNDS,
     profiles: [
       { id: "claude", provider: "claude" },
       { id: "codex", provider: "codex" },

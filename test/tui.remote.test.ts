@@ -150,6 +150,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     filter: "",
     composerStyle,
     panLocation: "left" as const,
+    sessionBackgrounds: pan.config.sessionBackgrounds,
     panchestrator: pan.config.panchestrator,
     remote: host,
     store: { categorized: false, categories: {}, categoryColors: {} },

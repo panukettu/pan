@@ -11,7 +11,7 @@ import {
 } from "@opentui/core";
 
 import { isHex } from "../shared/format.ts";
-import type { Hex, NamedStyle, Segment, Style } from "../types.ts";
+import type { Hex, NamedStyle, Segment, SessionBackgrounds, Style } from "../types.ts";
 import { cells, clipCells, splitCells } from "./cells.ts";
 
 type Paint = (input: TextChunk | string) => TextChunk;
@@ -27,8 +27,6 @@ export const TONE = {
   night: tone("#1a1b26"),
   /** tinted blocks: a user message */
   surface: tone("#24283b"),
-  /** subtle row tint for running or waiting sessions */
-  active: tone("#22263a"),
   /** the selected row */
   select: tone("#2e3452"),
   /** borders, rules, a meter's empty cells */
@@ -84,8 +82,18 @@ export type CategoryColor = keyof typeof CATEGORY_TINT;
 /** `/color` cycles through these, in this order. */
 export const CATEGORY_COLORS = Object.keys(CATEGORY_TINT).filter(isCategoryColor);
 
-/** A category without a color of its own. */
-export const DEFAULT_CATEGORY_COLOR: CategoryColor = "slate";
+function background(color: Hex | "none") {
+  return color === "none" ? null : tone(color);
+}
+
+export function sessionTones(colors: SessionBackgrounds) {
+  return {
+    category: background(colors.category),
+    active: background(colors.active),
+    inactive: background(colors.inactive),
+    selected: background(colors.selected),
+  };
+}
 
 export function isCategoryColor(value: unknown): value is CategoryColor {
   return typeof value === "string" && Object.hasOwn(CATEGORY_TINT, value);
@@ -153,7 +161,10 @@ export function segmentChunk(segment: Segment) {
 }
 
 /** `bg` behind every chunk that has no background of its own. */
-export function over(chunks: TextChunk[], backdrop: Tone) {
+export function over(chunks: TextChunk[], backdrop: Tone | null) {
+  if (!backdrop) {
+    return chunks;
+  }
   return chunks.map((c): TextChunk => ({ ...c, bg: c.bg ?? backdrop.color }));
 }
 

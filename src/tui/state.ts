@@ -32,7 +32,7 @@ import type {
 import type { Search } from "./search.ts";
 import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
-import { type CategoryColor, DEFAULT_CATEGORY_COLOR, isCategoryColor } from "./theme.ts";
+import { type CategoryColor, isCategoryColor, sessionTones } from "./theme.ts";
 import type { TimelinePanel } from "./timeline.ts";
 
 export interface Timeline {
@@ -202,7 +202,8 @@ export interface TuiState {
   categories: Map<string, string>;
   /** the sessions view lists categories, their sessions under them */
   categorized: boolean;
-  /** category name → the tint behind its row; one without its own is DEFAULT_CATEGORY_COLOR */
+  sessionTones: ReturnType<typeof sessionTones>;
+  /** per-category overrides from /color */
   categoryColors: Map<string, CategoryColor>;
 }
 
@@ -214,6 +215,7 @@ export interface TuiStore {
 }
 
 type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator"> & {
+  sessionBackgrounds: Config["sessionBackgrounds"];
   store: TuiStore;
   remote?: RemoteHost | null;
 };
@@ -226,6 +228,11 @@ export type TuiInit = TuiStart &
 
 function initialCollections() {
   return {
+    sessions: [],
+    prompts: [],
+    usage: [],
+    profiles: [],
+    groups: [],
     marked: new Set<string>(),
     timelines: new Map<string, Timeline>(),
     profileProviders: new Map<string, ProviderId>(),
@@ -247,9 +254,13 @@ function initialCollections() {
   };
 }
 
-export function initialState({ store, remote = null, ...start }: TuiStart): TuiState {
+export function initialState({
+  store,
+  sessionBackgrounds,
+  remote = null,
+  ...start
+}: TuiStart): TuiState {
   return {
-    sessions: [],
     selected: null,
     view: "sessions",
     groupCursor: null,
@@ -257,10 +268,6 @@ export function initialState({ store, remote = null, ...start }: TuiStart): TuiS
     connectionReason: "",
     syncing: false,
     remote,
-    prompts: [],
-    usage: [],
-    profiles: [],
-    groups: [],
     notice: "",
     output: null,
     settings: null,
@@ -278,6 +285,7 @@ export function initialState({ store, remote = null, ...start }: TuiStart): TuiS
     unseen: false,
     amphetamine: { active: false, lidClosed: false },
     ...start,
+    sessionTones: sessionTones(sessionBackgrounds),
     ...initialCollections(),
     ...fromStore(store),
   };
@@ -301,11 +309,6 @@ export function storeOf(state: TuiState): TuiStore {
     categories: Object.fromEntries(state.categories),
     categoryColors: Object.fromEntries(state.categoryColors),
   };
-}
-
-/** The tint behind category `name`'s row. */
-export function categoryColor(state: TuiState, name: string) {
-  return state.categoryColors.get(name) ?? DEFAULT_CATEGORY_COLOR;
 }
 
 /** Records a selection; one made by stepping the trail is already at its place. */
@@ -631,19 +634,29 @@ export function neighbourAfter(
   return above?.id ?? null;
 }
 
+export function isStartingOrRunning(session: SessionInfo) {
+  return session.attached && (session.state === "running" || session.state === "starting");
+}
+
+export function isWaiting(session: SessionInfo, pending: Set<string>) {
+  return pending.has(session.id) || (session.attached && session.state === "waiting");
+}
+
 /** Per parent in the filtered list: total descendant count and whether any descendant waits or runs. */
-export function sessionChildrenInfo(state: TuiState): Map<string, ChildSummary> {
+export function sessionChildrenInfo(
+  state: TuiState,
+  pending: Set<string>,
+): Map<string, ChildSummary> {
   const shown = filteredSessions(state);
   const children = Map.groupBy(shown, (s) => s.parentId ?? "");
-  const waiting = new Set(waitingIds(state));
   const result = new Map<string, ChildSummary>();
   for (const session of shown) {
     const descendants = descendantsOf(session.id, children);
     if (descendants.length > 0) {
       result.set(session.id, {
         count: descendants.length,
-        waiting: descendants.some((d) => waiting.has(d.id)),
-        running: descendants.some((d) => d.attached && d.state === "running"),
+        waiting: descendants.some((d) => isWaiting(d, pending)),
+        running: descendants.some(isStartingOrRunning),
       });
     }
   }

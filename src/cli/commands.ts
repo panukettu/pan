@@ -589,22 +589,23 @@ async function remoteHostInfo(client: PanClient, alias: string) {
   }
 }
 
+function tuiPreferences(config: Config) {
+  const { listRefreshMs, filter = "", composerStyle, panLocation, sessionBackgrounds } = config;
+  return { listRefreshMs, filter, composerStyle, panLocation, sessionBackgrounds };
+}
+
 async function remoteTui(host: string, config: Config) {
   const { runTui } = await import("../tui/app.ts");
   const client = await connectRemote(host);
   try {
     const { homeDir, username, permissions, panchestrator } = await remoteHostInfo(client, host);
-    const { listRefreshMs, filter = "", composerStyle, panLocation, home } = config;
     const init: TuiInit = {
       remote: { alias: host, homeDir, username },
       cwd: homeDir,
       permissions,
       panchestrator,
-      listRefreshMs,
-      filter,
-      composerStyle,
-      panLocation,
-      saveConfig: async (patch) => saveConfig(home, laptopPatch(patch)),
+      ...tuiPreferences(config),
+      saveConfig: async (patch) => saveConfig(config.home, laptopPatch(patch)),
       store: { categorized: false, categories: {}, categoryColors: {} },
       saveStore: async () => Promise.resolve(),
     };
@@ -649,24 +650,13 @@ const tui: Command = {
     const { loadTuiStore, saveTuiStore } = await import("../tui/persist.ts");
     const client = await ensureHost(config);
     try {
-      const {
-        permissions,
-        listRefreshMs,
-        home,
-        panchestrator,
-        composerStyle,
-        panLocation,
-        filter = "",
-      } = config;
+      const { permissions, home, panchestrator } = config;
       const save = async (patch: ConfigPatch) => saveConfig(home, patch);
       const init = {
         cwd: process.cwd(),
         permissions,
-        listRefreshMs,
-        filter,
         panchestrator,
-        composerStyle,
-        panLocation,
+        ...tuiPreferences(config),
         saveConfig: save,
         store: await loadTuiStore(home),
         saveStore: async (store: TuiStore) => saveTuiStore(home, store),

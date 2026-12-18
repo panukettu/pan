@@ -42,9 +42,10 @@ import {
   categoryText,
   cursorGroup,
   groupMarked,
+  isStartingOrRunning,
+  isWaiting,
   sessionChildrenInfo,
   visibleGroups,
-  categoryColor,
   visibleSessions,
   visibleTree,
   waitingIds,
@@ -166,14 +167,6 @@ function badgeChunk(id: string, room: number, marks: RowMarks): TextChunk[] {
   return tag ? [badgeTone(info, expanded).fg(tag)] : [];
 }
 
-function isWorking(session: SessionInfo, waiting: boolean) {
-  return (
-    waiting ||
-    (session.attached &&
-      (session.state === "starting" || session.state === "running" || session.state === "waiting"))
-  );
-}
-
 function showLiveStatus(session: SessionInfo) {
   return (
     session.attached &&
@@ -220,7 +213,7 @@ function titleChunks(session: SessionInfo, width: number, marks: RowMarks): Text
 
 function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, marks: RowMarks) {
   const selected = session.id === state.selected;
-  const waiting = marks.waiting.has(session.id);
+  const waiting = isWaiting(session, marks.waiting);
   const model = showsModel(session, columns);
   const row = [
     leadChunk(state, state.marked.has(session.id), selected),
@@ -233,10 +226,11 @@ function sessionRow(state: TuiState, session: SessionInfo, columns: Columns, mar
     ...(model ? modelCell(session, columns.model) : []),
     chunk(NL),
   ];
+  const { active, inactive, selected: highlight } = state.sessionTones;
   if (selected) {
-    return over(row, TONE.select);
+    return over(row, highlight);
   }
-  return isWorking(session, waiting) ? over(row, TONE.active) : row;
+  return over(row, waiting || isStartingOrRunning(session) ? active : inactive);
 }
 
 const CATEGORY_MARK = "≡";
@@ -251,22 +245,25 @@ function categoryMark(state: TuiState, info: ChildSummary | undefined) {
 /** A category's row: its mark, newest activity, open/closed badge with the count, and name. */
 function categoryRow(state: TuiState, row: SessionInfo, layout: Layout, marks: RowMarks) {
   const selected = row.id === state.selected;
+  const info = marks.groups.get(row.id);
   const meta = TONE.subtle.fg(` ${cell(ago(row.updatedAt), layout.columns.meta)}`);
   const room = Math.max(1, layout.list - 2 - widthOf([meta]));
   const badge = badgeChunk(row.id, room, marks);
+  const title = fit(row.title, Math.max(0, room - widthOf(badge)));
   const line = [
     leadChunk(state, false, selected),
-    categoryMark(state, marks.groups.get(row.id)),
+    categoryMark(state, info),
     meta,
     ...badge,
-    bold(fit(row.title, Math.max(0, room - widthOf(badge)))),
+    info?.running || info?.waiting ? bold(title) : chunk(title),
     chunk(NL),
   ];
-  const tint =
-    selected && state.focus === "list"
-      ? TONE.select
-      : CATEGORY_TINT[categoryColor(state, row.title)];
-  return tint ? over(line, tint) : line;
+  if (selected && state.focus === "list") {
+    return over(line, state.sessionTones.selected);
+  }
+  const override = state.categoryColors.get(row.title);
+  const tint = override ? CATEGORY_TINT[override] : state.sessionTones.category;
+  return over(line, tint);
 }
 
 /** The slice of `count` rows that keeps `index` in view. */
@@ -313,10 +310,11 @@ export function sessionList(state: TuiState, layout: Layout, height: number) {
     return new StyledText([TONE.subtle.fg(clipCells(noSessions(state), layout.list))]);
   }
   const sessions = tree.map((r) => r.session);
+  const waiting = new Set(waitingIds(state));
   const marks: RowMarks = {
-    waiting: new Set(waitingIds(state)),
+    waiting,
     connectors: new Map(tree.map((r) => [r.session.id, treeConnector(r)])),
-    groups: sessionChildrenInfo(state),
+    groups: sessionChildrenInfo(state, waiting),
     expanded: state.expandedParents,
   };
   const rows = shown(sessions, state.selected, height).flatMap((s) =>

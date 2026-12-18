@@ -113,19 +113,43 @@ describe("pan CLI", () => {
     expect(JSON.parse(shown.stdout)).toMatchObject({
       askProfile: "codex",
       listRefreshMs: 10000,
+      sessionBackgrounds: {
+        category: "#392a1b",
+        active: "#10362b",
+        inactive: "none",
+        selected: "#2e3452",
+      },
       profiles: [],
     });
     expect(existsSync(file)).toBe(false);
-    await Bun.write(file, JSON.stringify({ askProfile: "agy" }));
+    await Bun.write(
+      file,
+      JSON.stringify({ askProfile: "agy", sessionBackgrounds: { active: "none" } }),
+    );
     const written = await cli(["config", "--write"], home);
     expect(written.stdout).toBe(`wrote ${file}\n`);
     const saved = await Bun.file(file).json();
     expect(saved).toMatchObject({
       askProfile: "agy",
       listRefreshMs: 10000,
+      sessionBackgrounds: { active: "none", inactive: "none" },
       img: { provider: "openrouter", model: expect.any(String) },
     });
     expect(JSON.parse((await cli(["config"], home)).stdout)).toEqual(saved);
+  });
+
+  test("`config` rejects malformed session backgrounds before syncing defaults", async () => {
+    const home = tempHome();
+    const file = path.join(home, "config.json");
+    await Bun.write(path.join(home, "defaults.json"), "{}");
+    for (const sessionBackgrounds of [null, { category: "#xyzaaa" }, { active: 12 }]) {
+      const raw = JSON.stringify({ sessionBackgrounds });
+      await Bun.write(file, raw);
+      const shown = await cli(["config"], home);
+      expect(shown.code).not.toBe(0);
+      expect(shown.stderr).toContain("sessionBackgrounds");
+      expect(await Bun.file(file).text()).toBe(raw);
+    }
   });
 
   test("`config` fails on a composerStyle that names no style, null too", async () => {

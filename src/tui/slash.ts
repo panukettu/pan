@@ -39,7 +39,7 @@ export const COMMANDS = {
   color: {
     usage: "[COLOR]",
     about:
-      "the selected category's row tint (slate, none, purple, blue, cyan, green, yellow, orange, red); alone steps to the next",
+      "the selected category's row tint (default, slate, none, purple, blue, cyan, green, yellow, orange, red); alone steps to the next",
   },
   category: {
     usage: "NAME|--clear",

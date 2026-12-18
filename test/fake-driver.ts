@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import { INSTRUCTIONS_DEFAULTS } from "../src/core/config.ts";
+import { INSTRUCTIONS_DEFAULTS, SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { toolItem } from "../src/core/items.ts";
 import type {
   Config,
@@ -338,6 +338,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     listRefreshMs: 10_000,
     composerStyle: "classic",
     panLocation: "left",
+    sessionBackgrounds: SESSION_BACKGROUNDS,
     profiles: [
       { id: "claude", provider: "claude" },
       { id: "codex", provider: "codex" },

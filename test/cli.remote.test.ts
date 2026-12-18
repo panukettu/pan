@@ -407,7 +407,14 @@ test("remote TUI starts in the host home and saves only laptop preferences", asy
   const config = Bun.file(path.join(home, "config.json"));
   const store = Bun.file(path.join(home, "tui.json"));
   await Bun.write(store, '{"categorized":true,"categories":{"local":"laptop"}}');
+  const sessionBackgrounds = {
+    category: "#661100",
+    active: "none",
+    inactive: "#121212",
+    selected: "#424242",
+  };
   const prefs = {
+    sessionBackgrounds,
     composerStyle: "classic",
     panLocation: "right",
     filter: "agy",
@@ -425,7 +432,12 @@ test("remote TUI starts in the host home and saves only laptop preferences", asy
     store: { categorized: false, categories: {}, categoryColors: {} },
   });
   const { $schema, ...saved } = await config.json();
-  expect(saved).toEqual({ composerStyle: "docked", panLocation: "left", listRefreshMs: 456 });
+  expect(saved).toEqual({
+    sessionBackgrounds,
+    composerStyle: "docked",
+    panLocation: "left",
+    listRefreshMs: 456,
+  });
   expect(await store.json()).toEqual({ categorized: true, categories: { local: "laptop" } });
   await stopped(ssh, 1);
 });

@@ -24,7 +24,6 @@ import {
   type TuiState,
   applyCurated,
   applyEvent,
-  categoryColor,
   categoryId,
   categoryNames,
   categoryOf,
@@ -442,17 +441,20 @@ const colorCmd: Handler = async (_client, state, arg) => {
   if (name === null) {
     throw new Error("select a category first (c lists them)");
   }
-  const picked = arg.trim() || nextCategoryColor(categoryColor(state, name));
-  if (!isCategoryColor(picked)) {
-    throw new Error(`${usage("color")}: ${CATEGORY_COLORS.join(", ")}`);
+  const picked = arg.trim() || nextCategoryColor(state.categoryColors.get(name));
+  if (picked === "default") {
+    state.categoryColors.delete(name);
+  } else if (isCategoryColor(picked)) {
+    state.categoryColors.set(name, picked);
+  } else {
+    throw new Error(`${usage("color")}: default, ${CATEGORY_COLORS.join(", ")}`);
   }
-  state.categoryColors.set(name, picked);
   return Promise.resolve({ store: true, notice: `category "${name}" · ${picked}` });
 };
 
-function nextCategoryColor(color: CategoryColor) {
-  const at = CATEGORY_COLORS.indexOf(color);
-  return CATEGORY_COLORS[(at + 1) % CATEGORY_COLORS.length] ?? color;
+function nextCategoryColor(color: CategoryColor | undefined) {
+  const next = color === undefined ? 0 : CATEGORY_COLORS.indexOf(color) + 1;
+  return CATEGORY_COLORS[next] ?? "default";
 }
 
 /** What `/filter` changes: the list's filter, the saved default, or both. */

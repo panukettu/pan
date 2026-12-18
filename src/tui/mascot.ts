@@ -17,7 +17,7 @@ import type { PanEvent, PanLocation, SessionInfo } from "../types.ts";
 import type { SideSlot, TuiEvent, TuiListener } from "./app.ts";
 import { MASCOT_ART, type MascotMood, type MascotVariant } from "./mascot-art.ts";
 import { isCommand } from "./slash.ts";
-import { type Focus, targets, type TuiState } from "./state.ts";
+import { type Focus, isStartingOrRunning, targets, type TuiState } from "./state.ts";
 import { chunk } from "./theme.ts";
 
 export const MASCOT_WIDTH = 20;
@@ -215,10 +215,6 @@ const COMPILED: CompiledCache = {
   handyman: compileMood("handyman"),
 };
 
-function isActive(session: SessionInfo) {
-  return session.attached && (session.state === "running" || session.state === "starting");
-}
-
 function observedStart(state: TuiState, mascot: MascotState, session: SessionInfo) {
   const { id } = session;
   const observed = mascot.observedTurns.get(id);
@@ -238,7 +234,7 @@ function turnStartOf(state: TuiState, mascot: MascotState, id: string) {
     return tracked;
   }
   const session = state.sessions.find((s) => s.id === id);
-  if (session && isActive(session)) {
+  if (session && isStartingOrRunning(session)) {
     return observedStart(state, mascot, session);
   }
   mascot.observedTurns.delete(id);
@@ -464,7 +460,7 @@ function pruneSessions(mascot: MascotState, state: TuiState) {
 }
 
 function onSession(mascot: MascotState, state: TuiState, session: SessionInfo) {
-  if (!isActive(session)) {
+  if (!isStartingOrRunning(session)) {
     mascot.observedTurns.delete(session.id);
   } else if (!state.turns.has(session.id)) {
     observedStart(state, mascot, session);

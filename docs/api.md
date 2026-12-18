@@ -92,6 +92,7 @@ const client = await connect({ url: "ws://127.0.0.1:7433/ws", token }, { events:
 - Built-in profiles stay out of `config.json` (`pan profiles` lists them). pan records its defaults in `~/.pan/defaults.json`; when defaults change, `config.json` gets every changed default (overwriting its value) and any missing keys, keeping the rest.
 - `worktree`: `"none"` runs new sessions (`start`: `/new`, `pan new`, groups, `start_sessions`) in the starting folder. `"worktree"` creates a branch `pan/<base>/<profile>/<dd-mm>/<hh-mm>` (`-2`… on a clash) off the current commit, checks it out under `~/.pan/worktrees/<repo>/`, and runs in the same subfolder there. Outside a git repo (or in one without commits), the session runs in place. Uncommitted changes aren't carried over. On start, pan runs a best-effort non-interactive fetch of `<base>`'s upstream (cached 30 s) and emits UI-only notices when `<base>` lags its upstream or newer/tagged sibling `pan/<base>/*` worktrees. The worktree, branch, and base (branch and commit) are recorded in `pan.db`; a handoff works in its source's worktree.
 - `composerStyle`: the TUI composer's layout: `"classic"`, `"docked"`, `"docked-chips"`, `"docked-tinted"`, `"docked-borders"`, `"chips-border"`, `"chips-toolbar"` or `"chips-soft"` (see the README's TUI section). Another value fails config loading.
+- `sessionBackgrounds` sets the local TUI list colors, including when connected over SSH. Override any subset with six-digit `#RRGGBB` values or `"none"` for the terminal background. Starting, running and waiting sessions use `active`. Other sessions use `inactive`. A focused category or selected session uses `selected`. The `category` color applies to headers without a `/color` override. Use `/color default` to clear one.
 - `panLocation`: `"left"` (default) or `"right"`, the side of the composer the TUI's pan mascot sits on (the end of the panel in the docked styles). Another value fails config loading.
 - `worktreeCleanup`: on `release`, `"delete"` removes the worktree unless it has uncommitted changes, untracked files, or another live session working in it, and deletes its `pan/` branch when it has no commits beyond the base or is provably merged into local `refs/heads/<base>` (via ancestry or `git cherry`; unpulled or multi-commit squash merges stay kept); `"keep"` leaves both (clean worktrees of released panchestrator workers are still removed). `pan prune` / `/prune` runs the same merged cleanup across already-released worktrees. Resuming a session whose worktree was removed checks its branch out again, or recreates a deleted branch off current `<base>` (updating `baseCommit` on every session sharing that branch). Another `worktree`, `worktreeCleanup`, `permissions`, `img.provider` or `panchestrator.worktree` value, or a `handoffChars`, `consultChars` or `panchestrator.maxAgents` that is not an integer >= 1, fails config loading.
 
@@ -110,6 +111,12 @@ const client = await connect({ url: "ws://127.0.0.1:7433/ws", token }, { events:
   "worktreeCleanup": "keep",
   "composerStyle": "classic",
   "panLocation": "left",
+  "sessionBackgrounds": {
+    "category": "#392a1b",
+    "active": "#10362b",
+    "inactive": "none",
+    "selected": "#2e3452"
+  },
   "allowedOrigins": ["views://"],
   "filter": "codex 2d",
   "img": {

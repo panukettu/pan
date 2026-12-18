@@ -1,7 +1,8 @@
 import { describe, expect, mock, setSystemTime, spyOn, test } from "bun:test";
 
-import { RGBA, type StyledText } from "@opentui/core";
+import { RGBA, TextAttributes, type StyledText } from "@opentui/core";
 
+import { SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { eachLine } from "../src/core/proc.ts";
 import { PROVIDER_COLOR, bar } from "../src/shared/format.ts";
 import { parseStatus } from "../src/shared/git.ts";
@@ -130,6 +131,7 @@ function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState 
     permissions: "ask",
     filter: "",
     panchestrator: PANCHESTRATOR,
+    sessionBackgrounds: SESSION_BACKGROUNDS,
     store: EMPTY_STORE,
   });
   state.sessions = [session("a", "alpha", 3), session("b", "beta", 2), session("c", "gamma", 1)];
@@ -1082,6 +1084,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter,
       panchestrator: PANCHESTRATOR,
+      sessionBackgrounds: SESSION_BACKGROUNDS,
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1114,6 +1117,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "1",
       panchestrator: PANCHESTRATOR,
+      sessionBackgrounds: SESSION_BACKGROUNDS,
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1133,6 +1137,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "",
       panchestrator: PANCHESTRATOR,
+      sessionBackgrounds: SESSION_BACKGROUNDS,
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1159,6 +1164,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "",
       panchestrator: PANCHESTRATOR,
+      sessionBackgrounds: SESSION_BACKGROUNDS,
       store: EMPTY_STORE,
     });
     const now = Date.now();
@@ -1190,6 +1196,7 @@ describe("/filter", () => {
       permissions: "ask",
       filter: "",
       panchestrator: PANCHESTRATOR,
+      sessionBackgrounds: SESSION_BACKGROUNDS,
       store: EMPTY_STORE,
     });
     expect(await runComposer(client, state, "/filter --set-default agy 12h")).toMatchObject({
@@ -1302,11 +1309,26 @@ describe("panchestrator TUI and live session status", () => {
     expect(text).not.toContain("beta");
     expect(text).toContain("gamma");
 
-    // Unselected working row gets TONE.active background tint; idle unselected row has no bg
-    const runningChunk = rendered.chunks.find((c) => c.text.includes("Editing app.ts"));
-    const idleChunk = rendered.chunks.find((c) => c.text.includes("gamma"));
-    expect(runningChunk?.bg).toEqual(TONE.active.color);
-    expect(idleChunk?.bg).toBeUndefined();
+    const selected = rendered.chunks.find((c) => c.text.includes("alpha"));
+    const running = rendered.chunks.find((c) => c.text.includes("Editing app.ts"));
+    const idle = rendered.chunks.find((c) => c.text.includes("gamma"));
+    expect(selected?.bg).toEqual(RGBA.fromHex("#2e3452"));
+    expect(running?.bg).toEqual(RGBA.fromHex("#10362b"));
+    expect(idle?.bg).toBeUndefined();
+  });
+
+  test("a collapsed category tracks member activity even before a waiting prompt arrives", () => {
+    const state = stateWith("a", []);
+    state.categorized = true;
+    setCategory(state, ["b"], "shipping");
+    for (const phase of ["starting", "running", "waiting", "idle"] as const) {
+      state.sessions[1] = { ...session("b", "beta", 2), state: phase };
+      const header = sessionList(state, layoutFor(140), 5).chunks.find((c) =>
+        c.text.includes("shipping"),
+      );
+      expect(header?.bg).toEqual(RGBA.fromHex("#392a1b"));
+      expect(Boolean((header?.attributes ?? 0) & TextAttributes.BOLD)).toBe(phase !== "idle");
+    }
   });
 
   test("orchestrate focus keeps the label in the info border and launch controls in the status line", () => {

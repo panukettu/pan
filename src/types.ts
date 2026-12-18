@@ -847,6 +847,11 @@ export interface InstructionsConfig {
   bridge: string;
 }
 
+export type SessionBackgrounds = Record<
+  "category" | "active" | "inactive" | "selected",
+  Hex | "none"
+>;
+
 export interface Config {
   home: string;
   port: number;
@@ -871,6 +876,7 @@ export interface Config {
   allowedOrigins?: string[];
   /** the TUI's session-list filter at start, as `/filter` takes it */
   filter?: string;
+  sessionBackgrounds: SessionBackgrounds;
   composerStyle: ComposerStyle;
   panLocation: PanLocation;
 }

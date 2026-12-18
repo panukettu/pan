@@ -22,6 +22,7 @@ import type {
   ImgProvider,
   PanchestratorConfig,
   Profile,
+  SessionBackgrounds,
   Settings,
 } from "../types.ts";
 
@@ -135,7 +136,15 @@ function mergeProfiles(custom: Profile[]) {
   return [...byId.values()];
 }
 
+export const SESSION_BACKGROUNDS: SessionBackgrounds = {
+  category: "#392a1b",
+  active: "#10362b",
+  inactive: "none",
+  selected: "#2e3452",
+};
+
 const DEFAULTS = {
+  sessionBackgrounds: SESSION_BACKGROUNDS,
   port: 7433,
   bridge: true,
   permissions: "ask",
@@ -256,12 +265,35 @@ async function syncDefaults(home: string, raw: Json) {
   return next;
 }
 
+function checkBackgrounds(value: unknown) {
+  if (value === undefined) {
+    return;
+  }
+  if (!isJson(value)) {
+    throw new Error("sessionBackgrounds must be an object");
+  }
+  for (const [key, color] of Object.entries(value)) {
+    if (!Object.hasOwn(SESSION_BACKGROUNDS, key)) {
+      throw new Error(`unknown sessionBackgrounds.${key}`);
+    }
+    if (color !== "none" && (typeof color !== "string" || !/^#[0-9a-f]{6}$/iu.test(color))) {
+      throw new Error(`sessionBackgrounds.${key} must be a #RRGGBB color or "none"`);
+    }
+  }
+}
+
 async function readConfigFile(home: string): Promise<ConfigFile> {
   const file = Bun.file(configPath(home));
   if (!(await file.exists())) {
     return {};
   }
-  return syncDefaults(home, await file.json());
+  const raw: Json = await file.json();
+  checkBackgrounds(raw["sessionBackgrounds"]);
+  const synced: ConfigFile = await syncDefaults(home, raw);
+  return {
+    ...synced,
+    sessionBackgrounds: { ...SESSION_BACKGROUNDS, ...synced.sessionBackgrounds },
+  };
 }
 
 /** Keys whose value is one of a few names. */
