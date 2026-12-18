@@ -104,6 +104,8 @@ describe("host defaults and paths over the websocket API", () => {
     expect(config.img).toEqual({ provider: "agy", model: "x", dir: home });
     await expect(client.settings({ askProfile: "nobody" })).rejects.toThrow("nobody");
     await expect(client.settings({ "panchestrator.profile": "nobody" })).rejects.toThrow("nobody");
+    await expect(client.settings({ "handyman.profile": "nobody" })).rejects.toThrow("nobody");
+    await expect(client.settings({ "handyman.effort": 5 as never })).rejects.toThrow("a name");
     const picked = { "panchestrator.model": "fake-opus", "panchestrator.effort": "max" };
     expect(await client.settings(picked)).toMatchObject(picked);
     expect(config.panchestrator).toMatchObject({ model: "fake-opus", effort: "max" });

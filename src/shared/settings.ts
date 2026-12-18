@@ -1,4 +1,4 @@
-import type { HostSettings, ModelCatalogMap, SessionModel } from "../types.ts";
+import type { HostSettings, ModelCatalogMap } from "../types.ts";
 import { IMG_PROVIDERS, PERMISSION_MODES, WORKTREE_CLEANUPS, WORKTREE_MODES } from "./modes.ts";
 
 export interface HostPanel {
@@ -30,15 +30,47 @@ function named(names: string[], value: string | null) {
   return [...new Set([null, ...names.filter((n) => n !== DEFAULT), value])];
 }
 
-function orchestratorModels({ models, values }: HostPanel) {
-  return models[values["panchestrator.profile"]] ?? [];
+type Role = "panchestrator" | "handyman";
+
+function profileModels({ models, values }: HostPanel, role: Role) {
+  return models[values[`${role}.profile`]] ?? [];
 }
 
-/** The efforts the panchestrator's model takes; with the default model, those any of the profile's models take. */
-function orchestratorEfforts(panel: HostPanel, model: string | null) {
-  const models = orchestratorModels(panel);
-  const picked = models.filter((m) => m.name === model || m.id === model);
-  return [...new Set((model === null ? models : picked).flatMap((m: SessionModel) => m.efforts))];
+function modelEfforts(panel: HostPanel, role: Role, model: string | null) {
+  const models = profileModels(panel, role);
+  const picked = models.filter((m) => model === null || m.name === model || m.id === model);
+  return [...new Set(picked.flatMap((m) => m.efforts))];
+}
+
+function modelRows(role: Role): HostRow[] {
+  const profile = `${role}.profile` as const;
+  const model = `${role}.model` as const;
+  const effort = `${role}.effort` as const;
+  return [
+    {
+      key: profile,
+      choices: ({ profiles }: HostPanel) => profiles,
+      about:
+        role === "handyman"
+          ? "the profile for curate, enhance and handoff summaries"
+          : "the profile opt+p launches",
+    },
+    {
+      key: model,
+      choices: (panel: HostPanel) =>
+        named(
+          profileModels(panel, role).map((m) => m.name),
+          panel.values[model],
+        ),
+      about: "the model from the profile's last-seen models",
+    },
+    {
+      key: effort,
+      choices: (panel: HostPanel) =>
+        named(modelEfforts(panel, role, panel.values[model]), panel.values[effort]),
+      about: "the effort, among those the model takes",
+    },
+  ];
 }
 
 /** The host's defaults: it applies them as it runs. */
@@ -66,29 +98,7 @@ export const HOST_ROWS: HostRow[] = [
     about: "the transcript a consult carries, in characters",
   },
   { key: "img.provider", choices: () => IMG_PROVIDERS, about: "what /img generates with" },
-  {
-    key: "panchestrator.profile",
-    choices: ({ profiles }) => profiles,
-    about: "the profile opt+p launches; its model and effort go back to the default",
-  },
-  {
-    key: "panchestrator.model",
-    choices: (panel) =>
-      named(
-        orchestratorModels(panel).map((m) => m.name),
-        panel.values["panchestrator.model"],
-      ),
-    about: "the panchestrator's model, from the profile's last-seen models",
-  },
-  {
-    key: "panchestrator.effort",
-    choices: (panel) =>
-      named(
-        orchestratorEfforts(panel, panel.values["panchestrator.model"]),
-        panel.values["panchestrator.effort"],
-      ),
-    about: "the panchestrator's effort, among those its model takes",
-  },
+  ...modelRows("panchestrator"),
   {
     key: "panchestrator.maxAgents",
     choices: ({ values }) => counts(MAX_AGENTS, values["panchestrator.maxAgents"]),
@@ -99,20 +109,28 @@ export const HOST_ROWS: HostRow[] = [
     choices: () => WORKTREE_MODES,
     about: "a panchestrator's workers share the folder, or each get a worktree",
   },
+  ...modelRows("handyman"),
 ];
 
-/** A new panchestrator profile resets its model and effort; a new model drops an effort it doesn't take. */
-export function orchestratorFollow(
+/** A profile change resets its model and effort. A model change drops an incompatible effort. */
+export function dependentSettings(
   panel: HostPanel,
   patch: Partial<HostSettings>,
 ): Partial<HostSettings> {
-  if (patch["panchestrator.profile"] !== undefined) {
-    return { "panchestrator.model": null, "panchestrator.effort": null };
+  const changes: Partial<HostSettings> = {};
+  for (const role of ["panchestrator", "handyman"] as const) {
+    const model = patch[`${role}.model`];
+    const effort = panel.values[`${role}.effort`];
+    if (patch[`${role}.profile`] !== undefined) {
+      changes[`${role}.model`] = null;
+      changes[`${role}.effort`] = null;
+    } else if (
+      model !== undefined &&
+      effort !== null &&
+      !modelEfforts(panel, role, model).includes(effort)
+    ) {
+      changes[`${role}.effort`] = null;
+    }
   }
-  const model = patch["panchestrator.model"];
-  const effort = panel.values["panchestrator.effort"];
-  if (model === undefined || effort === null) {
-    return {};
-  }
-  return orchestratorEfforts(panel, model).includes(effort) ? {} : { "panchestrator.effort": null };
+  return changes;
 }

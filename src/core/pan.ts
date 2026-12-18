@@ -1331,7 +1331,11 @@ export class Pan implements PanClient {
   async settings(patch: Partial<HostSettings> = {}) {
     const next = withHostSettings(this.config, { ...hostSettings(this.config), ...patch });
     checkConfig(next);
-    for (const id of [patch.askProfile, patch["panchestrator.profile"]]) {
+    for (const id of [
+      patch.askProfile,
+      patch["panchestrator.profile"],
+      patch["handyman.profile"],
+    ]) {
       if (id !== undefined) {
         this.profile(id);
       }

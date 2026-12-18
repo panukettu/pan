@@ -406,6 +406,23 @@ describe("pan CLI", () => {
     expect(existsSync(path.join(curateMissing.home, "daemon.json"))).toBe(false);
   });
 
+  test("a handyman reset keeps the profile's default model after config reloads", async () => {
+    const home = tempHome();
+    await saveConfig(home, { "handyman.model": null });
+    expect(JSON.parse((await cli(["config"], home)).stdout).handyman.model).toBeNull();
+    await saveConfig(home, { "handyman.model": "opus", "handyman.effort": "high" });
+    await saveConfig(home, {
+      "handyman.profile": "codex",
+      "handyman.model": null,
+      "handyman.effort": null,
+    });
+    expect((await cli(["config", "--write"], home)).code).toBe(0);
+    expect(JSON.parse((await cli(["config"], home)).stdout).handyman).toEqual({
+      profile: "codex",
+      model: null,
+    });
+  });
+
   test("`config` includes handyman defaults and matches config.schema.json", async () => {
     const shown = await cli(["config"]);
     expect(shown.code).toBe(0);

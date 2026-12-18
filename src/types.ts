@@ -815,7 +815,7 @@ export interface PanchestratorConfig {
 
 export interface HandymanConfig {
   profile: string;
-  model?: string;
+  model?: string | null;
   effort?: string;
 }
 
@@ -890,6 +890,9 @@ export type HostSettings = Pick<
   "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars" | "consultChars"
 > & {
   "img.provider": ImgProvider;
+  "handyman.profile": string;
+  "handyman.model": string | null;
+  "handyman.effort": string | null;
   "panchestrator.profile": string;
   /** null: the profile's default model */
   "panchestrator.model": string | null;
@@ -905,5 +908,5 @@ export type ModelCatalogMap = Record<string, SessionModel[]>;
 /** The config values the TUI's `/settings` shows and changes. */
 export type Settings = LocalSettings & HostSettings;
 
-/** Keys the TUI writes to the config file; null removes the key (the default filter, say). */
+/** Keys the TUI and desktop write to the config file. */
 export type ConfigPatch = Partial<Settings> & { filter?: string | null };

@@ -54,6 +54,7 @@ test("remote settings are read only, usage is available without leaving the draf
     expect(await page.getByLabel("new worktrees").isDisabled()).toBe(true);
     expect(await page.getByLabel("consult characters").isDisabled()).toBe(true);
     expect(await page.getByLabel("panchestrator profile").isDisabled()).toBe(true);
+    expect(await page.getByLabel("handyman profile").isDisabled()).toBe(true);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Alt+u");
     const modal = page.getByRole("dialog", { name: "usage" });
@@ -301,7 +302,7 @@ test("host defaults update the composer and reset dependent panchestrator choice
     await page.waitForFunction(
       () =>
         document.querySelector("option[value='codex']:checked") &&
-        !document.querySelector("option[value='opal']"),
+        !document.querySelector("select[aria-label='panchestrator model'] option[value='opal']"),
     );
     expect(await pan.settings()).toMatchObject({
       consultChars: 48000,
@@ -310,6 +311,39 @@ test("host defaults update the composer and reset dependent panchestrator choice
     });
     await page.keyboard.press("Escape");
     expect(await page.getByLabel("permissions", { exact: true }).inputValue()).toBe("auto");
+  });
+}, 15000);
+
+test("handyman host controls use their own model catalog and reset on profile change", async () => {
+  await withDesk(async (page, pan) => {
+    pan.catalog = async () => ({
+      claude: [{ name: "opal", id: "opal-1", label: "opal", efforts: ["high"] }],
+    });
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("heading", { name: "handyman" }).waitFor();
+    await dialog.getByLabel("handyman model").selectOption("opal");
+    await dialog.getByLabel("handyman effort").selectOption("high");
+    await dialog
+      .locator("select[aria-label='handyman effort']:enabled option[value='high']:checked")
+      .waitFor({ state: "attached" });
+    expect(await pan.settings()).toMatchObject({
+      "handyman.model": "opal",
+      "handyman.effort": "high",
+      "panchestrator.model": null,
+    });
+    await dialog.getByLabel("handyman profile").selectOption("codex");
+    await dialog
+      .locator("select[aria-label='handyman profile']:enabled option[value='codex']:checked")
+      .waitFor({ state: "attached" });
+    expect(await dialog.getByLabel("handyman model").inputValue()).toBe("");
+    expect(await dialog.getByLabel("handyman effort").isDisabled()).toBe(true);
+    expect(await pan.settings()).toMatchObject({
+      "handyman.profile": "codex",
+      "handyman.model": null,
+      "handyman.effort": null,
+    });
   });
 }, 15000);
 

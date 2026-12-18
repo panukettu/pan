@@ -2791,6 +2791,39 @@ test("/settings in a small terminal: each row is one line and the picked one sta
   expect(first).toContain("settings · ↑↓");
 });
 
+test("/settings applies handyman choices to the next enhancement and drops incompatible effort", async () => {
+  const r = await rig(120, { height: 34 });
+  await r.pan.start({ agents: [{ profile: "codex" }], cwd: "/work", text: "FAST models" });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("settings · ↑↓"), "the panel");
+  for (let i = 0; i < 3; i++) r.t.mockInput.pressArrow("up");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => /handyman\.profile +‹ codex ›/u.test(f), "the handyman profile");
+  r.t.mockInput.pressArrow("down");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => /handyman\.model +‹ fake-opus ›/u.test(f), "the handyman model");
+  r.t.mockInput.pressArrow("down");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => /handyman\.effort +‹ low ›/u.test(f), "the handyman effort");
+  expect(await r.pan.enhance({ draft: "FAST rewrite", cwd: "/work" })).toContain("codex heard");
+  expect(r.world.opened.at(-1)?.model).toBe("fake-opus");
+  r.t.mockInput.pressArrow("up");
+  r.t.mockInput.pressArrow("right");
+  const frame = await r.until(
+    (f) => /handyman\.model +‹ fake-haiku ›/u.test(f),
+    "a model without effort",
+  );
+  expect(frame).toMatch(/handyman\.effort +default/u);
+  expect(r.patches).toEqual([
+    { "handyman.profile": "codex", "handyman.model": null, "handyman.effort": null },
+    { "handyman.model": "fake-opus" },
+    { "handyman.effort": "low" },
+    { "handyman.model": "fake-haiku", "handyman.effort": null },
+  ]);
+});
+
 test("/settings picks the panchestrator's profile, then a model and effort from that profile's saved catalog", async () => {
   const r = await rig(120, { height: 34 });
   await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "FAST models" });

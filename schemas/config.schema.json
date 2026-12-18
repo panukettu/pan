@@ -217,10 +217,10 @@
           "description": "Profile used to run handyman requests."
         },
         "model": {
-          "type": "string",
+          "type": ["string", "null"],
           "minLength": 1,
           "default": "claude-sonnet-5-5",
-          "description": "Optional model override for handyman runs."
+          "description": "Model override for handyman runs. Set to null to use the selected profile's default model."
         },
         "effort": {
           "type": "string",

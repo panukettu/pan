@@ -1,9 +1,9 @@
-import { useEffect, useState, useTransition } from "react";
+import { Fragment, useEffect, useState, useTransition } from "react";
 
 import type { UsageReport, ModelCatalogMap, HostSettings } from "../src/client/client.ts";
 import {
   HOST_ROWS,
-  orchestratorFollow,
+  dependentSettings,
   type HostPanel,
   type HostRow,
 } from "../src/shared/settings.ts";
@@ -49,6 +49,9 @@ const names: Record<keyof HostSettings, string> = {
   handoffChars: "handoff characters",
   consultChars: "consult characters",
   "img.provider": "image provider",
+  "handyman.profile": "profile",
+  "handyman.model": "model",
+  "handyman.effort": "effort",
   "panchestrator.profile": "profile",
   "panchestrator.model": "model",
   "panchestrator.effort": "effort",
@@ -89,7 +92,8 @@ function Field({ panel, row, disabled, save }: FieldProps) {
   const name = names[key];
   const value = panel.values[key];
   const choices = [...new Set([...row.choices(panel), value])];
-  const label = key.startsWith("panchestrator.") ? `panchestrator ${name}` : name;
+  const [section] = key.split(".");
+  const label = section === "panchestrator" || section === "handyman" ? `${section} ${name}` : name;
   const select = async (index: number) => save({ [key]: choices[index] });
   if (key === "worktree" || key === "worktreeCleanup" || key === "panchestrator.worktree") {
     return (
@@ -158,22 +162,17 @@ function Defaults({ desk, panel, report }: DefaultsProps) {
   const save = async (patch: Partial<HostSettings>) => {
     report("");
     try {
-      await desk.settings({ ...patch, ...orchestratorFollow(panel, patch) });
+      await desk.settings({ ...patch, ...dependentSettings(panel, patch) });
     } catch (error) {
       report(String(error));
     }
   };
-  const fields = HOST_ROWS.map((row) => (
-    <Field key={row.key} row={row} panel={panel} disabled={disabled} save={save} />
+  return HOST_ROWS.map((row) => (
+    <Fragment key={row.key}>
+      {row.key.endsWith(".profile") && <h3>{row.key.split(".")[0]}</h3>}
+      <Field row={row} panel={panel} disabled={disabled} save={save} />
+    </Fragment>
   ));
-  const split = HOST_ROWS.findIndex((row) => row.key.startsWith("panchestrator."));
-  return (
-    <>
-      {fields.slice(0, split)}
-      <h3>panchestrator</h3>
-      {fields.slice(split)}
-    </>
-  );
 }
 
 export function Host({ desk }: Props) {

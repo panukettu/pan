@@ -311,7 +311,12 @@ const CHOICES: [keyof Settings, readonly unknown[]][] = [
 const COUNTS: (keyof Settings)[] = ["handoffChars", "consultChars", "panchestrator.maxAgents"];
 
 /** Keys that are a name when set. */
-const NAMES: (keyof Settings)[] = ["panchestrator.model", "panchestrator.effort"];
+const NAMES: (keyof Settings)[] = [
+  "panchestrator.model",
+  "panchestrator.effort",
+  "handyman.model",
+  "handyman.effort",
+];
 
 /** The config's value at `key`, a `parent.key` one inside its parent. */
 function valueAt(config: object, key: string): unknown {
@@ -369,6 +374,9 @@ export function hostSettings(config: Config): HostSettings {
     handoffChars,
     consultChars,
     "img.provider": config.img.provider,
+    "handyman.profile": config.handyman.profile,
+    "handyman.model": config.handyman.model ?? null,
+    "handyman.effort": config.handyman.effort ?? null,
     "panchestrator.profile": config.panchestrator.profile,
     "panchestrator.model": config.panchestrator.model ?? null,
     "panchestrator.effort": config.panchestrator.effort ?? null,
@@ -381,6 +389,7 @@ export function hostSettings(config: Config): HostSettings {
 export function withHostSettings(config: Config, settings: HostSettings): Config {
   const { worktree, worktreeCleanup, permissions, askProfile, handoffChars, consultChars } =
     settings;
+  const effort = settings["handyman.effort"];
   return {
     ...config,
     worktree,
@@ -390,6 +399,11 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
     handoffChars,
     consultChars,
     img: { ...config.img, provider: settings["img.provider"] },
+    handyman: {
+      profile: settings["handyman.profile"],
+      model: settings["handyman.model"],
+      ...(effort === null ? {} : { effort }),
+    },
     panchestrator: panchestratorWith(config.panchestrator, settings),
   };
 }

@@ -1,7 +1,7 @@
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { COMPOSER_STYLES, PAN_LOCATIONS } from "../shared/modes.ts";
-import { counts, HOST_ROWS, LIST_REFRESHES, orchestratorFollow } from "../shared/settings.ts";
+import { counts, HOST_ROWS, LIST_REFRESHES, dependentSettings } from "../shared/settings.ts";
 import type { ModelCatalogMap, Settings } from "../types.ts";
 import { cells, clipCells } from "./cells.ts";
 import { TONE, chunk } from "./theme.ts";
@@ -11,7 +11,7 @@ export interface SettingsPanel {
   values: Settings;
   row: number;
   profiles: string[];
-  /** the models each profile last offered: the panchestrator's model and effort rows cycle through them */
+  /** the models each profile last offered: the model and effort rows cycle through them */
   models: ModelCatalogMap;
   /** a remote host's alias: its rows are shown, never changed or saved from the TUI */
   host: string | null;
@@ -83,7 +83,7 @@ function stepped<K extends keyof Settings>(
 export function steppedSetting(panel: SettingsPanel, delta: number): Partial<Settings> {
   const row = ROWS[panel.row];
   const patch = row ? stepped(row, panel, delta) : {};
-  return { ...patch, ...orchestratorFollow(panel, patch) };
+  return { ...patch, ...dependentSettings(panel, patch) };
 }
 
 /** A value as the panel shows it; null is the default. */
