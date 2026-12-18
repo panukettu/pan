@@ -1036,9 +1036,7 @@ describe("transcript", () => {
 
       state.timelines.get("a")!.items.push(thought, tail);
       const withTail = transcript(state, 60);
-      expect(plain(withTail)).toMatch(
-        /first reply\n\nthinking · hmm\n\n● ─+ 23:59:00 \nstreaming/u,
-      );
+      expect(plain(withTail)).toMatch(/first reply\n\nthinking · hmm\n● ─+ 23:59:00 \nstreaming/u);
       expect(mdSpy).toHaveBeenCalledTimes(3);
 
       // Streaming delta only re-parses the changing tail item.

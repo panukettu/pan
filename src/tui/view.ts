@@ -647,9 +647,8 @@ function itemChunks(item: Entry, view: TranscriptView): readonly TextChunk[] {
   return item.kind === "notice" ? noticeChunks(item) : textChunks(item, view);
 }
 
-/** Kinds that end without a blank line: a reply or a user message right after one gets a blank line first. */
+/** A user message needs a gap after these rows. A reply has its own divider. */
 const DENSE = new Set<Entry["kind"]>(["work", "tool", "notice", "reasoning"]);
-const SPACED = new Set<Entry["kind"]>(["assistant", "user"]);
 
 /** Thinking that has no words yet shows nothing. */
 function shownExpanded(item: Item) {
@@ -661,7 +660,7 @@ function itemsChunks(items: Item[], view: TranscriptView) {
   const entries = view.expanded ? items.filter(shownExpanded) : foldWork(items);
   return entries.flatMap((item, i) => {
     const prev = entries[i - 1];
-    const gap = SPACED.has(item.kind) && prev !== undefined && DENSE.has(prev.kind);
+    const gap = item.kind === "user" && prev !== undefined && DENSE.has(prev.kind);
     return [chunk(gap ? NL : ""), ...itemChunks(item, view)];
   });
 }
