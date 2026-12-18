@@ -44,7 +44,10 @@ const commands = new Map<string, Command>([
 ]);
 
 export function requestVisible() {
-  return Boolean(document.querySelector("main:not([inert]) .thread-prompts:not([hidden])"));
+  return (
+    !document.querySelector(".tool-panel:popover-open") &&
+    Boolean(document.querySelector("main:not([inert]) .thread-prompts:not([hidden])"))
+  );
 }
 
 function currentPrompt(desk: Workspace, name: string) {

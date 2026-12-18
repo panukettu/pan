@@ -19,9 +19,19 @@
   gap: 2px;
 }
 .wf-menu button {
-  justify-content: space-between;
+  justify-content: start;
+  gap: 10px;
   height: 38px;
   padding: 0 10px;
+}
+.wf-menu button:disabled {
+  opacity: 0.45;
+}
+.wf-menu svg {
+  color: var(--dim);
+}
+.wf-menu button:is(:hover, :focus-visible):enabled svg {
+  color: var(--mint);
 }
 .wf-menu kbd {
   color: var(--dim);

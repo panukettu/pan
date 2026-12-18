@@ -71,9 +71,15 @@ async function launch(page: Page, url: URL) {
   const create = page.getByRole("button", { name: "new session" });
   const logo = page.getByText("pan", { exact: true });
   expect((await create.boundingBox())!.width).toBeLessThan(110);
-  expect(Math.abs((await create.boundingBox())!.y - (await logo.boundingBox())!.y)).toBeLessThan(
-    10,
-  );
+  const orchestrate = page.getByRole("button", { name: "panchestrate", exact: true });
+  expect((await create.boundingBox())!.y).toBeGreaterThan((await logo.boundingBox())!.y);
+  expect((await create.boundingBox())!.y).toBe((await orchestrate.boundingBox())!.y);
+  await orchestrate.click();
+  await page.getByRole("dialog", { name: "panchestrator" }).getByLabel("max agents").waitFor();
+  await page.keyboard.press("Escape");
+  const search = page.getByRole("searchbox");
+  expect((await search.boundingBox())!.y).toBeGreaterThan(700);
+  expect(await page.getByRole("button", { name: "choose theme" }).count()).toBe(0);
   await checkLayout(page);
   await pickFolder(page);
   await page.getByText("feature/mint").waitFor({ state: "hidden" });
@@ -248,16 +254,17 @@ async function failedSend(page: Page) {
 }
 
 async function checkTheme(page: Page) {
-  await page.getByRole("button", { name: "choose theme" }).click();
-  await page.getByRole("button", { name: "moss" }).click();
+  await page.keyboard.press("Meta+,");
+  await page.getByRole("combobox", { name: "theme" }).selectOption("moss");
   await page.setViewportSize({ width: 540, height: 620 });
   await page.reload();
   await page.getByText("feature/mint").waitFor();
   await page.keyboard.press("Meta+,");
   expect(await page.getByRole("checkbox", { name: "prompt clock" }).isChecked()).toBe(false);
+  expect(await page.getByRole("combobox", { name: "theme" }).inputValue()).toBe("moss");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "toggle sidebar" }).click();
-  expect(await page.getByRole("button", { name: "choose theme" }).innerText()).toBe("moss");
+  await page.getByRole("searchbox").waitFor();
   await page.keyboard.press("Escape");
   expect(await page.getByRole("complementary").isVisible()).toBe(false);
 }

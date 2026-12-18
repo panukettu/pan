@@ -1,7 +1,18 @@
 import type { ProviderId } from "../src/client/client.ts";
 
 const paths = {
-  flows: "M6 4h5v5H6zM14 15h5v5h-5zM6 15h4v5H6zM8 9v6M9 12h7v3",
+  flows: "M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v6a3 3 0 0 0 3 3H14M14 6h7m-3-3 3 3-3 3",
+  ask: "M3 4h18v13H9l-5 4v-4H3zM8 10h.5m3.5 0h.5m3.5 0h.5",
+  consult: "M3 8h17l-4-4M21 16H4l4 4",
+  handoff: "M5 18v-4a6 6 0 0 1 6-6h9m-5-5 5 5-5 5",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9.5h.01",
+  categories: "M3 6h7l2 2h9v11H3zM3 12h18",
+  more: "M5 11h1v2H5zM11.5 11h1v2h-1zM18 11h1v2h-1z",
+  file: "M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4",
+  back: "M10 5l-7 7 7 7M3 12h18",
+  edit: "m4 16 12-12 4 4L8 20H4zM13 7l4 4",
+  archive: "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
+  usage: "M5 20v-6m7 6V4m7 16V9",
   commands: "M5 6l6 6-6 6m8 0h7",
   settings: "M3 7h3m5 0h10M3 17h10m5 0h3M6 4.5h5v5H6zM13 14.5h5v5h-5z",
   plus: "M12 5v14M5 12h14",

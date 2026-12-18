@@ -72,11 +72,27 @@ function useFile(keys: KeyStore) {
 }
 
 function ignoreKey(event: KeyboardEvent) {
-  return event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]");
+  return (
+    event.defaultPrevented ||
+    event.isComposing ||
+    document.querySelector("dialog[open]") ||
+    (event.key === "Escape" && closeTool(event))
+  );
 }
 
 function historyShortcut(id?: Command) {
   return id === "prompt.history" && document.activeElement?.matches(".recall input");
+}
+
+function closeTool(event: KeyboardEvent) {
+  const panel = document.querySelector<HTMLElement>(".tool-panel:popover-open");
+  if (!panel) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  panel.hidePopover();
+  return true;
 }
 
 function useKeys(run: Run, bindings: ReturnType<typeof parseBindings>, hide: () => void) {
@@ -212,7 +228,13 @@ function usePanelActions(setPanel: Actions["setPanel"], setVisible: Actions["set
     }
     if (
       narrow.matches &&
-      ["session.back", "session.forward", "session.waiting", "flow.open"].includes(id)
+      [
+        "session.back",
+        "session.forward",
+        "session.waiting",
+        "flow.open",
+        "flow.chestrator",
+      ].includes(id)
     ) {
       setVisible(false);
     }

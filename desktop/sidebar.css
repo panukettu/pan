@@ -1,5 +1,30 @@
 /* sidebar: session browser */
+aside .launch {
+  display: grid;
+  grid-template-columns: 1fr 1.75fr;
+  gap: 8px;
+  margin: 3px 1px 12px;
+  font-size: clamp(13px, var(--sidebar-size), 17px);
+  font-weight: 600;
+}
+aside .launch button {
+  height: 33px;
+  gap: 4px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+aside .launch .new {
+  background: var(--tint);
+  color: var(--mint);
+  border-color: transparent;
+}
+aside .launch button:hover {
+  background: var(--hover);
+  color: var(--mint);
+  border-color: color-mix(in srgb, var(--mint) 36%, transparent);
+}
 aside .filter {
+  justify-content: space-between;
   gap: 5px;
 }
 aside .filter .chip {
@@ -21,27 +46,33 @@ aside .filter .chip.on {
 aside .views {
   display: flex;
   align-items: center;
-  gap: 2px;
-  margin: -2px 0 5px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
   font:
     clamp(11px, calc(var(--sidebar-size) - 2px), 14px)/1.4 caption,
     var(--font);
   color: var(--dim);
 }
 aside .views button {
-  height: 26px;
-  padding: 0 7px;
+  height: 32px;
+  padding: 0 6px;
   white-space: nowrap;
-}
-aside .views .fold-view {
-  margin-left: auto;
 }
 aside .views button[aria-pressed="true"] {
   color: var(--mint);
-  background: var(--tint);
+}
+aside .views button:not(.fold-view) {
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+aside .views button:not(.fold-view)[aria-pressed="true"] {
+  border-color: var(--mint);
 }
 aside .views .fold-view {
   width: 26px;
+  height: 26px;
   padding: 0;
 }
 aside .views .fold-view:disabled {
@@ -380,8 +411,15 @@ aside .folder :is(time, small) {
   background: color-mix(in srgb, var(--category) 14%, transparent);
   color: var(--category);
 }
-aside .filter input {
-  font-size: clamp(11px, 1em, 19px);
+aside .search {
+  gap: 6px;
+  padding: 7px;
+}
+aside .search input:placeholder-shown::-webkit-search-cancel-button {
+  display: none;
+}
+aside .search input {
+  font-size: clamp(11px, 1em, 16px);
 }
 aside .category .folder:not([data-tint="none"]) .trim {
   color: color-mix(in srgb, var(--category) 75%, var(--text));

@@ -82,6 +82,15 @@ function readForm({ desk, flow }: FormProps, form: HTMLFormElement): Launch {
   };
 }
 
+const flowIcons = {
+  ask: "ask",
+  consult: "consult",
+  handoff: "handoff",
+  chestrator: "flows",
+  img: "image",
+  shell: "commands",
+} as const;
+
 function Chooser({ desk, choose }: DialogProps) {
   return (
     <div className="wf-menu">
@@ -92,6 +101,7 @@ function Chooser({ desk, choose }: DialogProps) {
           disabled={needsSource(flow) && !source(desk)}
           onClick={() => choose(flow)}
         >
+          <Icon name={flowIcons[flow]} size={17} />
           <span>{labels[`flow.${flow}`]}</span>
           <kbd aria-hidden="true">{flow === "shell" ? "!" : `/${flow}`}</kbd>
         </button>

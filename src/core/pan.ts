@@ -74,6 +74,7 @@ import {
   scrubbedPrefixes,
   withHostSettings,
 } from "./config.ts";
+import { fileChanges, listFolder, previewFile } from "./files.ts";
 import { gitStatus } from "./git.ts";
 import {
   type AgyImageTarget,
@@ -1292,6 +1293,9 @@ export class Pan implements PanClient {
     return state;
   }
 
+  readonly listFolder = listFolder;
+  readonly fileChanges = fileChanges;
+  readonly previewFile = previewFile;
   readonly gitStatus = gitStatus;
   readonly resolveDir = resolveDir;
 

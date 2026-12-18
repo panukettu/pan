@@ -31,7 +31,6 @@ import { actions, folderKey, type Ctx, type Derived, type Snap } from "./sidebar
 interface SidebarProps extends Snap {
   run: Run;
   bindings: Bindings;
-  theme: string;
   desk: Workspace;
   onSelect: (id: string) => void;
 }
@@ -205,6 +204,25 @@ function Brand({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
   return (
     <header className="brand">
       <button
+        type="button"
+        aria-label="refresh sessions"
+        title={`refresh sessions ${hint(bindings["session.refresh"])}`}
+        onClick={() => run("session.refresh")}
+      >
+        <Icon name="refresh" size={16} />
+      </button>
+      <b>
+        <img src="pan.png" alt="" draggable={false} />
+        pan
+      </b>
+    </header>
+  );
+}
+
+function Launch({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
+  return (
+    <div className="launch">
+      <button
         className="new"
         type="button"
         aria-label="new session"
@@ -214,11 +232,15 @@ function Brand({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
         <Icon name="plus" size={16} />
         new
       </button>
-      <b>
-        <img src="pan.png" alt="" draggable={false} />
-        pan
-      </b>
-    </header>
+      <button
+        type="button"
+        title={hint(bindings["flow.chestrator"])}
+        onClick={() => run("flow.chestrator")}
+      >
+        <Icon name="plus" size={16} />
+        panchestrate
+      </button>
+    </div>
   );
 }
 
@@ -258,30 +280,19 @@ function DefaultChip({ ctx }: CtxProps) {
   );
 }
 
-function Filter({ ctx, run }: CtxProps & Pick<SidebarProps, "run">) {
+function Filter({ ctx }: CtxProps) {
   return (
-    <div className="filter">
-      <label className="search" title='filter · profile · 2d · "phrase" · 10 newest'>
-        <Icon name="search" size={16} />
-        <input
-          aria-label="search sessions"
-          type="search"
-          placeholder="filter sessions"
-          spellCheck={false}
-          value={ctx.filter}
-          onChange={(event) => ctx.setFilter(event.target.value)}
-        />
-      </label>
-      <DefaultChip ctx={ctx} />
-      <button
-        type="button"
-        aria-label="refresh sessions"
-        title="refresh sessions"
-        onClick={() => run("session.refresh")}
-      >
-        <Icon name="refresh" size={16} />
-      </button>
-    </div>
+    <label className="search" title='filter · profile · 2d · "phrase" · 10 newest'>
+      <Icon name="search" size={16} />
+      <input
+        aria-label="search sessions"
+        type="search"
+        placeholder="filter sessions"
+        spellCheck={false}
+        value={ctx.filter}
+        onChange={(event) => ctx.setFilter(event.target.value)}
+      />
+    </label>
   );
 }
 
@@ -310,22 +321,6 @@ function Shown({ ctx }: CtxProps) {
   );
 }
 
-function FolderGlyph() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      aria-hidden="true"
-    >
-      <path d="M3 6h7l2 2h9v11H3zM3 12h18" />
-    </svg>
-  );
-}
-
 function Views({ ctx }: CtxProps) {
   const { categorized } = ctx.shelf;
   return (
@@ -350,24 +345,16 @@ function Views({ ctx }: CtxProps) {
         disabled={ctx.view !== "sessions"}
         onClick={() => ctx.update((shelf) => ({ ...shelf, categorized: !categorized }))}
       >
-        <FolderGlyph />
+        <Icon name="categories" size={16} />
       </button>
     </div>
   );
 }
 
-function Utilities({ run, bindings, theme }: Pick<SidebarProps, "run" | "bindings" | "theme">) {
+function Utilities({ run, bindings, ctx }: CtxProps & Pick<SidebarProps, "run" | "bindings">) {
   return (
     <footer className="utilities">
-      <button
-        className="theme"
-        type="button"
-        aria-label="choose theme"
-        onClick={() => run("settings.theme")}
-      >
-        <span className="swatch" />
-        {theme}
-      </button>
+      <Filter ctx={ctx} />
       <button
         type="button"
         aria-label="command palette"
@@ -400,16 +387,21 @@ function Overlays({ ctx }: CtxProps) {
 
 function SidebarPanel(props: SidebarProps) {
   const ctx = useSidebar(props);
-  const { run, bindings, theme } = props;
+  const { run, bindings } = props;
   return (
     <aside>
       <Brand run={run} bindings={bindings} />
-      <Filter ctx={ctx} run={run} />
+      <Launch run={run} bindings={bindings} />
       <Views ctx={ctx} />
-      <Shown ctx={ctx} />
       <Marks ctx={ctx} />
       <List ctx={ctx} />
-      <Utilities run={run} theme={theme} bindings={bindings} />
+      {ctx.filter && (
+        <div className="filter">
+          <Shown ctx={ctx} />
+          <DefaultChip ctx={ctx} />
+        </div>
+      )}
+      <Utilities run={run} ctx={ctx} bindings={bindings} />
       <Overlays ctx={ctx} />
     </aside>
   );

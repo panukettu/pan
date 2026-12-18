@@ -13,7 +13,7 @@ import type { Mood } from "./mascot.tsx";
 import { Panels } from "./panels.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { Thread } from "./thread.tsx";
-import { Toolbar } from "./toolbar.tsx";
+import { Toolbar, ToolPanels } from "./toolbar.tsx";
 import { Workflows } from "./workflows.tsx";
 
 interface AppProps extends Project {
@@ -105,7 +105,7 @@ function Problem({ desk }: Pick<ContentProps, "desk">) {
   );
 }
 
-function sidebarProps({ desk, theme, controls }: ContentProps) {
+function sidebarProps({ desk, controls }: Omit<ContentProps, "theme">) {
   const state = desk.snapshot();
   const { sessions, selected, remote } = state;
   return {
@@ -118,7 +118,6 @@ function sidebarProps({ desk, theme, controls }: ContentProps) {
     pending: state.pending,
     marked: state.marked,
     groups: state.groups,
-    theme,
     onSelect: controls.select,
   };
 }
@@ -132,7 +131,7 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
   useWaitingRequests(desk, waiting);
   useNotificationClicks(desk, controls);
   const { visible, overlay, run } = controls;
-  const sidebar = sidebarProps({ desk, theme, controls });
+  const sidebar = sidebarProps({ desk, controls });
   const panels = { desk, controls, sessions, theme, onTheme: setTheme };
   const toggle = () => run("view.toggleSidebar");
   return (
@@ -148,6 +147,7 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
           <Content desk={desk} theme={theme} controls={controls} />
         </SessionPane>
       </main>
+      <ToolPanels desk={desk} />
       {controls.panel && <Panels {...panels} panel={controls.panel} />}
     </div>
   );

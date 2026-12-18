@@ -1,0 +1,148 @@
+#files {
+  width: min(390px, 100vw - 32px);
+  overflow: hidden;
+}
+#files:has(.file-preview) {
+  width: min(930px, 100vw - 32px);
+}
+.file-actions,
+.file-tabs,
+.file-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px;
+  height: 44px;
+}
+.file-tabs {
+  border-bottom: 1px solid var(--line);
+}
+.file-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+#files button {
+  height: 30px;
+  padding: 0 8px;
+  flex: none;
+}
+#files button[aria-pressed="true"] {
+  color: var(--mint);
+  background: var(--tint);
+}
+.file-actions,
+.file-heading,
+.file-list svg {
+  color: var(--dim);
+}
+.file-heading {
+  padding: 0 12px;
+  height: 36px;
+  flex: none;
+  gap: 6px;
+  font-weight: 500;
+}
+.file-heading .trim,
+.file-list .trim {
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+.file-heading small {
+  margin-left: auto;
+}
+.file-body {
+  display: flex;
+  height: min(56vh, 500px, 100dvh - 112px);
+}
+.file-body:has(.file-preview) {
+  height: min(72vh, 740px, 100dvh - 112px);
+}
+.file-preview,
+.file-tree {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.file-tree:has(+ .file-preview) {
+  flex: 0 0 30%;
+}
+.file-list {
+  overflow: auto;
+  padding: 0 6px 6px;
+  scrollbar-width: thin;
+}
+.file-list button {
+  justify-content: start;
+  width: 100%;
+  text-align: left;
+}
+.file-list b {
+  width: 16px;
+  text-align: center;
+  flex: none;
+  color: var(--path);
+}
+.file-list [data-status="A"],
+.file-list [data-status="?"] {
+  color: var(--mint);
+}
+.file-list [data-status="D"] {
+  color: #ff918c;
+}
+.file-list h2 {
+  margin: 12px 10px 4px;
+}
+.file-list section:first-child h2 {
+  margin-top: 0;
+}
+.file-body p {
+  margin: 8px;
+  overflow-wrap: anywhere;
+}
+.file-preview {
+  background: var(--base);
+  border-left: 1px solid var(--line);
+}
+.file-preview .file-heading {
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  padding-left: 4px;
+}
+.file-preview pre {
+  background: transparent;
+  white-space: pre;
+  max-height: none;
+  border-radius: 0;
+  flex: 1;
+  padding: 10px 14px;
+  overflow: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  margin: 0;
+  tab-size: 2;
+  line-height: 1.5;
+}
+.file-preview pre span {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+.file-preview .hunk {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+.file-preview .added {
+  color: #8be2ac;
+  background: #54de8712;
+}
+.file-preview .removed {
+  color: #ffaaa3;
+  background: #fa6f7412;
+}
+@media (max-width: 670px) {
+  .file-tree:has(+ .file-preview) {
+    display: none;
+  }
+}

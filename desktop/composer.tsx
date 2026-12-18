@@ -179,7 +179,7 @@ function Picker({ c }: { c: Composer }) {
   const { remote } = c.desk.snapshot();
   return (
     <label className="tool" title={remote ? "images need a local host" : "attach image"}>
-      <Glyph name="image" />
+      <Icon name="image" size={17} />
       <input
         ref={c.refs.file}
         type="file"

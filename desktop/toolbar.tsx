@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 
 import { dispatch, useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
+import { Files } from "./files.tsx";
 import { Icon } from "./icons.tsx";
 import { labels, type Command } from "./keys.ts";
 
@@ -90,73 +91,82 @@ async function run(desk: Workspace, id: Command, args?: string) {
   }
 }
 
+type Item = [Command, React.ComponentProps<typeof Icon>["name"]];
+
+const host: Item[] = [
+  ["view.usage", "usage"],
+  ["host.settings", "settings"],
+];
+
 function options(desk: Workspace) {
   const { detail, remote } = desk.snapshot();
-  const list: Command[] = remote
-    ? ["view.usage", "host.settings"]
-    : ["view.usage", "host.settings", "session.editor"];
+  const tools: Item[] = remote ? [] : [["session.editor", "folder"]];
+  const session: Item[] = [];
   if (detail) {
-    list.push("session.rename", "session.category", "session.archive");
+    session.push(
+      ["session.rename", "edit"],
+      ["session.category", "categories"],
+      ["session.archive", "archive"],
+    );
     if (!remote && !detail.session.transcriptOnly) {
-      list.push("session.terminal", "session.rex");
+      tools.push(["session.terminal", "commands"], ["session.rex", "sidebar"]);
     }
     if (detail.session.orchestrator) {
-      list.push("session.stopAll");
+      session.push(["session.stopAll", "stop"]);
     }
     if (detail.session.attached) {
-      list.push("session.release");
+      session.push(["session.release", "close"]);
     }
   }
-  return list;
+  return [session, tools, host].filter((items) => items.length);
 }
 
-function useMenu() {
-  const ref = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const close = (e: Event) => {
-      if (ref.current && e.target instanceof Node && !ref.current.contains(e.target)) {
-        ref.current.open = false;
-      }
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && ref.current?.open) {
-        event.preventDefault();
-        ref.current.open = false;
-      }
-    };
-    document.addEventListener("keydown", escape);
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("focusin", close);
-    return () => {
-      document.removeEventListener("keydown", escape);
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("focusin", close);
-    };
-  }, []);
-  return ref;
-}
-function More({ desk }: Props) {
-  const ref = useMenu();
+export function ToolPanels({ desk }: Props) {
+  const ref = useRef<HTMLDivElement>(null);
   return (
-    <details className="more" ref={ref}>
-      <summary aria-label="more actions">•••</summary>
-      <div>
-        {options(desk).map((id) => (
-          <button
-            type="button"
-            key={id}
-            onClick={() => {
-              if (ref.current) {
-                ref.current.open = false;
-              }
-              dispatch(id);
-            }}
-          >
-            {labels[id]}
-          </button>
+    <>
+      <Files desk={desk} />
+      <div id="actions" className="tool-panel" popover="auto" ref={ref}>
+        {options(desk).map((group) => (
+          <div key={group[0]?.[0]}>
+            {group.map(([id, icon]) => (
+              <button
+                type="button"
+                key={id}
+                onClick={() => {
+                  ref.current?.hidePopover();
+                  dispatch(id);
+                }}
+              >
+                <Icon name={icon} size={16} />
+                {labels[id]}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
-    </details>
+    </>
+  );
+}
+
+function Tools() {
+  return (
+    <div className="tool-strip">
+      <button
+        type="button"
+        aria-label="workflows"
+        title="workflows"
+        onClick={() => dispatch("flow.open")}
+      >
+        <Icon name="flows" />
+      </button>
+      <button type="button" aria-label="files" title="files and changes" popoverTarget="files">
+        <Icon name="folder" size={20} />
+      </button>
+      <button type="button" aria-label="more actions" title="more actions" popoverTarget="actions">
+        <Icon name="more" />
+      </button>
+    </div>
   );
 }
 
@@ -180,16 +190,7 @@ export function Toolbar({ desk }: Props) {
           {pending.length} waiting
         </button>
       )}
-      <button
-        type="button"
-        aria-label="workflows"
-        title="workflows"
-        onClick={() => dispatch("flow.open")}
-      >
-        <Icon name="flows" />
-        <span>workflows</span>
-      </button>
-      <More desk={desk} />
+      <Tools />
     </div>
   );
 }

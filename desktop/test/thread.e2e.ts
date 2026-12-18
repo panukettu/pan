@@ -262,13 +262,17 @@ test("timeline follows the session selection and expansion stays with its sessio
   });
 }, 15000);
 
-test("the sidebar overlay can't approve an obscured request and timeline commands can't answer it", async () => {
+test("overlays and timeline commands cannot answer obscured requests", async () => {
   await withDesk(async (page, pan) => {
     const input = page.getByRole("textbox", { name: "message", exact: true });
     await input.fill("PERMIT");
     await input.press("Enter");
     const deny = page.getByRole("button", { name: "deny", exact: true });
     await deny.waitFor();
+    await page.getByRole("button", { name: "files", exact: true }).click();
+    await page.getByRole("region", { name: "working folder" }).waitFor();
+    await page.keyboard.press("Control+y");
+    await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 540, height: 640 });
     await page.locator("main[inert]").waitFor();
     await page.keyboard.press("Control+y");

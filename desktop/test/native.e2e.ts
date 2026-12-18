@@ -8,19 +8,36 @@ import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
 
 const browser = `
 import { view } from "./pan.js";
+async function waitFor(selector) {
+  for (let i=0; i<80; i++) {
+    const element = document.querySelector(selector);
+    if (element) return element;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  document.title = "smoke:missing " + selector;
+  throw new Error(selector);
+}
 const timer = setInterval(async () => {
   if (!document.querySelector("aside")?.innerText.includes("title codex")) return;
   clearInterval(timer);
   const trigger = document.querySelector('[aria-label="tune codex"]');
   trigger?.click();
-  await new Promise(requestAnimationFrame);
-  const effort = document.querySelector('[aria-label="codex launch"] input[aria-label="effort"]');
+  const effort = await waitFor('[aria-label="codex launch"] input[aria-label="effort"]');
   const rect = effort?.getBoundingClientRect();
   if (!rect || document.elementFromPoint(rect.x + 8, rect.y + 8) !== effort) {
     document.title = "smoke:launch controls clipped";
     return;
   }
   trigger.click();
+  document.querySelector('button[aria-label="files"]').click();
+  const file = await waitFor('#files button[title="orchard.txt"]');
+  file.click();
+  const preview = await waitFor('#files pre');
+  if (preview.textContent !== 'plum trees') {
+    document.title = "smoke:file preview failed";
+    return;
+  }
+  document.querySelector('[aria-label="close files"]').click();
   const {cwd} = await view.rpc.request.project();
   void view.rpc.request.ask({text:"SLOW", keep:true, cwd});
   location.href = "views://desk/style.css";
@@ -92,6 +109,7 @@ test.skipIf(process.platform !== "darwin")(
     const daemon = serve(pan, 0, { token });
     try {
       await Bun.write(path.join(home, "daemon.json"), JSON.stringify({ port: daemon.port, token }));
+      await Bun.write(path.join(home, "orchard.txt"), "plum trees");
       await pan.start({ agents: [{ profile: "codex" }], text: "FAST", cwd: home });
       const first = await launch(home, cwd, true);
       expect(first.title).toBe("smoke:0");

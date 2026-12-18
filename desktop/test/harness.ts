@@ -7,7 +7,7 @@ import { keyStore } from "../keyfile.ts";
 
 export async function serveView(keys: ReturnType<typeof keyStore>) {
   const styles = await Promise.all(
-    ["style", "sidebar", "composer", "thread", "workflows"].map(async (name) =>
+    ["style", "sidebar", "composer", "thread", "workflows", "files"].map(async (name) =>
       Bun.file(import.meta.dir + "/../" + name + ".css").text(),
     ),
   );

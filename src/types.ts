@@ -457,6 +457,26 @@ export interface SessionDetail {
   models: SessionModel[];
 }
 
+export interface FolderRequest {
+  cwd: string;
+  path: string;
+}
+
+export interface FolderEntry {
+  name: string;
+  directory: boolean;
+}
+
+export interface FileChange {
+  path: string;
+  kind: "staged" | "unstaged" | "untracked";
+  status: string;
+}
+
+export interface PreviewRequest extends FolderRequest {
+  kind: "file" | FileChange["kind"];
+}
+
 /** A working tree as `git status` reports it. */
 export interface GitInfo {
   /** the branch, or a short commit id when detached */
@@ -506,6 +526,9 @@ export interface RemoteHost {
 export interface PanApi {
   hostInfo: () => Promise<HostInfo>;
   resolveDir: (req: ResolveDirRequest) => Promise<string>;
+  listFolder: (req: FolderRequest) => Promise<FolderEntry[]>;
+  fileChanges: (cwd: string) => Promise<FileChange[] | null>;
+  previewFile: (req: PreviewRequest) => Promise<string>;
   gitStatus: (cwd: string) => Promise<GitInfo | null>;
   shell: (req: ShellRequest) => Promise<ShellResult>;
   cancelShell: (id: string) => Promise<boolean>;

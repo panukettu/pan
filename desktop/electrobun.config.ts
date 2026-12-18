@@ -21,6 +21,7 @@ export default {
       "composer.css": "views/desk/composer.css",
       "thread.css": "views/desk/thread.css",
       "workflows.css": "views/desk/workflows.css",
+      "files.css": "views/desk/files.css",
       "index.html": "views/desk/index.html",
       "style.css": "views/desk/style.css",
     },
