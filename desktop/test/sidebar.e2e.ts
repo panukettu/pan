@@ -287,7 +287,8 @@ test("hovering a session replaces its age with actions without moving the title"
     await row(page, "solo work").waitFor();
     await parent.locator("time").waitFor();
     const title = parent.getByText("root work", { exact: true });
-    const initial = await title.evaluate((node) => node.getBoundingClientRect().toJSON());
+    const initial = (await title.boundingBox())!;
+    expect(initial.width).toBeGreaterThan(0);
     await parent.hover();
     expect(await parent.locator("time").isVisible()).toBe(false);
     expect(await title.boundingBox()).toMatchObject({ x: initial.x, width: initial.width });
