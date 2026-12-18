@@ -2,13 +2,12 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import installer from "../../install.sh" with { type: "text" };
-import { HOST_PROTOCOL, VERSION } from "../shared/version.ts";
+import { type Component, HOST_PROTOCOL, VERSION } from "../shared/version.ts";
 import { lockLaunch } from "./daemon.ts";
 
 const INSTALL_WAIT_MS = 300_000;
 const compiled = Bun.main.startsWith("/$bunfs/");
 const bin = path.dirname(process.execPath);
-type Component = "core" | "tui" | "desktop";
 type Mode = `--${Component}-only` | "--update" | "--ensure-desktop" | "--ensure-tui";
 
 export async function install(mode: Mode) {

@@ -1,6 +1,7 @@
 import nodePath from "node:path";
 
-type Component = "core" | "tui" | "desktop";
+import { type Component, componentVersion, parseReleaseTag } from "../src/shared/version.ts";
+
 type Target = Component | "all";
 type Manifest = Record<Component, string>;
 
@@ -83,7 +84,7 @@ async function git(repo: string, args: string[]) {
 async function unmergedTags(repo: string, tags: string[]) {
   const bad: string[] = [];
   for (const tag of tags) {
-    if (!parseSemver(tag.replace(/^(?:tui|desktop)-/u, ""))) {
+    if (!parseReleaseTag(tag)) {
       continue;
     }
     const anc = await git(repo, ["merge-base", "--is-ancestor", tag, "HEAD"]);
@@ -152,15 +153,16 @@ async function readManifest(repo: string): Promise<Manifest> {
 }
 
 function nextTag(manifest: Manifest, tags: string[], target: Target, bump: Bump) {
-  const versions = target === "all" ? Object.values(manifest) : [manifest[target]];
-  const prefix = target === "desktop" || target === "tui" ? target + "-" : "";
-  const relevant = tags.filter((tag) => target === "all" || tag.startsWith(prefix + "v"));
-  const current = highestVersion(
-    "0.0.0",
-    [...versions, ...relevant].map((tag) => tag.replace(/^(?:desktop|tui)-/u, "")),
-  );
+  const pinned = target === "all" ? "0.0.0" : componentVersion(target, manifest[target]);
+  const candidates = target === "all" ? [...Object.values(manifest), ...tags] : tags;
+  const relevant = candidates.flatMap((tag) => {
+    const release = parseReleaseTag(tag);
+    if (!release || (target !== "all" && (release.component ?? "core") !== target)) return [];
+    return [release.version];
+  });
+  const current = highestVersion(pinned, relevant);
   const next = bumpVersion(current, bump);
-  return { current, next, tag: `${prefix}v${next}` };
+  return { current, next, tag: target === "all" ? `v${next}` : `v${next}-${target}` };
 }
 
 async function checkDependencies(
@@ -203,7 +205,7 @@ export async function preflight(
   }
   const manifest = await readManifest(repo);
   const pkg = (await Bun.file(nodePath.join(repo, "package.json")).json()) as { version: string };
-  if (manifest.core !== "v" + pkg.version)
+  if (componentVersion("core", manifest.core) !== pkg.version)
     errors.push("versions.json core must match package.json version");
   if (target !== "all") await checkDependencies(repo, manifest, target, errors);
   const { current, next, tag } = nextTag(manifest, tags, target, bump);

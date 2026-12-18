@@ -70,6 +70,7 @@ test("preflight fails on side branch, dirty tree, behind origin, or unmerged v* 
   git(repo, "checkout", "-q", "-b", "pan/main/codex/side");
   git(repo, "commit", "-q", "--allow-empty", "-m", "unmerged release");
   git(repo, "tag", "v0.13.1");
+  git(repo, "tag", "v0.13.2-tui");
   git(repo, "push", "-q", "origin", "v0.13.1");
 
   const onSide = await preflight(repo, "patch");
@@ -79,7 +80,8 @@ test("preflight fails on side branch, dirty tree, behind origin, or unmerged v* 
   git(repo, "checkout", "-q", "main");
   const unmergedTag = await preflight(repo, "patch");
   expect(unmergedTag.ok).toBe(false);
-  expect(unmergedTag.errors.some((e) => e.includes("v0.13.1"))).toBe(true);
+  expect(unmergedTag.errors.join(" ")).toContain("v0.13.1");
+  expect(unmergedTag.errors.join(" ")).toContain("v0.13.2-tui");
 
   // Merge side branch, then simulate origin/main advancing ahead of local main.
   git(repo, "merge", "-q", "--ff-only", "pan/main/codex/side");
@@ -99,27 +101,33 @@ test("preflight fails on side branch, dirty tree, behind origin, or unmerged v* 
   expect(dirtyAndBehind.errors.some((e) => e.includes("behind origin/main"))).toBe(true);
 });
 
-test("desktop and TUI tags advance independently of core and one another", async () => {
-  const { repo } = await makeRepoWithOrigin("1.2.3");
-  await Bun.write(
-    path.join(repo, "versions.json"),
-    JSON.stringify({
-      core: "v1.2.3",
-      tui: "tui-v1.3.0",
-      desktop: "desktop-v1.0.0",
-    }),
-  );
-  git(repo, "add", "versions.json");
-  git(repo, "commit", "-qm", "components");
-  git(repo, "tag", "desktop-v1.0.0");
-  git(repo, "tag", "tui-v1.3.0");
-  git(repo, "tag", "tui-v1.3.1");
+test("component tags put the version first and advance independently", async () => {
+  const { repo } = await makeRepoWithOrigin("0.21.4");
+  const releases = { core: "v0.21.4", tui: "v0.22.0-tui", desktop: "desktop-v0.21.1" };
+  await Bun.write(path.join(repo, "versions.json"), JSON.stringify(releases));
+  git(repo, "commit", "-qam", "components");
+  git(repo, "tag", releases.desktop);
+  git(repo, "tag", releases.tui);
+  git(repo, "tag", "v0.22.1-tui");
   expect(await preflight(repo, "patch", "desktop")).toMatchObject({
     ok: true,
-    tag: "desktop-v1.0.1",
+    tag: "v0.21.2-desktop",
   });
-  expect((await preflight(repo, "patch", "tui")).tag).toBe("tui-v1.3.2");
-  expect((await preflight(repo, "patch", "core")).tag).toBe("v1.2.4");
+  expect((await preflight(repo, "patch", "tui")).tag).toBe("v0.22.2-tui");
+  expect((await preflight(repo, "patch", "core")).tag).toBe("v0.21.5-core");
+  expect((await preflight(repo, "patch")).tag).toBe("v0.22.2");
+
+  releases.core = "v0.21.5-core";
+  await Bun.write(path.join(repo, "versions.json"), JSON.stringify(releases));
+  await Bun.write(path.join(repo, "package.json"), JSON.stringify({ version: "0.21.5" }));
+  git(repo, "commit", "-qam", "core patch");
+  git(repo, "tag", releases.core);
+  git(repo, "tag", "v0.21.2-desktop");
+  expect(await preflight(repo, "patch", "desktop")).toMatchObject({
+    ok: true,
+    tag: "v0.21.3-desktop",
+  });
+  expect((await preflight(repo, "patch", "core")).tag).toBe("v0.21.6-core");
 });
 
 test("the first split release must publish all three artifacts", async () => {

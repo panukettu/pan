@@ -267,7 +267,9 @@ For a local development build, run `bun run --cwd desktop build`. This prepares 
 
 `bun run build:release` builds all three Apple Silicon artifacts locally. Pass `core`, `tui` or `desktop` to build one. Run `bun test ./desktop/test/install.e2e.ts` against the full build to exercise installation in temporary homes.
 
-The first release after the split must include all components. `bun run release minor` advances all three together. Later, use e.g. `bun run release patch desktop` for a desktop-only release. Add `--dry-run` to check the tag on main without publishing. For a single-component release, the release script uses the GitHub CLI to check that the other pinned releases have finished publishing before it pushes. Core and joint tags use `vX.Y.Z`, TUI tags use `tui-vX.Y.Z` and desktop tags use `desktop-vX.Y.Z`.
+`bun run release patch` advances all three components together under `vX.Y.Z`. Pass a component to advance it independently. For example, `bun run release patch desktop` creates `vX.Y.Z-desktop`. The other targets use `vX.Y.Z-core` and `vX.Y.Z-tui`. Add `--dry-run` to check the tag on main without publishing. For a single-component release, the script uses the GitHub CLI to check that the other pinned releases have finished publishing before it pushes.
+
+Publish a joint release before the first component suffix tag. The installer bundled in core 0.21.0 needs a plain `vX.Y.Z` tag to pick up the new updater through `pan update`. If you missed the joint release and see an invalid release tag error, rerun the curl installer once.
 
 Each release publishes `install.sh`, `versions.json` and the changed artifacts with SHA-256 checksums. The manifest pins all three artifact tags. CI tests the combination with the other components downloaded from their published tags. The installer reads the latest published manifest once per install. Set `PAN_VERSION` to a release tag containing a manifest to pin a snapshot for the installer or an explicit update. First-use downloads follow the latest manifest. The launcher runs its bundled installer. Rerun the curl installer to pick up installer changes directly.
 

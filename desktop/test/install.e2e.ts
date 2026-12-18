@@ -408,3 +408,40 @@ exec /bin/mv "$@"`,
   expect(await marker.text()).toBe("original");
   expect(result.stderr.toString()).toContain("backup");
 }, 20000);
+
+test("component suffixes stay in download URLs but not binary or app versions", async () => {
+  const home = tempHome();
+  const pins = path.join(home, "pins.json");
+  const tags = {
+    core: `v${VERSION}-core`,
+    tui: `v${TUI_VERSION}-tui`,
+    desktop: `v${DESKTOP_VERSION}-desktop`,
+  };
+  await Bun.write(pins, JSON.stringify(tags));
+  const curl = path.join(home, "bin/curl");
+  await Bun.write(
+    curl,
+    `#!/bin/bash
+case "$2" in
+  file://*) exec /usr/bin/curl "$@" ;;
+  */${tags.core}/pan-darwin-arm64*|*/${tags.tui}/pan-tui-darwin-arm64*|*/${tags.desktop}/pan-desktop-darwin-arm64.zip*)
+    cp "$DIST/\${2##*/}" "$4" ;;
+  *) exit 22 ;;
+esac
+`,
+  );
+  await Bun.$`chmod +x ${curl}`;
+  const env = {
+    PATH: home + "/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    HOME: home,
+    PAN_HOME: home + "/.pan",
+    DIST: path.dirname(cli),
+    PAN_MANIFEST_URL: pathToFileURL(pins).href,
+  };
+  await Bun.$`bash ${path.join(root, "install.sh")} --desktop`.env(env).quiet();
+  const bin = path.join(home, ".pan/bin/pan");
+  expect((await Bun.$`${bin} update`.env(env).text()).trim()).toBe("pan is up to date.");
+  await Bun.write(pins, JSON.stringify({ ...tags, tui: tags.desktop }));
+  const failed = await Bun.$`${bin} update tui`.env(env).quiet().nothrow();
+  expect(failed.stderr.toString()).toContain("Invalid tui release tag");
+}, 20000);

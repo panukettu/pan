@@ -2,8 +2,8 @@
 set -euo pipefail
 
 tag="${1:?expected a release tag}"
-[[ "$tag" =~ ^(desktop-|tui-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-[[ "$(plutil -extract core raw -o - versions.json)" == "v$(plutil -extract version raw -o - package.json)" ]]
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-core|-desktop|-tui)?$ ]] || exit 1
+[[ "$(bun -p 'require("./src/shared/version.ts").VERSION')" == "$(plutil -extract version raw -o - package.json)" ]]
 mkdir -p dist
 mkdir -p dist/publish
 for file in pan-darwin-arm64 pan-tui-darwin-arm64 pan-desktop-darwin-arm64.zip; do
@@ -15,9 +15,6 @@ built=false
 stage() {
   local component="$1" asset="$2" source
   source="$(plutil -extract "$component" raw -o - versions.json)"
-  local value="$source"
-  if [[ "$component" != core ]]; then value="${source#"$component"-}"; fi
-  [[ "$value" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
   if [[ "$source" == "$tag" ]]; then
     bun run build:release "$component"
     ln "dist/$asset" "dist/$asset.sha256" dist/publish/

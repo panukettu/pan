@@ -113,34 +113,35 @@ fi
 curl -fsSL "${PAN_MANIFEST_URL:-$manifest}" -o "$TMP/versions.json" ||
   fail "Cannot read the $VERSION component manifest. Choose a published release from after the split."
 
-release_tag() {
-  local component="$1" tag
+load_release() {
+  local component="$1" value
   tag="$(plutil -extract "$component" raw -o - "$TMP/versions.json")"
-  local value="$tag"
-  if [[ "$component" != core ]]; then value="${tag#"$component"-}"; fi
+  value="${tag%-"$component"}"
+  if [[ "$component" != core && "$tag" == "$component"-v* ]]; then
+    value="${tag#"$component"-}"
+  fi
   [[ "$value" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid $component release tag."
-  echo "$tag"
+  expected="${value#v}"
 }
 
 if [[ "${1:-}" == --update ]]; then
-  core_tag="$(release_tag core)"
-  if [[ "v${PAN_CURRENT_CORE:-}" == "$core_tag" ]]; then core=false; fi
+  load_release core
+  if [[ "${PAN_CURRENT_CORE:-}" == "$expected" ]]; then core=false; fi
   if "$tui"; then
-    tui_tag="$(release_tag tui)"
+    load_release tui
     if [[ -x "$DEST/pan-tui" && ! -L "$DEST/pan-tui" ]] &&
-      [[ "$("$DEST/pan-tui" --version)" == "pan-tui ${tui_tag##*v}" ]]; then tui=false; fi
+      [[ "$("$DEST/pan-tui" --version)" == "pan-tui $expected" ]]; then tui=false; fi
   fi
   if "$desktop"; then
-    desktop_tag="$(release_tag desktop)"
-    if valid_desktop "$APP" "${desktop_tag##*v}" 2>/dev/null; then desktop=false; fi
+    load_release desktop
+    if valid_desktop "$APP" "$expected" 2>/dev/null; then desktop=false; fi
   fi
   if ! "$core" && ! "$tui" && ! "$desktop"; then echo "pan is up to date."; exit 0; fi
 fi
 
 download() {
-  local component="$1" asset="$2" stage="$3" override="$4" tag url
-  tag="$(release_tag "$component")"
-  expected="${tag##*v}"
+  local component="$1" asset="$2" stage="$3" override="$4" url
+  load_release "$component"
   url="${override:-$BASE/download/$tag/$asset}"
   echo "Downloading pan $component ($tag)..."
   curl -fsSL "$url" -o "$stage/$asset"
