@@ -2,7 +2,7 @@ import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from "reac
 
 import type { Item, TextItem, ToolAction, ToolItem } from "../src/client/client.ts";
 import { stripTerminalEscapes } from "../src/shared/ansi.ts";
-import { TOOL_MARK } from "../src/shared/format.ts";
+import { TOOL_MARK, clockTime } from "../src/shared/format.ts";
 import { clip } from "../src/shared/text.ts";
 import { useAction } from "./actions.ts";
 import { Icon } from "./icons.tsx";
@@ -197,16 +197,16 @@ function Thoughts({ thoughts, expanded }: ThoughtsProps) {
   );
 }
 
-const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 const fullTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "medium" });
 
 export function Timestamp({ at }: Pick<Item, "at">) {
   if (!at) {
     return <time />;
   }
+  const date = new Date(at);
   return (
-    <time dateTime={new Date(at).toISOString()} title={fullTime.format(at)}>
-      {clock.format(at)}
+    <time dateTime={date.toISOString()} title={fullTime.format(date)}>
+      {clockTime(date)}
     </time>
   );
 }

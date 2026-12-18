@@ -2125,7 +2125,7 @@ describe("rapid move coalescing", () => {
     holdId = null;
     releaseHold();
 
-    await r.until((f) => f.includes("● claude heard: FAST s4"), "settled on s4 transcript");
+    await r.until((f) => /● ─+.*\n *claude heard: FAST s4/u.test(f), "settled on s4 transcript");
     expect(detailCalls).toEqual([s1, s4]);
     expect(gitCalls).toContain(d1);
     expect(gitCalls).toContain(d4);
@@ -2177,8 +2177,22 @@ describe("transcript loading", () => {
 });
 
 describe("transcript", () => {
+  test("narrow transcripts drop the date and keep both times at the right", async () => {
+    const at = new Date(2020, 0, 1, 8, 3, 5).getTime();
+    const r = await rig(30, {
+      height: 40,
+      items: [
+        { id: "u", kind: "user", text: "hello", at },
+        { id: "a", kind: "assistant", text: "hi there", at: at + 1000 },
+      ],
+    });
+    const frame = await r.until((f) => f.includes("hi there"), "the reply");
+    expect(frame).toMatch(/▌ hello +08:03:05 {2}\n/u);
+    expect(frame).toMatch(/● ─+ 08:03:06 {2}\n +hi there/u);
+  });
+
   test("markdown without fences, a timed block per turn, thinking collapsed until e", async () => {
-    const at = new Date().setHours(14, 5, 0, 0);
+    const at = new Date().setHours(14, 5, 7, 0);
     const thinking = `${"step ".repeat(30)}TAIL`;
     const r = await rig(100, {
       height: 40,
@@ -2189,12 +2203,13 @@ describe("transcript", () => {
           id: "a1",
           kind: "assistant",
           text: "## Plan\n```ts\nconst x = 1;\n```\n- **lex** chunks [spec](vscode://file/a/spec.md)",
-          at,
+          at: at + 12_000,
         },
       ],
     });
-    const collapsed = await r.until((f) => f.includes("● Plan"), "the reply");
-    expect(collapsed).toMatch(/▌ stream the parser +14:05 /u);
+    const collapsed = await r.until((f) => f.includes("• lex chunks spec"), "the reply");
+    expect(collapsed).toMatch(/▌ stream the parser +14:05:07 /u);
+    expect(collapsed).toMatch(/● ─+ 14:05:19 *\n *Plan/u);
     expect(collapsed).toContain("thinking · Planning step step");
     expect(collapsed).not.toContain("TAIL");
     expect(collapsed).toContain("╭ ts");
@@ -2211,6 +2226,8 @@ describe("transcript", () => {
     expect(linkId).toBeGreaterThan(0);
     r.t.mockInput.pressKey("e");
     await r.until((f) => f.includes("TAIL"), "the whole thinking");
+    r.t.mockInput.pressKey("t");
+    expect(await r.frame()).toMatch(/14:05:19 +assistant +Plan/u);
   });
 
   test("the info line shows the selection's state; a running turn's elapsed time ticks", async () => {

@@ -48,10 +48,10 @@ async function openThread(page: Page, pan: Pan, at = Date.now()) {
 
 test("message and reply divider show their own local times aligned on the right", async () => {
   await withDesk(async (page, pan) => {
-    const at = await page.evaluate(() => new Date(2026, 5, 15, 9, 7).getTime());
+    const at = await page.evaluate(() => new Date(2026, 5, 15, 9, 7, 3).getTime());
     await openThread(page, pan, at);
     const rows = page.locator(".thread-history .user, .thread-author");
-    expect(await rows.locator("time").allInnerTexts()).toEqual(["09:07", "09:09"]);
+    expect(await rows.locator("time").allInnerTexts()).toEqual(["09:07:03", "09:09:03"]);
     for (const row of await rows.all()) {
       const bounds = await row.boundingBox();
       const stamp = await row.locator("time").boundingBox();

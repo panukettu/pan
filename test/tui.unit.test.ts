@@ -1036,7 +1036,9 @@ describe("transcript", () => {
 
       state.timelines.get("a")!.items.push(thought, tail);
       const withTail = transcript(state, 60);
-      expect(plain(withTail)).toContain("first reply\n\nthinking · hmm\n\n● streaming");
+      expect(plain(withTail)).toMatch(
+        /first reply\n\nthinking · hmm\n\n● ─+ 23:59:00 \nstreaming/u,
+      );
       expect(mdSpy).toHaveBeenCalledTimes(3);
 
       // Streaming delta only re-parses the changing tail item.
@@ -1052,15 +1054,16 @@ describe("transcript", () => {
       expect(lead?.fg).toEqual(RGBA.fromHex(PROVIDER_COLOR.codex));
       expect(mdSpy).toHaveBeenCalledTimes(6);
 
-      // Width change invalidates cached text items.
-      const narrow = transcript(state, 20);
-      expect(plain(narrow)).toContain("streaming more");
-      expect(mdSpy).toHaveBeenCalledTimes(9);
-
-      // Midnight rollover invalidates user item timestamp format.
+      // Midnight rollover updates both sides of the conversation.
       setSystemTime(dayTwo);
       const afterMidnight = plain(transcript(state, 60));
-      expect(afterMidnight).toContain("2026-06-10 23:59");
+      expect(afterMidnight.match(/2026-06-10 23:59:00/gu)).toHaveLength(3);
+
+      // Width change invalidates cached text items.
+      mdSpy.mockClear();
+      const narrow = transcript(state, 20);
+      expect(plain(narrow)).toContain("streaming more");
+      expect(mdSpy).toHaveBeenCalledTimes(3);
     } finally {
       mdSpy.mockRestore();
       setSystemTime();

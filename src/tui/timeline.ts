@@ -2,14 +2,14 @@ import { bold, StyledText } from "@opentui/core";
 
 import { fit, wrapCells, wrapWords } from "../native/cells.ts";
 import { stripTerminalEscapes } from "../shared/ansi.ts";
-import { TOOL_MARK } from "../shared/format.ts";
+import { TOOL_MARK, clockTime } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
 import { containsId, steps, type Step, type ToolsGroup } from "../shared/timeline.ts";
 import type { Item } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
 import { TAB, wrappedMarkdownRows } from "./md.ts";
 import { chunk, clipRow, over, segmentChunk, TONE } from "./theme.ts";
-import { clock, windowStart } from "./view.ts";
+import { windowStart } from "./view.ts";
 
 function label(item: Item, width: number) {
   if (item.kind === "tool") {
@@ -27,13 +27,16 @@ function label(item: Item, width: number) {
   return [tone[item.kind].fg(fit(item.kind === "user" ? "you" : item.kind, width))];
 }
 
+function timeColumn(at: number | undefined, width: number) {
+  const time = at ? clockTime(new Date(at)) : "";
+  return TONE.subtle.fg(width >= 35 ? fit(time, 10) : "");
+}
+
 function toolsPreview(step: ToolsGroup, width: number): Row {
-  const [first] = step.tools;
-  const time = first?.at ? clock(first.at).slice(-5) : "";
   const count = step.tools.length;
   const text = `${count} ${count === 1 ? "tool call" : "tool calls"}`;
   return [
-    TONE.subtle.fg(width >= 35 ? fit(time, 7) : ""),
+    timeColumn(step.tools[0]?.at, width),
     segmentChunk(TOOL_MARK[step.status]),
     TONE.subtle.fg(` ${text}`),
     TONE.red.fg(step.failed ? ` · ${step.failed} failed` : ""),
@@ -41,11 +44,10 @@ function toolsPreview(step: ToolsGroup, width: number): Row {
 }
 
 function itemPreview(step: Item, width: number): Row {
-  const time = step.at ? clock(step.at).slice(-5) : "";
   const raw = step.kind === "tool" ? step.summary : step.text;
   const line = (/\S[^\n]*/u.exec(raw)?.[0] ?? "").replace(/^#{1,6}\s+/u, "");
   return [
-    TONE.subtle.fg(width >= 35 ? fit(time, 7) : ""),
+    timeColumn(step.at, width),
     ...label(step, Math.min(10, Math.floor(width / 3))),
     chunk(" "),
     chunk(stripTerminalEscapes(line).replaceAll(/\s+/gu, " ")),

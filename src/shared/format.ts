@@ -52,6 +52,10 @@ export function twoDigits(n: number) {
   return String(n).padStart(2, "0");
 }
 
+export function clockTime(date: Date) {
+  return `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}:${twoDigits(date.getSeconds())}`;
+}
+
 const HOME_DIR = /^\/(?:Users|home)\/[^/]+(?=\/|$)/u;
 
 /** `~` for a home-directory prefix; plain string work, since a browser can't know the host's home dir. */
