@@ -593,7 +593,19 @@ async function checkTypeSettings(page: Page) {
   ).toBe("36px");
   expect(
     await page.locator(".entry textarea").evaluate((n) => getComputedStyle(n).fontWeight),
-  ).toBe("600");
+  ).toBe("400");
+  expect(
+    await page
+      .locator(".thread-md")
+      .first()
+      .evaluate((n) => getComputedStyle(n).fontWeight),
+  ).toBe("450");
+  expect(
+    await page
+      .locator(".thread-md")
+      .first()
+      .evaluate((n) => getComputedStyle(n).fontFamily),
+  ).toContain("term-semi-extended");
 }
 
 test("appearance persists independent type scales and composer layouts without losing drafts", async () => {
@@ -613,7 +625,9 @@ test("appearance persists independent type scales and composer layouts without l
     ] as const) {
       await dialog.getByLabel(area + " font size").selectOption(size);
     }
-    await dialog.getByLabel("composer weight").selectOption("600");
+    await dialog.getByLabel("font", { exact: true }).selectOption("term-semi-extended");
+    await dialog.getByLabel("composer weight").selectOption("400");
+    await dialog.getByLabel("transcript weight").selectOption("450");
     await dialog.getByLabel("transcript line height").selectOption("1.8");
     await dialog.getByRole("button", { name: "panel", exact: true }).click();
     await page.keyboard.press("Escape");

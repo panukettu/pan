@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { tildify } from "../src/shared/format.ts";
 import { LIST_REFRESHES, counts } from "../src/shared/settings.ts";
-import { Typography, Layout } from "./appearance.tsx";
+import { FontFace, Typography, Layout } from "./appearance.tsx";
 import { applyTheme, themes } from "./colors.ts";
 import type { Controls } from "./controls.ts";
 import type { Workspace } from "./desk.ts";
@@ -93,6 +93,7 @@ function Appearance({ theme, onTheme, desk }: SettingsProps) {
   return (
     <section className="preferences appearance">
       <ThemeChoice theme={theme} onTheme={onTheme} />
+      <FontFace />
       <Typography />
       <Layout />
       <Refresh desk={desk} />

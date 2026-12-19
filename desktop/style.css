@@ -1,25 +1,191 @@
 @font-face {
   font-family: term;
-  src: local("Erisevka-Term-Book"), local("Erisevka Term Book");
+  src: local("Erisevka-Term"), local("Erisevka Term");
+  font-weight: 400;
 }
 @font-face {
   font-family: term;
-  src: local("Erisevka-Term-Medium");
+  src: local("Erisevka-Term-Book"), local("Erisevka Term Book");
+  font-weight: 450;
+}
+@font-face {
+  font-family: term;
+  src: local("Erisevka-Term-Medium"), local("Erisevka Term Medium");
   font-weight: 500;
 }
 @font-face {
   font-family: term;
-  src: local("Erisevka-Term-Semibold");
+  src: local("Erisevka-Term-Semibold"), local("Erisevka Term Semibold");
   font-weight: 600;
 }
 @font-face {
   font-family: term;
-  src: local("Erisevka-Term-Bold");
+  src: local("Erisevka-Term-Bold"), local("Erisevka Term Bold");
   font-weight: 700;
 }
 @font-face {
   font-family: term;
-  src: local("Erisevka-Term-Italic");
+  src: local("Erisevka-Term-Italic"), local("Erisevka Term Italic");
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: term;
+  src: local("Erisevka-Term-Book-Italic"), local("Erisevka Term Book Italic");
+  font-weight: 450;
+  font-style: italic;
+}
+@font-face {
+  font-family: term-semi-extended;
+  src: local("Erisevka-Term-Semi-Extended"), local("Erisevka Term Semi-Extended");
+  font-weight: 400;
+}
+@font-face {
+  font-family: term-semi-extended;
+  src: local("Erisevka-Term-Book-Semi-Extended"), local("Erisevka Term Book Semi-Extended");
+  font-weight: 450;
+}
+@font-face {
+  font-family: term-semi-extended;
+  src: local("Erisevka-Term-Medium-Semi-Extended"), local("Erisevka Term Medium Semi-Extended");
+  font-weight: 500;
+}
+@font-face {
+  font-family: term-semi-extended;
+  src: local("Erisevka-Term-Semibold-Semi-Extended"), local("Erisevka Term Semibold Semi-Extended");
+  font-weight: 600;
+}
+@font-face {
+  font-family: term-semi-extended;
+  src: local("Erisevka-Term-Bold-Semi-Extended"), local("Erisevka Term Bold Semi-Extended");
+  font-weight: 700;
+}
+@font-face {
+  font-family: term-semi-extended;
+  src: local("Erisevka-Term-Semi-Extended-Italic"), local("Erisevka Term Semi-Extended Italic");
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: term-semi-extended;
+  src:
+    local("Erisevka-Term-Book-Semi-Extended-Italic"),
+    local("Erisevka Term Book Semi-Extended Italic");
+  font-weight: 450;
+  font-style: italic;
+}
+@font-face {
+  font-family: term-extended;
+  src: local("Erisevka-Term-Extended"), local("Erisevka Term Extended");
+  font-weight: 400;
+}
+@font-face {
+  font-family: term-extended;
+  src: local("Erisevka-Term-Book-Extended"), local("Erisevka Term Book Extended");
+  font-weight: 450;
+}
+@font-face {
+  font-family: term-extended;
+  src: local("Erisevka-Term-Medium-Extended"), local("Erisevka Term Medium Extended");
+  font-weight: 500;
+}
+@font-face {
+  font-family: term-extended;
+  src: local("Erisevka-Term-Semibold-Extended"), local("Erisevka Term Semibold Extended");
+  font-weight: 600;
+}
+@font-face {
+  font-family: term-extended;
+  src: local("Erisevka-Term-Bold-Extended"), local("Erisevka Term Bold Extended");
+  font-weight: 700;
+}
+@font-face {
+  font-family: term-extended;
+  src: local("Erisevka-Term-Extended-Italic"), local("Erisevka Term Extended Italic");
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: term-extended;
+  src: local("Erisevka-Term-Book-Extended-Italic"), local("Erisevka Term Book Extended Italic");
+  font-weight: 450;
+  font-style: italic;
+}
+@font-face {
+  font-family: term-semi-condensed;
+  src: local("Erisevka-Term-Semi-Condensed"), local("Erisevka Term Semi-Condensed");
+  font-weight: 400;
+}
+@font-face {
+  font-family: term-semi-condensed;
+  src: local("Erisevka-Term-Book-Semi-Condensed"), local("Erisevka Term Book Semi-Condensed");
+  font-weight: 450;
+}
+@font-face {
+  font-family: term-semi-condensed;
+  src: local("Erisevka-Term-Medium-Semi-Condensed"), local("Erisevka Term Medium Semi-Condensed");
+  font-weight: 500;
+}
+@font-face {
+  font-family: term-semi-condensed;
+  src:
+    local("Erisevka-Term-Semibold-Semi-Condensed"), local("Erisevka Term Semibold Semi-Condensed");
+  font-weight: 600;
+}
+@font-face {
+  font-family: term-semi-condensed;
+  src: local("Erisevka-Term-Bold-Semi-Condensed"), local("Erisevka Term Bold Semi-Condensed");
+  font-weight: 700;
+}
+@font-face {
+  font-family: term-semi-condensed;
+  src: local("Erisevka-Term-Semi-Condensed-Italic"), local("Erisevka Term Semi-Condensed Italic");
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: term-semi-condensed;
+  src:
+    local("Erisevka-Term-Book-Semi-Condensed-Italic"),
+    local("Erisevka Term Book Semi-Condensed Italic");
+  font-weight: 450;
+  font-style: italic;
+}
+@font-face {
+  font-family: term-condensed;
+  src: local("Erisevka-Term-Condensed"), local("Erisevka Term Condensed");
+  font-weight: 400;
+}
+@font-face {
+  font-family: term-condensed;
+  src: local("Erisevka-Term-Book-Condensed"), local("Erisevka Term Book Condensed");
+  font-weight: 450;
+}
+@font-face {
+  font-family: term-condensed;
+  src: local("Erisevka-Term-Medium-Condensed"), local("Erisevka Term Medium Condensed");
+  font-weight: 500;
+}
+@font-face {
+  font-family: term-condensed;
+  src: local("Erisevka-Term-Semibold-Condensed"), local("Erisevka Term Semibold Condensed");
+  font-weight: 600;
+}
+@font-face {
+  font-family: term-condensed;
+  src: local("Erisevka-Term-Bold-Condensed"), local("Erisevka Term Bold Condensed");
+  font-weight: 700;
+}
+@font-face {
+  font-family: term-condensed;
+  src: local("Erisevka-Term-Condensed-Italic"), local("Erisevka Term Condensed Italic");
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: term-condensed;
+  src: local("Erisevka-Term-Book-Condensed-Italic"), local("Erisevka Term Book Condensed Italic");
+  font-weight: 450;
   font-style: italic;
 }
 @font-face {
@@ -48,8 +214,8 @@
   --gutter: clamp(16px, 2.1vw, 30px);
   --mint: color-mix(in srgb, var(--accent), white 28%);
   --tint: color-mix(in srgb, var(--accent) 10%, var(--side));
-  --font: term, "Erisevka Term", monospace;
-  font: var(--others-weight, 400) var(--others-size, 16px)/var(--others-leading, 1.45) var(--font);
+  --font: var(--font-face, term), "Erisevka Term", monospace;
+  font: var(--others-weight, 450) var(--others-size, 16px)/var(--others-leading, 1.45) var(--font);
   color: var(--text);
   background: var(--base);
 }
