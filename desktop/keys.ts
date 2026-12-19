@@ -142,27 +142,51 @@ function normalizeMap(map: Bindings) {
   }
 }
 
+const CODE_KEYS: Record<string, string> = {
+  Minus: "-",
+  Equal: "=",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Backquote: "`",
+};
+
 function shortcutKey(event: KeyboardEvent) {
   const { code, key, altKey } = event;
   if (code === "Space" || key === " ") {
     return "space";
   }
-  if (altKey && key === "–") {
-    return "-";
+  if (!altKey) {
+    return key.toLowerCase();
   }
-  if (altKey && /^(?:Key[A-Z]|Digit\d)$/u.test(code)) {
+  if (/^(?:Key[A-Z]|Digit\d)$/u.test(code)) {
     return code.slice(-1).toLowerCase();
   }
-  return key.toLowerCase();
+  return CODE_KEYS[code] ?? key.toLowerCase();
 }
 
-export function shortcut(event: KeyboardEvent, bindings: Bindings) {
+function matchStroke(event: KeyboardEvent, bindings: Bindings, key: string) {
   const { ctrlKey, altKey, metaKey, shiftKey } = event;
-  const key = shortcutKey(event);
   const stroke = [ctrlKey && "ctrl", altKey && "opt", metaKey && "cmd", shiftKey && "shift", key]
     .filter(Boolean)
     .join("+");
-  return commands.find((id) => bindings[id] === stroke) ?? bracketShortcut(event, bindings);
+  return commands.find((id) => bindings[id] === stroke);
+}
+
+export function shortcut(event: KeyboardEvent, bindings: Bindings) {
+  const command = matchStroke(event, bindings, shortcutKey(event));
+  if (command) {
+    return command;
+  }
+  if (event.altKey && event.key === "–") {
+    return matchStroke(event, bindings, "-");
+  }
+  return bracketShortcut(event, bindings);
 }
 
 function bracketShortcut(event: KeyboardEvent, bindings: Bindings) {

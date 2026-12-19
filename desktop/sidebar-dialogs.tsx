@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { restoreFocus } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { tints, type Tint } from "./sidebar-model.ts";
 
@@ -188,9 +189,11 @@ function useDismiss(menu: React.RefObject<HTMLDivElement | null>, onClose: () =>
       }
     };
     document.addEventListener("pointerdown", away, true);
+    document.addEventListener("focusin", away, true);
     globalThis.addEventListener("blur", onClose);
     return () => {
       document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("focusin", away, true);
       globalThis.removeEventListener("blur", onClose);
     };
   }, [menu, onClose]);
@@ -367,7 +370,16 @@ function flyoutKeys(
 /** A context menu at a point: arrows move, enter runs, escape or a click outside closes. */
 export function Menu({ spec, onClose }: MenuProps) {
   const menu = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => menu.current?.querySelector("button")?.focus(), []);
+  useLayoutEffect(() => {
+    const previous = document.activeElement;
+    const node = menu.current;
+    node?.querySelector("button")?.focus();
+    return () => {
+      if (node?.contains(document.activeElement)) {
+        restoreFocus(previous);
+      }
+    };
+  }, []);
   useDismiss(menu, onClose);
   return createPortal(
     <div

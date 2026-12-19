@@ -128,6 +128,7 @@ import {
   removeWorktree,
   restoreWorktree,
   worktreeNotices,
+  type WorktreeSpec,
 } from "./worktree.ts";
 
 const LIST_TTL_MS = 3000;
@@ -279,6 +280,43 @@ function newCategory(proposed: string | null, categories: string[]) {
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** A `WorktreeSpec` for every profile of one `start`: each new branch joins `reserved`. */
+interface WorktreeBatch extends Omit<WorktreeSpec, "label" | "reserved"> {
+  reserved: Set<string>;
+}
+
+async function removeAll(trees: Worktree[]) {
+  for (const tree of trees) {
+    try {
+      await removeWorktree(tree);
+    } catch (error) {
+      process.stderr.write(`pan: worktree ${tree.path} left behind: ${errorText(error)}\n`);
+    }
+  }
+}
+
+async function addWorktree(batch: WorktreeBatch, profile: Profile) {
+  const tree = await createWorktree({ ...batch, label: profile.id });
+  if (tree) {
+    batch.reserved.add(tree.branch);
+  }
+  return tree;
+}
+
+/** One worktree per profile, in order; when one fails, those made before it go too. */
+async function createWorktrees(batch: WorktreeBatch, profiles: Profile[]) {
+  const trees: (Worktree | null)[] = [];
+  try {
+    for (const profile of profiles) {
+      trees.push(await addWorktree(batch, profile));
+    }
+  } catch (error) {
+    await removeAll(trees.filter((t) => t !== null));
+    throw error;
+  }
+  return trees;
 }
 
 /** A failed close still ends pan's hold on the session; the failure becomes its exit error. */
@@ -612,7 +650,7 @@ export class Pan implements PanClient {
 
   constructor(options: PanOptions) {
     this.config = options.config;
-    this.store = new Store(options.config.home);
+    this.store = new Store(options.config.home, (id) => this.onLeaseLost(id));
     const defaultAgy =
       options.config.profiles.find((p) => p.id === "agy") ??
       options.config.profiles.find((p) => p.provider === "agy");
@@ -1011,16 +1049,21 @@ export class Pan implements PanClient {
       return this.handoffOrchestrator(source, target, req);
     }
     const live = await this.openHandoffReserved(source, target, req.permissions);
-    const [git, summary] = await this.handoffExtras(source);
-    await live.send({
-      text: handoffPrompt(
-        this.config.instructions,
-        { ...source, git, summary },
-        target.id,
-        req.instruction,
-      ),
-    });
-    return live.info;
+    try {
+      const [git, summary] = await this.handoffExtras(source);
+      await live.send({
+        text: handoffPrompt(
+          this.config.instructions,
+          { ...source, git, summary },
+          target.id,
+          req.instruction,
+        ),
+      });
+      return live.info;
+    } catch (error) {
+      await this.releaseOne(live);
+      throw error;
+    }
   }
 
   private async handoffExtras(source: ContextSource) {
@@ -1150,7 +1193,7 @@ export class Pan implements PanClient {
     target: Profile,
     permissions: PermissionMode | undefined,
   ) {
-    const rootId = orchestratorRoot(source.session.id, this.live, this.store);
+    const rootId = orchestratorRoot(source.session.parentId, this.live, this.store);
     if (rootId) {
       this.reserveSlots(rootId, [target]);
     }
@@ -1180,8 +1223,13 @@ export class Pan implements PanClient {
       ephemeral: false,
       readOnly: false,
       groupId: null,
-      parentId: source.session.id,
+      parentId: source.session.parentId,
     });
+    const current = this.live.get(source.session.id)?.info ?? this.store.meta(source.session.id);
+    if (current && current.parentId !== live.info.parentId) {
+      this.store.setParent(live.info.id, current.parentId);
+      live.setParent(current.parentId);
+    }
     if (tree) {
       this.store.putWorktree(live.info.id, tree);
     }
@@ -1708,25 +1756,12 @@ export class Pan implements PanClient {
       return [];
     }
     await fetchBase(cwd);
-    return this.withWorktreeLock(async () => {
-      const trees: (Worktree | null)[] = [];
-      const reserved = this.store.worktreeBranches();
-      const at = new Date();
-      for (const profile of profiles) {
-        const tree = await createWorktree({
-          cwd,
-          home: this.config.home,
-          label: profile.id,
-          at,
-          reserved,
-        });
-        if (tree) {
-          reserved.add(tree.branch);
-        }
-        trees.push(tree);
-      }
-      return trees;
-    });
+    return this.withWorktreeLock(async () =>
+      createWorktrees(
+        { cwd, home: this.config.home, at: new Date(), reserved: this.store.worktreeBranches() },
+        profiles,
+      ),
+    );
   }
 
   private async withWorktreeLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -1809,7 +1844,23 @@ export class Pan implements PanClient {
       }
       live.apply(event);
     });
-    live.activate(handle, seed);
+    try {
+      if (!spec.ephemeral) {
+        this.claimHandle(spec, handle);
+      }
+      live.activate(handle, seed);
+    } catch (error) {
+      await closeQuietly(handle);
+      throw error;
+    }
+  }
+
+  private claimHandle(spec: OpenSpec, handle: Handle) {
+    const id = `${spec.profile.provider}:${handle.nativeId}`;
+    if (spec.resume && !this.store.hasLease(id)) {
+      throw new Error(`session ${id} lost its lease while opening`);
+    }
+    this.lease(id);
   }
 
   /** Cross-process guard: the daemon and an in-process CLI run must not both drive one session. */
@@ -1820,14 +1871,21 @@ export class Pan implements PanClient {
     }
   }
 
+  private onLeaseLost(id: string) {
+    const live = this.live.get(id);
+    if (!live || this.closing.has(id)) {
+      return;
+    }
+    this.byToken.delete(live.token);
+    void this.releaseLive(live);
+    live.apply({ type: "exit", error: `session ${id} lost its lease` });
+  }
+
   private adopt(live: LiveSession, spec: OpenSpec) {
     this.live.set(live.info.id, live);
     this.byToken.set(live.token, live);
     this.exited.delete(live.info.id);
     this.invalidateListCache();
-    if (!spec.ephemeral) {
-      this.store.claim(live.info.id);
-    }
     this.store.putMeta({
       id: live.info.id,
       profile: spec.profile.id,
@@ -1843,7 +1901,7 @@ export class Pan implements PanClient {
   }
 
   private fromLive(live: LiveSession, event: PanEvent) {
-    if (event.type === "session") {
+    if (event.type === "session" && !this.disposed) {
       this.onSession(live, event.session);
     }
     if (event.type === "turn" && event.phase === "ended") {
@@ -1914,7 +1972,7 @@ export class Pan implements PanClient {
 
   /** What a listing can't tell is kept; a session no longer attached is let go. */
   private onSession(live: LiveSession, session: SessionInfo) {
-    if (this.disposed) {
+    if (!session.ephemeral && !this.store.hasLease(session.id)) {
       return;
     }
     if (!session.ephemeral) {

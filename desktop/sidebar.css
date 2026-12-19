@@ -234,9 +234,14 @@ aside .folder time {
   margin-left: auto;
 }
 aside .folder:focus-visible,
+aside .folder[data-category][data-focus="key"]:focus,
 aside .folder[aria-pressed="true"] {
   color: var(--mint);
   background: var(--hover);
+}
+aside .folder[data-category][data-focus="key"]:focus {
+  outline: 2px solid var(--mint);
+  outline-offset: 1px;
 }
 aside .category,
 aside .group {
@@ -366,7 +371,8 @@ aside .group {
 aside .folder[data-tint] {
   background: color-mix(in srgb, var(--category) 13%, transparent);
 }
-aside .folder[data-tint]:is(:hover, :focus-visible) {
+aside .folder[data-tint]:is(:hover, :focus-visible),
+aside .folder[data-category][data-tint][data-focus="key"]:focus {
   background: color-mix(in srgb, var(--category) 23%, var(--hover));
 }
 aside .folder[data-tint]:not([data-tint="none"]) .glyph {

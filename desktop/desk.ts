@@ -1,5 +1,3 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
-
 import type {
   PanEvent,
   Group,
@@ -17,6 +15,28 @@ import type {
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
 import type { DesktopApi } from "./bridge.ts";
 import { Transcripts, update } from "./transcripts.ts";
+
+type PatchMode = "now" | "microtask" | "throttle";
+
+export interface SelectionOptions {
+  repeat?: boolean;
+  automatic?: boolean;
+}
+
+type SelectionHandler = (selected: string, options: SelectionOptions) => void;
+
+function pruneHistory(stack: string[], ids: Set<string>, selected: string) {
+  const kept: string[] = [];
+  for (const id of stack) {
+    if (ids.has(id) && kept.at(-1) !== id) {
+      kept.push(id);
+    }
+  }
+  if (kept.at(-1) === selected) {
+    kept.pop();
+  }
+  return kept;
+}
 
 interface State {
   refreshMs: number;
@@ -85,16 +105,17 @@ function apply(state: State, event: PanEvent): Partial<State> {
   }
   return {};
 }
-class Desk {
-  private state: State = {
+
+function initialState(cwd: string, remote: string, refreshMs: number): State {
+  return {
     sessions: [],
     host: null,
     hostSettings: null,
-    refreshMs: Number(localStorage.getItem("refreshMs") ?? 30_000),
+    refreshMs,
     settingsBusy: false,
     launchPermissions: "ask",
-    remote: "",
-    cwd: "",
+    remote,
+    cwd,
     marked: [],
     groups: [],
     pending: [],
@@ -108,18 +129,23 @@ class Desk {
     sending: new Set(),
     responding: false,
   };
+}
+
+export class Desk {
+  private state: State;
   private readonly listeners = new Set<() => void>();
   private selection = 0;
   private readonly transcripts = new Transcripts();
   private epoch = 0;
 
-  private readonly trail: string[] = [];
+  private selectionHandler?: SelectionHandler;
+  private trail: string[] = [];
   private forward: string[] = [];
   private changes: PanEvent[] | null = null;
   readonly api: DesktopApi;
-  constructor(api: DesktopApi, cwd: string, remote: string) {
+  constructor(api: DesktopApi, cwd: string, remote: string, refreshMs: number) {
     this.api = api;
-    this.state = { ...this.state, cwd, remote };
+    this.state = initialState(cwd, remote, refreshMs);
   }
   mark = (marked: string[]) => this.patch({ marked });
   setCwd = (cwd: string) => this.patch({ cwd });
@@ -155,7 +181,6 @@ class Desk {
   };
 
   setRefresh = (refreshMs: number) => {
-    localStorage.setItem("refreshMs", String(refreshMs));
     this.patch({ refreshMs });
   };
   snapshot = () => this.state;
@@ -164,10 +189,39 @@ class Desk {
     return () => this.listeners.delete(notify);
   };
 
-  private patch(changes: Partial<State>) {
-    this.state = { ...this.state, ...changes };
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private queued = false;
+
+  private notify() {
     for (const listener of this.listeners) {
       listener();
+    }
+  }
+
+  private readonly flush = () => {
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.queued = false;
+    this.notify();
+  };
+
+  private patch(changes: Partial<State>, mode: PatchMode = "now") {
+    this.state = { ...this.state, ...changes };
+    if (mode === "now") {
+      this.flush();
+    } else if (mode === "microtask") {
+      if (!this.queued) {
+        this.queued = true;
+        queueMicrotask(() => {
+          if (this.queued) {
+            this.flush();
+          }
+        });
+      }
+    } else if (!this.queued && this.timer === null) {
+      this.timer = setTimeout(this.flush, 16);
     }
   }
 
@@ -247,26 +301,59 @@ class Desk {
       Object.assign(snapshot, apply(snapshot, event));
     }
     this.changes = null;
+    const ids = new Set(["", ...snapshot.sessions.map((session) => session.id)]);
+    this.trail = pruneHistory(this.trail, ids, snapshot.selected);
+    this.forward = pruneHistory(this.forward, ids, snapshot.selected);
     this.transcripts.refresh(snapshot.sessions);
     this.patch(snapshot);
   }
+
+  private canVisit(id: string) {
+    return id === "" || this.state.sessions.some((session) => session.id === id);
+  }
+
+  private remember(stack: string[], next: string) {
+    const { selected } = this.state;
+    if (stack.at(-1) !== selected && this.canVisit(selected)) {
+      stack.push(selected);
+    }
+    if (stack.at(-1) === next) {
+      stack.pop();
+    }
+  }
+
   navigate = (back: boolean) => {
     const stack = back ? this.trail : this.forward;
-    const target = stack.pop();
+    let target = stack.pop();
+    while (target !== undefined && !this.canVisit(target)) {
+      target = stack.pop();
+    }
     if (target === undefined) {
       return;
     }
-    (back ? this.forward : this.trail).push(this.state.selected);
-    void this.load(target);
+    this.remember(back ? this.forward : this.trail, target);
+    void this.visit(target);
   };
 
-  select = async (selected: string, repeat = false) => {
+  select = async (selected: string, options?: SelectionOptions) => {
     if (this.state.selected !== selected) {
-      this.trail.push(this.state.selected);
+      this.remember(this.trail, selected);
       this.forward = [];
     }
-    await this.load(selected, repeat);
+    await this.visit(selected, options);
   };
+
+  onSelect(handler: SelectionHandler) {
+    this.selectionHandler = handler;
+    return () => {
+      this.selectionHandler = undefined;
+    };
+  }
+
+  private async visit(selected: string, options: SelectionOptions = {}) {
+    this.selectionHandler?.(selected, options);
+    await this.load(selected, options.repeat);
+  }
 
   private begin(selected: string, detail: SessionDetail | null) {
     if (!selected && this.state.marked.length) {
@@ -360,7 +447,7 @@ class Desk {
       this.changes?.push(event);
     }
     if (next !== detail || Object.keys(patch).length) {
-      this.patch({ ...patch, detail: next });
+      this.patch({ ...patch, detail: next }, event.type === "delta" ? "throttle" : "microtask");
     }
   };
   private async start(request: StartRequest) {
@@ -373,7 +460,7 @@ class Desk {
       if (this.state.marked.length) {
         this.mark([]);
       }
-      await this.select(first.id);
+      await this.select(first.id, { automatic: true });
     }
     if (errors.length) {
       this.report(errors.join("\n"));
@@ -452,25 +539,3 @@ class Desk {
 }
 
 export type Workspace = Desk;
-
-export function useDesk(api: DesktopApi, cwd: string, remote: string) {
-  const desk = useMemo(() => new Desk(api, cwd, remote), [api, cwd, remote]);
-  const state = useSyncExternalStore(desk.subscribe, desk.snapshot);
-  useEffect(() => {
-    const off = api.subscribe(desk.receive);
-    void desk.connect();
-    return off;
-  }, [desk, api]);
-  useEffect(() => {
-    if (!state.refreshMs) {
-      return undefined;
-    }
-    const timer = setInterval(() => {
-      if (!document.hidden && desk.snapshot().connection === "connected") {
-        void desk.refresh();
-      }
-    }, state.refreshMs);
-    return () => clearInterval(timer);
-  }, [desk, state.refreshMs]);
-  return { state, desk };
-}

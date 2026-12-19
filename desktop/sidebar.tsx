@@ -12,6 +12,7 @@ import {
 import { useAction } from "./actions.ts";
 import type { Run } from "./controls.ts";
 import type { Workspace } from "./desk.ts";
+import { isCategoryFocused } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { hint, type Bindings } from "./keys.ts";
 import { Ask, Menu, Toast, type AskSpec, type MenuSpec } from "./sidebar-dialogs.tsx";
@@ -135,7 +136,7 @@ function useFollow(ctx: Ctx) {
   const follow = useEffectEvent((selected: string) => {
     const session = ctx.derived.byId.get(selected);
     if (!session) {
-      return;
+      return undefined;
     }
     if (session.archived !== (ctx.view === "archived")) {
       ctx.setView(session.archived ? "archived" : "sessions");
@@ -143,19 +144,16 @@ function useFollow(ctx: Ctx) {
     const up = ancestors(ctx.snap.sessions, selected);
     const name = ctx.shelf.categories[up.at(-1) ?? selected];
     ctx.reveal(name ? [...up, folderKey(name)] : up);
-    requestAnimationFrame(() =>
-      document
-        .querySelector(`aside .row[data-id="${CSS.escape(selected)}"]`)
-        ?.scrollIntoView({ block: "nearest" }),
-    );
+    const frame = requestAnimationFrame(() => {
+      if (!isCategoryFocused()) {
+        document
+          .querySelector(`aside .row[data-id="${CSS.escape(selected)}"]`)
+          ?.scrollIntoView({ block: "nearest" });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   });
   const { selected } = ctx.snap;
-  useLayoutEffect(() => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && active.matches("aside [data-category]")) {
-      active.blur();
-    }
-  }, [selected]);
   useEffect(() => follow(selected), [selected]);
 }
 
@@ -397,8 +395,8 @@ function SidebarPanel(props: SidebarProps) {
     <aside>
       <Launch run={run} bindings={bindings} />
       <Views ctx={ctx} run={run} />
-      <Marks ctx={ctx} />
       <List ctx={ctx} />
+      <Marks ctx={ctx} />
       {ctx.filter && (
         <div className="filter">
           <Shown ctx={ctx} />

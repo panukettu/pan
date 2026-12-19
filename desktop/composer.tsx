@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useAction } from "./actions.ts";
 import { EMPTY, useStore } from "./composer-draft.ts";
@@ -32,6 +32,7 @@ import type {
   Store,
 } from "./composer-types.ts";
 import type { Workspace } from "./desk.ts";
+import { focusComposer } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 
 export type { Project } from "./composer-types.ts";
@@ -45,38 +46,66 @@ const ACCEPT = "image/png,image/jpeg,image/gif,image/webp";
 const NOTICE_MS = 2600;
 const NO_RECALL: Recall = { index: -1, stash: "" };
 
-function useNotice() {
-  const [notice, setNotice] = useState("");
-  useEffect(() => {
-    const timer = notice ? setTimeout(() => setNotice(""), NOTICE_MS) : undefined;
-    return () => clearTimeout(timer);
-  }, [notice]);
-  return [notice, setNotice] as const;
+interface Panels {
+  owner: { key: string };
+  recall: Recall;
+  searching: boolean;
+  review: Enhance | null;
+  tuning: string;
+  highlight: Highlight;
+  dismissed: string | null;
+  sending: boolean;
+  notice: string;
 }
 
-function usePanels() {
-  const [recall, setRecall] = useState(NO_RECALL);
-  const [searching, setSearching] = useState(false);
-  const [review, setReview] = useState<Enhance | null>(null);
-  const [tuning, setTuning] = useState("");
-  const [highlight, setHighlight] = useState<Highlight>({ text: "", index: 0 });
-  const [dismissed, setDismissed] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+function initialPanels(key: string): Panels {
   return {
-    recall,
-    setRecall,
-    searching,
-    setSearching,
-    review,
+    owner: { key },
+    recall: NO_RECALL,
+    searching: false,
+    review: null,
+    tuning: "",
+    highlight: { text: "", index: 0 },
+    dismissed: null,
+    sending: false,
+    notice: "",
+  };
+}
+
+function usePanels(key: string) {
+  const [panels, setPanels] = useState(() => initialPanels(key));
+  const { owner, notice } = panels;
+  if (owner.key !== key) {
+    setPanels(initialPanels(key));
+  }
+  const update = useCallback(
+    (change: Partial<Panels> | ((state: Panels) => Partial<Panels>)) => {
+      setPanels((current) => {
+        if (current.owner !== owner) {
+          return current;
+        }
+        return { ...current, ...(typeof change === "function" ? change(current) : change) };
+      });
+    },
+    [owner],
+  );
+  const setReview: Composer["setReview"] = (change) => {
+    update(({ review }) => ({ review: typeof change === "function" ? change(review) : change }));
+  };
+  useEffect(() => {
+    const timer = notice ? setTimeout(() => update({ notice: "" }), NOTICE_MS) : undefined;
+    return () => clearTimeout(timer);
+  }, [notice, update]);
+  return {
+    ...panels,
+    setRecall: (recall: Recall) => update({ recall }),
+    setSearching: (searching: boolean) => update({ searching }),
     setReview,
-    tuning,
-    setTuning,
-    highlight,
-    setHighlight,
-    dismissed,
-    setDismissed,
-    sending,
-    setSending,
+    setTuning: (tuning: string) => update({ tuning }),
+    setHighlight: (highlight: Highlight) => update({ highlight }),
+    dismiss: (dismissed: string) => update({ dismissed }),
+    setSending: (sending: boolean) => update({ sending }),
+    notify: (notice: string) => update({ notice }),
   };
 }
 
@@ -112,10 +141,9 @@ function launch(desk: Workspace, project: Project, store: Store) {
 }
 
 function useComposer(desk: Workspace, project: Project, store: Store): Composer {
-  const panels = usePanels();
-  const [notice, notify] = useNotice();
   const refs = { model: useRef(null), file: useRef(null), input: useRef(null) };
   const key = desk.snapshot().selected;
+  const panels = usePanels(key);
   const entry = store.drafts[key] ?? EMPTY;
   const edit: Edit = (change, at = key) => store.edit(at, change);
   const rows = panels.dismissed === entry.text ? [] : suggest(entry.text, offerOf(desk));
@@ -130,11 +158,8 @@ function useComposer(desk: Workspace, project: Project, store: Store): Composer 
     entry,
     edit,
     rows,
-    notice,
-    notify,
     refs,
     active: Math.max(0, Math.min(held, rows.length - 1)),
-    dismiss: panels.setDismissed,
     setText: (text) => edit((current) => ({ ...current, text })),
   };
 }
@@ -152,11 +177,6 @@ function placeholder(c: Composer) {
 
 function Input({ c }: { c: Composer }) {
   const { entry, refs, rows, active } = c;
-  useEffect(() => {
-    if (!document.activeElement?.matches("aside [data-category]")) {
-      refs.input.current?.focus();
-    }
-  }, [refs.input]);
   return (
     <textarea
       ref={refs.input}
@@ -291,7 +311,7 @@ function TrayLine({ c }: { c: Composer }) {
   }
   return (
     <div className="tray-line">
-      {marked.length > 0 && <Recipients desk={c.desk} />}
+      {marked.length > 0 && <Recipients key={c.key} desk={c.desk} />}
       {entry.images.length > 0 && (
         <Attachments
           images={entry.images}
@@ -313,7 +333,7 @@ function TrayLine({ c }: { c: Composer }) {
 function RecallPanel({ c }: { c: Composer }) {
   const back = () => {
     c.setSearching(false);
-    c.refs.input.current?.focus();
+    focusComposer({ force: true });
   };
   return (
     <HistorySearch
@@ -337,7 +357,7 @@ function Tray({ c }: { c: Composer }) {
           active={active}
           onPick={(row) => {
             c.setText(row.value);
-            c.refs.input.current?.focus();
+            focusComposer({ force: true });
           }}
         />
       )}
@@ -386,14 +406,25 @@ function useDrop(c: Composer) {
   return { zone, dragging };
 }
 
-function Prompt({ c }: { c: Composer }) {
+interface PromptProps {
+  c: Composer;
+  loading: boolean;
+}
+
+function Prompt({ c, loading }: PromptProps) {
   const session = c.desk.snapshot().detail?.session;
   const path = session?.cwd ?? c.cwd;
-  const git = useGit(c, path, running(c));
+  const git = useGit(c, loading ? "" : path, running(c));
   const { zone, dragging } = useDrop(c);
+  useEffect(() => {
+    if (!loading) {
+      focusComposer();
+    }
+  }, [loading]);
   return (
     <footer
       ref={zone}
+      style={loading ? { display: "none" } : undefined}
       className={git ? "compose git" : "compose"}
       data-drop={dragging || undefined}
     >
@@ -419,34 +450,19 @@ function Header({ c }: { c: Composer }) {
   );
 }
 
-interface BodyProps {
-  desk: Workspace;
-  project: Project;
-  store: Store;
-  children: ReactNode;
-}
-
-function Body({ desk, project, store, children }: BodyProps) {
+/** The thread with its composer: launch choices or the session's settings above, the prompt below. */
+export function SessionPane({ desk, children, ...project }: PaneProps) {
+  const store = useStore();
   const c = useComposer(desk, project, store);
   useAction((id) => action(c, id));
   const { selected, detail } = desk.snapshot();
-  const loading = selected && !detail;
+  const loading = Boolean(selected && !detail);
   return (
     <>
       {!loading && <Header c={c} />}
       <div className={selected ? "thread" : "home"}>{children}</div>
       {!loading && <Tray c={c} />}
-      {!loading && <Prompt c={c} />}
+      <Prompt c={c} loading={loading} />
     </>
-  );
-}
-
-/** The thread with its composer: launch choices or the session's settings above, the prompt below. */
-export function SessionPane({ desk, children, ...project }: PaneProps) {
-  const store = useStore();
-  return (
-    <Body key={desk.snapshot().selected} desk={desk} project={project} store={store}>
-      {children}
-    </Body>
   );
 }

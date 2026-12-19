@@ -2,7 +2,15 @@ import { type TextChunk, bold, italic } from "@opentui/core";
 
 import { clipCells } from "../native/cells.ts";
 import { TOOL_MARK } from "../shared/format.ts";
-import type { Item, TextItem, ToolAction, ToolItem, ToolStatus } from "../types.ts";
+import {
+  TOOL_ACTION_ORDER,
+  TOOL_GROUP,
+  TOOL_NOUN,
+  TOOL_VERB,
+  runStatus,
+  shortTarget,
+} from "../shared/work.ts";
+import type { Item, TextItem, ToolItem } from "../types.ts";
 import { TONE, chunk, clipRow, segmentChunk } from "./theme.ts";
 
 const NL = "\n";
@@ -16,43 +24,6 @@ export interface Work {
   thought: TextItem | null;
   tools: ToolItem[];
 }
-
-/** Reads and searches explore; other calls group by what they do. */
-type Group = "explore" | "edit" | "run" | "web" | "delegate" | "other";
-
-const GROUP: Record<ToolAction, Group> = {
-  read: "explore",
-  search: "explore",
-  edit: "edit",
-  run: "run",
-  web: "web",
-  delegate: "delegate",
-  other: "other",
-};
-
-/** A group's verb while a call of it runs, and once all are done. */
-const VERB: Record<Group, [string, string]> = {
-  explore: ["Exploring", "Explored"],
-  edit: ["Editing", "Edited"],
-  run: ["Running", "Ran"],
-  web: ["Browsing", "Browsed"],
-  delegate: ["Delegating", "Delegated"],
-  other: ["Calling", "Called"],
-};
-
-/** What the calls of an action count: one, many. */
-const NOUN: Record<ToolAction, [string, string]> = {
-  read: ["file", "files"],
-  search: ["search", "searches"],
-  edit: ["file", "files"],
-  run: ["command", "commands"],
-  web: ["page", "pages"],
-  delegate: ["task", "tasks"],
-  other: ["tool", "tools"],
-};
-
-const ACTION_ORDER: ToolAction[] = ["read", "search", "edit", "run", "web", "delegate", "other"];
-const CD_PREFIX = /^cd \S+ *(?:&&|;) */u;
 
 /** Tool calls and thinking between messages fold into one `Work`; other items stay as they are. */
 export function foldWork(items: Item[]): (Item | Work)[] {
@@ -90,7 +61,7 @@ function runsOf(tools: ToolItem[]) {
   const runs: ToolItem[][] = [];
   for (const tool of tools) {
     const run = runs.at(-1);
-    if (run?.[0] && GROUP[run[0].action] === GROUP[tool.action]) {
+    if (run?.[0] && TOOL_GROUP[run[0].action] === TOOL_GROUP[tool.action]) {
       run.push(tool);
     } else {
       runs.push([tool]);
@@ -99,29 +70,13 @@ function runsOf(tools: ToolItem[]) {
   return runs;
 }
 
-/** Running while a call runs; once all are done, failed if one failed. */
-function runStatus(run: ToolItem[]): ToolStatus {
-  if (run.some((t) => t.status === "running")) {
-    return "running";
-  }
-  return run.some((t) => t.status === "failed") ? "failed" : "done";
-}
-
 /** "3 files, 2 searches": what the calls of each action counted. */
 function counts(run: ToolItem[]) {
-  return ACTION_ORDER.flatMap((action) => {
+  return TOOL_ACTION_ORDER.flatMap((action) => {
     const n = run.filter((t) => t.action === action).flatMap((t) => t.targets).length;
-    const [one, many] = NOUN[action];
+    const [one, many] = TOOL_NOUN[action];
     return n > 0 ? [`${n} ${n === 1 ? one : many}`] : [];
   }).join(", ");
-}
-
-/** Files by name, commands without a leading `cd`. */
-function shortTarget(action: ToolAction, target: string) {
-  if (action === "read" || action === "edit") {
-    return target.split("/").at(-1) || target;
-  }
-  return action === "run" ? target.replace(CD_PREFIX, "") : target;
 }
 
 /** Each target once, in order, with how many times it came up. */
@@ -157,7 +112,7 @@ function elide(lines: string[]) {
 /** One row for a run of calls, what failed under it. */
 function runChunks(run: ToolItem[], width: number): TextChunk[] {
   const status = runStatus(run);
-  const [running, done] = VERB[GROUP[run[0]?.action ?? "other"]];
+  const [running, done] = TOOL_VERB[TOOL_GROUP[run[0]?.action ?? "other"]];
   const row = clipRow(
     [
       segmentChunk(TOOL_MARK[status]),

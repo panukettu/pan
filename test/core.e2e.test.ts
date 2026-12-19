@@ -7,11 +7,14 @@ import path from "node:path";
 import { connect, NotSentError } from "../src/client/client.ts";
 import { INSTRUCTIONS_DEFAULTS, loadConfig } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
+import { spawnLines } from "../src/core/proc.ts";
+import { gitSnapshot } from "../src/core/prompts.ts";
 import { Store } from "../src/core/store.ts";
 import { UsageBoard } from "../src/core/usage.ts";
 import { serve } from "../src/server/server.ts";
 import type { ClassifyRequest, PanClient, PanEvent } from "../src/types.ts";
 import { FAKE_CONTEXT, fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { until } from "./fakes/harness.ts";
 
 const home = tempHome();
 const config = testConfig(home);
@@ -234,10 +237,23 @@ describe("pan core over the websocket API", () => {
   test("handoff starts the target with the source transcript and instruction", async () => {
     const source = await startOne("design the parser");
     const target = await client.handoff({ from: source, to: "agy", instruction: "implement it" });
-    expect(target).toMatchObject({ profile: "agy", parentId: source, cwd: "/work" });
+    expect(target).toMatchObject({ profile: "agy", parentId: null, cwd: "/work" });
     const brief = world.sent.findLast((s) => s.provider === "agy")?.text ?? "";
     expect(brief).toContain("claude heard: design the parser");
     expect(brief).toContain("Your task now: implement it");
+  });
+
+  test("handoff from a child session keeps the source's parent", async () => {
+    const parent = await startOne("plan it");
+    const child = await client.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "child",
+      parentId: parent,
+    });
+    const childId = child.sessions[0]?.id ?? "";
+    const target = await client.handoff({ from: childId, to: "agy", instruction: "go on" });
+    expect(target.parentId).toBe(parent);
   });
 
   test("handoff defaults to 192k chars, skips handyman when fitting, summarizes omitted overflow via handyman, and falls back on handyman failure", async () => {
@@ -1661,6 +1677,29 @@ describe("pan core over the websocket API", () => {
     ]);
   });
 
+  test("a lease heartbeat on a failing database warns instead of throwing", () => {
+    const dir = tempHome();
+    jest.useFakeTimers();
+    const store = new Store(dir);
+    const other = new Database(path.join(dir, "pan.db"));
+    const warnings: string[] = [];
+    const stderr = spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      warnings.push(String(chunk));
+      return true;
+    });
+    try {
+      store.claim("claude:heartbeat");
+      other.exec("drop table leases");
+      expect(() => jest.advanceTimersByTime(10_001)).not.toThrow();
+      expect(warnings.join("")).toContain("lease heartbeat");
+    } finally {
+      stderr.mockRestore();
+      jest.useRealTimers();
+      other.close();
+      store.close();
+    }
+  });
+
   test("Store skips unchanged putSeen and putWindow upserts while still clearing effort on model change", () => {
     const dir = tempHome();
     const store = new Store(dir);
@@ -1714,3 +1753,107 @@ describe("pan core over the websocket API", () => {
     }
   });
 });
+
+test("losing a lease stops only that provider and preserves the new owner's lease", async () => {
+  const dir = tempHome();
+  const { world, drivers } = fakeDrivers();
+  jest.useFakeTimers();
+  const core = new Pan({ config: testConfig(dir), drivers });
+  const db = new Database(path.join(dir, "pan.db"));
+  try {
+    const { sessions } = await core.start({
+      agents: [{ profile: "claude" }, { profile: "codex" }],
+      cwd: "/work",
+      text: "FAST hello",
+    });
+    const lost = sessions[0]!.id;
+    const kept = sessions[1]!.id;
+    db.query("update leases set pid = ? where id = ?").run(process.ppid, lost);
+    jest.advanceTimersByTime(10_100);
+    jest.useRealTimers();
+    await until(() => !world.alive.has(lost), 1000);
+    expect(world.alive.has(kept)).toBe(true);
+    await expect(core.send({ ids: [lost], text: "another" })).rejects.toThrow(
+      "open in another pan process",
+    );
+  } finally {
+    jest.useRealTimers();
+    db.close();
+    await core.dispose();
+  }
+});
+
+test("a missed heartbeat recovers but sustained renewal errors stop the provider at expiry", async () => {
+  const dir = tempHome();
+  const { world, drivers } = fakeDrivers();
+  jest.useFakeTimers();
+  const core = new Pan({ config: testConfig(dir), drivers });
+  const db = new Database(path.join(dir, "pan.db"));
+  const fail = "create trigger busy before update on leases begin select raise(abort, 'busy'); end";
+  try {
+    const { sessions } = await core.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "FAST hello",
+    });
+    const id = sessions[0]!.id;
+    db.exec(fail);
+    jest.advanceTimersByTime(10_000);
+    db.exec("drop trigger busy");
+    jest.advanceTimersByTime(10_000);
+    db.exec(fail);
+    jest.advanceTimersByTime(20_000);
+    await core.send({ ids: [id], text: "FAST still here" });
+    expect(world.opened).toHaveLength(1);
+    jest.advanceTimersByTime(10_100);
+    jest.useRealTimers();
+    await until(() => !world.alive.has(id), 1000);
+    expect((await core.detail(id)).session.attached).toBe(false);
+  } finally {
+    jest.useRealTimers();
+    db.close();
+    await core.dispose();
+  }
+});
+
+test("a broken stderr stream still delivers the provider exit and its last diagnostic", async () => {
+  const proc = Bun.spawn(["sh", "-c", "exit 7"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const stderr = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("last diagnostic"));
+    },
+    pull(controller) {
+      controller.error(new Error("broken stream"));
+    },
+  });
+  Object.defineProperty(proc, "stderr", { value: stderr });
+  const spawn = spyOn(Bun, "spawn").mockReturnValueOnce(proc);
+  try {
+    const exits: [number | null, string][] = [];
+    spawnLines({
+      argv: ["sh"],
+      cwd: tmpdir(),
+      onLine: () => {},
+      onExit: (code, tail) => exits.push([code, tail]),
+    });
+    await until(() => exits.length > 0, 1000);
+    expect(exits).toEqual([[7, "last diagnostic"]]);
+  } finally {
+    spawn.mockRestore();
+  }
+});
+
+test("status and handoff discard output when a descendant holds git stdout past five seconds", async () => {
+  const cmd = ["sh", "-c", "echo '# branch.head late'; sleep 7 & exit 0"];
+  const status = Bun.spawn(cmd, { stdout: "pipe" });
+  const snapshot = Bun.spawn(cmd, { stdout: "pipe" });
+  const spawn = spyOn(Bun, "spawn").mockReturnValueOnce(status).mockReturnValueOnce(snapshot);
+  try {
+    const start = performance.now();
+    const results = await Promise.all([pan.gitStatus(home), gitSnapshot(home)]);
+    expect(performance.now() - start).toBeLessThan(6000);
+    expect(results).toEqual([null, null]);
+  } finally {
+    spawn.mockRestore();
+  }
+}, 9000);

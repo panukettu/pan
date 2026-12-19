@@ -33,7 +33,7 @@ export function Panels(props: PanelProps) {
   }
   if (panel === "view.usage") {
     return (
-      <Modal name="usage" close={controls.close}>
+      <Modal name="usage" toggle={panel} close={controls.close}>
         <Usage desk={props.desk} />
       </Modal>
     );
@@ -64,12 +64,13 @@ function SettingsPanel(props: PanelProps) {
 
 interface ModalProps {
   name: string;
+  toggle?: Panel;
   children: React.ReactNode;
   palette?: boolean;
   close: () => void;
 }
 
-function Modal({ name, children, close, palette }: ModalProps) {
+function Modal({ name, children, close, palette, toggle }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -82,6 +83,7 @@ function Modal({ name, children, close, palette }: ModalProps) {
       key={name}
       ref={ref}
       aria-label={name}
+      data-toggle={toggle}
       className={palette ? "quick" : undefined}
       onCancel={close}
       closedby="any"

@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 
 import type { Pan } from "../../src/core/pan.ts";
+import { COMMANDS as TUI_COMMANDS } from "../../src/tui/slash.ts";
 import { withDesk } from "./harness.ts";
 
 function input(page: Page) {
@@ -25,6 +26,31 @@ async function until(check: () => Promise<boolean>) {
 async function only(pan: Pan) {
   const [session] = await pan.sessions();
   return session!;
+}
+
+async function discoverAgy(page: Page, pan: Pan) {
+  await pan.ask({ profile: "agy", cwd: "/studio", text: "FAST discover" });
+  await page.getByRole("button", { name: "codex", exact: true }).click();
+  await page.getByRole("button", { name: "agy", exact: true }).click();
+}
+
+function manualModel(page: Page, profile: string) {
+  return page
+    .getByRole("group", { name: `${profile} launch` })
+    .locator('input[aria-label="model"]');
+}
+
+function suggestionRows(page: Page) {
+  return page
+    .getByRole("listbox", { name: "suggestions" })
+    .getByRole("option")
+    .evaluateAll((rows) =>
+      rows.map((row) => ({
+        name: row.querySelector(".name")?.textContent,
+        usage: row.querySelector(".usage")?.textContent ?? "",
+        about: row.querySelector(".about")?.textContent,
+      })),
+    );
 }
 
 test("slash suggestions complete commands and arguments, configure and route session commands", async () => {
@@ -75,12 +101,54 @@ test("slash suggestions complete commands and arguments, configure and route ses
   });
 }, 20_000);
 
+test("launch from the remote profile's catalog with only the chosen model's efforts", async () => {
+  await withDesk(async (page, pan) => {
+    pan.config.profiles.find((profile) => profile.id === "agy")!.model = "fake-haiku-1";
+    await pan.ask({ profile: "agy", cwd: "/studio", text: "FAST discover" });
+    expect(await pan.sessions()).toHaveLength(0);
+    await page.goto(page.url() + "&remote=studio-box");
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "codex", exact: true }).click();
+    await page.getByRole("button", { name: "agy", exact: true }).click();
+    await page.getByRole("button", { name: "tune agy" }).click();
+    const tune = page.getByRole("group", { name: "agy launch" });
+    const model = tune.getByRole("combobox", { name: "model" });
+    const effort = tune.getByRole("combobox", { name: "effort" });
+    await model
+      .getByRole("option", { name: "Fake Opus", exact: true })
+      .waitFor({ state: "attached" });
+    expect(await model.locator("option").count()).toBe(3);
+    expect(await effort.isDisabled()).toBe(true);
+    await model.selectOption({ label: "Fake Opus" });
+    expect(await effort.locator("option").allTextContents()).toEqual([
+      "default",
+      "low",
+      "high",
+      "max",
+    ]);
+    await effort.selectOption("high");
+    await model.selectOption({ label: "Fake Haiku" });
+    expect(await effort.isDisabled()).toBe(true);
+    expect(await effort.inputValue()).toBe("");
+    await model.selectOption("fake-opus");
+    expect(await effort.inputValue()).toBe("");
+    await effort.selectOption("max");
+    await effort.press("Escape");
+    await enter(page, "FAST plant");
+    await page.getByText("agy heard: FAST plant").waitFor();
+    expect(await only(pan)).toMatchObject({ profile: "agy", model: "fake-opus", effort: "max" });
+  });
+}, 15000);
+
 test("launch several profiles with their own model, change folder with /cd", async () => {
   await withDesk(async (page, pan) => {
+    pan.catalog = async () => {
+      throw new Error("catalog unavailable");
+    };
     await page.getByRole("button", { name: "claude", exact: true }).click();
     await page.getByRole("button", { name: "tune codex" }).click();
     const tune = page.getByRole("group", { name: "codex launch" });
-    await tune.getByLabel("model").fill("fake-opus");
+    await manualModel(page, "codex").fill("fake-opus");
     await tune.getByLabel("effort").fill("high");
     await tune.getByLabel("effort").press("Enter");
     await page.getByRole("button", { name: "tune codex" }).getByText("fake-opus@high").waitFor();
@@ -244,7 +312,10 @@ test("launch controls stay visible together when tuning the last profile", async
     const trigger = page.getByRole("button", { name: "tune work" });
     await trigger.click();
     const tune = page.getByRole("group", { name: "work launch" });
-    await tune.getByLabel("model").waitFor();
+    await manualModel(page, "work").waitFor();
+    const panel = (await tune.boundingBox())!;
+    expect(panel.width).toBeLessThan(280);
+    expect(panel.height).toBeLessThan(90);
     for (const control of [trigger, tune.getByLabel("model"), tune.getByLabel("effort")]) {
       expect(
         await control.evaluate((element) => {
@@ -321,5 +392,55 @@ test("compact keeps the workspace, worktree branch and draft readable together",
           .evaluateAll((labels) => labels.every((el) => el.scrollWidth <= el.clientWidth + 1)),
       ).toBe(true);
     }
+  });
+}, 15000);
+
+test("slash suggestions describe shared commands as the TUI does", async () => {
+  await withDesk(async (page) => {
+    await input(page).fill("/");
+    await page.getByRole("listbox", { name: "suggestions" }).waitFor();
+    const shown = await suggestionRows(page);
+    const own = new Set(["rename", "color", "settings", "help"]);
+    const shared = Object.entries(TUI_COMMANDS).filter(([name]) => !own.has(name));
+    const expected = shared.map(([name, spec]) => ({ name: `/${name}`, ...spec }));
+    expect(shown).toEqual(expect.arrayContaining(expected));
+  });
+}, 15000);
+
+test("a slow catalog keeps the launch picker open and reconciles the stored choice", async () => {
+  await withDesk(async (page, pan) => {
+    const catalog = pan.catalog.bind(pan);
+    pan.catalog = async () => {
+      throw new Error("catalog unavailable");
+    };
+    await discoverAgy(page, pan);
+    const trigger = page.getByRole("button", { name: "tune agy" });
+    await trigger.click();
+    await manualModel(page, "agy").fill("fake-opus-1");
+    const tune = page.getByRole("group", { name: "agy launch" });
+    await tune.getByLabel("effort").fill("medium");
+    await tune.getByLabel("effort").press("Enter");
+    let ready = false;
+    pan.catalog = async () => {
+      while (!ready) await Bun.sleep(20);
+      return catalog();
+    };
+    await trigger.click();
+    const model = tune.getByRole("combobox", { name: "model" });
+    expect(await model.evaluate((node) => node.tagName)).toBe("SELECT");
+    expect(await model.inputValue()).toBe("fake-opus-1");
+    await tune.evaluate((node) => {
+      node.addEventListener("beforetoggle", (event) => {
+        if (event instanceof ToggleEvent && event.newState === "closed") {
+          node.setAttribute("data-closed", "");
+        }
+      });
+    });
+    ready = true;
+    await until(async () => (await model.inputValue()) === "fake-opus");
+    expect(await tune.getByLabel("effort").inputValue()).toBe("");
+    expect(await tune.evaluate((node) => node.matches(":popover-open"))).toBe(true);
+    expect(await tune.getAttribute("data-closed")).toBeNull();
+    await trigger.getByText("fake-opus", { exact: true }).waitFor();
   });
 }, 15000);

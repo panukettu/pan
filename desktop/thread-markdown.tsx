@@ -216,8 +216,41 @@ interface MarkdownProps {
   text: string;
 }
 
-function DocumentBody({ text }: MarkdownProps) {
+const LEXED_ENTRIES = 256;
+const LEXED_CHARS = 2_000_000;
+const LEXED_OUTLIER = 200_000;
+const lexed = new Map<string, Token[]>();
+let lexedChars = 0;
+
+function evictLexed() {
+  for (const oldest of lexed.keys()) {
+    if (lexed.size <= LEXED_ENTRIES && lexedChars <= LEXED_CHARS) {
+      return;
+    }
+    lexed.delete(oldest);
+    lexedChars -= oldest.length;
+  }
+}
+
+/** marked.lexer through a bounded LRU: remounted transcripts reuse parsed messages. */
+function lex(text: string) {
+  const cached = lexed.get(text);
+  if (cached) {
+    lexed.delete(text);
+    lexed.set(text, cached);
+    return cached;
+  }
   const tokens = marked.lexer(text);
+  if (text.length <= LEXED_OUTLIER) {
+    lexed.set(text, tokens);
+    lexedChars += text.length;
+    evictLexed();
+  }
+  return tokens;
+}
+
+function DocumentBody({ text }: MarkdownProps) {
+  const tokens = lex(text);
   const definitionsOnly = tokens.every((token) => token.type === "def" || token.type === "space");
   return (
     <div className="thread-md">{definitionsOnly ? <p data-find>{text}</p> : parts(tokens)}</div>

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import type { Page } from "playwright-core";
 
+import type { Pan } from "../../src/core/pan.ts";
 import type { DriverSink } from "../../src/types.ts";
 import { fakeDrivers } from "../../test/fake-driver.ts";
 import { withDesk } from "./harness.ts";
@@ -11,7 +12,10 @@ test("jump to a waiting session, answer and return to the draft", async () => {
     const message = page.getByRole("textbox", { name: "message" });
     await message.fill("still thinking");
     await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
-    await page.getByRole("button", { name: "1 waiting" }).click();
+    await page.getByRole("button", { name: "1 waiting" }).waitFor();
+    await page.setViewportSize({ width: 720, height: 640 });
+    await page.keyboard.press("Control+g");
+    await page.getByRole("navigation").waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "deny", exact: true }).click();
     await page.getByText("claude heard: PERMIT (deny)").waitFor();
     await page.keyboard.press("Meta+[");
@@ -19,6 +23,148 @@ test("jump to a waiting session, answer and return to the draft", async () => {
     expect(await message.inputValue()).toBe("still thinking");
     await page.keyboard.press("Meta+]");
     await page.getByText("claude heard: PERMIT (deny)").waitFor();
+  });
+}, 15000);
+
+async function visitSession(page: Page, name: string) {
+  await page.getByRole("navigation").getByText(name, { exact: true }).click();
+  await page.getByRole("heading", { level: 1, name }).waitFor();
+}
+
+test("back and forward skip sessions deleted before a refresh", async () => {
+  await withDesk(async (page, pan) => {
+    const sidebar = page.getByRole("navigation");
+    const title = page.getByRole("heading", { level: 1 });
+    const visits = [
+      "first",
+      "middle",
+      "deleted back",
+      "middle",
+      "deleted forward",
+      "middle",
+      "last",
+    ];
+    for (const name of new Set(visits)) {
+      const { sessions } = await pan.start({
+        agents: [{ profile: "codex" }],
+        cwd: "/studio",
+        text: "FAST " + name,
+      });
+      await pan.rename({ id: sessions[0]!.id, name });
+    }
+    for (const name of visits) {
+      await visitSession(page, name);
+    }
+    for (const name of ["middle", "deleted forward", "middle"]) {
+      await page.keyboard.press("Meta+[");
+      await title.filter({ hasText: name }).waitFor();
+    }
+    const remaining = (await pan.sessions()).filter(
+      (session) => !session.name?.startsWith("deleted"),
+    );
+    pan.sessions = async () => remaining;
+    await page.getByRole("button", { name: "refresh sessions" }).click();
+    await sidebar.getByText("deleted back").waitFor({ state: "hidden" });
+    await page.keyboard.press("Meta+[");
+    await title.filter({ hasText: "first" }).waitFor();
+    await page.keyboard.press("Meta+]");
+    await title.filter({ hasText: "middle" }).waitFor();
+    await page.keyboard.press("Meta+]");
+    await title.filter({ hasText: "last" }).waitFor();
+  });
+}, 15000);
+
+async function removeCurrent(page: Page, pan: Pan, id: string) {
+  const remaining = (await pan.sessions()).filter((session) => session.id !== id);
+  pan.sessions = async () => remaining;
+  await page.getByRole("button", { name: "refresh sessions" }).click();
+  await page.getByRole("navigation").locator(`[data-id="${id}"]`).waitFor({ state: "hidden" });
+  const reads: string[] = [];
+  const detail = pan.detail.bind(pan);
+  pan.detail = async (target) => {
+    reads.push(target);
+    return detail(target);
+  };
+  return reads;
+}
+
+test("Back from a deleted selection skips repeated visits and Forward never requests it", async () => {
+  await withDesk(async (page, pan) => {
+    const { sessions } = await pan.start({
+      agents: [{ profile: "codex" }, { profile: "claude" }, { profile: "agy" }],
+      cwd: "/studio",
+      text: "FAST history",
+    });
+    for (const profile of ["codex", "agy", "codex", "claude", "agy"]) {
+      await visitSession(page, "title " + profile);
+    }
+    const deleted = sessions.find((session) => session.profile === "agy")!.id;
+    const reads = await removeCurrent(page, pan, deleted);
+    const title = page.getByRole("heading", { level: 1 });
+    await page.keyboard.press("Meta+[");
+    await title.filter({ hasText: "title claude" }).waitFor();
+    await page.keyboard.press("Meta+]");
+    expect(await title.innerText()).toBe("title claude");
+    for (const name of ["title codex", "new session"]) {
+      await page.keyboard.press("Meta+[");
+      await title.filter({ hasText: name }).waitFor();
+    }
+    for (const name of ["title codex", "title claude"]) {
+      await page.keyboard.press("Meta+]");
+      await title.filter({ hasText: name }).waitFor();
+    }
+    expect(reads).not.toContain(deleted);
+  });
+}, 15000);
+
+test("selecting a row after the current session disappears skips it on Back", async () => {
+  await withDesk(async (page, pan) => {
+    const { sessions } = await pan.start({
+      agents: [{ profile: "codex" }, { profile: "agy" }],
+      cwd: "/studio",
+      text: "FAST history",
+    });
+    await visitSession(page, "title codex");
+    await visitSession(page, "title agy");
+    const deleted = sessions.find((session) => session.profile === "agy")!.id;
+    const reads = await removeCurrent(page, pan, deleted);
+    await visitSession(page, "title codex");
+    await page.keyboard.press("Meta+[");
+    await page.getByRole("heading", { level: 1, name: "new session" }).waitFor();
+    expect(reads).not.toContain(deleted);
+  });
+}, 15000);
+
+test("the title bar shows and copies the selected session ID even when truncated", async () => {
+  await withDesk(async (page, pan) => {
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        value: async (value: string) => {
+          document.body.dataset["clipboard"] = value;
+        },
+      });
+    });
+    const { sessions } = await pan.start({
+      agents: [{ profile: "codex" }, { profile: "agy" }],
+      cwd: "/studio",
+      text: "FAST mint",
+    });
+    const chip = page.getByRole("button", { name: /copy session id/i });
+    await page.setViewportSize({ width: 785, height: 610 });
+    for (const session of sessions) {
+      await page
+        .getByRole("navigation")
+        .getByText("title " + session.profile)
+        .click();
+      await chip.getByText(session.id, { exact: true }).waitFor();
+      expect(await chip.getAttribute("title")).toContain(session.id);
+      expect((await chip.boundingBox())!.width).toBeLessThan(180);
+      await chip.click();
+      await page.waitForFunction((id) => document.body.dataset["clipboard"] === id, session.id);
+      await chip.getByText("copied").waitFor();
+    }
+    await page.keyboard.press("Meta+n");
+    await chip.waitFor({ state: "hidden" });
   });
 }, 15000);
 
@@ -55,12 +201,23 @@ test("remote settings are read only, usage is available without leaving the draf
     expect(await page.getByLabel("consult characters").isDisabled()).toBe(true);
     expect(await page.getByLabel("panchestrator profile").isDisabled()).toBe(true);
     expect(await page.getByLabel("handyman profile").isDisabled()).toBe(true);
+    await page.keyboard.press("Alt+u");
+    expect(await page.getByRole("dialog", { name: "settings" }).isVisible()).toBe(true);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Alt+u");
     const modal = page.getByRole("dialog", { name: "usage" });
     await modal.getByText("42%").first().waitFor();
     await modal.getByRole("button", { name: "refresh usage" }).click();
+    await page.keyboard.press("Alt+u");
+    await modal.waitFor({ state: "hidden" });
+    await page.keyboard.press("Alt+u");
+    await modal.waitFor();
     await page.keyboard.press("Escape");
+    await modal.waitFor({ state: "hidden" });
+    await page.keyboard.press("Alt+u");
+    await modal.waitFor();
+    await page.mouse.click(10, 10);
+    await modal.waitFor({ state: "hidden" });
     expect(await message.inputValue()).toBe("across the wire");
   });
 }, 15000);
@@ -525,18 +682,46 @@ test("the session title stays readable beside waiting controls at large type", a
   });
 }, 15000);
 
+function delayLaunch(pan: Pan) {
+  const start = pan.start.bind(pan);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  pan.start = async (request) => {
+    await gate;
+    return start(request);
+  };
+  return release;
+}
+
+test("a slow launch preserves focus and unsaved keybindings in settings", async () => {
+  await withDesk(async (page, pan) => {
+    const release = delayLaunch(pan);
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    const dialog = page.getByRole("dialog", { name: "settings" });
+    const editor = dialog.getByRole("textbox", { name: "keybindings.json" });
+    const edits = '{"session.new":"Cmd+J"}';
+    try {
+      await input.fill("FAST background");
+      await input.press("Enter");
+      await page.keyboard.press("Meta+,");
+      await dialog.getByRole("button", { name: "keybindings", exact: true }).click();
+      await editor.fill(edits);
+    } finally {
+      release();
+    }
+    await page.getByText("codex heard: FAST background").waitFor();
+    expect(await dialog.isVisible()).toBe(true);
+    expect(await editor.inputValue()).toBe(edits);
+    expect(await editor.evaluate((field) => field.matches(":focus"))).toBe(true);
+  });
+}, 15000);
+
 test("a slow launch leaves other sessions editable and never steals the selection", async () => {
   await withDesk(async (page, pan) => {
     await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "FAST original" });
-    const start = pan.start.bind(pan);
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    pan.start = async (request) => {
-      await gate;
-      return start(request);
-    };
+    const release = delayLaunch(pan);
     const input = page.getByRole("textbox", { name: "message", exact: true });
     await input.fill("FAST background");
     await input.press("Enter");

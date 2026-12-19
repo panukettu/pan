@@ -4,6 +4,7 @@ import type { Item, PendingPrompt, SessionDetail } from "../src/client/client.ts
 import { twoDigits } from "../src/shared/format.ts";
 import { dispatch, requestVisible, useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
+import { focusComposer } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { Mascot, type Mood } from "./mascot.tsx";
 import { Clipboard, useClipboard } from "./thread-clipboard.ts";
@@ -19,7 +20,7 @@ interface ThreadProps {
   desk: Workspace;
 }
 
-type Mode = "transcript" | "find" | "timeline";
+type Mode = "transcript" | "find" | "timeline" | "restoredTimeline";
 const timelines = new WeakSet<Workspace>();
 const expandedSessions = new WeakMap<Workspace, Set<string>>();
 
@@ -61,12 +62,15 @@ function useClose(mode: Mode, close: () => void) {
 }
 
 function useView(desk: Workspace) {
-  const [mode, setMode] = useState<Mode>(() => (timelines.has(desk) ? "timeline" : "transcript"));
+  const [mode, setMode] = useState<Mode>(() =>
+    timelines.has(desk) ? "restoredTimeline" : "transcript",
+  );
+  const timeline = mode === "timeline" || mode === "restoredTimeline";
 
   const close = useCallback(() => {
     timelines.delete(desk);
     setMode("transcript");
-    document.querySelector<HTMLTextAreaElement>(".entry textarea")?.focus({ preventScroll: true });
+    focusComposer({ force: true });
   }, [desk]);
   useClose(mode, close);
 
@@ -77,7 +81,7 @@ function useView(desk: Workspace) {
       document.querySelector<HTMLInputElement>(".thread-find input")?.select();
     }
     if (id === "thread.timeline") {
-      if (mode === "timeline") {
+      if (timeline) {
         close();
       } else {
         timelines.add(desk);
@@ -88,7 +92,7 @@ function useView(desk: Workspace) {
       close();
     }
   });
-  return { mode, close };
+  return { mode, timeline, close };
 }
 
 function position(pane: HTMLElement) {
@@ -315,15 +319,21 @@ function Log({ detail, notice, mood, expanded, hidden, sending }: LogProps) {
 }
 
 export function Thread({ detail, mood, desk }: ThreadProps) {
-  const { mode, close } = useView(desk);
+  const { mode, timeline, close } = useView(desk);
   const expanded = useExpanded(desk, detail.session.id);
   const { notice, copy } = useClipboard(desk, detail.items);
 
-  const timeline = mode === "timeline";
   return (
     <Clipboard value={copy}>
       {mode === "find" && <Find onClose={close} />}
-      {timeline && <Timeline items={detail.items} notice={notice} onClose={close} />}
+      {timeline && (
+        <Timeline
+          opening={mode === "timeline"}
+          items={detail.items}
+          notice={notice}
+          onClose={close}
+        />
+      )}
       <Log
         mood={mood}
         detail={detail}

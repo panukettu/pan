@@ -49,6 +49,11 @@ test("children collapse, navigation, marks and archive with descendants", async 
     expect(await row(page, "sub work").count()).toBe(0);
     await list(page).getByRole("button", { name: "show 1 sub-session" }).click();
     await row(page, "sub work").waitFor();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("aside nav .row > .name")?.textContent?.trim() === "root work" &&
+        !document.querySelector("aside .row.working"),
+    );
     const names = (await list(page).locator(".row > .name").allInnerTexts()).map((n) => n.trim());
     expect(names.toSorted()).toEqual(["root work", "solo work", "sub work"]);
     await row(page, names[0]!).click();
@@ -326,17 +331,16 @@ test("category commands reveal the results and a neutral category keeps its tree
 
 test("hovering a session replaces its age with actions without moving the title", async () => {
   await withDesk(async (page, pan) => {
-    await seed(pan);
-    const parent = row(page, "root work");
-    await row(page, "solo work").waitFor();
-    await parent.locator("time").waitFor();
-    const title = parent.getByText("root work", { exact: true });
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST mint" });
+    const session = row(page, "title codex");
+    await session.locator("time").waitFor();
+    const title = session.getByText("title codex", { exact: true });
     const initial = (await title.boundingBox())!;
     expect(initial.width).toBeGreaterThan(0);
-    await parent.hover();
-    expect(await parent.locator("time").isVisible()).toBe(false);
+    await session.hover();
+    expect(await session.locator("time").isVisible()).toBe(false);
     expect(await title.boundingBox()).toMatchObject({ x: initial.x, width: initial.width });
-    await list(page).getByRole("button", { name: "actions · root work" }).click();
+    await list(page).getByRole("button", { name: "actions · title codex" }).click();
     await page.getByRole("menuitem", { name: "rename" }).waitFor();
   });
 }, 15000);
@@ -437,6 +441,61 @@ test("refresh sits beside categories and reloads the list with polling off", asy
   });
 }, 15000);
 
+function delayTranscript(pan: Pan) {
+  const detail = pan.detail.bind(pan);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  pan.detail = async (id) => {
+    await gate;
+    return detail(id);
+  };
+  return release;
+}
+
+test("typing in the sidebar filter continues when a slow transcript arrives", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    const filter = page.getByRole("searchbox", { name: "search sessions" });
+    const release = delayTranscript(pan);
+    try {
+      await row(page, "solo work").click();
+      await heading(page, "loading…");
+      await filter.fill("sol");
+    } finally {
+      release();
+    }
+    await heading(page, "solo work");
+    await page.keyboard.type("o");
+    expect(await filter.inputValue()).toBe("solo");
+  });
+}, 15000);
+
+test("Escape and Tab return focus to the row that opened the session menu", async () => {
+  await withDesk(async (page, pan) => {
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST mint" });
+    await page.setViewportSize({ width: 720, height: 640 });
+    const session = row(page, "title codex");
+    await session.focus();
+    for (const key of ["Escape", "Tab"]) {
+      await session.click({ button: "right" });
+      const menu = page.getByRole("menu");
+      await menu.waitFor();
+      await page.keyboard.press(key);
+      await menu.waitFor({ state: "hidden" });
+      expect(await session.evaluate((button) => button.matches(":focus"))).toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    await list(page).waitFor({ state: "hidden" });
+    await page.keyboard.type("next");
+    await page.keyboard.press("Meta+b");
+    await page.getByRole("button", { name: "close sidebar" }).click();
+    await page.keyboard.type(" draft");
+    expect(await page.getByRole("textbox", { name: "message" }).inputValue()).toBe("next draft");
+  });
+}, 15000);
+
 test("the session menu moves and removes sessions directly in the category submenu", async () => {
   await withDesk(async (page, pan) => {
     await seed(pan);
@@ -476,16 +535,20 @@ test("the session menu moves and removes sessions directly in the category subme
   });
 }, 20_000);
 
-async function stepTwiceFromHiddenSidebar(page: Page) {
-  await page.keyboard.press("Meta+b");
-  await page.evaluate(() => {
-    for (const repeat of [false, true]) {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { altKey: true, key: "k", code: "KeyK", repeat }),
+async function dispatchOptK(page: Page, repeats: boolean[]) {
+  await page.evaluate((keys) => {
+    for (const repeat of keys) {
+      (document.activeElement ?? window).dispatchEvent(
+        new KeyboardEvent("keydown", {
+          altKey: true,
+          code: "KeyK",
+          key: "k",
+          repeat,
+          bubbles: true,
+        }),
       );
     }
-  });
-  await list(page).locator("[data-category]:focus").waitFor();
+  }, repeats);
 }
 
 test("option j and k visit folded categories, their visible members and loose sessions", async () => {
@@ -496,9 +559,7 @@ test("option j and k visit folded categories, their visible members and loose se
     ] as const) {
       await pan.start({ agents: [{ profile }], cwd: "/studio", text: "FAST mint" });
       await row(page, "title " + profile).click();
-      const input = page.getByRole("textbox", { name: "message", exact: true });
-      await input.fill("/category " + folder);
-      await input.press("Enter");
+      await command(page, "/category " + folder);
       await row(page, folder + " · 1").click();
     }
     await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "FAST loose" });
@@ -522,10 +583,206 @@ test("option j and k visit folded categories, their visible members and loose se
     await page.keyboard.up("j");
     await page.keyboard.up("Alt");
     await heading(page, "title claude");
-    await stepTwiceFromHiddenSidebar(page);
+    await page.keyboard.press("Meta+b");
+    await dispatchOptK(page, [false, true]);
+    await focusedFolder(page).waitFor();
     expect(await folders.first().evaluate((b) => b === document.activeElement)).toBe(true);
     await page.keyboard.press("Meta+[");
     await heading(page, "title agy");
     await page.locator(".entry textarea:focus").waitFor();
+  });
+}, 15000);
+
+async function command(page: Page, text: string) {
+  const input = page.getByRole("textbox", { name: "message", exact: true });
+  await input.fill(text);
+  await input.press("Enter");
+}
+
+async function foldedCategories(page: Page, pan: Pan) {
+  for (const [profile, folder] of [
+    ["codex", "alpha"],
+    ["agy", "pan"],
+    ["claude", "studio"],
+  ] as const) {
+    await pan.start({ agents: [{ profile }], cwd: "/studio", text: "FAST " + folder });
+    await row(page, "title " + profile).click();
+    await command(page, "/category " + folder);
+    await row(page, folder + " · 1").click();
+  }
+  await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST loose one" });
+  await row(page, "title codex").waitFor();
+  await pan.start({ agents: [{ profile: "agy" }], cwd: "/studio", text: "FAST loose two" });
+  await row(page, "title agy").waitFor();
+}
+
+function focusedFolder(page: Page) {
+  return list(page).locator("[data-category]:focus");
+}
+
+test("rapid option k keeps category focus after the intermediate session loads", async () => {
+  await withDesk(async (page, pan) => {
+    await foldedCategories(page, pan);
+    await row(page, "title codex").click();
+    await heading(page, "title codex");
+    await dispatchOptK(page, [false, true, true]);
+    await heading(page, "title agy");
+    expect(await focusedFolder(page).getAttribute("data-category")).toBe("pan");
+  });
+}, 15000);
+
+test("option k outlines a category after a click outside the composer", async () => {
+  await withDesk(async (page, pan) => {
+    await foldedCategories(page, pan);
+    await row(page, "title agy").click();
+    await page.getByRole("heading", { level: 1 }).click();
+    await page.keyboard.press("Alt+k");
+    const folder = row(page, "alpha · 1");
+    const style = await folder.evaluate((el) => ({
+      focused: el === document.activeElement,
+      outlineStyle: getComputedStyle(el).outlineStyle,
+    }));
+    expect(style).toEqual({ focused: true, outlineStyle: "solid" });
+    await folder.click();
+    expect(await folder.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
+  });
+}, 15000);
+
+test("option j and k start from the folded category containing the selection", async () => {
+  await withDesk(async (page, pan) => {
+    await foldedCategories(page, pan);
+    const folder = row(page, "pan · 1");
+    await folder.click();
+    await list(page).locator(".category .row").click();
+    await heading(page, "title agy");
+    await folder.click();
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    await message.press("Alt+j");
+    expect(await focusedFolder(page).getAttribute("data-category")).toBe("alpha");
+    await message.press("Alt+k");
+    expect(await focusedFolder(page).getAttribute("data-category")).toBe("studio");
+  });
+}, 15000);
+
+test("a restored timeline leaves focus on the category reached while loading", async () => {
+  await withDesk(async (page, pan) => {
+    await foldedCategories(page, pan);
+    await row(page, "title codex").click();
+    await heading(page, "title codex");
+    await page.keyboard.press("Alt+t");
+    const timeline = page.getByRole("region", { name: "timeline" });
+    await timeline.waitFor();
+    const release = delayTranscript(pan);
+    try {
+      await dispatchOptK(page, [true]);
+      await heading(page, "loading…");
+      await dispatchOptK(page, [true]);
+      await focusedFolder(page).waitFor();
+    } finally {
+      release();
+    }
+    await timeline.getByText("agy heard: FAST loose two").waitFor();
+    expect(await focusedFolder(page).getAttribute("data-category")).toBe("alpha");
+  });
+}, 15000);
+
+test("new session clears category focus and starts navigation at either end", async () => {
+  await withDesk(async (page, pan) => {
+    await foldedCategories(page, pan);
+    await page.keyboard.press("Meta+n");
+    await heading(page, "new session");
+    await page.keyboard.press("Alt+k");
+    await heading(page, "title codex");
+    await page.keyboard.press("Meta+n");
+    await heading(page, "new session");
+    await page.keyboard.press("Alt+j");
+    expect(await focusedFolder(page).getAttribute("data-category")).toBe("studio");
+    await page.keyboard.press("Meta+n");
+    await page.locator(".entry textarea:focus").waitFor();
+  });
+}, 15000);
+
+test("option t focuses the active timeline step from a category or the sidebar filter", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    await row(page, "solo work").click();
+    await command(page, "/category garden");
+    const current = page.getByRole("region", { name: "timeline" }).locator('[aria-current="true"]');
+    await row(page, "garden · 1").press("Alt+t");
+    await current.waitFor();
+    expect(await current.evaluate((step) => step.matches(":focus"))).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 720, height: 640 });
+    await page.getByRole("searchbox").press("Alt+t");
+    await current.waitFor();
+    expect(await current.evaluate((step) => step.matches(":focus"))).toBe(true);
+  });
+}, 15000);
+
+test("option j dismisses a session menu and leaves focus in the new composer", async () => {
+  await withDesk(async (page, pan) => {
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST mint" });
+    const session = row(page, "title codex");
+    await session.focus();
+    await session.click({ button: "right" });
+    const menu = page.getByRole("menu");
+    await menu.waitFor();
+    await page.keyboard.press("Alt+j");
+    await heading(page, "title codex");
+    await page.locator(".entry textarea:focus").waitFor();
+    expect(await menu.isVisible()).toBe(false);
+  });
+}, 15000);
+
+test("message all closes the narrow sidebar and keeps group and category recipients", async () => {
+  await withDesk(async (page, pan) => {
+    await pan.start({
+      agents: [{ profile: "codex" }, { profile: "agy" }],
+      cwd: "/studio",
+      text: "FAST pair",
+      title: "pair",
+    });
+    await page.setViewportSize({ width: 720, height: 640 });
+    await page.getByRole("button", { name: "groups", exact: true }).click();
+    await row(page, "pair · 2").dblclick();
+    const recipients = page.getByRole("main").getByRole("button", { name: /2 marked/ });
+    await recipients.waitFor();
+    expect(await list(page).isVisible()).toBe(false);
+    await page.keyboard.type("/category team");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Meta+b");
+    await row(page, "team · 2").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "message all" }).click();
+    await recipients.waitFor();
+    expect(await list(page).isVisible()).toBe(false);
+    await page.keyboard.type("team draft");
+    expect(await page.getByRole("textbox", { name: "message" }).inputValue()).toBe("team draft");
+  });
+}, 15000);
+
+test("/filter flags save, override and clear the sidebar default", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    const search = page.getByRole("searchbox");
+    await command(page, "/filter --set-default agy 12h");
+    await page.getByRole("button", { name: "clear default" }).waitFor();
+    await row(page, "solo work").waitFor();
+    expect(await row(page, "root work").count()).toBe(0);
+    await command(page, "/filter 2d");
+    await row(page, "root work").waitFor();
+    await page.reload();
+    await row(page, "solo work").waitFor();
+    expect(await search.inputValue()).toBe("agy 12h");
+    await command(page, "/filter --clear-default");
+    await page.getByRole("button", { name: "save as default" }).waitFor();
+    expect(await search.inputValue()).toBe("agy 12h");
+    await command(page, "/filter --set-default codex");
+    await command(page, "/filter --clear");
+    await row(page, "solo work").waitFor();
+    expect(await search.inputValue()).toBe("");
+    for (const flag of ["--set-default", "--nope"]) {
+      await command(page, "/filter " + flag);
+      await page.getByRole("button", { name: /usage: \/filter/ }).click();
+    }
   });
 }, 15000);

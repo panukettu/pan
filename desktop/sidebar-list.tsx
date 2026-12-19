@@ -1,4 +1,13 @@
-import { memo } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type RefObject,
+  type SyntheticEvent,
+} from "react";
 
 import type { Group, SessionInfo } from "../src/client/client.ts";
 import { ago, tildify } from "../src/shared/format.ts";
@@ -32,6 +41,19 @@ import {
 
 interface CtxProps {
   ctx: Ctx;
+}
+
+/** The newest ctx, for handlers of rows that memo kept from re-rendering. */
+const Live = createContext<RefObject<Ctx> | null>(null);
+
+function useLive(ctx: Ctx) {
+  const live = useContext(Live);
+  return () => live?.current ?? ctx;
+}
+
+interface RowProps extends CtxProps {
+  row: TreeRow;
+  live: () => Ctx;
 }
 
 type Indicator = "waiting" | "running" | "error" | "elsewhere" | "live" | "";
@@ -189,12 +211,12 @@ function categoryItems(ctx: Ctx, block: CategoryBlock): MenuItem[] {
   ];
 }
 
-interface MoreProps extends CtxProps {
+interface MoreProps extends Pick<RowProps, "live"> {
   label: string;
   items: () => MenuItem[];
 }
 
-function More({ ctx, label, items }: MoreProps) {
+function More({ live, label, items }: MoreProps) {
   return (
     <button
       type="button"
@@ -202,25 +224,29 @@ function More({ ctx, label, items }: MoreProps) {
       aria-haspopup="menu"
       aria-label={`actions · ${label}`}
       tabIndex={-1}
-      onClick={(event) => openMenu(ctx, event, label, items())}
+      onClick={(event) => openMenu(live(), event, label, items())}
     >
       ⋯
     </button>
   );
 }
 
-function Fold({ ctx, row }: CtxProps & { row: TreeRow }) {
+function foldTone(descendants: SessionInfo[], waiting: Set<string>) {
+  const busy = descendants.map((d) => indicator(d, waiting));
+  return (["waiting", "running"] as const).find((kind) => busy.includes(kind)) ?? "";
+}
+
+function Fold({ ctx, row, live }: RowProps) {
   const { session, descendants, open } = row;
   const n = descendants.length;
-  const busy = descendants.map((d) => indicator(d, ctx.derived.waiting));
-  const tone = (["waiting", "running"] as const).find((kind) => busy.includes(kind)) ?? "";
+  const tone = foldTone(descendants, ctx.derived.waiting);
   return (
     <button
       type="button"
       className={`fold ${open ? "" : tone}`}
       aria-expanded={open}
       aria-label={`${open ? "hide" : "show"} ${n} sub-session${n === 1 ? "" : "s"}`}
-      onClick={() => ctx.toggle(session.id)}
+      onClick={() => live().toggle(session.id)}
     >
       {open ? "−" : `+${n}`}
     </button>
@@ -243,7 +269,7 @@ function Subtitle({ ctx, row }: CtxProps & { row: TreeRow }) {
   );
 }
 
-function Row({ ctx, row }: CtxProps & { row: TreeRow }) {
+function Row({ ctx, row, live }: RowProps) {
   const { session } = row;
   const { id, provider, updatedAt } = session;
   const marked = ctx.snap.marked.includes(id);
@@ -259,9 +285,9 @@ function Row({ ctx, row }: CtxProps & { row: TreeRow }) {
       data-marked={marked || undefined}
       aria-current={ctx.snap.selected === id}
       title={tooltip(session)}
-      onClick={() => ctx.onSelect(id)}
-      onKeyDown={(event) => listKeys(ctx, event)}
-      onContextMenu={(event) => openMenu(ctx, event, title(session), sessionItems(ctx, row))}
+      onClick={() => live().onSelect(id)}
+      onKeyDown={(event) => listKeys(live(), event)}
+      onContextMenu={(event) => openMenu(live(), event, title(session), sessionItems(live(), row))}
     >
       {marked ? (
         <span className="check" aria-hidden="true">
@@ -284,34 +310,57 @@ interface ItemProps extends CtxProps {
   indent?: number;
 }
 
+/** Everything an item renders; handlers read the live ctx instead. */
+function rendered({ ctx, row, indent = 0 }: ItemProps) {
+  const { session, descendants } = row;
+  const { waiting } = ctx.derived;
+  return [
+    session,
+    row.depth + indent,
+    row.open,
+    descendants.length,
+    foldTone(descendants, waiting),
+    waiting.has(session.id),
+    ctx.snap.marked.includes(session.id),
+    ctx.snap.selected === session.id,
+    ago(session.updatedAt, ctx.now),
+    ctx.shelf,
+    ctx.view,
+  ];
+}
+
 function sameItem(before: ItemProps, after: ItemProps) {
-  const { ctx, row, indent } = before;
-  const next = after.ctx;
-  const { id } = row.session;
-  return (
-    row === after.row &&
-    indent === after.indent &&
-    ctx.derived === next.derived &&
-    ctx.snap.marked === next.snap.marked &&
-    ctx.bindings === next.bindings &&
-    ctx.onSelect === next.onSelect &&
-    (ctx.snap.selected === id) === (next.snap.selected === id)
-  );
+  const next = rendered(after);
+  return rendered(before).every((value, index) => Object.is(value, next[index]));
 }
 
 function SessionItem({ ctx, row, indent = 0 }: ItemProps) {
+  const live = useLive(ctx);
   const depth = row.depth + indent;
   return (
     <div className="item" style={{ paddingLeft: depth * 14 }}>
       {depth > 0 && <span className="guide" style={{ left: depth * 14 - 6 }} />}
-      <Row ctx={ctx} row={row} />
-      {row.descendants.length > 0 && <Fold ctx={ctx} row={row} />}
-      <More ctx={ctx} label={title(row.session)} items={() => sessionItems(ctx, row)} />
+      <Row ctx={ctx} row={row} live={live} />
+      {row.descendants.length > 0 && <Fold ctx={ctx} row={row} live={live} />}
+      <More live={live} label={title(row.session)} items={() => sessionItems(live(), row)} />
     </div>
   );
 }
 
 const Item = memo(SessionItem, sameItem);
+
+function clearFocus(event: SyntheticEvent<HTMLButtonElement>) {
+  delete event.currentTarget.dataset["focus"];
+}
+
+function categoryLabel(name: string, n: number, marked: boolean) {
+  return `${name} · ${n} session${n === 1 ? "" : "s"}${marked ? " · marked" : ""}`;
+}
+
+function toggleFolder(ctx: Ctx, key: string, target: HTMLButtonElement) {
+  target.focus();
+  ctx.toggle(key);
+}
 
 function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
   const key = folderKey(block.name);
@@ -319,20 +368,20 @@ function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
   const n = block.members.length;
   const marked = block.members.every((s) => ctx.snap.marked.includes(s.id));
   const items = () => categoryItems(ctx, block);
+  const color = tint(ctx.shelf, block.name);
   return (
-    <section className="category" data-tint={tint(ctx.shelf, block.name)}>
+    <section className="category" data-tint={color}>
       <div className="item">
         <button
           type="button"
           className="folder"
           data-category={block.name}
-          data-tint={tint(ctx.shelf, block.name)}
+          data-tint={color}
           aria-expanded={open}
-          aria-label={`${block.name} · ${n} session${n === 1 ? "" : "s"}${marked ? " · marked" : ""}`}
-          onClick={(event) => {
-            event.currentTarget.focus();
-            ctx.toggle(key);
-          }}
+          aria-label={categoryLabel(block.name, n, marked)}
+          onMouseDown={clearFocus}
+          onBlur={clearFocus}
+          onClick={(event) => toggleFolder(ctx, key, event.currentTarget)}
           onKeyDown={(event) => listKeys(ctx, event)}
           onContextMenu={(event) => openMenu(ctx, event, block.name, items())}
         >
@@ -342,7 +391,7 @@ function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
           <span className="trim">{block.name}</span>
           <small>{n}</small>
         </button>
-        <More ctx={ctx} label={block.name} items={items} />
+        <More live={() => ctx} label={block.name} items={items} />
       </div>
       {open &&
         block.rows.map((row) => <Item key={row.session.id} ctx={ctx} row={row} indent={1} />)}
@@ -459,16 +508,26 @@ function rowKey(ctx: Ctx, event: React.KeyboardEvent, current: HTMLButtonElement
   }
 }
 
+function LiveCtx({ ctx, children }: CtxProps & { children: ReactNode }) {
+  const live = useRef(ctx);
+  useLayoutEffect(() => {
+    live.current = ctx;
+  });
+  return <Live value={live}>{children}</Live>;
+}
+
 export function List({ ctx }: CtxProps) {
   const { view, derived } = ctx;
   const nothing = view === "groups" ? !derived.groups.length : !derived.list.shown;
   return (
     <nav aria-label="sessions">
-      {view === "groups" ? (
-        derived.groups.map((group) => <GroupBlock key={group.id} ctx={ctx} group={group} />)
-      ) : (
-        <Tree ctx={ctx} />
-      )}
+      <LiveCtx ctx={ctx}>
+        {view === "groups" ? (
+          derived.groups.map((group) => <GroupBlock key={group.id} ctx={ctx} group={group} />)
+        ) : (
+          <Tree ctx={ctx} />
+        )}
+      </LiveCtx>
       {nothing && <h2>{empty(ctx)}</h2>}
     </nav>
   );

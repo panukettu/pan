@@ -1,6 +1,7 @@
 import type { CurateEntry, Group, SessionInfo } from "../src/client/client.ts";
 import {
   descendantsOf,
+  filterChange,
   groupMatches,
   knownSources,
   newestTrees,
@@ -320,20 +321,13 @@ export function ancestors(sessions: SessionInfo[], id: string) {
   return found;
 }
 
-/** `--set-default X`, `--clear-default`, `--clear`, or a filter. */
+/** The list filter a `/filter` line sets (null keeps it), and the saved default after it. */
 export function parseFilterArgs(args: string, saved: string) {
-  const text = args.trim();
-  if (text === "--clear") {
-    return { filter: "", saved: "" };
-  }
-  if (text === "--clear-default") {
-    return { filter: null, saved: "" };
-  }
-  const set = /^--set-default\s*(?<rest>.*)$/su.exec(text)?.groups?.["rest"];
-  if (set !== undefined) {
-    return { filter: set.trim(), saved: set.trim() };
-  }
-  return { filter: text, saved };
+  const change = filterChange(args);
+  return {
+    filter: change.filter ?? null,
+    saved: change.defaultFilter === undefined ? saved : (change.defaultFilter ?? ""),
+  };
 }
 
 export function percent(session: SessionInfo) {

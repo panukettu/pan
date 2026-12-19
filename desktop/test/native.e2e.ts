@@ -36,18 +36,53 @@ async function checkReply() {
     throw new Error(document.title);
   }
 }
+function optionU() {
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+    code: "KeyU", key: "Dead", altKey: true, bubbles: true, cancelable: true,
+  }));
+}
+async function checkUsage() {
+  const prompt = await waitFor(".entry textarea");
+  prompt.focus();
+  optionU();
+  const usage = await waitFor('dialog[open][aria-label="usage"]');
+  optionU();
+  await afterLayout();
+  if (usage.open || document.activeElement !== prompt) {
+    document.title = "smoke:Option-U did not return to the prompt";
+    throw new Error(document.title);
+  }
+}
+function pointerDown(target) {
+  target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+}
+async function checkTune() {
+  document.querySelector('[aria-label="tune codex"]').click();
+  const tune = await waitFor('[aria-label="codex launch"]');
+  const effort = await waitFor('[aria-label="codex launch"] select[aria-label="effort"]');
+  const rect = effort.getBoundingClientRect();
+  if (document.elementFromPoint(rect.x + 8, rect.y + 8) !== effort) {
+    document.title = "smoke:launch controls clipped";
+    throw new Error(document.title);
+  }
+  pointerDown(effort);
+  document.activeElement.blur();
+  await afterLayout();
+  if (!tune.matches(":popover-open")) {
+    document.title = "smoke:clicking effort closed the launch picker";
+    throw new Error(document.title);
+  }
+  pointerDown(document.body);
+  await afterLayout();
+  if (tune.isConnected) {
+    document.title = "smoke:launch picker stayed open after an outside click";
+    throw new Error(document.title);
+  }
+}
 const timer = setInterval(async () => {
   if (!document.querySelector("aside .row")) return;
   clearInterval(timer);
-  const trigger = document.querySelector('[aria-label="tune codex"]');
-  trigger?.click();
-  const effort = await waitFor('[aria-label="codex launch"] input[aria-label="effort"]');
-  const rect = effort?.getBoundingClientRect();
-  if (!rect || document.elementFromPoint(rect.x + 8, rect.y + 8) !== effort) {
-    document.title = "smoke:launch controls clipped";
-    return;
-  }
-  trigger.click();
+  await checkTune();
   document.querySelector('button[aria-label="files"]').click();
   const file = await waitFor('#files button[title="orchard.txt"]');
   file.click();
@@ -59,8 +94,10 @@ const timer = setInterval(async () => {
   document.querySelector('[aria-label="close files"]').click();
   document.querySelector('aside .row').click();
   const link = await waitFor('.thread-history .user button.link');
+  await afterLayout();
   link.click();
   await checkReply();
+  await checkUsage();
   const {cwd} = await view.rpc.request.project();
   void view.rpc.request.ask({text:"SLOW", keep:true, cwd});
   location.href = "views://desk/style.css";
@@ -123,7 +160,7 @@ async function launch(home: string, cwd: string, resize: boolean) {
 }
 
 test.skipIf(process.platform !== "darwin")(
-  "WebKit reaches a local host, follows replies after approvals, blocks navigation and restores window size",
+  "WebKit follows replies, toggles usage with Option-U, blocks navigation and restores window size",
   async () => {
     const home = tempHome();
     const cwd = await prepare(home);
@@ -147,6 +184,7 @@ test.skipIf(process.platform !== "darwin")(
       expect(world.sent).toHaveLength(2);
       expect(world.saved.size).toBe(1);
       const second = await launch(home, cwd, false);
+      expect(second.title).toBe("smoke:0");
       expect(second.frame).toEqual(first.current);
     } finally {
       await daemon.stop(true);

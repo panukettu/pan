@@ -42,7 +42,7 @@ test("ask several agents, discard one reply, keep another and open a default ans
   });
 }, 15000);
 
-test("consult delivers replies to the source, then handoff selects the child", async () => {
+test("consult delivers replies to the source, then handoff selects the sibling", async () => {
   await withDesk(async (page, pan) => {
     await enter(page, "garden plan");
     await page.getByText("codex heard: garden plan").waitFor();
@@ -55,9 +55,7 @@ test("consult delivers replies to the source, then handoff selects the child", a
     await enter(page, "/handoff claude build the beds");
     await page.getByRole("heading", { name: "title claude" }).waitFor();
     const sessions = await pan.sessions();
-    expect(sessions.find((s) => s.profile === "claude")?.parentId).toBe(
-      sessions.find((s) => s.profile === "codex")!.id,
-    );
+    expect(sessions.find((s) => s.profile === "claude")?.parentId).toBeNull();
     await page
       .getByText(/Your task now: build the beds/)
       .first()

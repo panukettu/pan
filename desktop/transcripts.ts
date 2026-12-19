@@ -68,7 +68,6 @@ function replay(snapshot: SessionDetail, events: PanEvent[]) {
 interface Read {
   request: Promise<SessionDetail>;
   events: PanEvent[];
-  cached: SessionDetail | null;
 }
 
 function target(event: PanEvent) {
@@ -82,67 +81,83 @@ function target(event: PanEvent) {
 }
 
 export class Transcripts {
-  private readonly recent = new Map<string, SessionDetail | Read>();
+  private readonly recent = new Map<string, SessionDetail>();
+  private readonly inflight = new Map<string, Read>();
+  private visits: string[] = [];
 
   clear() {
     this.recent.clear();
+    this.inflight.clear();
+    this.visits = [];
   }
 
   refresh(sessions: SessionInfo[]) {
     for (const [id, entry] of this.recent) {
       const session = sessions.find((row) => row.id === id);
-      if ("session" in entry && (!session?.attached || !entry.session.attached)) {
+      if (!session?.attached || !entry.session.attached) {
         this.recent.delete(id);
       }
     }
   }
 
   get(id: string) {
+    this.visits = [...this.visits.filter((visit) => visit !== id), id].slice(-2);
     const entry = this.recent.get(id);
     if (!entry) {
       return null;
     }
     this.recent.delete(id);
     this.recent.set(id, entry);
-    return "request" in entry ? entry.cached : entry;
+    return entry;
   }
 
-  async read(api: DesktopApi, id: string) {
-    const existing = this.recent.get(id);
-    if (existing && "request" in existing) {
-      return existing.request;
-    }
-    const events: PanEvent[] = [];
-    const request = this.fetch(api, id, events);
-    this.recent.set(id, { request, events, cached: existing ?? null });
+  private remember(id: string, detail: SessionDetail) {
+    this.recent.delete(id);
+    this.recent.set(id, detail);
     if (this.recent.size > 2) {
       const oldest = this.recent.keys().next().value;
       if (oldest) {
         this.recent.delete(oldest);
       }
     }
+  }
+
+  async read(api: DesktopApi, id: string) {
+    const existing = this.inflight.get(id);
+    if (existing) {
+      return existing.request;
+    }
+    const events: PanEvent[] = [];
+    const request = this.fetch(api, id, events);
+    this.inflight.set(id, { request, events });
     return request;
   }
 
   private async fetch(api: DesktopApi, id: string, events: PanEvent[]) {
     try {
+      // Yield so read() registers this request before api.detail can throw.
+      await Promise.resolve();
       const snapshot = await api.detail(id);
-      const detail = replay(snapshot, events);
-      if (this.pending(id, events)) {
-        this.recent.set(id, detail);
-      }
-      return detail;
+      return this.pending(id, events) ? this.settle(id, snapshot, events) : snapshot;
     } catch (error) {
       if (this.pending(id, events)) {
-        this.recent.delete(id);
+        this.inflight.delete(id);
       }
       throw error;
     }
   }
 
+  private settle(id: string, snapshot: SessionDetail, events: PanEvent[]) {
+    this.inflight.delete(id);
+    const detail = replay(snapshot, events);
+    if (this.visits.includes(id)) {
+      this.remember(id, detail);
+    }
+    return detail;
+  }
+
   private pending(id: string, events: PanEvent[]) {
-    const entry = this.recent.get(id);
-    return entry && "events" in entry && entry.events === events;
+    return this.inflight.get(id)?.events === events;
   }
 
   receive(event: PanEvent, current: SessionDetail | null) {
@@ -150,13 +165,12 @@ export class Transcripts {
     if (!id) {
       return;
     }
+    this.inflight.get(id)?.events.push(event);
     const entry = this.recent.get(id);
     if (!entry) {
       return;
     }
-    if ("events" in entry) {
-      entry.events.push(event);
-    } else if (event.type === "session" && event.session.attached !== entry.session.attached) {
+    if (event.type === "session" && event.session.attached !== entry.session.attached) {
       this.recent.delete(id);
     } else {
       this.recent.set(id, current?.session.id === id ? current : update(entry, event));

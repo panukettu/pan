@@ -100,8 +100,12 @@ async function controls(page: Page) {
   await editor.fill('{"session.new":"Cmd+B"}');
   await editor.press("Meta+s");
   await modal.getByRole("alert").waitFor();
-  await editor.fill('{"session.new":"Cmd+J","view.toggleSidebar":""}');
+  await editor.fill('{"session.new":"Cmd+J","view.toggleSidebar":"","view.usage":"Ctrl+U"}');
   await editor.press("Meta+s");
+  await modal.waitFor({ state: "hidden" });
+  await page.keyboard.press("Control+u");
+  await page.getByRole("dialog", { name: "usage" }).waitFor();
+  await page.keyboard.press("Control+u");
   await modal.waitFor({ state: "hidden" });
   await page.keyboard.press("Meta+n");
   expect(await page.getByRole("textbox", { name: "message" }).inputValue()).toBe("a draft");

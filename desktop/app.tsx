@@ -1,11 +1,11 @@
-import { useState, useEffect, useEffectEvent } from "react";
+import { useState, useEffect, useEffectEvent, useMemo, useSyncExternalStore } from "react";
 
 import type { SessionState } from "../src/client/client.ts";
 import { dispatch } from "./actions.ts";
 import { samePrompt, type DesktopApi, type PromptTarget, type Waiting } from "./bridge.ts";
 import { SessionPane, type Project } from "./composer.tsx";
 import { useControls, type Controls } from "./controls.ts";
-import { title, useDesk, type Workspace } from "./desk.ts";
+import { title, Desk, type Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
 import type { KeyStore } from "./keys.ts";
 import { Lake } from "./lake.tsx";
@@ -37,6 +37,40 @@ interface BarProps {
   desk: Workspace;
   onToggle: () => void;
 }
+
+interface SessionIdProps {
+  desk: Workspace;
+  id: string;
+}
+
+function SessionId({ desk, id }: SessionIdProps) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const timer = copied ? setTimeout(() => setCopied(false), 1500) : undefined;
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copy = async () => {
+    try {
+      await desk.api.copyText(id);
+      setCopied(true);
+    } catch (error) {
+      desk.report(error);
+    }
+  };
+  return (
+    <button
+      type="button"
+      className="session-id"
+      aria-label={`copy session ID ${id}`}
+      title={id}
+      onClick={() => void copy()}
+    >
+      <span className="trim">{id}</span>
+      <span role="status">{copied && "copied"}</span>
+    </button>
+  );
+}
+
 function Bar({ desk, onToggle }: BarProps) {
   const { selected, detail, connection } = desk.snapshot();
   const pending = selected ? "loading…" : "new session";
@@ -46,9 +80,12 @@ function Bar({ desk, onToggle }: BarProps) {
       <button type="button" aria-label="toggle sidebar" onClick={onToggle}>
         <Icon name="sidebar" />
       </button>
-      <h1 className="trim" title={heading}>
-        {heading}
-      </h1>
+      <div className="bar-title">
+        <h1 className="trim" title={heading}>
+          {heading}
+        </h1>
+        {selected && <SessionId key={selected} desk={desk} id={selected} />}
+      </div>
       <span className={connection} title={connection}>
         {connection}
       </span>
@@ -131,7 +168,7 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "overload");
   const controls = useControls(desk, keys);
   useWaitingRequests(desk, waiting);
-  useNotificationClicks(desk, controls);
+  useNotificationClicks(desk);
   const { visible, overlay, run } = controls;
   const sidebar = sidebarProps({ desk, controls });
   const panels = { desk, controls, sessions, theme, onTheme: setTheme };
@@ -157,6 +194,36 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
   );
 }
 
+function useDesk(api: DesktopApi, cwd: string, remote: string) {
+  const desk = useMemo(() => {
+    const refreshMs = Number(localStorage.getItem("refreshMs") ?? 30_000);
+    return new Desk(api, cwd, remote, refreshMs);
+  }, [api, cwd, remote]);
+  const state = useSyncExternalStore(desk.subscribe, desk.snapshot);
+  useEffect(() => {
+    const off = api.subscribe(desk.receive);
+    void desk.connect();
+    return off;
+  }, [desk, api]);
+  useRefresh(desk, state.refreshMs);
+  return { state, desk };
+}
+
+function useRefresh(desk: Workspace, refreshMs: number) {
+  useEffect(() => {
+    localStorage.setItem("refreshMs", String(refreshMs));
+    if (!refreshMs) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      if (!document.hidden && desk.snapshot().connection === "connected") {
+        void desk.refresh();
+      }
+    }, refreshMs);
+    return () => clearInterval(timer);
+  }, [desk, refreshMs]);
+}
+
 function useWaitingRequests(desk: Workspace, waiting: AppProps["waiting"]) {
   const { pending, connection } = desk.snapshot();
   useEffect(() => {
@@ -171,11 +238,10 @@ function useWaitingRequests(desk: Workspace, waiting: AppProps["waiting"]) {
   }, [pending, connection, waiting]);
 }
 
-function useNotificationClicks(desk: Workspace, controls: Controls) {
+function useNotificationClicks(desk: Workspace) {
   const open = useEffectEvent((detail: PromptTarget) => {
     const state = desk.snapshot();
     if (state.connection === "connected" && state.pending.some((p) => samePrompt(p, detail))) {
-      controls.close();
       dispatch("session.waiting", detail.sessionId);
     }
   });

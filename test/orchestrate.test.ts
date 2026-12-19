@@ -1213,3 +1213,48 @@ describe("panchestrator core and MCP", () => {
     await pan.dispose();
   });
 });
+
+test("a worker handoff opening during an orchestrator transfer follows its new parent", async () => {
+  const { pan, drivers } = rig();
+  try {
+    const parent = await pan.orchestrate({ cwd: "/work", text: "FAST coordinate" });
+    const worker = await startOne(pan, "FAST work", parent.id);
+    const open = drivers.codex.open;
+    let replacement = "";
+    drivers.codex.open = async (opts, sink) => {
+      const next = await pan.handoff({ from: parent.id, to: "agy", instruction: "FAST lead" });
+      replacement = next.id;
+      return open(opts, sink);
+    };
+    const next = await pan.handoff({ from: worker, to: "codex", instruction: "FAST continue" });
+    expect(next.parentId).toBe(replacement);
+    await pan.release(next.id);
+    expect((await pan.detail(next.id)).session.parentId).toBe(replacement);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("a failed handoff of a released worker cleans its restored worktree", async () => {
+  const { pan } = rig();
+  try {
+    const cwd = await gitRepo();
+    const parent = await pan.orchestrate({ cwd, text: "FAST coordinate" });
+    const { sessions } = await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd,
+      parentId: parent.id,
+      text: "FAST work",
+      worktree: "worktree",
+    });
+    const worker = sessions[0]!;
+    expect(worker.cwd).not.toBe(cwd);
+    await pan.release(worker.id);
+    await expect(
+      pan.handoff({ from: worker.id, to: "codex", instruction: "BADSEND" }),
+    ).rejects.toThrow("send failed");
+    expect(existsSync(worker.cwd)).toBe(false);
+  } finally {
+    await pan.dispose();
+  }
+});

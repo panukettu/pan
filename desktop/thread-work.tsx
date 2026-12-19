@@ -4,6 +4,7 @@ import type { Item, TextItem, ToolAction, ToolItem } from "../src/client/client.
 import { stripTerminalEscapes } from "../src/shared/ansi.ts";
 import { TOOL_MARK, clockTime } from "../src/shared/format.ts";
 import { clip } from "../src/shared/text.ts";
+import { TOOL_GROUP, TOOL_NOUN, TOOL_VERB, runStatus, shortTarget } from "../src/shared/work.ts";
 import { useAction } from "./actions.ts";
 import { Icon } from "./icons.tsx";
 import { Copy, Markdown } from "./thread-markdown.tsx";
@@ -15,26 +16,6 @@ interface Work {
   runs: ToolItem[][];
 }
 
-const explore: [string, string] = ["exploring", "explored"];
-const verbs: Record<ToolAction, [string, string]> = {
-  read: explore,
-  search: explore,
-  edit: ["editing", "edited"],
-  run: ["running", "ran"],
-  web: ["browsing", "browsed"],
-  delegate: ["delegating", "delegated"],
-  other: ["calling", "called"],
-};
-const nouns: Record<ToolAction, string> = {
-  read: "file",
-  search: "search",
-  edit: "file",
-  run: "command",
-  web: "page",
-  delegate: "task",
-  other: "tool",
-};
-
 function add(work: Work, item: ToolItem | TextItem) {
   if (item.kind !== "tool") {
     work.thoughts.push(item);
@@ -42,7 +23,7 @@ function add(work: Work, item: ToolItem | TextItem) {
   }
   const run = work.runs.at(-1);
   const first = run?.[0];
-  if (run && first && verbs[first.action] === verbs[item.action]) {
+  if (run && first && TOOL_GROUP[first.action] === TOOL_GROUP[item.action]) {
     run.push(item);
   } else {
     work.runs.push([item]);
@@ -71,19 +52,12 @@ function collect(items: Item[]) {
   return entries;
 }
 
-function target(action: ToolAction, value: string) {
-  if (action === "read" || action === "edit") {
-    return value.split("/").at(-1) || value;
-  }
-  return action === "run" ? value.replace(/^cd \S+ *(?:&&|;) */u, "") : value;
-}
-
 function tally(run: ToolItem[]) {
   const seen = new Map<string, number>();
   for (const tool of run) {
     const names = tool.targets.length ? tool.targets : [tool.summary || tool.name];
     for (const name of names) {
-      const value = clip(target(tool.action, name), 36);
+      const value = clip(shortTarget(tool.action, name), 36);
       seen.set(value, (seen.get(value) ?? 0) + 1);
     }
   }
@@ -97,8 +71,8 @@ function counts(run: ToolItem[]) {
   }
   return [...totals]
     .map(([action, n]) => {
-      const suffix = action === "search" ? "es" : "s";
-      return `${n} ${nouns[action]}${n === 1 ? "" : suffix}`;
+      const [one, many] = TOOL_NOUN[action];
+      return `${n} ${n === 1 ? one : many}`;
     })
     .join(", ");
 }
@@ -121,24 +95,21 @@ export function Call({ item }: CallProps) {
   );
 }
 
+const FAILURE_LINES = 7;
+const LINE_CHARS = 140;
+const THOUGHT_CHARS = 160;
+
 function Failure({ item }: CallProps) {
   const lines = stripTerminalEscapes(item.output).trimEnd().split("\n");
   const shown =
-    lines.length > 7
+    lines.length > FAILURE_LINES
       ? [...lines.slice(0, 3), `… ${lines.length - 6} more lines`, ...lines.slice(-3)]
       : lines;
   return (
     <pre className="thread-failure failed" data-find>
-      {[`${item.name} ${item.summary}`, ...shown].map((line) => clip(line, 140)).join("\n")}
+      {[`${item.name} ${item.summary}`, ...shown].map((line) => clip(line, LINE_CHARS)).join("\n")}
     </pre>
   );
-}
-
-function status(run: ToolItem[]) {
-  if (run.some((tool) => tool.status === "running")) {
-    return "running";
-  }
-  return run.some((tool) => tool.status === "failed") ? "failed" : "done";
 }
 
 interface RunProps {
@@ -147,8 +118,9 @@ interface RunProps {
 }
 function Run({ run, expanded }: RunProps) {
   const [open, setOpen] = useState(expanded);
-  const state = status(run);
-  const verb = verbs[run[0]?.action ?? "other"][state === "running" ? 0 : 1];
+  const state = runStatus(run);
+  const verb =
+    TOOL_VERB[TOOL_GROUP[run[0]?.action ?? "other"]][state === "running" ? 0 : 1].toLowerCase();
   return (
     <div className="thread-run">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -188,7 +160,7 @@ function Thoughts({ thoughts, expanded }: ThoughtsProps) {
         <span>∴</span>
         <span>thinking</span>
         <span className="trim" data-find>
-          {!open && clip(latest.text.replaceAll(/\*\*|`/gu, ""), 160)}
+          {!open && clip(latest.text.replaceAll(/\*\*|`/gu, ""), THOUGHT_CHARS)}
         </span>
         <Icon name="down" size={14} />
       </button>
@@ -249,6 +221,39 @@ function Entry({ item, profile }: MessageProps) {
 const Message = memo(Entry);
 
 const PAGE = 32;
+const PAGE_CHARS = 80_000;
+
+function chars(item: Item) {
+  return item.kind === "tool" ? item.summary.length + item.output.length : item.text.length;
+}
+
+function shownChars(tool: ToolItem) {
+  const failure =
+    tool.status === "failed" ? Math.min(tool.output.length, FAILURE_LINES * LINE_CHARS) : 0;
+  return tool.summary.length + failure;
+}
+
+function size(entry: Item | Work, expanded: boolean) {
+  if (entry.kind !== "work") {
+    return chars(entry);
+  }
+  if (expanded) {
+    return [...entry.thoughts, ...entry.runs.flat()].reduce((sum, item) => sum + chars(item), 0);
+  }
+  const thought = Math.min(entry.thoughts.at(-1)?.text.length ?? 0, THOUGHT_CHARS);
+  return entry.runs.flat().reduce((sum, tool) => sum + shownChars(tool), thought);
+}
+
+/** The first entry of the page ending before `end`: at least one, at most PAGE entries or PAGE_CHARS. */
+function pageStart(sizes: number[], end: number) {
+  let start = end - 1;
+  let total = sizes[start] ?? 0;
+  while (start > 0 && end - start < PAGE && total + (sizes[start - 1] ?? 0) <= PAGE_CHARS) {
+    start -= 1;
+    total += sizes[start] ?? 0;
+  }
+  return Math.max(0, start);
+}
 
 interface Anchor {
   row: Element;
@@ -261,50 +266,58 @@ function restoreAnchor(pane: Element, anchor: Anchor | null) {
   }
 }
 
-function observeTop(row: Element, pane: Element, earlier: () => void) {
+function observeTop(sentinel: Element, pane: Element, earlier: () => void) {
   const observer = new IntersectionObserver(
     ([entry]) => {
-      if (entry?.isIntersecting && pane.clientHeight && row.isConnected) {
+      if (entry?.isIntersecting && pane.clientHeight && sentinel.isConnected) {
         earlier();
       }
     },
     { root: pane, rootMargin: "320px 0px 0px" },
   );
-  observer.observe(row);
+  observer.observe(sentinel);
   return () => observer.disconnect();
 }
 
-function useEarlier(entries: (Item | Work)[]) {
-  const count = entries.length;
+function anchorAt(row: Element): Anchor {
+  return { row, top: row.getBoundingClientRect().top };
+}
+
+function useEarlier(entries: (Item | Work)[], expanded: boolean) {
+  const sizes = useMemo(() => entries.map((entry) => size(entry, expanded)), [entries, expanded]);
   const history = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
   const anchor = useRef<Anchor | null>(null);
-  const [offset, setOffset] = useState(() => Math.max(0, count - PAGE));
-  const start = Math.min(offset, Math.max(0, count - PAGE));
+  const tail = pageStart(sizes, sizes.length);
+  const [offset, setOffset] = useState(tail);
+  const start = Math.min(offset, tail);
   const first = entries[start]?.id;
+  const earlier = pageStart(sizes, start);
   useAction((id) => {
-    const row = history.current?.firstElementChild;
-    if (id === "thread.find" && start && row) {
-      anchor.current = { row, top: row.getBoundingClientRect().top };
+    const row = sentinel.current?.nextElementSibling;
+    if (id === "thread.find" && row) {
+      anchor.current = anchorAt(row);
       setOffset(0);
     }
   });
   useLayoutEffect(() => {
-    const row = history.current?.firstElementChild;
-    const pane = row?.closest(".thread-scroll");
-    if (!row || !pane) {
+    const pane = history.current?.closest(".thread-scroll");
+    const top = sentinel.current;
+    const row = top?.nextElementSibling;
+    if (!pane) {
       return undefined;
     }
     restoreAnchor(pane, anchor.current);
     anchor.current = null;
-    if (!start) {
+    if (!top || !row) {
       return undefined;
     }
-    return observeTop(row, pane, () => {
-      anchor.current = { row, top: row.getBoundingClientRect().top };
-      setOffset((before) => Math.min(before, Math.max(0, start - PAGE)));
+    return observeTop(top, pane, () => {
+      anchor.current = anchorAt(row);
+      setOffset((before) => Math.min(before, earlier));
     });
-  }, [start, first]);
-  return { history, start };
+  }, [start, first, earlier]);
+  return { history, sentinel, start };
 }
 
 interface HistoryProps {
@@ -314,9 +327,10 @@ interface HistoryProps {
 }
 function Transcript({ items, profile, expanded }: HistoryProps) {
   const entries = useMemo(() => collect(items), [items]);
-  const { history, start } = useEarlier(entries);
+  const { history, sentinel, start } = useEarlier(entries, expanded);
   return (
     <div className="thread-history" ref={history}>
+      {start > 0 && <div className="thread-sentinel" ref={sentinel} aria-hidden="true" />}
       {entries.slice(start).map((entry) =>
         entry.kind === "work" ? (
           <div key={entry.id}>

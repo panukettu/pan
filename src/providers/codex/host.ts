@@ -27,6 +27,7 @@ interface Incoming {
 }
 
 const IDLE_MS = 60_000;
+const HANDSHAKE_MS = 30_000;
 
 const INITIALIZE = {
   clientInfo: { name: "pan", title: "pan", version: VERSION },
@@ -131,7 +132,7 @@ export class CodexHost {
     });
     this.proc = proc;
     try {
-      await this.send("initialize", INITIALIZE);
+      await this.send("initialize", INITIALIZE, HANDSHAKE_MS);
     } catch (error) {
       await stopProc(proc.proc);
       throw error;

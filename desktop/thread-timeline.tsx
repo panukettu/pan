@@ -4,6 +4,7 @@ import type { Item } from "../src/client/client.ts";
 import { stripTerminalEscapes } from "../src/shared/ansi.ts";
 import { TOOL_MARK } from "../src/shared/format.ts";
 import { containsId, steps, type Step } from "../src/shared/timeline.ts";
+import { focusTimeline } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { Copy, Markdown } from "./thread-markdown.tsx";
 import { Call, Timestamp } from "./thread-work.tsx";
@@ -117,17 +118,14 @@ function page(currentTarget: HTMLButtonElement, direction: number, open: boolean
   return direction * Math.max(1, Math.floor(height / currentTarget.clientHeight) - 1);
 }
 
-function useActive(index: number, open: boolean, id?: string, showTools?: boolean) {
+function useActive({ rows, index, open, opening, showTools }: StepsProps) {
   const active = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => active.current?.focus({ preventScroll: true }), []);
+  const focusOnOpen = useRef(opening);
+  const id = rows[index]?.id;
   useLayoutEffect(() => {
     const button = active.current;
-    if (
-      document.activeElement === document.body ||
-      document.activeElement?.closest(".thread-steps")
-    ) {
-      button?.focus({ preventScroll: true });
-    }
+    focusTimeline(button, focusOnOpen.current);
+    focusOnOpen.current = false;
     button?.parentElement?.scrollIntoView({ block: "nearest" });
   }, [index, open, id, showTools]);
   return active;
@@ -149,6 +147,7 @@ function navigate(
 }
 
 interface StepsProps {
+  opening: boolean;
   rows: Step[];
   index: number;
   open: boolean;
@@ -158,8 +157,9 @@ interface StepsProps {
   onToggleTools: () => void;
 }
 
-function Steps({ rows, index, open, onMove, onToggle, showTools, onToggleTools }: StepsProps) {
-  const active = useActive(index, open, rows[index]?.id, showTools);
+function Steps(props: StepsProps) {
+  const { rows, index, open, onMove, onToggle, onToggleTools } = props;
+  const active = useActive(props);
   return (
     <div className="thread-steps">
       {rows.map((step, i) => {
@@ -194,6 +194,7 @@ function Steps({ rows, index, open, onMove, onToggle, showTools, onToggleTools }
 }
 
 interface TimelineProps {
+  opening: boolean;
   items: Item[];
   onClose: () => void;
   notice: string;
@@ -259,7 +260,7 @@ function toolKey(event: React.KeyboardEvent, toggle: () => void) {
   }
 }
 
-export function Timeline({ items, onClose, notice }: TimelineProps) {
+export function Timeline({ items, onClose, notice, opening }: TimelineProps) {
   const view = useSteps(items);
   return (
     <section className="thread-timeline" aria-label="timeline">
@@ -283,7 +284,7 @@ export function Timeline({ items, onClose, notice }: TimelineProps) {
           <Icon name="close" />
         </button>
       </div>
-      <Steps {...view} />
+      <Steps {...view} opening={opening} />
     </section>
   );
 }

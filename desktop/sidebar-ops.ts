@@ -1,5 +1,7 @@
 import type { CurateEntry, CurateRequest, Group, SessionInfo } from "../src/client/client.ts";
+import { dispatch } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
+import { focusCategory, focusedCategory } from "./focus.ts";
 import type { Bindings, Command } from "./keys.ts";
 import type { AskSpec, MenuSpec } from "./sidebar-dialogs.tsx";
 import {
@@ -91,16 +93,10 @@ export function toggleMarks(ctx: Ctx, ids: string[]) {
   ctx.desk.mark(all ? marked.filter((id) => !ids.includes(id)) : [...new Set([...marked, ...ids])]);
 }
 
-export function focusPrompt() {
-  requestAnimationFrame(() =>
-    document.querySelector<HTMLTextAreaElement>(".entry textarea")?.focus(),
-  );
-}
-
 /** Marks exactly these and moves to the composer: the next message goes to all of them. */
 export function message(ctx: Ctx, ids: string[]) {
   ctx.desk.mark(ids);
-  focusPrompt();
+  dispatch("view.focusPrompt");
 }
 
 /** Toggles the target sessions and their descendants, independent of the visible tab. */
@@ -382,43 +378,67 @@ function filterAction(ctx: Ctx, args?: string) {
   }
 }
 
-function focusCategory(ctx: Ctx, folder: HTMLButtonElement) {
+function showCategory(ctx: Ctx, folder: HTMLButtonElement) {
   if (folder.closest(".wide")) {
     ctx.showSidebar();
   }
-  folder.focus();
+  focusCategory(folder);
 }
 
-function adjacentRow(selected: string, delta: number) {
+function ancestorIndex(rows: HTMLButtonElement[], ids: string[]) {
+  for (const id of ids) {
+    const index = rows.findIndex((row) => row.dataset["id"] === id);
+    if (index !== -1) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+function anchorIndex(ctx: Ctx, rows: HTMLButtonElement[], selected: string) {
+  if (!selected) {
+    return -1;
+  }
+  const up = ancestors(ctx.snap.sessions, selected);
+  const direct = ancestorIndex(rows, [selected, ...up]);
+  if (direct !== -1 || !ctx.shelf.categorized || ctx.view !== "sessions") {
+    return direct;
+  }
+  const name = ctx.shelf.categories[up.at(-1) ?? selected];
+  return name ? rows.findIndex((row) => row.dataset["category"] === name) : -1;
+}
+
+function nextIndex(at: number, delta: number, count: number) {
+  if (at === -1) {
+    return delta > 0 ? 0 : count - 1;
+  }
+  return Math.max(0, Math.min(count - 1, at + delta));
+}
+
+function adjacentRow(ctx: Ctx, selected: string, delta: number) {
   const rows = [
     ...document.querySelectorAll<HTMLButtonElement>("aside nav :is(.row, [data-category])"),
   ];
   const active = document.activeElement;
   const focus = active instanceof HTMLButtonElement ? rows.indexOf(active) : -1;
-  const at = focus === -1 ? rows.findIndex((row) => row.dataset["id"] === selected) : focus;
-  const next = rows[Math.max(0, Math.min(rows.length - 1, at + delta))];
-  return next === rows[at] ? undefined : next;
+  const at = focus === -1 ? anchorIndex(ctx, rows, selected) : focus;
+  const next = rows[nextIndex(at, delta, rows.length)];
+  const stay = focus !== -1 || rows[at]?.dataset["id"] === selected;
+  return stay && next === rows[at] ? undefined : next;
 }
 
 function step(ctx: Ctx, delta: number, repeat: boolean) {
   const { selected } = ctx.desk.snapshot();
-  const next = adjacentRow(selected, delta);
+  const next = adjacentRow(ctx, selected, delta);
   if (!next) {
     return;
   }
   const { id } = next.dataset;
   if (!id) {
-    focusCategory(ctx, next);
+    showCategory(ctx, next);
   } else {
-    next.focus({ preventScroll: true });
     ctx.onSelect(id, repeat);
   }
-}
-
-function focusedCategory() {
-  return document.activeElement?.closest<HTMLButtonElement>("aside button[data-category]")?.dataset[
-    "category"
-  ];
 }
 
 function toggleChildren(ctx: Ctx) {
@@ -456,7 +476,7 @@ function closeCategory(ctx: Ctx, id: string) {
   const name = folder?.dataset["category"];
   if (folder && name) {
     ctx.toggle(folderKey(name), false);
-    focusCategory(ctx, folder);
+    showCategory(ctx, folder);
   }
 }
 

@@ -1,5 +1,11 @@
-import type { PermissionMode, SessionModel } from "../src/client/client.ts";
 import { isPermissionMode } from "../src/shared/modes.ts";
+import {
+  ARGUMENT,
+  argumentChoices,
+  commonPrefix,
+  SLASH_COMMANDS,
+  TYPING,
+} from "../src/shared/slash.ts";
 import { runSlash } from "./actions.ts";
 import type { Offer, Outcome, Route, Suggestion } from "./composer-types.ts";
 import type { Workspace } from "./desk.ts";
@@ -9,72 +15,19 @@ export const SUGGESTIONS_ID = "composer-suggestions";
 
 /** pan's composer commands as the desktop offers them: what each takes and does. */
 export const COMMANDS = {
-  new: { usage: "p1,p2/model@effort text", about: "start sessions in the folder with one prompt" },
-  ask: { usage: "[p1,p2] question", about: "ask agents with full permissions" },
-  consult: {
-    usage: "p1,p2 question",
-    about: "ask peers with full permissions and send replies to the session",
-  },
-  handoff: { usage: "profile text", about: "continue this session's task in another agent" },
-  chestrator: { usage: "prompt", about: "launch a panchestrator session in the folder" },
-  img: { usage: "prompt", about: "generate an image" },
-  model: { usage: "name", about: "the session's model from its next turn" },
-  effort: { usage: "level", about: "the session's reasoning effort from its next turn" },
-  perm: { usage: "ask|auto|full", about: "the session's permission mode, and new sessions'" },
-  cd: { usage: "dir", about: "the folder new sessions start in" },
-  answer: { usage: "text", about: "answer the session's question in your own words" },
-  copy: { usage: "[n]", about: "copy a reply as markdown, counting from the latest" },
-  timeline: { usage: "", about: "browse the session one step per row" },
-  rename: { usage: "[name]", about: "the session's name in the list; alone clears it" },
-  color: { usage: "[color]", about: "tint the current session’s category" },
-  category: { usage: "name|--clear", about: "put marked sessions or the selection in a category" },
-  curate: { usage: "filter|all", about: "name and categorize matching sessions" },
-  filter: { usage: "[text|profile|2d|n]…", about: "filter the session list" },
-  editor: { usage: "", about: "open the folder in your editor" },
-  amphetamine: { usage: "[on|off]", about: "keep the host awake" },
+  ...SLASH_COMMANDS,
   settings: { usage: "", about: "appearance, keys and host settings" },
   archive: { usage: "", about: "archive or restore sessions and descendants" },
   usage: { usage: "", about: "show provider usage" },
   help: { usage: "", about: "search commands and shortcuts" },
   release: { usage: "", about: "release the selected session" },
-  prune: { usage: "", about: "prune merged worktrees" },
-  version: { usage: "", about: "desktop and host version" },
 } as const;
 
 type Name = keyof typeof COMMANDS;
 const NAMES = Object.keys(COMMANDS).filter((name): name is Name => Object.hasOwn(COMMANDS, name));
 const WORKFLOWS = new Set(["ask", "consult", "handoff", "img", "chestrator"]);
 
-const TYPING = /^\/(?<own>\/?)(?<head>[\w:.-]*)$/u;
-const ARGUMENT = /^\/(?<name>model|effort|perm|amphetamine) +(?<arg>\S*)$/u;
 const PROFILE = /^\/(?<name>new|ask|consult|handoff) +(?<list>(?:[\w.@/-]+,)*)(?<arg>[\w.-]*)$/u;
-const PERM_ABOUT: Record<PermissionMode, string> = {
-  ask: "ask before edits and commands",
-  auto: "allow edits, ask on commands",
-  full: "allow everything without asking",
-};
-
-/** The efforts of the model the session runs; while that is unknown, every model's. */
-export function effortsOf(models: SessionModel[], model: string | null) {
-  const running = models.find((m) => m.name === model || m.id === model);
-  return running ? running.efforts : [...new Set(models.flatMap((m) => m.efforts))];
-}
-
-function argumentChoices(name: string, offer: Offer) {
-  if (name === "perm") {
-    return Object.entries(PERM_ABOUT).map(([value, about]) => ({ value, about }));
-  }
-  if (name === "amphetamine") {
-    return [
-      { value: "on", about: "keep awake" },
-      { value: "off", about: "allow normal sleep" },
-    ];
-  }
-  if (name === "model") {
-    return offer.models.map((m) => ({ value: m.name, about: m.label === m.name ? "" : m.label }));
-  }
-  return effortsOf(offer.models, offer.model).map((value) => ({ value, about: "" }));
-}
 
 function commandRows(draft: string, offer: Offer): Suggestion[] {
   const typing = TYPING.exec(draft)?.groups;
@@ -156,15 +109,6 @@ function profileRows(draft: string, offer: Offer) {
 /** Suggestions for the draft: argument values, profile names, else command names. */
 export function suggest(draft: string, offer: Offer): Suggestion[] {
   return argumentRows(draft, offer) ?? profileRows(draft, offer) ?? commandRows(draft, offer);
-}
-
-function commonPrefix(values: string[]) {
-  const [first = ""] = values;
-  let { length } = first;
-  while (!values.every((value) => value.startsWith(first.slice(0, length)))) {
-    length -= 1;
-  }
-  return first.slice(0, length);
 }
 
 /** The draft after tab: the unique suggestion, else the suggestions' common prefix. */

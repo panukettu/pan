@@ -67,6 +67,35 @@ export function parseFilter(filter: string, known: Set<string>): ListFilter {
   return parsed;
 }
 
+/** What a `/filter` line changes: the list's filter, the saved default (null clears it), or both. */
+export interface FilterChange {
+  filter?: string;
+  defaultFilter?: string | null;
+  notice?: string;
+}
+
+export const FILTER_FLAG_USAGE = "usage: /filter --set-default … | --clear-default | --clear";
+
+function filterFlag(head: string, rest: string): FilterChange {
+  if (head === "--set-default" && rest && !rest.startsWith("--")) {
+    return { filter: rest, defaultFilter: rest, notice: `default filter "${rest}"` };
+  }
+  if (head === "--clear-default" && !rest) {
+    return { defaultFilter: null, notice: "default filter cleared" };
+  }
+  if (head === "--clear" && !rest) {
+    return { filter: "", defaultFilter: null, notice: "filters cleared" };
+  }
+  throw new Error(FILTER_FLAG_USAGE);
+}
+
+/** `--set-default TEXT`, `--clear-default`, `--clear`; any other text is the filter. */
+export function filterChange(args: string): FilterChange {
+  const text = args.trim();
+  const { head = "", rest = "" } = /^(?<head>\S*)\s*(?<rest>.*)$/su.exec(text)?.groups ?? {};
+  return head.startsWith("--") ? filterFlag(head, rest.trim()) : { filter: text };
+}
+
 function recent(filter: ListFilter, at: number, now: number) {
   return filter.maxAgeMs === null || now - at < filter.maxAgeMs;
 }

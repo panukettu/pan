@@ -110,10 +110,30 @@ export async function eachLine(stream: ReadableStream<Uint8Array>, onLine: (line
 async function collectTail(stream: ReadableStream<Uint8Array>) {
   let tail = "";
   const decoder = new TextDecoder();
-  for await (const chunk of stream) {
-    tail = (tail + decoder.decode(chunk)).slice(-STDERR_TAIL);
+  try {
+    for await (const chunk of stream) {
+      tail = (tail + decoder.decode(chunk)).slice(-STDERR_TAIL);
+    }
+  } catch (error) {
+    readerError("stderr", error);
   }
   return tail;
+}
+
+function readerError(stream: string, error: unknown) {
+  const text = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`pan: provider ${stream} reader error: ${text}\n`);
+}
+
+function safeLine(onLine: (line: string) => void): (line: string) => void {
+  return (line) => {
+    try {
+      onLine(line);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`pan: provider line handler error: ${text}\n`);
+    }
+  };
 }
 
 /** Spawn a process that speaks newline-delimited messages on stdout and stdin. */
@@ -126,7 +146,7 @@ export function spawnLines(opts: LineProcOptions): LineProc {
     stderr: "pipe",
   });
   const stderr = collectTail(proc.stderr);
-  const done = eachLine(proc.stdout, opts.onLine);
+  const done = eachLine(proc.stdout, safeLine(opts.onLine));
   void finish(proc, done, stderr, opts.onExit);
   return {
     proc,
@@ -144,9 +164,19 @@ async function finish(
   stderr: Promise<string>,
   onExit: LineProcOptions["onExit"],
 ) {
-  await done;
+  try {
+    await done;
+  } catch (error) {
+    readerError("stdout", error);
+  }
   const code = await proc.exited;
-  onExit(code, await stderr);
+  let tail = "";
+  try {
+    tail = await stderr;
+  } catch (error) {
+    readerError("stderr", error);
+  }
+  onExit(code, tail);
 }
 
 export interface RunOptions {

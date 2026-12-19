@@ -582,3 +582,115 @@ test("scrolling up pauses incoming replies until I send from this composer", asy
     await waitForLatest(page);
   });
 }, 15000);
+
+function chapters(count: number, words: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    kind: "assistant" as const,
+    id: String(index),
+    at: Date.now(),
+    text: `chapter ${index}\n\n${"word ".repeat(words)}`,
+  }));
+}
+
+async function openChapters(page: Page, pan: Pan, items: Item[]) {
+  const detail = pan.detail.bind(pan);
+  pan.detail = async (id) => ({ ...(await detail(id)), items });
+  await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST mint" });
+  await page.getByText("title codex").click();
+  await waitForLatest(page);
+  await page.getByText(`chapter ${items.length - 1}`, { exact: true }).waitFor();
+}
+
+function shownHistory(page: Page) {
+  return page.locator(".thread-history").evaluate((node) => ({
+    rows: node.querySelectorAll("article").length,
+    size: node.textContent.length,
+  }));
+}
+
+async function scrollToTop(page: Page) {
+  await page.locator(".thread-scroll").evaluate((node) => {
+    node.scrollTop = 0;
+  });
+}
+
+test("huge transcripts open within a size budget and page back to the first entry", async () => {
+  await withDesk(async (page, pan) => {
+    const items = chapters(30, 6000);
+    await openChapters(page, pan, items);
+    let before = await shownHistory(page);
+    expect(before.size).toBeLessThan(100_000);
+    while (before.rows < items.length) {
+      await scrollToTop(page);
+      await page.waitForFunction(
+        (rows) => document.querySelectorAll(".thread-history article").length > rows,
+        before.rows,
+      );
+      const after = await shownHistory(page);
+      expect(after.size - before.size).toBeLessThan(100_000);
+      before = after;
+    }
+    await page.getByText("chapter 0", { exact: true }).waitFor();
+  });
+}, 30000);
+
+test("a long message in view waits for scrolling up before the one above it loads", async () => {
+  await withDesk(async (page, pan) => {
+    await openChapters(page, pan, chapters(2, 12_000));
+    await Bun.sleep(300);
+    expect((await shownHistory(page)).rows).toBe(1);
+    await scrollToTop(page);
+    await page.getByText("chapter 0", { exact: true }).waitFor();
+  });
+}, 15000);
+
+async function startSession(pan: Pan, profile: string, text: string, parentId?: string) {
+  return (await pan.start({ agents: [{ profile }], cwd: "/studio", text, parentId })).sessions[0]!;
+}
+
+function sessionRow(page: Page, name: string) {
+  return page
+    .getByRole("navigation", { name: "sessions" })
+    .getByRole("button", { name: new RegExp(`^${name}`) });
+}
+
+function menuItem(page: Page, name: string) {
+  return page.getByRole("menuitem", { name, exact: true });
+}
+
+test("sidebar rows keep menus, folds, waiting badges and ages current while other sessions change", async () => {
+  await withDesk(async (page, pan) => {
+    const parent = await startSession(pan, "codex", "parent task");
+    const child = await startSession(pan, "claude", "child task", parent.id);
+    const solo = await startSession(pan, "agy", "solo task");
+    await pan.rename({ id: parent.id, name: "root work" });
+    await pan.rename({ id: child.id, name: "sub work" });
+    await pan.rename({ id: solo.id, name: "solo work" });
+    await page.clock.install();
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    const list = page.getByRole("navigation", { name: "sessions" });
+    await sessionRow(page, "solo work").getByText("now").waitFor();
+    await page.clock.fastForward("02:00");
+    await sessionRow(page, "solo work").getByText("2m").waitFor();
+
+    await pan.send({ ids: [child.id], text: "PERMIT" });
+    await list.locator(".fold.waiting").waitFor();
+    await pan.send({ ids: [solo.id], text: "PERMIT" });
+    await sessionRow(page, "solo work").locator(".status.waiting").waitFor();
+
+    await sessionRow(page, "solo work").click({ button: "right" });
+    await menuItem(page, "mark").click();
+    await sessionRow(page, "solo work").locator(".check").waitFor();
+    await sessionRow(page, "solo work").click({ button: "right" });
+    await menuItem(page, "unmark").waitFor();
+    await page.keyboard.press("Escape");
+
+    await sessionRow(page, "root work").click({ button: "right" });
+    await menuItem(page, "show sub-sessions").click();
+    await sessionRow(page, "sub work").waitFor();
+    await sessionRow(page, "root work").click({ button: "right" });
+    await menuItem(page, "hide sub-sessions").click();
+    await sessionRow(page, "sub work").waitFor({ state: "hidden" });
+  });
+}, 20_000);

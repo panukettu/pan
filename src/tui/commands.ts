@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { userInfo } from "node:os";
 
 import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
+import { filterChange } from "../shared/filter.ts";
 import { amphetamineSetup } from "../shared/format.ts";
 import { isPermissionMode, parseAgent } from "../shared/modes.ts";
 import { TUI_VERSION } from "../shared/version.ts";
@@ -455,33 +456,6 @@ const colorCmd: Handler = async (_client, state, arg) => {
 function nextCategoryColor(color: CategoryColor | undefined) {
   const next = color === undefined ? 0 : CATEGORY_COLORS.indexOf(color) + 1;
   return CATEGORY_COLORS[next] ?? "default";
-}
-
-/** What `/filter` changes: the list's filter, the saved default, or both. */
-interface FilterChange {
-  filter?: string;
-  defaultFilter?: string | null;
-  notice?: string;
-}
-
-const FILTER_FLAG_USAGE = "usage: /filter --set-default … | --clear-default | --clear";
-
-function filterFlag(head: string, rest: string): FilterChange {
-  if (head === "--set-default" && rest && !rest.startsWith("--")) {
-    return { filter: rest, defaultFilter: rest, notice: `default filter "${rest}"` };
-  }
-  if (head === "--clear-default" && !rest) {
-    return { defaultFilter: null, notice: "default filter cleared" };
-  }
-  if (head === "--clear" && !rest) {
-    return { filter: "", defaultFilter: null, notice: "filters cleared" };
-  }
-  throw new Error(FILTER_FLAG_USAGE);
-}
-
-function filterChange(arg: string): FilterChange {
-  const { head, rest } = splitFirst(arg);
-  return head.startsWith("--") ? filterFlag(head, rest) : { filter: arg.trim() };
 }
 
 /** The first shown session when the filter hides the selected one. */

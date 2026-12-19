@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useState,
   useRef,
   useSyncExternalStore,
@@ -9,7 +10,8 @@ import {
 import { flushSync } from "react-dom";
 
 import { dispatch, useAction } from "./actions.ts";
-import type { Workspace } from "./desk.ts";
+import type { SelectionOptions, Workspace } from "./desk.ts";
+import { focusComposer } from "./focus.ts";
 import {
   defaultText,
   isCommand,
@@ -72,11 +74,16 @@ function useFile(keys: KeyStore) {
   return { file, bindings, save, warning };
 }
 
-function ignoreKey(event: KeyboardEvent) {
+function blockedByDialog(id?: Command) {
+  const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+  return dialog && (!id || dialog.dataset["toggle"] !== id);
+}
+
+function ignoreKey(event: KeyboardEvent, id?: Command) {
   return (
     event.defaultPrevented ||
     event.isComposing ||
-    document.querySelector("dialog[open]") ||
+    blockedByDialog(id) ||
     (event.key === "Escape" && closeTool(event))
   );
 }
@@ -104,27 +111,30 @@ function runKey(run: Run, id: Command, repeat: boolean) {
   }
 }
 
-function useKeys(run: Run, bindings: ReturnType<typeof parseBindings>, hide: () => void) {
+function useKeys(
+  run: Run,
+  bindings: ReturnType<typeof parseBindings>,
+  overlay: boolean,
+  hide: () => void,
+) {
   const press = useEffectEvent((event: KeyboardEvent) => {
-    if (ignoreKey(event)) {
+    const id = shortcut(event, bindings);
+    if (ignoreKey(event, id)) {
       return;
     }
-    if (event.key === "Escape" && narrow.matches) {
+    if (event.key === "Escape" && overlay && !document.querySelector(".sidebar-menu")) {
+      event.preventDefault();
+      event.stopPropagation();
       hide();
       return;
     }
-    const id = shortcut(event, bindings);
     if (id && !historyShortcut(id)) {
       event.preventDefault();
       runKey(run, id, event.repeat);
     }
   });
   const menu = useEffectEvent((event: Event) => {
-    if (
-      event instanceof CustomEvent &&
-      isCommand(event.detail) &&
-      !document.querySelector("dialog[open]")
-    ) {
+    if (event instanceof CustomEvent && isCommand(event.detail) && !blockedByDialog(event.detail)) {
       run(event.detail);
     }
   });
@@ -138,10 +148,36 @@ function useKeys(run: Run, bindings: ReturnType<typeof parseBindings>, hide: () 
   }, []);
 }
 
-function focusPrompt() {
-  requestAnimationFrame(() =>
-    document.querySelector<HTMLTextAreaElement>(".entry textarea")?.focus(),
+function useSelection(
+  desk: Workspace,
+  panel: Panel | null,
+  setPanel: Actions["setPanel"],
+  setVisible: Actions["setVisible"],
+) {
+  const focus = useCallback(
+    (selected?: string, { automatic }: SelectionOptions = {}) => {
+      if (automatic && (panel || blockedByDialog())) {
+        return;
+      }
+      if (panel || narrow.matches) {
+        flushSync(() => {
+          setPanel(null);
+          if (narrow.matches) {
+            setVisible(false);
+          }
+        });
+      }
+      focusComposer({ force: true, selected });
+    },
+    [panel, setPanel, setVisible],
   );
+  useLayoutEffect(() => desk.onSelect(focus), [desk, focus]);
+  useAction((id) => {
+    if (id === "view.focusPrompt") {
+      focus();
+    }
+  });
+  return focus;
 }
 
 export function useControls(desk: Workspace, keys: KeyStore) {
@@ -150,29 +186,19 @@ export function useControls(desk: Workspace, keys: KeyStore) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const shortcuts = useFile(keys);
   const select = useCallback(
-    (id: string, repeat = false) => {
-      if (narrow.matches) {
-        setVisible(false);
-      }
-      setPanel(null);
-      const current = desk.snapshot().selected;
-      void desk.select(id, repeat);
-      if (!id) {
-        focusPrompt();
-      } else if (current === id) {
-        document.querySelector<HTMLTextAreaElement>(".entry textarea")?.focus();
-      }
-    },
+    (id: string, repeat?: boolean) => void desk.select(id, { repeat }),
     [desk],
   );
-  const run = useRun({ desk, select, setPanel, setVisible });
+  const overlay = compact && visible;
+  const focus = useSelection(desk, panel, setPanel, setVisible);
+  const run = useRun({ desk, focus, overlay, setPanel, setVisible });
   const showSidebar = useCallback(() => flushSync(() => setVisible(true)), []);
   usePanelActions(setPanel, setVisible);
-  useKeys(run, shortcuts.bindings, () => setVisible(false));
+  useKeys(run, shortcuts.bindings, overlay, focus);
   return {
     visible,
     showSidebar,
-    overlay: compact && visible,
+    overlay,
     select,
     panel,
     run,
@@ -183,8 +209,9 @@ export function useControls(desk: Workspace, keys: KeyStore) {
 
 interface Actions {
   desk: Workspace;
-  select: (id: string) => void;
-  setPanel: (panel: Panel | null) => void;
+  focus: () => void;
+  overlay: boolean;
+  setPanel: React.Dispatch<React.SetStateAction<Panel | null>>;
   setVisible: React.Dispatch<React.SetStateAction<boolean>>;
 }
 function isPanel(id: Command): id is Panel {
@@ -199,32 +226,31 @@ function isPanel(id: Command): id is Panel {
   ].includes(id);
 }
 
-function useRun({ desk, select, setPanel, setVisible }: Actions): Run {
+function useRun({ desk, focus, overlay, setPanel, setVisible }: Actions): Run {
   return useCallback(
     (id: Command) => {
-      setPanel(null);
+      if (!isPanel(id)) {
+        setPanel(null);
+      }
       switch (id) {
         case "session.new": {
-          return select("");
+          return void desk.select("");
         }
         case "session.refresh": {
           return void desk.refresh();
         }
         case "view.toggleSidebar": {
-          return setVisible((value) => !value);
-        }
-        case "view.focusPrompt": {
-          if (narrow.matches) {
-            setVisible(false);
+          if (overlay) {
+            return focus();
           }
-          return focusPrompt();
+          return setVisible((value) => !value);
         }
         default: {
           dispatch(id);
         }
       }
     },
-    [desk, select, setPanel, setVisible],
+    [desk, focus, overlay, setPanel, setVisible],
   );
 }
 
@@ -233,20 +259,14 @@ export type Controls = ReturnType<typeof useControls>;
 function usePanelActions(setPanel: Actions["setPanel"], setVisible: Actions["setVisible"]) {
   useAction((id) => {
     if (isPanel(id)) {
-      setPanel(id);
+      setPanel((current) => (id === "view.usage" && current === id ? null : id));
     }
     if (["view.filter", "view.categories", "view.groups", "view.archive"].includes(id)) {
       setVisible(true);
     }
     if (
       narrow.matches &&
-      [
-        "session.back",
-        "session.forward",
-        "session.waiting",
-        "flow.open",
-        "flow.chestrator",
-      ].includes(id)
+      ["thread.find", "thread.timeline", "flow.open", "flow.chestrator"].includes(id)
     ) {
       setVisible(false);
     }

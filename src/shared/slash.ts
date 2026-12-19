@@ -1,0 +1,114 @@
+import type { SessionModel } from "../types.ts";
+
+/** What a slash command takes, and what it does. */
+export interface SlashSpec {
+  usage: string;
+  about: string;
+}
+
+/** A value an argument can take, and what it stands for (empty when the value says it). */
+export interface Choice {
+  value: string;
+  about: string;
+}
+
+/** The models the selected session offers, and the one it runs. */
+export interface ModelOffer {
+  models: SessionModel[];
+  model: string | null;
+}
+
+/** pan's composer commands both the desktop and the TUI run. */
+export const SLASH_COMMANDS = {
+  new: { usage: "P1,P2/MODEL@EFFORT TEXT", about: "start sessions in the cwd with one prompt" },
+  chestrator: { usage: "PROMPT", about: "launch a panchestrator session in the cwd" },
+  handoff: {
+    usage: "PROFILE TEXT",
+    about: "continue the selected session's task in another agent",
+  },
+  consult: { usage: "P1,P2 QUESTION", about: "peer opinions, sent back to the session" },
+  ask: { usage: "[P1,P2] QUESTION", about: "ask agents; askProfile unless named" },
+  answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
+  timeline: { usage: "", about: "browse the selected session one step per row" },
+  copy: { usage: "[N]", about: "copy a reply as Markdown, counting from the latest (1)" },
+  model: { usage: "NAME", about: "the selected session's model from its next turn" },
+  effort: { usage: "LEVEL", about: "the selected session's reasoning effort from its next turn" },
+  img: { usage: "PROMPT", about: "generate an image (OpenRouter or agy)" },
+  cd: { usage: "DIR", about: "the cwd for new sessions" },
+  editor: {
+    usage: "",
+    about: "open the selected session's folder or the current folder in your editor",
+  },
+  perm: {
+    usage: "ask|auto|full",
+    about: "the selected session's permission mode, and new sessions'",
+  },
+  rename: { usage: "[NAME]", about: "the selected session's name in the list; alone clears it" },
+  curate: {
+    usage: "FILTER|all",
+    about: "rename matching sessions using the handyman model and place them in categories",
+  },
+  color: { usage: "[COLOR]", about: "the selected category's row tint; alone steps to the next" },
+  category: {
+    usage: "NAME|--clear",
+    about: "put the marked sessions, or the selection, in a category; --clear takes them out",
+  },
+  filter: {
+    usage: "[TEXT|PROFILE|2d|N]…",
+    about:
+      'filter by text, "phrase", profile, age (2d: under 3 days), N most recent; --set-default …, --clear-default, --clear',
+  },
+  amphetamine: {
+    usage: "[on|off]",
+    about: "keep Mac awake (toggle; lid-closed too with sudoers pmset rule)",
+  },
+  prune: {
+    usage: "",
+    about: "remove clean, unused pan worktrees and branches already merged into their base",
+  },
+  version: { usage: "", about: "this client's version and the host's" },
+} as const satisfies Record<string, SlashSpec>;
+
+/** `/name` (`//name`: the session's own only) while it is typed, before any argument */
+export const TYPING = /^\/(?<own>\/?)(?<head>[\w:.-]*)$/u;
+/** `/model`, `/effort`, `/perm`, or `/amphetamine` while the argument is typed */
+export const ARGUMENT = /^\/(?<name>model|effort|perm|amphetamine) +(?<arg>\S*)$/u;
+
+const STATIC_CHOICES: Partial<Record<string, Choice[]>> = {
+  perm: [
+    { value: "ask", about: "ask before edits and commands" },
+    { value: "auto", about: "allow edits, ask on commands" },
+    { value: "full", about: "allow everything without asking" },
+  ],
+  amphetamine: [
+    { value: "on", about: "keep Mac awake" },
+    { value: "off", about: "allow normal sleep" },
+  ],
+};
+
+/** The efforts of the model the session runs; while that is unknown, every model's. */
+export function effortsOf(models: SessionModel[], model: string | null) {
+  const running = models.find((m) => m.name === model || m.id === model);
+  return running ? running.efforts : [...new Set(models.flatMap((m) => m.efforts))];
+}
+
+/** The values the argument of `/name` can take. */
+export function argumentChoices(name: string, { models, model }: ModelOffer): Choice[] {
+  const fixed = STATIC_CHOICES[name];
+  if (fixed) {
+    return fixed;
+  }
+  if (name === "model") {
+    return models.map((m) => ({ value: m.name, about: m.label === m.name ? "" : m.label }));
+  }
+  return effortsOf(models, model).map((value) => ({ value, about: "" }));
+}
+
+export function commonPrefix(values: string[]) {
+  const [first = ""] = values;
+  let { length } = first;
+  while (!values.every((value) => value.startsWith(first.slice(0, length)))) {
+    length -= 1;
+  }
+  return first.slice(0, length);
+}

@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, jest, spyOn, test } from "bun:test";
 import { copyFileSync, mkdirSync, renameSync, symlinkSync, utimesSync } from "node:fs";
 import path from "node:path";
 
@@ -8,6 +8,7 @@ import {
   readClaudeHistory,
   removeClaudeSession,
 } from "../src/providers/claude/catalog.ts";
+import { ClaudeSession } from "../src/providers/claude/session.ts";
 import {
   firstPrompt,
   linesToItems,
@@ -16,6 +17,7 @@ import {
 } from "../src/providers/claude/transcript.ts";
 import { parseReset } from "../src/providers/claude/usage.ts";
 import { tempHome } from "./fake-driver.ts";
+import { fakeCli, openOptions, Recorder, until } from "./fakes/harness.ts";
 
 const fixture = path.join(import.meta.dir, "fixtures", "claude-compacted.jsonl");
 const lines = parseLines(await Bun.file(fixture).text());
@@ -244,5 +246,29 @@ test("findSessionFile reuses cached paths from listClaude, isolates config dirs,
     expect(await findSessionFile([dirA], "s-cache")).toBeNull();
   } finally {
     scan.mockRestore();
+  }
+});
+
+test("a timed-out permission change ends Claude before another turn can run", async () => {
+  const cli = fakeCli("claude");
+  const recorder = new Recorder();
+  const session = new ClaudeSession(
+    openOptions({ id: "claude", provider: "claude" }),
+    recorder.sink,
+  );
+  try {
+    await until(() => recorder.events.some((e) => e.type === "meta" && e.effort === "high"));
+    jest.useFakeTimers();
+    const changing = session.configure({ permissions: "full" });
+    await Promise.resolve();
+    jest.advanceTimersByTime(30_001);
+    jest.useRealTimers();
+    await expect(changing).rejects.toThrow("control request timed out");
+    await until(() => recorder.events.some((e) => e.type === "exit"), 1000);
+    await expect(session.send({ text: "SETTINGS" })).rejects.toThrow("claude exited");
+  } finally {
+    jest.useRealTimers();
+    await session.close();
+    cli.remove();
   }
 });

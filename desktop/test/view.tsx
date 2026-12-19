@@ -81,7 +81,7 @@ async function branch(cwd: string) {
   return null;
 }
 
-createRoot(document.body).render(
+createRoot(document.querySelector("#root")!).render(
   <App
     api={{
       ...client,

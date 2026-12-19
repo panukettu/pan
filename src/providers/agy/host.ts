@@ -9,7 +9,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 
-import { stopProc } from "../../core/proc.ts";
+import { raceTimeout, stopProc } from "../../core/proc.ts";
 import { headlessEnv } from "../../shared/env.ts";
 import { VERSION } from "../../shared/version.ts";
 
@@ -25,6 +25,7 @@ export interface AcpListener {
 
 const CANCELLED: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
 const IDLE_MS = 60_000;
+const HANDSHAKE_MS = 30_000;
 
 const INITIALIZE: InitializeRequest = {
   protocolVersion: 1,
@@ -161,7 +162,11 @@ export class AgyHost {
 
   private async initialize(connection: ClientConnection, proc: Bun.Subprocess, gen: number) {
     try {
-      await connection.agent.request("initialize", INITIALIZE);
+      await raceTimeout(
+        connection.agent.request("initialize", INITIALIZE),
+        HANDSHAKE_MS,
+        "agy acp initialize timed out",
+      );
       if (gen !== this.generation) {
         throw new Error("agy host disposed");
       }

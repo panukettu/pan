@@ -135,6 +135,32 @@ export async function fetchBase(cwd: string) {
   await git(target.repo, ["fetch", "--quiet", target.parts[0], target.parts[1]], FETCH_TIMEOUT_MS);
 }
 
+async function rollbackCheckout({ repo, path, branch, baseCommit }: Worktree) {
+  const ref = `refs/heads/${branch}`;
+  if (existsSync(nodePath.join(path, ".git"))) {
+    const current = await git(path, ["symbolic-ref", "-q", "HEAD"]);
+    if (current.ok && current.out === ref) {
+      await git(repo, ["worktree", "remove", "--force", path]);
+    }
+  } else {
+    await git(repo, ["worktree", "prune"]);
+  }
+  await git(repo, ["update-ref", "-d", ref, baseCommit]);
+}
+
+async function checkoutNewBranch(tree: Worktree) {
+  const { repo, branch, path, cwd, baseCommit } = tree;
+  await gitOrThrow(repo, ["branch", branch, baseCommit]);
+  try {
+    await gitOrThrow(repo, ["worktree", "add", "-q", path, branch]);
+    mkdirSync(cwd, { recursive: true });
+    return tree;
+  } catch (error) {
+    await rollbackCheckout(tree);
+    throw error;
+  }
+}
+
 /**
  * A new branch `pan/<base>/<label>/<dd-mm>/<hh-mm>` off the current commit, checked out under
  * `<home>/worktrees/<repo>/`. Null outside a git repo or in one without commits: the session runs in place.
@@ -152,11 +178,9 @@ export async function createWorktree(spec: WorktreeSpec): Promise<Worktree | nul
     spec.reserved,
   );
   const path = worktreePath(spec.home, repo.out, branch);
-  await gitOrThrow(repo.out, ["worktree", "add", "-q", "-b", branch, path, head.out]);
   const prefix = await gitOrThrow(spec.cwd, ["rev-parse", "--show-prefix"]);
   const cwd = nodePath.join(path, prefix);
-  mkdirSync(cwd, { recursive: true });
-  return { repo: repo.out, path, cwd, branch, base, baseCommit: head.out };
+  return checkoutNewBranch({ repo: repo.out, path, cwd, branch, base, baseCommit: head.out });
 }
 
 /** `<home>/worktrees/<repo folder>/<branch without pan/, slashes as dashes>` */
@@ -324,19 +348,15 @@ async function restoreCommit(tree: Worktree) {
 
 /** Checks a removed worktree out again where it was, on its branch, or on a new one off current base. */
 export async function restoreWorktree(tree: Worktree): Promise<Worktree> {
-  let updated = tree;
   if (!existsSync(tree.path)) {
     await gitOrThrow(tree.repo, ["worktree", "prune"]);
-    if (await branchExists(tree.repo, tree.branch)) {
-      await gitOrThrow(tree.repo, ["worktree", "add", "-q", tree.path, tree.branch]);
-    } else {
-      const target = await restoreCommit(tree);
-      await gitOrThrow(tree.repo, ["worktree", "add", "-q", "-b", tree.branch, tree.path, target]);
-      updated = { ...tree, baseCommit: target };
+    if (!(await branchExists(tree.repo, tree.branch))) {
+      return checkoutNewBranch({ ...tree, baseCommit: await restoreCommit(tree) });
     }
+    await gitOrThrow(tree.repo, ["worktree", "add", "-q", tree.path, tree.branch]);
   }
   mkdirSync(tree.cwd, { recursive: true });
-  return updated;
+  return tree;
 }
 
 async function pruneOne(tree: Worktree): Promise<"removed" | "kept" | "skip"> {

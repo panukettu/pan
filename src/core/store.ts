@@ -180,15 +180,16 @@ function toMeta(r: MetaRow): SessionMeta {
 export class Store {
   private readonly db: Database;
   private readonly heartbeat: Timer;
+  private readonly leaseTimes = new Map<string, number>();
 
-  constructor(home: string) {
+  constructor(home: string, onLeaseLost?: (id: string) => void) {
     mkdirSync(home, { recursive: true });
     this.db = new Database(nodePath.join(home, "pan.db"), { create: true });
     this.db.exec(`pragma busy_timeout = ${BUSY_TIMEOUT_MS};`);
     this.db.exec("pragma journal_mode = wal;");
     this.db.exec(SCHEMA);
     this.migrate();
-    this.heartbeat = setInterval(() => this.refreshLeases(), LEASE_REFRESH_MS);
+    this.heartbeat = setInterval(() => this.refreshLeases(onLeaseLost), LEASE_REFRESH_MS);
     this.heartbeat.unref();
   }
 
@@ -246,6 +247,10 @@ export class Store {
     this.db.query("update sessions set parent_id = ?2 where parent_id = ?1").run(fromId, toId);
   }
 
+  setParent(id: string, parentId: string | null) {
+    this.db.query("update sessions set parent_id = ?2 where id = ?1").run(id, parentId);
+  }
+
   dropMeta(id: string) {
     this.db.query("delete from sessions where id = ?1").run(id);
   }
@@ -269,6 +274,7 @@ export class Store {
    * a stale lease (see `held`) is taken over.
    */
   claim(id: string, pid = process.pid): number | null {
+    const now = Date.now();
     const take = this.db.transaction(() => {
       const row = this.db
         .query<LeaseRow, [string]>("select pid, at from leases where id = ?1")
@@ -278,22 +284,68 @@ export class Store {
       }
       this.db
         .query("insert or replace into leases (id, pid, at) values (?1, ?2, ?3)")
-        .run(id, pid, Date.now());
+        .run(id, pid, now);
       return null;
     });
-    return take.immediate();
+    const holder = take.immediate();
+    if (holder === null && pid === process.pid) {
+      this.leaseTimes.set(id, now);
+    }
+    return holder;
+  }
+
+  hasLease(id: string) {
+    return this.leaseTimes.has(id);
   }
 
   unclaim(id: string, pid = process.pid) {
+    if (pid === process.pid && !this.leaseTimes.delete(id)) {
+      return;
+    }
     this.db.query("delete from leases where id = ?1 and pid = ?2").run(id, pid);
   }
 
-  private refreshLeases() {
-    this.db.query("update leases set at = ?1 where pid = ?2").run(Date.now(), process.pid);
+  private renewLeases(now: number) {
+    const renew = this.db.transaction(() => {
+      const update = this.db.query("update leases set at = ?1 where id = ?2 and pid = ?3");
+      const lost = new Set<string>();
+      for (const id of this.leaseTimes.keys()) {
+        if (update.run(now, id, process.pid).changes === 0) {
+          lost.add(id);
+        }
+      }
+      return lost;
+    });
+    try {
+      return renew.immediate();
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`pan: lease heartbeat failed: ${text}\n`);
+      return null;
+    }
+  }
+
+  private refreshLeases(onLeaseLost?: (id: string) => void) {
+    if (!this.leaseTimes.size) {
+      return;
+    }
+    const now = Date.now();
+    const lost = this.renewLeases(now);
+    for (const [id, at] of this.leaseTimes) {
+      if (lost ? lost.has(id) : Date.now() - at >= LEASE_STALE_MS) {
+        this.leaseTimes.delete(id);
+        onLeaseLost?.(id);
+      } else if (lost) {
+        this.leaseTimes.set(id, now);
+      }
+    }
   }
 
   unclaimAll(pid = process.pid) {
     this.db.query("delete from leases where pid = ?1").run(pid);
+    if (pid === process.pid) {
+      this.leaseTimes.clear();
+    }
   }
 
   /** An empty message or unknown context/model keeps what was seen before. */

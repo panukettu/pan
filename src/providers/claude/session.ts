@@ -80,10 +80,13 @@ const PERMISSION_FLAGS: Record<OpenOptions["permissions"], string[]> = {
   full: ["--dangerously-skip-permissions"],
 };
 
+const CONTROL_TIMEOUT_MS = 30_000;
+
 /** Control requests pan waits on; the CLI answers each with a `control_response`. */
 interface ControlWait {
   resolve: (response: Record<string, unknown>) => void;
   reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -251,9 +254,13 @@ export class ClaudeSession implements Handle {
   }
 
   async send(input: Input) {
+    const content = await userContent(input);
+    if (this.exited) {
+      throw new Error("claude exited");
+    }
     this.proc.write({
       type: "user",
-      message: { role: "user", content: await userContent(input) },
+      message: { role: "user", content },
       parent_tool_use_id: null,
     });
     this.sink({ type: "item", item: textItem("user", input.text) });
@@ -440,17 +447,27 @@ export class ClaudeSession implements Handle {
     }
     const id = this.control(request);
     return new Promise<Record<string, unknown>>((resolve, reject) => {
-      this.controls.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        this.controls.delete(id);
+        this.exited = true;
+        this.proc.proc.kill();
+        reject(new Error("claude control request timed out"));
+      }, CONTROL_TIMEOUT_MS);
+      this.controls.set(id, { resolve, reject, timer });
     });
   }
 
   private settle({ response }: SDKControlResponse) {
     const wait = this.controls.get(response.request_id);
+    if (!wait) {
+      return;
+    }
+    clearTimeout(wait.timer);
     this.controls.delete(response.request_id);
     if (response.subtype === "error") {
-      wait?.reject(new Error(response.error));
+      wait.reject(new Error(response.error));
     } else {
-      wait?.resolve(response.response ?? {});
+      wait.resolve(response.response ?? {});
     }
   }
 
@@ -459,6 +476,7 @@ export class ClaudeSession implements Handle {
     this.removeMcpConfig();
     const error = code ? clip(stderr || `claude exited with ${code}`, 400) : null;
     for (const wait of this.controls.values()) {
+      clearTimeout(wait.timer);
       wait.reject(new Error(error ?? "claude exited"));
     }
     this.controls.clear();

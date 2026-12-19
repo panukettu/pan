@@ -3,24 +3,67 @@ import { chromium, type Page } from "playwright-core";
 import { Pan } from "../../src/core/pan.ts";
 import { serve } from "../../src/server/server.ts";
 import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
+import config from "../electrobun.config.ts";
 import { keyStore } from "../keyfile.ts";
 
+const macOptionKeys = {
+  KeyJ: "∆",
+  KeyK: "˚",
+  KeyD: "∂",
+  KeyU: "Dead",
+  Digit8: "•",
+  Digit9: "ª",
+  Minus: "–",
+  Equal: "≠",
+  BracketLeft: "“",
+  BracketRight: "‘",
+  Backslash: "«",
+  Semicolon: "…",
+  Quote: "æ",
+  Comma: "≤",
+  Period: "≥",
+  Slash: "÷",
+  Backquote: "Dead",
+};
+
+export async function pressMacOpt(
+  page: Page,
+  code: keyof typeof macOptionKeys,
+  opts: Pick<KeyboardEventInit, "key" | "metaKey"> = {},
+) {
+  const init = {
+    code,
+    key: opts.key ?? macOptionKeys[code],
+    metaKey: opts.metaKey,
+    altKey: true,
+    bubbles: true,
+    cancelable: true,
+  };
+  await page.evaluate((event) => {
+    for (const type of ["keydown", "keyup"]) {
+      (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent(type, event));
+    }
+  }, init);
+}
+
 export async function serveView(keys: ReturnType<typeof keyStore>) {
-  const styles = await Promise.all(
-    ["style", "sidebar", "composer", "thread", "workflows", "files"].map(async (name) =>
-      Bun.file(import.meta.dir + "/../" + name + ".css").text(),
-    ),
+  const assets = Object.fromEntries(
+    Object.keys(config.build.copy).map((file) => [
+      file === "index.html" ? "/" : "/" + file,
+      new Response(Bun.file(import.meta.dir + "/../" + file)),
+    ]),
   );
   const bundle = await Bun.build({
     entrypoints: [import.meta.dir + "/view.tsx"],
     target: "browser",
+    define: config.build.views.desk.define,
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
   return Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     routes: {
-      "/pan.png": new Response(Bun.file(import.meta.dir + "/../pan.png")),
+      ...assets,
       "/keys": {
         GET: async () => Response.json(await keys.read()),
         POST: async (request) => {
@@ -31,14 +74,7 @@ export async function serveView(keys: ReturnType<typeof keyStore>) {
           }
         },
       },
-      "/": new Response(
-        '<link rel="stylesheet" href="/style.css"><body><script type="module" src="/view.js"></script>',
-        { headers: { "content-type": "text/html; charset=utf-8" } },
-      ),
-      "/style.css": new Response(styles.join("\n"), {
-        headers: { "content-type": "text/css; charset=utf-8" },
-      }),
-      "/view.js": new Response(bundle.outputs[0], {
+      "/index.js": new Response(bundle.outputs[0], {
         headers: { "content-type": "text/javascript; charset=utf-8" },
       }),
     },

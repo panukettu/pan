@@ -9,6 +9,7 @@ import type {
   SessionInfo,
   WorktreeMode,
 } from "../types.ts";
+import { statusOutput } from "./git.ts";
 
 export interface ContextSource {
   session: SessionInfo;
@@ -25,29 +26,16 @@ export interface ContextSource {
 const GIT_LINES = 40;
 const GIT_CHARS = 4000;
 
-/** Branch and short status of `cwd`, bounded; null when it isn't a git repo or git is unavailable. */
+/** Branch and short status of `cwd`, bounded; null when it isn't a git repo, git is unavailable or takes over 5s. */
 export async function gitSnapshot(cwd: string): Promise<string | null> {
-  if (!cwd) {
+  const text = cwd && (await statusOutput(cwd, "--short"));
+  const output = text?.trim();
+  if (!output) {
     return null;
   }
-  try {
-    const proc = Bun.spawn(
-      ["git", "--no-optional-locks", "-C", cwd, "status", "--short", "--branch"],
-      {
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-      },
-    );
-    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-    const lines = out.trim().split("\n");
-    const more = lines.length > GIT_LINES ? `\n… ${lines.length - GIT_LINES} more` : "";
-    return code === 0 && out.trim()
-      ? `${lines.slice(0, GIT_LINES).join("\n").slice(0, GIT_CHARS)}${more}`
-      : null;
-  } catch {
-    return null;
-  }
+  const lines = output.split("\n");
+  const more = lines.length > GIT_LINES ? `\n… ${lines.length - GIT_LINES} more` : "";
+  return `${lines.slice(0, GIT_LINES).join("\n").slice(0, GIT_CHARS)}${more}`;
 }
 
 function gitBlock(source: ContextSource) {

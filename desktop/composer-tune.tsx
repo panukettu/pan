@@ -1,19 +1,27 @@
-import { useId, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 
 import type {
   PermissionMode,
   Profile,
   SessionDetail,
   SessionInfo,
+  SessionModel,
   StartAgent,
 } from "../src/client/client.ts";
 import { contextPercent, modelName } from "../src/shared/format.ts";
+import { effortsOf } from "../src/shared/slash.ts";
 import { agentLabel, MODES } from "./composer-draft.ts";
-import { effortsOf } from "./composer-slash.ts";
 import { title, type Workspace } from "./desk.ts";
 import { Icon, Mark } from "./icons.tsx";
-
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 interface ModeProps {
   value: PermissionMode;
@@ -43,55 +51,68 @@ export function Mode({ value, onChange }: ModeProps) {
   );
 }
 
-function withSetting(agent: StartAgent, name: "model" | "effort", value: string): StartAgent {
-  const model = name === "model" ? value : agent.model;
-  const effort = name === "effort" ? value : agent.effort;
-  return { profile: agent.profile, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+interface Choice {
+  value: string;
+  label: string;
+}
+
+function optionRows(options: Choice[]) {
+  return options.map((option) => (
+    <option key={option.value} value={option.value}>
+      {option.label}
+    </option>
+  ));
 }
 
 interface FieldProps {
   name: "model" | "effort";
-  agent: StartAgent;
-  options: string[];
-  onChange: (agent: StartAgent) => void;
-  onClose: (event?: FocusEvent) => void;
+  value?: string;
+  options: Choice[];
+  manual: boolean;
+  onChange: (value: string) => void;
+  onBlur: (event: FocusEvent) => void;
+  onKeyDown: (event: KeyboardEvent) => void;
 }
 
-function Field({ name, agent, options, onChange, onClose }: FieldProps) {
+function Field({ name, value = "", options, manual, onChange, onBlur, onKeyDown }: FieldProps) {
   const id = useId();
+  const control = { "aria-label": name, value, onBlur, onKeyDown };
   return (
     <label className="tune-field">
       <span>{name}</span>
-      <input
-        aria-label={name}
-        list={id}
-        placeholder="default"
-        spellCheck={false}
-        value={agent[name] ?? ""}
-        onChange={(event) => onChange(withSetting(agent, name, event.target.value.trim()))}
-        onBlur={onClose}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === "Escape") {
-            event.preventDefault();
-            onClose();
-          }
-        }}
-      />
-      <datalist id={id}>
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </datalist>
+      {manual ? (
+        <>
+          <input
+            {...control}
+            list={id}
+            placeholder="default"
+            spellCheck={false}
+            onChange={(event) => onChange(event.target.value.trim())}
+          />
+          <datalist id={id}>{optionRows(options)}</datalist>
+        </>
+      ) : (
+        <select
+          {...control}
+          disabled={!options.length}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          <option value="">default</option>
+          {value && !options.some((option) => option.value === value) && (
+            <option value={value}>{value}</option>
+          )}
+          {optionRows(options)}
+        </select>
+      )}
     </label>
   );
 }
 
 interface TuneProps {
+  desk: Workspace;
+  profile: Profile;
   agent: StartAgent;
   trigger: RefObject<HTMLButtonElement | null>;
-  models: string[];
   onChange: (agent: StartAgent) => void;
   onClose: () => void;
 }
@@ -107,7 +128,6 @@ function followChip(panel: HTMLFieldSetElement, chip: HTMLElement, strip: HTMLEl
   chip.scrollIntoView({ block: "nearest", inline: "nearest" });
   panel.showPopover();
   place();
-  panel.querySelector("input")?.focus({ preventScroll: true });
   const observer = new ResizeObserver(place);
   observer.observe(chip);
   observer.observe(strip);
@@ -119,7 +139,18 @@ function followChip(panel: HTMLFieldSetElement, chip: HTMLElement, strip: HTMLEl
   };
 }
 
-function useTunePanel(trigger: TuneProps["trigger"]) {
+function dismissAway(panel: HTMLFieldSetElement, trigger: HTMLElement, onClose: () => void) {
+  const away = (event: Event) => {
+    const target = event.target instanceof Node ? event.target : null;
+    if (!panel.contains(target) && !trigger.contains(target)) {
+      onClose();
+    }
+  };
+  document.addEventListener("pointerdown", away, true);
+  return () => document.removeEventListener("pointerdown", away, true);
+}
+
+function useTunePanel({ trigger, onClose }: TuneProps, manual: boolean) {
   const box = useRef<HTMLFieldSetElement>(null);
   useLayoutEffect(() => {
     const panel = box.current;
@@ -127,49 +158,143 @@ function useTunePanel(trigger: TuneProps["trigger"]) {
     const strip = chip?.closest<HTMLElement>(".agents");
     return panel && chip && strip ? followChip(panel, chip, strip) : undefined;
   }, [trigger]);
-  return box;
-}
-
-function Tune({ agent, models, onChange, onClose, trigger }: TuneProps) {
-  const box = useTunePanel(trigger);
-  const close = (event?: FocusEvent) => {
-    if (!event) {
-      onClose();
-      trigger.current?.focus();
-    } else if (!box.current?.contains(event.relatedTarget)) {
+  useLayoutEffect(() => {
+    box.current?.querySelector<HTMLElement>("input, select")?.focus({ preventScroll: true });
+  }, [manual]);
+  useEffect(() => {
+    const panel = box.current;
+    const button = trigger.current;
+    return panel && button ? dismissAway(panel, button, onClose) : undefined;
+  }, [trigger, onClose]);
+  const onBlur = (event: FocusEvent) => {
+    if (event.relatedTarget && !box.current?.contains(event.relatedTarget)) {
       onClose();
     }
   };
-  const shared = { agent, onChange, onClose: close };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape" || (manual && event.key === "Enter")) {
+      event.preventDefault();
+      onClose();
+      trigger.current?.focus();
+    }
+  };
+  return { box, shared: { manual, onBlur, onKeyDown } };
+}
+
+/** The profile's catalog; null while it loads, empty when the host has none. */
+function useLaunchModels(desk: Workspace, profile: string) {
+  const [models, setModels] = useState<SessionModel[] | null>(null);
+  const { connection } = desk.snapshot();
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      let catalog: Record<string, SessionModel[]> = {};
+      try {
+        catalog = await desk.api.catalog();
+      } catch {
+        // Manual entry stays available when the host has no catalog.
+      }
+      if (active) {
+        setModels(catalog[profile] ?? []);
+      }
+    };
+    if (connection === "connected") {
+      void load();
+    }
+    return () => {
+      active = false;
+    };
+  }, [desk, profile, connection]);
+  return connection === "connected" ? models : [];
+}
+
+function modelChoices(models: SessionModel[], profile: Profile, sessions: SessionInfo[]) {
+  const choices = models.map((m) => ({ value: m.name, label: m.label || m.name }));
+  const known = new Set(models.flatMap((m) => [m.name, m.id]));
+  const seen = sessions.filter((s) => s.profile === profile.id).map((s) => s.model);
+  for (const value of new Set([profile.model, ...seen])) {
+    if (value && !known.has(value)) {
+      choices.push({ value, label: value });
+    }
+  }
+  return choices;
+}
+
+function launchAgent(
+  profile: Profile,
+  models: SessionModel[],
+  model?: string,
+  effort?: string,
+): StartAgent {
+  const agent: StartAgent = { profile: profile.id };
+  if (model) {
+    agent.model = model;
+  }
+  const efforts = effortsOf(models, agent.model ?? profile.model ?? null);
+  if (effort && (!models.length || efforts.includes(effort))) {
+    agent.effort = effort;
+  }
+  return agent;
+}
+
+function catalogName(models: SessionModel[], model?: string) {
+  return models.find((m) => m.name === model || m.id === model)?.name ?? model;
+}
+
+function useReconcile(models: SessionModel[] | null, { profile, agent, onChange }: TuneProps) {
+  useEffect(() => {
+    if (!models?.length) {
+      return;
+    }
+    const next = launchAgent(profile, models, catalogName(models, agent.model), agent.effort);
+    if (next.model !== agent.model || next.effort !== agent.effort) {
+      onChange(next);
+    }
+  }, [models, profile, agent, onChange]);
+}
+
+function Tune(props: TuneProps) {
+  const { desk, profile, agent, onChange } = props;
+  const loaded = useLaunchModels(desk, profile.id);
+  const models = loaded ?? [];
+  const { box, shared } = useTunePanel(props, loaded?.length === 0);
+  useReconcile(loaded, props);
+  const efforts = effortsOf(models, agent.model ?? profile.model ?? null);
   return (
     <fieldset className="tune" popover="manual" ref={box} aria-label={`${agent.profile} launch`}>
-      <Field name="model" options={models} {...shared} />
-      <Field name="effort" options={EFFORTS} {...shared} />
+      <Field
+        {...shared}
+        name="model"
+        value={agent.model}
+        options={modelChoices(models, profile, desk.snapshot().sessions)}
+        onChange={(model) => onChange(launchAgent(profile, models, model, agent.effort))}
+      />
+      <Field
+        {...shared}
+        name="effort"
+        value={agent.effort}
+        options={efforts.map((value) => ({ value, label: value }))}
+        onChange={(effort) => onChange(launchAgent(profile, models, agent.model, effort))}
+      />
     </fieldset>
   );
 }
 
-/** Models seen on this profile's sessions, and the one its config names. */
-function knownModels(profile: Profile, sessions: SessionInfo[]) {
-  const seen = sessions.filter((s) => s.profile === profile.id).map((s) => s.model);
-  return [...new Set([profile.model, ...seen].filter((model): model is string => Boolean(model)))];
-}
-
 interface ChipProps {
   profile: Profile;
-  sessions: SessionInfo[];
+  desk: Workspace;
   agents: StartAgent[];
   onChange: (agents: StartAgent[]) => void;
   tuning: boolean;
   onTuning: (open: boolean) => void;
 }
 
-interface TuningProps extends Pick<ChipProps, "sessions" | "profile" | "tuning" | "onTuning"> {
+interface TuningProps extends Pick<ChipProps, "desk" | "profile" | "tuning" | "onTuning"> {
   agent: StartAgent;
   update: (next: StartAgent) => void;
 }
 
-function Tuning({ profile, sessions, agent, update, tuning, onTuning }: TuningProps) {
+function Tuning({ profile, desk, agent, update, tuning, onTuning }: TuningProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const label = agentLabel(agent);
   return (
@@ -196,7 +321,8 @@ function Tuning({ profile, sessions, agent, update, tuning, onTuning }: TuningPr
         <Tune
           trigger={trigger}
           agent={agent}
-          models={knownModels(profile, sessions)}
+          desk={desk}
+          profile={profile}
           onChange={update}
           onClose={() => onTuning(false)}
         />
@@ -238,14 +364,14 @@ interface AgentsProps {
 }
 
 export function Agents({ desk, agents, onChange, tuning, onTuning }: AgentsProps) {
-  const { profiles, sessions } = desk.snapshot();
+  const { profiles } = desk.snapshot();
   return (
     <div className="agents" role="group" aria-label="profiles">
       {profiles.map((profile) => (
         <Chip
           key={profile.id}
           profile={profile}
-          sessions={sessions}
+          desk={desk}
           agents={agents}
           onChange={onChange}
           tuning={tuning === profile.id}
@@ -300,7 +426,7 @@ function Context({ session }: { session: SessionInfo }) {
 interface PickProps {
   label: string;
   value: string;
-  options: { value: string; label: string }[];
+  options: Choice[];
   onChange: (value: string) => void;
   selectRef?: RefObject<HTMLSelectElement | null>;
 }
@@ -318,11 +444,7 @@ function Pick({ label, value, options, onChange, selectRef }: PickProps) {
         onChange={(event) => onChange(event.target.value)}
       >
         {!known && <option value={value}>{shown || label}</option>}
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
+        {optionRows(options)}
       </select>
     </label>
   );

@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { Pan } from "../src/core/pan.ts";
-import { worktreeNotices } from "../src/core/worktree.ts";
+import { createWorktree, restoreWorktree, worktreeNotices } from "../src/core/worktree.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const home = tempHome();
@@ -31,12 +31,12 @@ function git(cwd: string, ...args: string[]) {
   return gitEnv(cwd, {}, ...args);
 }
 
-function makeRepo() {
-  mkdirSync(path.join(repo, "sub"), { recursive: true });
-  git(repo, "init", "-q", "-b", "main");
-  git(repo, "config", "commit.gpgsign", "false");
+function makeRepo(repoDir = repo) {
+  mkdirSync(path.join(repoDir, "sub"), { recursive: true });
+  git(repoDir, "init", "-q", "-b", "main");
+  git(repoDir, "config", "commit.gpgsign", "false");
   git(
-    repo,
+    repoDir,
     "-c",
     "user.name=t",
     "-c",
@@ -412,6 +412,52 @@ describe("worktree mode", () => {
     ]);
   });
 
+  test("a start whose later worktree fails leaves no earlier worktree or its branch behind", async () => {
+    const localHome = tempHome();
+    const localRepo = path.join(localHome, "repo");
+    mkdirSync(localRepo, { recursive: true });
+    git(localRepo, "init", "-q", "-b", "main");
+    git(
+      localRepo,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "init",
+    );
+    const localPan = new Pan({
+      config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "keep" }),
+      drivers: fakeDrivers().drivers,
+    });
+    const at = new Date(2026, 0, 1, 12, 0);
+    setSystemTime(at);
+    const blocker = path.join(localHome, "worktrees", "repo", "main-agy-01-01-12-00");
+    mkdirSync(blocker, { recursive: true });
+    await Bun.write(path.join(blocker, "taken"), "");
+    try {
+      const failed = localPan.start({
+        agents: [{ profile: "claude" }, { profile: "agy" }],
+        cwd: localRepo,
+        text: "hi",
+      });
+      await expect(failed).rejects.toThrow();
+      expect(git(localRepo, "branch", "--list", "pan/main/claude/*")).toBe("");
+      expect(git(localRepo, "branch", "--list", "pan/main/agy/*")).toBe("");
+      expect(existsSync(path.join(blocker, "taken"))).toBe(true);
+      expect(git(localRepo, "worktree", "list").split("\n")).toHaveLength(1);
+      expect(existsSync(path.join(localHome, "worktrees", "repo", "main-claude-01-01-12-00"))).toBe(
+        false,
+      );
+    } finally {
+      setSystemTime();
+      await localPan.dispose();
+    }
+  });
+
   test("releasing a worktree whose path is a prefix of a sibling worktree still removes it", async () => {
     const localHome = tempHome();
     const localRepo = path.join(localHome, "repo");
@@ -458,3 +504,80 @@ describe("worktree mode", () => {
     }
   });
 });
+
+function checkoutFixture() {
+  const home = tempHome();
+  const repo = path.join(home, "repo");
+  makeRepo(repo);
+  const spec = { home, cwd: repo, label: "worker", at: new Date(2026, 0, 1, 12, 0) };
+  const branch = "pan/main/worker/01-01/12-00";
+  const dir = path.join(home, "worktrees", "repo", "main-worker-01-01-12-00");
+  return { repo, spec, branch, dir };
+}
+
+test("a competing branch created just after the availability check survives a failed checkout", async () => {
+  const { repo, spec, branch } = checkoutFixture();
+  const wrapper = path.join(spec.home, "git");
+  const real = Bun.which("git");
+  await Bun.write(
+    wrapper,
+    `#!/bin/sh
+if [ "$3" = show-ref ]; then
+  "${real}" -C "$2" branch "${branch}" HEAD || exit 2
+  exit 1
+fi
+exec "${real}" "$@"
+`,
+  );
+  chmodSync(wrapper, 0o755);
+  const saved = process.env["PATH"] ?? "";
+  process.env["PATH"] = `${spec.home}:${saved}`;
+  try {
+    await expect(createWorktree(spec)).rejects.toThrow();
+  } finally {
+    process.env["PATH"] = saved;
+  }
+  expect(git(repo, "branch", "--list", branch)).toContain(branch);
+});
+
+test("a failed checkout hook keeps its new commit and leaves no registered worktree", async () => {
+  const { repo, spec, branch, dir } = checkoutFixture();
+  const hook = path.join(repo, ".git", "hooks", "post-checkout");
+  await Bun.write(
+    hook,
+    "#!/bin/sh\ngit -c user.name=t -c user.email=t@t commit -q --allow-empty -m saved\nexit 1\n",
+  );
+  chmodSync(hook, 0o755);
+  git(repo, "config", "core.hooksPath", path.dirname(hook));
+  await expect(createWorktree(spec)).rejects.toThrow();
+  expect(git(repo, "log", "-1", "--format=%s", branch)).toBe("saved");
+  expect(existsSync(dir)).toBe(false);
+  expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
+});
+
+for (const operation of ["create", "restore"]) {
+  test(`${operation} rolls back a new branch and checkout if its working folder is a file`, async () => {
+    const { repo, spec, branch, dir } = checkoutFixture();
+    const cwd = path.join(repo, "sub");
+    rmSync(cwd, { recursive: true });
+    await Bun.write(cwd, "tracked file");
+    git(repo, "add", "sub");
+    commitIn(repo);
+    rmSync(cwd);
+    mkdirSync(cwd);
+    const tree = {
+      repo,
+      branch,
+      path: dir,
+      cwd: path.join(dir, "sub"),
+      base: "main",
+      baseCommit: git(repo, "rev-parse", "HEAD"),
+    };
+    const checkout =
+      operation === "create" ? createWorktree({ ...spec, cwd }) : restoreWorktree(tree);
+    await expect(checkout).rejects.toThrow();
+    expect(existsSync(dir)).toBe(false);
+    expect(git(repo, "branch", "--list", branch)).toBe("");
+    expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
+  });
+}

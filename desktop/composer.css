@@ -32,22 +32,23 @@
   position: fixed;
   inset: auto;
   display: grid;
-  gap: 8px;
+  gap: 5px;
   min-width: 0;
-  width: min(320px, 100vw - 16px);
+  width: min(252px, 100vw - 16px);
+  height: fit-content;
   margin: 0;
-  padding: 10px 12px;
+  padding: 7px 9px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--side);
-  box-shadow: 0 14px 40px #0009;
+  box-shadow: 0 6px 20px #0007;
 }
 .tune-field {
   display: grid;
-  grid-template-columns: 7ch minmax(0, 1fr);
+  grid-template-columns: 6ch minmax(0, 1fr);
   gap: 8px;
   font:
-    clamp(12px, 0.875rem, 18px)/1.4 caption,
+    clamp(12px, 0.8125rem, 16px)/1.3 caption,
     var(--font);
   color: var(--dim);
 }
@@ -57,16 +58,23 @@
   color: var(--text);
   border-bottom: 1px solid var(--line);
 }
-.tune-field input {
+.tune-field :is(input, select) {
+  width: 100%;
   min-width: 0;
+  height: 2em;
   font-family: var(--font);
   color: var(--text);
   background: var(--hover);
-  padding: 6px 9px;
-  border-radius: 6px;
+  padding: 0 6px;
+  border-radius: 5px;
+  text-overflow: ellipsis;
 }
 .tune-field input:focus {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.tune-field select:disabled {
+  color: var(--dim);
+  cursor: default;
 }
 .folder-input:focus {
   border-bottom-color: var(--mint);
