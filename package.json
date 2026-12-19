@@ -1,6 +1,6 @@
 {
   "name": "pan",
-  "version": "0.21.2",
+  "version": "0.21.9",
   "private": true,
   "license": "MIT",
   "bin": {
