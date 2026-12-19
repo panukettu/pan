@@ -370,9 +370,13 @@ test("CodexSession.close bounds hung turn/interrupt and thread/unsubscribe RPCs"
   jest.useFakeTimers();
   try {
     const closing = session.close();
-    await Promise.resolve();
+    for (let i = 0; i < 8 && !methods.includes("turn/interrupt"); i++) {
+      await Promise.resolve();
+    }
     jest.advanceTimersByTime(2500);
-    await Promise.resolve();
+    for (let i = 0; i < 8 && !methods.includes("thread/unsubscribe"); i++) {
+      await Promise.resolve();
+    }
     jest.advanceTimersByTime(2500);
     await closing;
   } finally {
