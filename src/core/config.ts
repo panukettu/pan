@@ -304,6 +304,7 @@ const CHOICES: [keyof Settings, readonly unknown[]][] = [
   ["worktreeCleanup", WORKTREE_CLEANUPS],
   ["permissions", PERMISSION_MODES],
   ["img.provider", IMG_PROVIDERS],
+  ["panchestrator.permissions", [null, ...PERMISSION_MODES]],
   ["panchestrator.worktree", WORKTREE_MODES],
 ];
 
@@ -312,6 +313,7 @@ const COUNTS: (keyof Settings)[] = ["handoffChars", "consultChars", "panchestrat
 
 /** Keys that are a name when set. */
 const NAMES: (keyof Settings)[] = [
+  "img.aspectRatio",
   "panchestrator.model",
   "panchestrator.effort",
   "handyman.model",
@@ -374,12 +376,14 @@ export function hostSettings(config: Config): HostSettings {
     handoffChars,
     consultChars,
     "img.provider": config.img.provider,
+    "img.aspectRatio": config.img.aspectRatio ?? null,
     "handyman.profile": config.handyman.profile,
     "handyman.model": config.handyman.model ?? null,
     "handyman.effort": config.handyman.effort ?? null,
     "panchestrator.profile": config.panchestrator.profile,
     "panchestrator.model": config.panchestrator.model ?? null,
     "panchestrator.effort": config.panchestrator.effort ?? null,
+    "panchestrator.permissions": config.panchestrator.permissions ?? null,
     "panchestrator.maxAgents": config.panchestrator.maxAgents,
     "panchestrator.worktree": config.panchestrator.worktree,
   };
@@ -390,6 +394,8 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
   const { worktree, worktreeCleanup, permissions, askProfile, handoffChars, consultChars } =
     settings;
   const effort = settings["handyman.effort"];
+  const aspectRatio = settings["img.aspectRatio"];
+  const { aspectRatio: _dropped, ...imgBase } = config.img;
   return {
     ...config,
     worktree,
@@ -398,7 +404,11 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
     askProfile,
     handoffChars,
     consultChars,
-    img: { ...config.img, provider: settings["img.provider"] },
+    img: {
+      ...imgBase,
+      provider: settings["img.provider"],
+      ...(aspectRatio === null ? {} : { aspectRatio }),
+    },
     handyman: {
       profile: settings["handyman.profile"],
       model: settings["handyman.model"],

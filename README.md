@@ -159,9 +159,9 @@ Plain `pan` opens the host TUI (OpenTUI).
 - `/amphetamine [on|off]`: toggles keeping macOS awake via `caffeinate -dimsu`, and blocks lid-closed sleep via `pmset -a disablesleep 1/0` when a passwordless sudoers rule is configured. Sleep restores automatically on toggle-off or daemon exit/crash. Shows `⚡ awake` / `⚡ awake+lid` in the status line (CLI: `pan amphetamine [on|off|status]`).
 - `/settings` opens a panel in place of the transcript. Use ↑↓ to pick a row, ←→ to change it and esc to close. Changes apply immediately and are saved to `config.json`.
   - This machine controls `composerStyle`, `panLocation` and `listRefreshMs`. Host settings are read-only on a [remote host](#remote-host).
-  - The host controls `worktree`, `worktreeCleanup`, `permissions`, `askProfile`, `handoffChars`, `consultChars` and `img.provider`.
+  - The host controls `worktree`, `worktreeCleanup`, `permissions`, `askProfile`, `handoffChars`, `consultChars`, `img.provider` and `img.aspectRatio`.
   - `panchestrator` and `handyman` each have their own `profile`, `model` and `effort`. Changing profile resets both choices. Models come from the profile's last run. Choosing a model clears an unsupported effort. Choose `default` to let the profile decide.
-  - `panchestrator.maxAgents` and `panchestrator.worktree` control workers. Handyman settings apply to the next curation, prompt enhancement or handoff summary.
+  - `panchestrator.permissions`, `panchestrator.maxAgents` and `panchestrator.worktree` control orchestrator permissions and workers. Handyman settings apply to the next curation, prompt enhancement or handoff summary.
 - `/version`: shows TUI and host version.
 
 #### Prompts

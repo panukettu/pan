@@ -173,18 +173,34 @@ test("host settings change how the daemon starts worktrees", async () => {
     await page.keyboard.press("Meta+,");
     await page.getByRole("button", { name: "host", exact: true }).click();
     await page.getByLabel("new worktrees").click();
-    await page.getByLabel("clean up merged worktrees").click();
-    await page.getByLabel("clean up merged worktrees").waitFor();
+    await page.getByLabel("delete clean worktrees").click();
+    await page.getByLabel("delete clean worktrees").waitFor();
     await page.waitForFunction(() =>
-      document.querySelector("input[aria-label='clean up merged worktrees']:enabled:checked"),
+      document.querySelector("input[aria-label='delete clean worktrees']:enabled:checked"),
     );
-    expect(await pan.settings()).toMatchObject({ worktree: "worktree", worktreeCleanup: "delete" });
+    await page.getByLabel("image aspect ratio").selectOption("16:9");
+    await page.getByLabel("panchestrator permissions").selectOption("full");
+    await page.waitForFunction(
+      () =>
+        document.querySelector<HTMLSelectElement>("select[aria-label='panchestrator permissions']")
+          ?.value === "full" &&
+        !document.querySelector<HTMLSelectElement>("select[aria-label='panchestrator permissions']")
+          ?.disabled,
+    );
+    expect(await pan.settings()).toMatchObject({
+      worktree: "worktree",
+      worktreeCleanup: "delete",
+      "img.aspectRatio": "16:9",
+      "panchestrator.permissions": "full",
+    });
     await page.reload();
     await page.getByText("connected", { exact: true }).waitFor();
     await page.keyboard.press("Meta+,");
     await page.getByRole("button", { name: "host", exact: true }).click();
     expect(await page.getByLabel("new worktrees").isChecked()).toBe(true);
-    expect(await page.getByLabel("clean up merged worktrees").isChecked()).toBe(true);
+    expect(await page.getByLabel("delete clean worktrees").isChecked()).toBe(true);
+    expect(await page.getByLabel("image aspect ratio").inputValue()).toBe("16:9");
+    expect(await page.getByLabel("panchestrator permissions").inputValue()).toBe("full");
   });
 }, 15000);
 
@@ -625,7 +641,7 @@ test("large host labels wrap without colliding in a narrow window", async () => 
     await page.getByLabel("others font size").selectOption("24");
     await page.getByLabel("others line height").selectOption("2");
     await page.getByRole("button", { name: "host", exact: true }).click();
-    await page.getByLabel("clean up merged worktrees").waitFor();
+    await page.getByLabel("delete clean worktrees").waitFor();
     const clipped = await page
       .locator(".host-defaults label")
       .evaluateAll((labels) =>

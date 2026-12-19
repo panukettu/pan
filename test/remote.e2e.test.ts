@@ -135,7 +135,7 @@ mock.module("../src/native/remote.ts", () => ({
 mock.module("../src/tui/app.ts", () => ({
   TuiApp,
   runTui: async (client: PanClient, init: TuiInit) => {
-    const t = await createTestRenderer({ width: 140, height: 36, exitOnCtrlC: false });
+    const t = await createTestRenderer({ width: 140, height: 38, exitOnCtrlC: false });
     const run = new TuiApp(client, t.renderer, init, terminal).run();
     opening?.({ t, client, init });
     await run;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { tildify } from "../src/shared/format.ts";
-import { LIST_REFRESHES } from "../src/shared/settings.ts";
+import { LIST_REFRESHES, counts } from "../src/shared/settings.ts";
 import { Typography, Layout } from "./appearance.tsx";
 import { applyTheme, themes } from "./colors.ts";
 import type { Controls } from "./controls.ts";
@@ -73,14 +73,12 @@ function useAppearance() {
 }
 
 function Refresh({ desk }: Pick<SettingsProps, "desk">) {
+  const value = desk.snapshot().refreshMs;
   return (
     <label>
       session refresh
-      <select
-        value={desk.snapshot().refreshMs}
-        onChange={(event) => desk.setRefresh(Number(event.target.value))}
-      >
-        {LIST_REFRESHES.map((ms) => (
+      <select value={value} onChange={(event) => desk.setRefresh(Number(event.target.value))}>
+        {counts(LIST_REFRESHES, value).map((ms) => (
           <option key={ms} value={ms}>
             {ms ? `${ms / 1000}s` : "off"}
           </option>

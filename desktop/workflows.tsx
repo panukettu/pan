@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { isImgProvider, isPermissionMode } from "../src/shared/modes.ts";
+import { IMG_ASPECT_RATIOS, isImgProvider, isPermissionMode } from "../src/shared/modes.ts";
 import { useAction } from "./actions.ts";
 import { title, type Workspace } from "./desk.ts";
 import { Icon, Mark } from "./icons.tsx";
@@ -179,8 +179,8 @@ function ImageOptions() {
       <label>
         ratio
         <select name="ratio">
-          <option value="">default</option>
-          {["1:1", "3:2", "2:3", "16:9", "9:16"].map((ratio) => (
+          <option value="">host default</option>
+          {IMG_ASPECT_RATIOS.map((ratio) => (
             <option key={ratio}>{ratio}</option>
           ))}
         </select>

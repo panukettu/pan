@@ -11,6 +11,7 @@ import type {
 
 const PROVIDERS: readonly ProviderId[] = ["claude", "codex", "agy"];
 export const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
+export const IMG_ASPECT_RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"] as const;
 export const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
 export const COMPOSER_STYLES: readonly ComposerStyle[] = [
   "classic",

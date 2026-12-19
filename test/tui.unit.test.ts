@@ -167,12 +167,14 @@ describe("/settings steps", () => {
     handoffChars: 48_000,
     consultChars: 192_000,
     "img.provider": "agy",
+    "img.aspectRatio": null,
     "handyman.profile": "claude",
     "handyman.model": null,
     "handyman.effort": null,
     "panchestrator.profile": "claude",
     "panchestrator.model": null,
     "panchestrator.effort": "high",
+    "panchestrator.permissions": null,
     "panchestrator.maxAgents": 4,
     "panchestrator.worktree": "worktree",
   };
@@ -188,7 +190,7 @@ describe("/settings steps", () => {
     models,
     host: null,
   });
-  const MODEL_ROW = 11;
+  const MODEL_ROW = 12;
 
   test("a catalog model named default is left out: null already is the default", () => {
     const models = { claude: [model("default", ["high"]), model("opus", ["high", "max"])] };
@@ -198,6 +200,11 @@ describe("/settings steps", () => {
   test("a row with one choice changes nothing, so it resets nothing", () => {
     expect(steppedSetting(panel(MODEL_ROW, {}), 1)).toEqual({});
     expect(steppedSetting(panel(MODEL_ROW - 1, {}), 1)).toEqual({});
+  });
+
+  test("img.aspectRatio and panchestrator.permissions step cleanly from default", () => {
+    expect(steppedSetting(panel(10, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
+    expect(steppedSetting(panel(14, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
   });
 });
 

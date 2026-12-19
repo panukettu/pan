@@ -2760,7 +2760,7 @@ test("/settings changes the composer's style live, the host's worktree mode, and
 });
 
 test("/settings rows for the host's defaults take effect in the running host and the TUI", async () => {
-  const r = await rig(120, { height: 34 });
+  const r = await rig(120, { height: 38 });
   const pick = async (downs: number, shown: string) => {
     for (let i = 0; i < downs; i++) r.t.mockInput.pressArrow("down");
     r.t.mockInput.pressArrow("right");
@@ -2776,14 +2776,16 @@ test("/settings rows for the host's defaults take effect in the running host and
   await pick(1, "24000");
   await pick(1, "48000");
   await pick(1, "agy");
-  await pick(4, "6");
+  await pick(1, "1:1");
+  await pick(4, "ask");
+  await pick(1, "6");
   expect(r.pan.config).toMatchObject({
     permissions: "auto",
     askProfile: "agy",
     handoffChars: 24_000,
     consultChars: 48_000,
-    img: { provider: "agy", model: "x" },
-    panchestrator: { profile: "claude", maxAgents: 6, worktree: "worktree" },
+    img: { provider: "agy", model: "x", aspectRatio: "1:1" },
+    panchestrator: { profile: "claude", permissions: "ask", maxAgents: 6, worktree: "worktree" },
   });
   expect(r.patches).toEqual([
     { listRefreshMs: 0 },
@@ -2792,6 +2794,8 @@ test("/settings rows for the host's defaults take effect in the running host and
     { handoffChars: 24_000 },
     { consultChars: 48_000 },
     { "img.provider": "agy" },
+    { "img.aspectRatio": "1:1" },
+    { "panchestrator.permissions": "ask" },
     { "panchestrator.maxAgents": 6 },
   ]);
   r.t.mockInput.pressEscape();
@@ -2806,7 +2810,7 @@ test("/settings in a small terminal: each row is one line and the picked one sta
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("settings · ↑↓"), "the panel at its top");
-  for (let i = 0; i < 14; i++) r.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 16; i++) r.t.mockInput.pressArrow("down");
   const last = await r.until(
     (f) => /› panchestrator\.worktree +‹ worktree ›/u.test(f),
     "the last row",
@@ -2814,7 +2818,7 @@ test("/settings in a small terminal: each row is one line and the picked one sta
   expect(last).not.toContain("settings · ↑↓");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ none ›"), "the last row changed in view");
-  for (let i = 0; i < 14; i++) r.t.mockInput.pressArrow("up");
+  for (let i = 0; i < 16; i++) r.t.mockInput.pressArrow("up");
   const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
   expect(first).toContain("settings · ↑↓");
 });
@@ -2864,7 +2868,7 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.effort"), "the panel");
-  await step(11, "right", "fake-opus");
+  await step(12, "right", "fake-opus");
   await step(1, "right", "low");
   r.t.mockInput.pressArrow("up");
   const haiku = await step(0, "right", "fake-haiku");

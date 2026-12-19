@@ -1,5 +1,11 @@
 import type { HostSettings, ModelCatalogMap } from "../types.ts";
-import { IMG_PROVIDERS, PERMISSION_MODES, WORKTREE_CLEANUPS, WORKTREE_MODES } from "./modes.ts";
+import {
+  IMG_ASPECT_RATIOS,
+  IMG_PROVIDERS,
+  PERMISSION_MODES,
+  WORKTREE_CLEANUPS,
+  WORKTREE_MODES,
+} from "./modes.ts";
 
 export interface HostPanel {
   values: HostSettings;
@@ -53,7 +59,7 @@ function modelRows(role: Role): HostRow[] {
       about:
         role === "handyman"
           ? "the profile for curate, enhance and handoff summaries"
-          : "the profile opt+p launches",
+          : "the default panchestrator profile",
     },
     {
       key: model,
@@ -98,7 +104,17 @@ export const HOST_ROWS: HostRow[] = [
     about: "the transcript a consult carries, in characters",
   },
   { key: "img.provider", choices: () => IMG_PROVIDERS, about: "what /img generates with" },
+  {
+    key: "img.aspectRatio",
+    choices: ({ values }) => named([...IMG_ASPECT_RATIOS], values["img.aspectRatio"]),
+    about: "default aspect ratio for /img",
+  },
   ...modelRows("panchestrator"),
+  {
+    key: "panchestrator.permissions",
+    choices: () => [null, ...PERMISSION_MODES],
+    about: "permissions for panchestrator runs (default inherits permissions)",
+  },
   {
     key: "panchestrator.maxAgents",
     choices: ({ values }) => counts(MAX_AGENTS, values["panchestrator.maxAgents"]),

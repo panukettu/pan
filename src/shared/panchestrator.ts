@@ -1,13 +1,14 @@
 import type { HostSettings, PanchestratorConfig } from "../types.ts";
 
-/** The panchestrator config with the `/settings` values in; a null model or effort leaves it to the default. */
+/** The panchestrator config with the `/settings` values in; a null model, effort or permissions leaves it to the default. */
 export function panchestratorWith(
   base: PanchestratorConfig,
   settings: HostSettings,
 ): PanchestratorConfig {
-  const { permissions, allowedProfiles } = base;
+  const { allowedProfiles } = base;
   const model = settings["panchestrator.model"];
   const effort = settings["panchestrator.effort"];
+  const permissions = settings["panchestrator.permissions"];
   return {
     profile: settings["panchestrator.profile"],
     maxAgents: settings["panchestrator.maxAgents"],

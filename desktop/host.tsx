@@ -43,21 +43,46 @@ function Awake({ desk, report }: AwakeProps) {
 
 const names: Record<keyof HostSettings, string> = {
   worktree: "new worktrees",
-  worktreeCleanup: "clean up merged worktrees",
+  worktreeCleanup: "delete clean worktrees",
   permissions: "default permissions",
   askProfile: "ask profile",
   handoffChars: "handoff characters",
   consultChars: "consult characters",
   "img.provider": "image provider",
+  "img.aspectRatio": "image aspect ratio",
   "handyman.profile": "profile",
   "handyman.model": "model",
   "handyman.effort": "effort",
   "panchestrator.profile": "profile",
   "panchestrator.model": "model",
   "panchestrator.effort": "effort",
+  "panchestrator.permissions": "permissions",
   "panchestrator.maxAgents": "max agents",
   "panchestrator.worktree": "worker worktrees",
 };
+
+function modelLabel(
+  panel: HostPanel,
+  key: "panchestrator.model" | "handyman.model",
+  option: string,
+) {
+  const role = key.startsWith("panchestrator.") ? "panchestrator" : "handyman";
+  const list = panel.models[panel.values[`${role}.profile`]] ?? [];
+  return list.find((m) => m.name === option || m.id === option)?.label || option;
+}
+
+function optionLabel(panel: HostPanel, key: keyof HostSettings, option: string | number | null) {
+  if (typeof option === "number") {
+    return option.toLocaleString();
+  }
+  if (option === null) {
+    return "default";
+  }
+  if (key === "panchestrator.model" || key === "handyman.model") {
+    return modelLabel(panel, key, option);
+  }
+  return option;
+}
 
 interface FieldProps {
   panel: HostPanel;
@@ -116,7 +141,7 @@ function Field({ panel, row, disabled, save }: FieldProps) {
       >
         {choices.map((option) => (
           <option key={option ?? ""} value={option ?? ""}>
-            {typeof option === "number" ? option.toLocaleString() : (option ?? "default")}
+            {optionLabel(panel, key, option)}
           </option>
         ))}
       </select>
@@ -124,14 +149,22 @@ function Field({ panel, row, disabled, save }: FieldProps) {
   );
 }
 
+async function loadCatalog(desk: Workspace) {
+  try {
+    return await desk.api.catalog();
+  } catch {
+    return {};
+  }
+}
+
 function useHostDefaults(desk: Workspace, report: (error: string) => void) {
   const [models, setModels] = useState<ModelCatalogMap>({});
-  const { connection, remote } = desk.snapshot();
+  const { connection } = desk.snapshot();
   useEffect(() => {
     let active = true;
     const load = async () => {
       try {
-        const [catalog] = await Promise.all([remote ? {} : desk.api.catalog(), desk.settings()]);
+        const [catalog] = await Promise.all([loadCatalog(desk), desk.settings()]);
         if (active) {
           setModels(catalog);
         }
@@ -147,7 +180,7 @@ function useHostDefaults(desk: Workspace, report: (error: string) => void) {
     return () => {
       active = false;
     };
-  }, [desk, connection, report, remote]);
+  }, [desk, connection, report]);
   return models;
 }
 

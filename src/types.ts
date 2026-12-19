@@ -915,6 +915,8 @@ export type HostSettings = Pick<
   "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars" | "consultChars"
 > & {
   "img.provider": ImgProvider;
+  /** null: no fixed aspect ratio */
+  "img.aspectRatio": string | null;
   "handyman.profile": string;
   "handyman.model": string | null;
   "handyman.effort": string | null;
@@ -923,6 +925,8 @@ export type HostSettings = Pick<
   "panchestrator.model": string | null;
   /** null: the model's default effort */
   "panchestrator.effort": string | null;
+  /** null: inherit `permissions` */
+  "panchestrator.permissions": PermissionMode | null;
   "panchestrator.maxAgents": number;
   "panchestrator.worktree": WorktreeMode;
 };

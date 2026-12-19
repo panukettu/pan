@@ -111,12 +111,32 @@ describe("host defaults and paths over the websocket API", () => {
     await expect(client.settings({ "panchestrator.profile": "nobody" })).rejects.toThrow("nobody");
     await expect(client.settings({ "handyman.profile": "nobody" })).rejects.toThrow("nobody");
     await expect(client.settings({ "handyman.effort": 5 as never })).rejects.toThrow("a name");
-    const picked = { "panchestrator.model": "fake-opus", "panchestrator.effort": "max" };
+    const picked = {
+      "img.aspectRatio": "16:9",
+      "panchestrator.model": "fake-opus",
+      "panchestrator.effort": "max",
+      "panchestrator.permissions": "full" as const,
+    };
     expect(await client.settings(picked)).toMatchObject(picked);
-    expect(config.panchestrator).toMatchObject({ model: "fake-opus", effort: "max" });
-    const unset = { "panchestrator.model": null, "panchestrator.effort": null };
+    expect(config.img.aspectRatio).toBe("16:9");
+    expect(config.panchestrator).toMatchObject({
+      model: "fake-opus",
+      effort: "max",
+      permissions: "full",
+    });
+    const unset = {
+      "img.aspectRatio": null,
+      "panchestrator.model": null,
+      "panchestrator.effort": null,
+      "panchestrator.permissions": null,
+    };
     expect(await client.settings(unset)).toMatchObject(unset);
+    expect(config.img).not.toHaveProperty("aspectRatio");
     expect(config.panchestrator).not.toHaveProperty("model");
+    expect(config.panchestrator).not.toHaveProperty("permissions");
+    await expect(client.settings({ "panchestrator.permissions": "nope" as never })).rejects.toThrow(
+      "ask, auto, full",
+    );
     await expect(client.settings({ "panchestrator.model": 5 as never })).rejects.toThrow("a name");
     await expect(client.settings({ "panchestrator.maxAgents": 0 })).rejects.toThrow("maxAgents");
     expect(await client.settings(before)).toEqual(before);

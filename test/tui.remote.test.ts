@@ -574,7 +574,7 @@ describe("remote mode", () => {
   });
 
   test("/settings shows the host's defaults read-only and saves only layout keys", async () => {
-    const r = await rig(140, { height: 36 });
+    const r = await rig(140, { height: 38 });
     r.t.mockInput.pressKey("/");
     await r.t.mockInput.typeText("settings");
     r.t.mockInput.pressEnter();
