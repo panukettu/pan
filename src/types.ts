@@ -571,6 +571,14 @@ export interface PanApi {
   catalog: () => Promise<ModelCatalogMap>;
   /** typed answers about a state from TypeSafe's Jev (needs `TYPESAFE_API_KEY`) */
   classify: (req: ClassifyRequest) => Promise<ClassifyResult>;
+  /** web search via the configured primary provider (`web.provider`: Exa or Z.AI) with fallback */
+  webSearch: (req: WebSearchRequest, signal?: AbortSignal) => Promise<WebToolResult>;
+  /** fetch webpage content via the configured primary provider (`web.provider`: Exa or Z.AI) with fallback */
+  webReader: (req: WebReaderRequest, signal?: AbortSignal) => Promise<WebToolResult>;
+  /** tools discovered from configured `mcpServers` relays */
+  mcpTools: (signal?: AbortSignal) => Promise<McpRelayTool[]>;
+  /** invoke a tool on a configured `mcpServers` relay */
+  mcpCall: (req: McpRelayCallRequest, signal?: AbortSignal) => Promise<McpRelayCallResult>;
   version: () => Promise<string>;
 }
 
@@ -792,6 +800,82 @@ export interface ImgConfig {
   aspectRatio?: string;
 }
 
+/** `exa`: Exa MCP (`EXA_API_KEY`); `zai`: Z.AI Coding Plan MCP (`ZAI_API_KEY`). */
+export type WebProvider = "exa" | "zai";
+
+export interface WebConfig {
+  provider: WebProvider;
+}
+
+export type WebRecency = "oneDay" | "oneWeek" | "oneMonth" | "oneYear" | "noLimit";
+export type WebLocation = "us" | "cn";
+export type WebReturnFormat = "markdown" | "text";
+
+export interface WebSearchRequest {
+  query: string;
+  objective?: string;
+  numResults?: number;
+  domain?: string;
+  recency?: WebRecency;
+  location?: WebLocation;
+  provider?: WebProvider;
+}
+
+export interface WebReaderRequest {
+  urls: string[];
+  maxCharacters?: number;
+  offset?: number;
+  returnFormat?: WebReturnFormat;
+  provider?: WebProvider;
+}
+
+export interface WebToolResult {
+  provider: WebProvider;
+  text: string;
+}
+
+export interface HttpMcpRelay {
+  type: "http";
+  url: string;
+  headers?: Record<string, string>;
+}
+
+export interface StdioMcpRelay {
+  type: "stdio";
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+}
+
+export type McpRelayConfig = HttpMcpRelay | StdioMcpRelay;
+
+export interface McpContentBlock {
+  type: string;
+  text?: string;
+  [key: string]: unknown;
+}
+
+export interface McpRelayTool {
+  /** exposed name in pan's MCP server: `<server>__<tool>` */
+  name: string;
+  server: string;
+  tool: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface McpRelayCallRequest {
+  server: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface McpRelayCallResult {
+  content: McpContentBlock[];
+  isError?: boolean;
+}
+
 /** `none`: new sessions run in the folder they are started in; `worktree`: each in a git worktree of its own. */
 export type WorktreeMode = "none" | "worktree";
 
@@ -887,6 +971,9 @@ export interface Config {
   listRefreshMs: number;
   profiles: Profile[];
   img: ImgConfig;
+  web: WebConfig;
+  /** MCP servers pan relays to its sessions, by name; their tools show as `<name>__<tool>` */
+  mcpServers: Record<string, McpRelayConfig>;
   panchestrator: PanchestratorConfig;
   handyman: HandymanConfig;
   instructions: InstructionsConfig;
@@ -917,6 +1004,7 @@ export type HostSettings = Pick<
   "img.provider": ImgProvider;
   /** null: no fixed aspect ratio */
   "img.aspectRatio": string | null;
+  "web.provider": WebProvider;
   "handyman.profile": string;
   "handyman.model": string | null;
   "handyman.effort": string | null;

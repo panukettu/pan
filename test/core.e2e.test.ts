@@ -142,6 +142,17 @@ describe("host defaults and paths over the websocket API", () => {
     expect(await client.settings(before)).toEqual(before);
   });
 
+  test("web.provider defaults to exa and changes live; an unknown provider fails", async () => {
+    const before = await client.settings();
+    expect(before["web.provider"]).toBe("exa");
+    expect(await client.settings({ "web.provider": "zai" })).toMatchObject({
+      "web.provider": "zai",
+    });
+    expect(config.web).toEqual({ provider: "zai" });
+    await expect(client.settings({ "web.provider": "bing" as never })).rejects.toThrow("exa, zai");
+    expect(await client.settings(before)).toEqual(before);
+  });
+
   test("settings reads and changes other keys while askProfile names a profile that isn't loaded", async () => {
     const asked = config.askProfile;
     config.askProfile = "zai";

@@ -33,6 +33,8 @@ function actions(request: Requests) {
     reveal: async (input) => request.reveal(input, noDeadline),
     openTarget: async (input) => request.openTarget(input, noDeadline),
     classify: async (input) => request.classify(input, noDeadline),
+    webSearch: async (input) => request.webSearch(input, noDeadline),
+    webReader: async (input) => request.webReader(input, noDeadline),
     pruneWorktrees: async () => request.pruneWorktrees(undefined, noDeadline),
     interrupt: async (...args) => request.interrupt(args, noDeadline),
   } satisfies Partial<DesktopApi>;

@@ -48,10 +48,27 @@ const METHOD_NOT_FOUND = -32_601;
 const ENCODER = new TextEncoder();
 const KEEPALIVE = ENCODER.encode(": keepalive\n\n");
 
-function toolList() {
-  return {
-    tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
-  };
+const BUILTIN_NAMES = new Set(TOOLS.map((t) => t.name));
+
+async function toolList(_params: Params, ctx: ToolContext) {
+  const builtin = TOOLS.map(({ name, description, inputSchema }) => ({
+    name,
+    description,
+    inputSchema,
+  }));
+  const upstream = await ctx.api.mcpTools(ctx.signal);
+  const relayed = upstream
+    .filter((tool) => !BUILTIN_NAMES.has(tool.name))
+    .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+  return { tools: [...builtin, ...relayed] };
+}
+
+function splitRelayTool(name: string) {
+  const at = name.indexOf("__");
+  if (at <= 0 || at + 2 >= name.length) {
+    return null;
+  }
+  return { server: name.slice(0, at), tool: name.slice(at + 2) };
 }
 
 async function initialize(params: Params) {
@@ -65,13 +82,21 @@ async function initialize(params: Params) {
   });
 }
 
+async function runTool(name: string, args: Record<string, unknown>, ctx: ToolContext) {
+  const tool = TOOLS.find((t) => t.name === name);
+  if (tool) {
+    return { content: [{ type: "text", text: await tool.run(ctx, args) }] };
+  }
+  const relay = splitRelayTool(name);
+  if (relay) {
+    return ctx.api.mcpCall({ ...relay, arguments: args }, ctx.signal);
+  }
+  throw new Error(`unknown tool ${name}`);
+}
+
 async function callTool(params: Params, ctx: ToolContext) {
-  const tool = TOOLS.find((t) => t.name === params?.name);
   try {
-    if (!tool) {
-      throw new Error(`unknown tool ${params?.name}`);
-    }
-    return { content: [{ type: "text", text: await tool.run(ctx, params?.arguments ?? {}) }] };
+    return await runTool(params?.name ?? "", params?.arguments ?? {}, ctx);
   } catch (error) {
     return {
       content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
@@ -83,7 +108,7 @@ async function callTool(params: Params, ctx: ToolContext) {
 const METHODS = new Map<string, (params: Params, ctx: ToolContext) => Promise<unknown>>([
   ["initialize", initialize],
   ["ping", async () => Promise.resolve({})],
-  ["tools/list", async () => Promise.resolve(toolList())],
+  ["tools/list", toolList],
   ["tools/call", callTool],
 ]);
 

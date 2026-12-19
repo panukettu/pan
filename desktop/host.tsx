@@ -50,6 +50,7 @@ const names: Record<keyof HostSettings, string> = {
   consultChars: "consult characters",
   "img.provider": "image provider",
   "img.aspectRatio": "image aspect ratio",
+  "web.provider": "web search provider",
   "handyman.profile": "profile",
   "handyman.model": "model",
   "handyman.effort": "effort",

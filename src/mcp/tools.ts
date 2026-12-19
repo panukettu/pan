@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { expandAll } from "../shared/modes.ts";
+import { expandAll, isWebProvider, WEB_PROVIDERS } from "../shared/modes.ts";
 import { questionsOf } from "../shared/questions.ts";
 import { renderTranscript } from "../shared/text.ts";
 import { wire } from "../shared/wire.ts";
@@ -11,6 +11,10 @@ import type {
   StartAgent,
   WaitEntry,
   WaitMode,
+  WebLocation,
+  WebProvider,
+  WebRecency,
+  WebReturnFormat,
   WorktreeMode,
 } from "../types.ts";
 
@@ -264,6 +268,110 @@ async function classify(ctx: ToolContext, args: Record<string, unknown>) {
   return JSON.stringify(result);
 }
 
+const WEB_RECENCIES: readonly WebRecency[] = [
+  "oneDay",
+  "oneWeek",
+  "oneMonth",
+  "oneYear",
+  "noLimit",
+];
+const WEB_LOCATIONS: readonly WebLocation[] = ["us", "cn"];
+const WEB_FORMATS: readonly WebReturnFormat[] = ["markdown", "text"];
+
+function enumOf<T extends string>(
+  value: unknown,
+  choices: readonly T[],
+  label: string,
+): T | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const found = typeof value === "string" ? choices.find((choice) => choice === value) : undefined;
+  if (!found) {
+    throw new Error(`unknown ${label} ${JSON.stringify(value)} (${choices.join(", ")})`);
+  }
+  return found;
+}
+
+function optionalInt(value: unknown, label: string, min: number) {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
+    throw new Error(`${label} must be an integer >= ${min}`);
+  }
+  return value;
+}
+
+function webProviderOf(value: unknown): WebProvider | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value === "string" && isWebProvider(value)) {
+    return value;
+  }
+  throw new Error(`unknown provider ${JSON.stringify(value)} (${WEB_PROVIDERS.join(", ")})`);
+}
+
+async function webSearch(ctx: ToolContext, args: Record<string, unknown>) {
+  const objective = str(args["objective"]);
+  const domain = str(args["domain"]);
+  const numResults = optionalInt(args["num_results"], "num_results", 1);
+  const recency = enumOf(args["recency"], WEB_RECENCIES, "recency");
+  const location = enumOf(args["location"], WEB_LOCATIONS, "location");
+  const provider = webProviderOf(args["provider"]);
+  const result = await ctx.api.webSearch(
+    {
+      query: str(args["query"]),
+      ...(objective ? { objective } : {}),
+      ...(numResults === undefined ? {} : { numResults }),
+      ...(domain ? { domain } : {}),
+      ...(recency ? { recency } : {}),
+      ...(location ? { location } : {}),
+      ...(provider ? { provider } : {}),
+    },
+    ctx.signal,
+  );
+  return result.text;
+}
+
+function urlListOf(value: unknown) {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || !item.trim())) {
+    throw new Error("urls must be an array of non-empty strings");
+  }
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function readerUrls(args: Record<string, unknown>) {
+  const raw = args["url"];
+  if (raw !== undefined && raw !== null && (typeof raw !== "string" || !raw.trim())) {
+    throw new Error("url must be a non-empty string");
+  }
+  const list = urlListOf(args["urls"]);
+  return typeof raw === "string" ? [raw, ...list] : list;
+}
+
+async function webReader(ctx: ToolContext, args: Record<string, unknown>) {
+  const maxCharacters = optionalInt(args["max_characters"], "max_characters", 1);
+  const offset = optionalInt(args["offset"], "offset", 0);
+  const returnFormat = enumOf(args["return_format"], WEB_FORMATS, "return_format");
+  const provider = webProviderOf(args["provider"]);
+  const result = await ctx.api.webReader(
+    {
+      urls: readerUrls(args),
+      ...(maxCharacters === undefined ? {} : { maxCharacters }),
+      ...(offset === undefined ? {} : { offset }),
+      ...(returnFormat ? { returnFormat } : {}),
+      ...(provider ? { provider } : {}),
+    },
+    ctx.signal,
+  );
+  return result.text;
+}
+
 /** TypeSafe's text: a string, or structured parts. */
 const TEXT_ANY = [{ type: "string" }, { type: "object" }, { type: "array", items: {} }];
 const TEXT_PROP = { anyOf: [...TEXT_ANY, { type: "null" }] };
@@ -461,5 +569,78 @@ export const TOOLS: ToolDef[] = [
       required: ["state", "questions"],
     },
     run: classify,
+  },
+  {
+    name: "web_search",
+    description:
+      "Search the web using pan's configured primary provider (Exa or Z.AI, set in `web.provider`, falling back to the other when configured).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 1, description: "Search query." },
+        objective: {
+          type: "string",
+          description: "Goal for this search turn (Exa; defaults to query).",
+        },
+        num_results: { type: "integer", minimum: 1, description: "Number of results (Exa)." },
+        domain: { type: "string", description: "Limit results to a domain (Z.AI)." },
+        recency: {
+          type: "string",
+          enum: [...WEB_RECENCIES],
+          description: "Time range filter (Z.AI).",
+        },
+        location: {
+          type: "string",
+          enum: [...WEB_LOCATIONS],
+          description: "Search region (Z.AI, default us).",
+        },
+        provider: {
+          type: "string",
+          enum: [...WEB_PROVIDERS],
+          description: "Override the configured primary provider without fallback.",
+        },
+      },
+      required: ["query"],
+    },
+    run: webSearch,
+  },
+  {
+    name: "web_reader",
+    description:
+      "Fetch and extract clean webpage content from one or more URLs using pan's configured primary provider (Exa or Z.AI, set in `web.provider`, falling back to the other when configured).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: { type: "string", minLength: 1, description: "Single URL to read." },
+        urls: {
+          type: "array",
+          minItems: 1,
+          items: { type: "string", minLength: 1 },
+          description: "One or more URLs to read.",
+        },
+        max_characters: {
+          type: "integer",
+          minimum: 1,
+          description: "Maximum characters per page (Exa).",
+        },
+        offset: {
+          type: "integer",
+          minimum: 0,
+          description: "Character offset to continue reading from (Exa).",
+        },
+        return_format: {
+          type: "string",
+          enum: [...WEB_FORMATS],
+          description: "Output format (Z.AI, default markdown).",
+        },
+        provider: {
+          type: "string",
+          enum: [...WEB_PROVIDERS],
+          description: "Override the configured primary provider without fallback.",
+        },
+      },
+      anyOf: [{ required: ["url"] }, { required: ["urls"] }],
+    },
+    run: webReader,
   },
 ];

@@ -5,12 +5,14 @@ import type {
   PermissionMode,
   ProviderId,
   StartAgent,
+  WebProvider,
   WorktreeCleanup,
   WorktreeMode,
 } from "../types.ts";
 
 const PROVIDERS: readonly ProviderId[] = ["claude", "codex", "agy"];
 export const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
+export const WEB_PROVIDERS: readonly WebProvider[] = ["exa", "zai"];
 export const IMG_ASPECT_RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"] as const;
 export const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
 export const COMPOSER_STYLES: readonly ComposerStyle[] = [
@@ -33,6 +35,10 @@ export function isProvider(value: string): value is ProviderId {
 
 export function isImgProvider(value: string): value is ImgProvider {
   return IMG_PROVIDERS.some((p) => p === value);
+}
+
+export function isWebProvider(value: string): value is WebProvider {
+  return WEB_PROVIDERS.some((p) => p === value);
 }
 
 export function isPermissionMode(value: string): value is PermissionMode {

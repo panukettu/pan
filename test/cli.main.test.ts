@@ -120,6 +120,8 @@ describe("pan CLI", () => {
         selected: "#2e3452",
       },
       profiles: [],
+      web: { provider: "exa" },
+      mcpServers: {},
     });
     expect(existsSync(file)).toBe(false);
     await Bun.write(
@@ -159,6 +161,31 @@ describe("pan CLI", () => {
       const shown = await cli(["config"], home);
       expect(shown.code).not.toBe(0);
       expect(shown.stderr).toContain("composerStyle must be one of classic, docked,");
+    }
+  });
+
+  test("`config` keeps valid http and stdio mcpServers and fails on a bad name or entry", async () => {
+    const mcpServers = {
+      docs: { type: "http", url: "https://docs.example/mcp", headers: { "x-key": "$KEY" } },
+      "local_tool-1": { type: "stdio", command: "tool", args: ["--mcp"], env: {}, cwd: "/work" },
+    };
+    const home = tempHome();
+    await Bun.write(path.join(home, "config.json"), JSON.stringify({ mcpServers }));
+    const shown = await cli(["config"], home);
+    expect(JSON.parse(shown.stdout).mcpServers).toEqual(mcpServers);
+    const bad = [
+      [{ pan: { type: "http", url: "https://x" } }, '"pan"'],
+      [{ a__b: { type: "http", url: "https://x" } }, '"a__b"'],
+      [{ web: { type: "http" } }, "mcpServers.web.url must be an http(s) URL"],
+      [{ run: { type: "stdio", args: [] } }, "mcpServers.run.command must be a non-empty string"],
+      [{ run: { type: "sse", url: "https://x" } }, 'type "http" or "stdio"'],
+      [[], "mcpServers must be an object"],
+    ];
+    for (const [servers, message] of bad) {
+      await Bun.write(path.join(home, "config.json"), JSON.stringify({ mcpServers: servers }));
+      const failed = await cli(["config"], home);
+      expect(failed.code).not.toBe(0);
+      expect(failed.stderr).toContain(String(message));
     }
   });
 
@@ -430,6 +457,76 @@ describe("pan CLI", () => {
     expect(parsed.handyman).toEqual({ profile: "claude", model: "claude-sonnet-5-5" });
     const schema = await Bun.file(SCHEMA).json();
     expect(schema.properties).toHaveProperty("handyman");
+  });
+
+  test("`config` masks literal mcpServers secrets while preserving env refs and rejects invalid configs", async () => {
+    const home = tempHome();
+    await Bun.write(
+      path.join(home, "config.json"),
+      JSON.stringify({
+        mcpServers: {
+          remote: {
+            type: "http",
+            url: "https://user:pass123@mcp.example.com/mcp?apiKey=secret123&ref=$MY_REF",
+            headers: {
+              Authorization: "Bearer $ZAI_API_KEY",
+              "x-api-key": "literal-key",
+            },
+          },
+          local: {
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "example-mcp"],
+            env: { TOKEN: "literal-token", REF: "$MY_TOKEN" },
+          },
+        },
+      }),
+    );
+    const shown = await cli(["config"], home);
+    expect(shown.code).toBe(0);
+    const parsed = JSON.parse(shown.stdout);
+    expect(parsed.mcpServers).toEqual({
+      remote: {
+        type: "http",
+        url: "https://***:***@mcp.example.com/mcp?apiKey=***&ref=$MY_REF",
+        headers: {
+          Authorization: "Bearer $ZAI_API_KEY",
+          "x-api-key": "***",
+        },
+      },
+      local: {
+        type: "stdio",
+        command: "npx",
+        args: ["-y", "example-mcp"],
+        env: { TOKEN: "***", REF: "$MY_TOKEN" },
+      },
+    });
+
+    const badCases: [object, string][] = [
+      [{ web: "zai" }, "web must be an object"],
+      [{ web: { provider: "exa", extra: true } }, "unknown web.extra"],
+      [{ mcpServers: { foo_: { type: "http", url: "https://a.test" } } }, 'mcpServers name "foo_"'],
+      [
+        { mcpServers: { bad: { type: "http", url: "https://a.test", env: { A: "1" } } } },
+        "unknown mcpServers.bad.env",
+      ],
+      [
+        {
+          mcpServers: {
+            bad: { type: "http", url: "https://a.test", headers: { "bad header": "top-secret" } },
+          },
+        },
+        "mcpServers.bad.headers",
+      ],
+    ];
+    for (const [cfg, expected] of badCases) {
+      const badHome = tempHome();
+      await Bun.write(path.join(badHome, "config.json"), JSON.stringify(cfg));
+      const res = await cli(["config"], badHome);
+      expect(res.code).toBe(1);
+      expect(res.stderr).toContain(expected);
+      expect(res.stderr).not.toContain("top-secret");
+    }
   });
 });
 

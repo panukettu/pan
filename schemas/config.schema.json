@@ -158,6 +158,81 @@
         }
       }
     },
+    "web": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Web search and reading (web_search, web_reader).",
+      "properties": {
+        "provider": {
+          "enum": ["exa", "zai"],
+          "default": "exa",
+          "description": "\"exa\" uses the Exa MCP (EXA_API_KEY); \"zai\" uses the Z.AI Coding Plan MCP (ZAI_API_KEY)."
+        }
+      }
+    },
+    "mcpServers": {
+      "type": "object",
+      "description": "MCP servers pan relays to its sessions, by name; their tools show as `<name>__<tool>`.",
+      "propertyNames": {
+        "pattern": "^(?!pan$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]|_(?!_))*[A-Za-z0-9]|[A-Za-z0-9])$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "url"],
+            "properties": {
+              "type": {
+                "const": "http"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Request headers."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "command"],
+            "properties": {
+              "type": {
+                "const": "stdio"
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables for the process."
+              },
+              "cwd": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
     "panchestrator": {
       "type": "object",
       "additionalProperties": false,

@@ -21,34 +21,60 @@ interface McpReply {
     protocolVersion?: string;
     instructions?: string;
     tools?: { name: string; inputSchema?: { properties?: Record<string, unknown> } }[];
-    content?: { text: string }[];
+    content?: { type?: string; text?: string }[];
+    isError?: boolean;
   };
   error?: { code: number };
 }
 
+const fakeClassifier = {
+  classify: async ({
+    questions,
+    model,
+  }: {
+    questions: Record<string, unknown>;
+    model?: string;
+  }) => ({
+    model: model ?? "jev-test",
+    answers: Object.fromEntries(
+      Object.keys(questions).map((name) => [name, { type: "noul" as const, noul: 0.75 }]),
+    ),
+    usage: { inputTokens: 3, outputTokens: 1 },
+  }),
+};
+
+const fakeWeb = {
+  search: async (
+    req: { query: string; objective?: string; provider?: "exa" | "zai" },
+    primary: "exa" | "zai",
+  ) => ({
+    provider: req.provider ?? primary,
+    text: `search:${req.provider ?? primary}:${req.query}:${req.objective ?? ""}`,
+  }),
+  read: async (req: { urls: string[]; provider?: "exa" | "zai" }, primary: "exa" | "zai") => ({
+    provider: req.provider ?? primary,
+    text: `read:${req.provider ?? primary}:${req.urls.join(",")}`,
+  }),
+  dispose: async () => undefined,
+};
+
 /** An in-process core with one running session, and that session's bridge token; `real` drivers replace fakes. */
-async function rig(real: Partial<Record<ProviderId, Driver>> = {}) {
+async function rig(
+  real: Partial<Record<ProviderId, Driver>> = {},
+  extra: Partial<ConstructorParameters<typeof Pan>[0]> = {},
+) {
   const { world, drivers } = fakeDrivers();
   const pan = new Pan({
     config: testConfig(tempHome()),
     drivers: { ...drivers, ...real },
-    classifier: {
-      classify: async ({ questions, model }) => {
-        const answers = Object.fromEntries(
-          Object.keys(questions).map((name) => [name, { type: "noul" as const, noul: 0.75 }]),
-        );
-        return Promise.resolve({
-          model: model ?? "jev-test",
-          answers,
-          usage: { inputTokens: 3, outputTokens: 1 },
-        });
-      },
-    },
+    classifier: fakeClassifier,
+    web: fakeWeb,
     bridge: (token) => ({
       url: "http://127.0.0.1:7433/mcp",
       headers: { "x-pan-session": token },
       instructions: "use pan",
     }),
+    ...extra,
   });
   // FAST: the source's own turn is over before a tool call starts, so it can't cancel an ask_agents consult.
   const started = await pan.start({
@@ -206,6 +232,8 @@ describe("MCP Streamable HTTP server", () => {
         state: "ship it",
         questions: { mood: { type: "choice", criteria: { positive: null, negative: null } } },
       }),
+      call(12, "web_search", { query: "bun mcp", objective: "docs" }),
+      call(13, "web_reader", { url: "https://example.com", urls: ["https://example.org"] }),
     ];
     const replies = (
       await Promise.all(requests.map(async (body) => (await send(handle, token, body)).replies))
@@ -223,7 +251,11 @@ describe("MCP Streamable HTTP server", () => {
       "interrupt_session",
       "release_session",
       "classify",
+      "web_search",
+      "web_reader",
     ]);
+    expect(text(12)).toBe("search:exa:bun mcp:docs");
+    expect(text(13)).toBe("read:exa:https://example.com,https://example.org");
     expect(text(10)).toStartWith("questions must name at least one");
     const tools = replies.find((r) => r.id === 1)?.result?.tools ?? [];
     const classifyProps = tools.find((t) => t.name === "classify")?.inputSchema?.properties;
@@ -406,6 +438,99 @@ describe("MCP Streamable HTTP server", () => {
       "application/json",
     );
     expect(badAgents.replies[0]?.result?.content?.[0]?.text).toContain("{profile");
+    await pan.dispose();
+  });
+
+  test("relays real configured HTTP MCP servers through /mcp and switches web.provider live", async () => {
+    using upstream = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        if (req.method === "DELETE") {
+          return new Response(null, { status: 204 });
+        }
+        const msg = wire<{
+          id?: number;
+          method: string;
+          params?: { name?: string; arguments?: Record<string, unknown> };
+        }>(await req.json());
+        if (msg.method === "initialize") {
+          return Response.json(
+            {
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: { protocolVersion: "2025-06-18", capabilities: {} },
+            },
+            { headers: { "mcp-session-id": "up-1" } },
+          );
+        }
+        if (msg.method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
+        if (msg.method === "tools/list") {
+          return Response.json({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              tools: [
+                { name: "lookup", description: "Look up docs", inputSchema: { type: "object" } },
+              ],
+            },
+          });
+        }
+        const q = String(msg.params?.arguments?.["q"] ?? "");
+        const isError = msg.params?.name === "fail";
+        return Response.json({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            content: [{ type: "text", text: isError ? "upstream boom" : `docs:${q}` }],
+            ...(isError ? { isError } : {}),
+          },
+        });
+      },
+    });
+    const config = testConfig(tempHome(), {
+      mcpServers: { docs: { type: "http", url: upstream.url.href } },
+    });
+    const { pan, token, handle } = await rig({}, { config });
+    const listed = await send(handle, token, rpc(1, "tools/list"), "application/json");
+    expect(listed.replies[0]?.result?.tools?.map((t) => t.name)).toContain("docs__lookup");
+    const ok = await send(
+      handle,
+      token,
+      call(2, "docs__lookup", { q: "relay" }),
+      "application/json",
+    );
+    expect(ok.replies[0]?.result).toEqual({ content: [{ type: "text", text: "docs:relay" }] });
+    const err = await send(handle, token, call(3, "docs__fail", {}), "application/json");
+    expect(err.replies[0]?.result).toEqual({
+      content: [{ type: "text", text: "upstream boom" }],
+      isError: true,
+    });
+    const missing = await send(handle, token, call(4, "nope__ping", {}), "application/json");
+    expect(missing.replies[0]?.result?.isError).toBe(true);
+    await pan.settings({ "web.provider": "zai" });
+    const zai = await send(
+      handle,
+      token,
+      call(5, "web_search", { query: "hello" }),
+      "application/json",
+    );
+    expect(zai.replies[0]?.result?.content?.[0]?.text).toBe("search:zai:hello:");
+    const badNum = await send(
+      handle,
+      token,
+      call(6, "web_search", { query: "hi", num_results: 0 }),
+      "application/json",
+    );
+    expect(badNum.replies[0]?.result?.isError).toBe(true);
+    const badUrls = await send(
+      handle,
+      token,
+      call(7, "web_reader", { urls: [123] }),
+      "application/json",
+    );
+    expect(badUrls.replies[0]?.result?.isError).toBe(true);
     await pan.dispose();
   });
 });

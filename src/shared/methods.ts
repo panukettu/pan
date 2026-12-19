@@ -41,6 +41,10 @@ const METHOD_SET = {
   pruneWorktrees: true,
   catalog: true,
   classify: true,
+  webSearch: true,
+  webReader: true,
+  mcpTools: true,
+  mcpCall: true,
   version: true,
 } satisfies Record<PanMethod, true>;
 

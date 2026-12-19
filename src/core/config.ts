@@ -9,6 +9,7 @@ import {
   IMG_PROVIDERS,
   PAN_LOCATIONS,
   PERMISSION_MODES,
+  WEB_PROVIDERS,
   WORKTREE_CLEANUPS,
   WORKTREE_MODES,
 } from "../shared/modes.ts";
@@ -20,14 +21,24 @@ import type {
   ImgConfig,
   InstructionsConfig,
   ImgProvider,
+  McpRelayConfig,
   PanchestratorConfig,
   Profile,
   SessionBackgrounds,
   Settings,
+  WebConfig,
 } from "../types.ts";
 
 /** The keys whose value is an object of its own, filled in key by key. */
-type Nested = "home" | "profiles" | "img" | "panchestrator" | "handyman" | "instructions";
+type Nested =
+  | "home"
+  | "profiles"
+  | "img"
+  | "web"
+  | "mcpServers"
+  | "panchestrator"
+  | "handyman"
+  | "instructions";
 
 type ConfigFile = Partial<Omit<Config, "home" | "profiles">> & { profiles?: Profile[] };
 
@@ -162,6 +173,8 @@ const DEFAULTS = {
 const IMG_PROVIDER: ImgProvider = "openrouter";
 const IMG_MODEL = "google/gemini-3.1-flash-image";
 
+const WEB_DEFAULTS: WebConfig = { provider: "exa" };
+
 const PANCHESTRATOR_DEFAULTS: PanchestratorConfig = {
   profile: "claude",
   maxAgents: 4,
@@ -202,6 +215,7 @@ export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
 const TRACKED_DEFAULTS = {
   ...DEFAULTS,
   img: { provider: IMG_PROVIDER, model: IMG_MODEL },
+  web: WEB_DEFAULTS,
   panchestrator: PANCHESTRATOR_DEFAULTS,
   handyman: HANDYMAN_DEFAULTS,
   instructions: INSTRUCTIONS_DEFAULTS,
@@ -213,6 +227,10 @@ function defaults(): Omit<Config, Nested> {
 
 function handymanDefaults(raw: Partial<HandymanConfig> | undefined): HandymanConfig {
   return { ...HANDYMAN_DEFAULTS, ...raw };
+}
+
+function webDefaults(raw: Partial<WebConfig> | undefined): WebConfig {
+  return { ...WEB_DEFAULTS, ...raw };
 }
 
 function instructionsDefaults(raw: Partial<InstructionsConfig> | undefined): InstructionsConfig {
@@ -304,6 +322,7 @@ const CHOICES: [keyof Settings, readonly unknown[]][] = [
   ["worktreeCleanup", WORKTREE_CLEANUPS],
   ["permissions", PERMISSION_MODES],
   ["img.provider", IMG_PROVIDERS],
+  ["web.provider", WEB_PROVIDERS],
   ["panchestrator.permissions", [null, ...PERMISSION_MODES]],
   ["panchestrator.worktree", WORKTREE_MODES],
 ];
@@ -355,14 +374,137 @@ function isName(value: unknown) {
   return value === null || typeof value === "string";
 }
 
+function isFilled(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isJson(value) && Object.values(value).every((v) => typeof v === "string");
+}
+
+function isStringList(value: unknown) {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+
+/** A field of an MCP relay entry: `ok` tells, `must` says it. */
+interface RelayField {
+  key: string;
+  ok: (value: unknown) => boolean;
+  must: string;
+  required: boolean;
+}
+
+const FILLED = "a non-empty string";
+const STRING_RECORD = "an object of strings";
+
+const SERVER_NAME = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]|_(?!_))*[A-Za-z0-9]|[A-Za-z0-9])$/u;
+const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
+const ENV_PLACEHOLDER = /\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)/gu;
+
+function isHttpUrl(value: unknown) {
+  if (!isFilled(value)) {
+    return false;
+  }
+  const sample = value.replaceAll(ENV_PLACEHOLDER, "x");
+  if (!URL.canParse(sample)) {
+    return false;
+  }
+  const { protocol } = new URL(sample);
+  return protocol === "http:" || protocol === "https:";
+}
+
+function isHeadersRecord(value: unknown) {
+  return isStringRecord(value) && Object.keys(value).every((header) => HEADER_NAME.test(header));
+}
+
+const RELAY_FIELDS: Record<McpRelayConfig["type"], RelayField[]> = {
+  http: [
+    { key: "url", ok: isHttpUrl, must: "an http(s) URL", required: true },
+    {
+      key: "headers",
+      ok: isHeadersRecord,
+      must: "an object of valid HTTP header names to strings",
+      required: false,
+    },
+  ],
+  stdio: [
+    { key: "command", ok: isFilled, must: FILLED, required: true },
+    { key: "args", ok: isStringList, must: "an array of strings", required: false },
+    { key: "env", ok: isStringRecord, must: STRING_RECORD, required: false },
+    { key: "cwd", ok: isFilled, must: FILLED, required: false },
+  ],
+};
+
+/** A relayed tool is `<server>__<tool>`, so server names start/end with alnum and hold no `__`; `pan` is pan's own. */
+function checkServerName(name: string) {
+  if (!SERVER_NAME.test(name) || name === "pan") {
+    throw new Error(
+      `mcpServers name ${JSON.stringify(name)} must start and end with a letter or digit, contain only letters, digits, _ or -, without "__", and not be "pan"`,
+    );
+  }
+}
+
+function relayFields(name: string, relay: unknown) {
+  const type = isJson(relay) ? relay["type"] : undefined;
+  if (type !== "http" && type !== "stdio") {
+    throw new Error(`mcpServers.${name} must be an object with type "http" or "stdio"`);
+  }
+  return RELAY_FIELDS[type];
+}
+
+function checkRelay(name: string, relay: Json) {
+  const fields = relayFields(name, relay);
+  const allowed = new Set(["type", ...fields.map((field) => field.key)]);
+  for (const key of Object.keys(relay)) {
+    if (!allowed.has(key)) {
+      throw new Error(`unknown mcpServers.${name}.${key}`);
+    }
+  }
+  for (const { key, ok, must, required } of fields) {
+    const value = relay[key];
+    if ((value !== undefined || required) && !ok(value)) {
+      throw new Error(`mcpServers.${name}.${key} must be ${must}`);
+    }
+  }
+}
+
+function checkWeb(value: unknown) {
+  if (value === undefined) {
+    return;
+  }
+  if (!isJson(value)) {
+    throw new Error("web must be an object");
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== "provider") {
+      throw new Error(`unknown web.${key}`);
+    }
+  }
+}
+
+function checkMcpServers(value: unknown) {
+  if (value === undefined) {
+    return;
+  }
+  if (!isJson(value)) {
+    throw new Error("mcpServers must be an object");
+  }
+  for (const [name, relay] of Object.entries(value)) {
+    checkServerName(name);
+    checkRelay(name, isJson(relay) ? relay : {});
+  }
+}
+
 /** Each of those the config (or a change to it) has must name one of its choices, be a count, or a name. */
 export function checkConfig(config: object) {
+  checkWeb(Reflect.get(config, "web"));
   for (const { key, ok, must } of RULES) {
     const value = valueAt(config, key);
     if (value !== undefined && !ok(value)) {
       throw new Error(`${key} must be ${must}, got ${JSON.stringify(value)}`);
     }
   }
+  checkMcpServers(Reflect.get(config, "mcpServers"));
 }
 
 /** The host's `/settings` values in the config. */
@@ -377,6 +519,7 @@ export function hostSettings(config: Config): HostSettings {
     consultChars,
     "img.provider": config.img.provider,
     "img.aspectRatio": config.img.aspectRatio ?? null,
+    "web.provider": config.web.provider,
     "handyman.profile": config.handyman.profile,
     "handyman.model": config.handyman.model ?? null,
     "handyman.effort": config.handyman.effort ?? null,
@@ -409,6 +552,7 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
       provider: settings["img.provider"],
       ...(aspectRatio === null ? {} : { aspectRatio }),
     },
+    web: { ...config.web, provider: settings["web.provider"] },
     handyman: {
       profile: settings["handyman.profile"],
       model: settings["handyman.model"],
@@ -429,6 +573,8 @@ export async function filledConfigFile() {
     ...defaults(),
     ...raw,
     img: imgDefaults(home, raw.img),
+    web: webDefaults(raw.web),
+    mcpServers: raw.mcpServers ?? {},
     panchestrator: panchestratorDefaults(raw.panchestrator),
     handyman: handymanDefaults(raw.handyman),
     instructions: instructionsDefaults(raw.instructions),
@@ -441,7 +587,8 @@ export async function loadConfig(): Promise<Config> {
   const home = panHome();
   const raw = await readConfigFile(home);
   checkConfig(raw);
-  const { profiles, img, panchestrator, handyman, instructions, filter, ...rest } = raw;
+  const { profiles, img, web, mcpServers, panchestrator, handyman, instructions, filter, ...rest } =
+    raw;
   return {
     ...defaults(),
     ...rest,
@@ -449,6 +596,8 @@ export async function loadConfig(): Promise<Config> {
     home,
     profiles: mergeProfiles(profiles ?? []),
     img: imgConfig(home, img),
+    web: webDefaults(web),
+    mcpServers: mcpServers ?? {},
     panchestrator: panchestratorDefaults(panchestrator),
     handyman: handymanDefaults(handyman),
     instructions: instructionsDefaults(instructions),

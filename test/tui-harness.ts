@@ -30,6 +30,8 @@ export function testConfig(home: string): Config {
       { id: "agy", provider: "agy" },
     ],
     img: { provider: "openrouter", model: "x", dir: home },
+    web: { provider: "exa" },
+    mcpServers: {},
     panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     handyman: { profile: "claude", model: "haiku" },
     instructions: { ...INSTRUCTIONS_DEFAULTS, curator: "Name this session." },

@@ -39,6 +39,7 @@ import type {
   InterruptOptions,
   Listener,
   McpBridge,
+  McpRelayCallRequest,
   NativeSession,
   OrchestrateRequest,
   OrchestratorPolicy,
@@ -59,6 +60,8 @@ import type {
   TerminalCommand,
   WaitEntry,
   WaitRequest,
+  WebReaderRequest,
+  WebSearchRequest,
   Worktree,
   WorktreeMode,
 } from "../types.ts";
@@ -86,6 +89,7 @@ import {
 } from "./img.ts";
 import { lastReply, latestMessage, notice } from "./items.ts";
 import { LiveSession } from "./live.ts";
+import { createMcpRelays, type McpRelayService } from "./mcp-client.ts";
 import { ModelCatalog } from "./model-catalog.ts";
 import { WorkerNotifier } from "./notify.ts";
 import {
@@ -120,6 +124,7 @@ import {
 import { Shell } from "./shell.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
+import { createWebService, type WebService } from "./web.ts";
 import {
   createWorktree,
   fetchBase,
@@ -172,6 +177,10 @@ export interface PanOptions {
   amphetamine?: AwakeOps;
   /** answers `classify` and picks curate's categories; TypeSafe's when `TYPESAFE_API_KEY` is set, unless given */
   classifier?: Classifier | null;
+  /** answers `webSearch` and `webReader`; Exa/Z.AI MCP clients by default */
+  web?: WebService;
+  /** configured upstream MCP server relays; built from `config.mcpServers` by default */
+  mcpRelays?: McpRelayService;
 }
 
 interface OpenSpec {
@@ -193,6 +202,27 @@ interface OpenSpec {
 
 function classifierOf({ classifier, config }: PanOptions) {
   return classifier === undefined ? envClassifier(config.classifierModel) : classifier;
+}
+
+function asSignal(value: unknown) {
+  return value instanceof AbortSignal ? value : undefined;
+}
+
+function driversOf({ drivers, config }: PanOptions): Record<ProviderId, Driver> {
+  if (drivers) {
+    return drivers;
+  }
+  const defaultAgy =
+    config.profiles.find((p) => p.id === "agy") ??
+    config.profiles.find((p) => p.provider === "agy");
+  const defaultCodex =
+    config.profiles.find((p) => p.id === "codex") ??
+    config.profiles.find((p) => p.provider === "codex");
+  return {
+    claude: claudeDriver(claudeDirs(config.profiles)),
+    codex: codexDriver(defaultCodex ? { profile: defaultCodex } : {}),
+    agy: agyDriver(defaultAgy ? { profile: defaultAgy } : {}),
+  };
 }
 
 /** What curate's category pick judges: the session, the categories it may join, and the handyman's new category. */
@@ -644,6 +674,8 @@ export class Pan implements PanClient {
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
   private readonly classifier: Classifier | null;
+  private readonly web: WebService;
+  private readonly relays: McpRelayService;
   private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
   private readonly providerLoads = new Map<ProviderId, Promise<SessionInfo[]>>();
   private disposed = false;
@@ -651,17 +683,7 @@ export class Pan implements PanClient {
   constructor(options: PanOptions) {
     this.config = options.config;
     this.store = new Store(options.config.home, (id) => this.onLeaseLost(id));
-    const defaultAgy =
-      options.config.profiles.find((p) => p.id === "agy") ??
-      options.config.profiles.find((p) => p.provider === "agy");
-    const defaultCodex =
-      options.config.profiles.find((p) => p.id === "codex") ??
-      options.config.profiles.find((p) => p.provider === "codex");
-    this.drivers = options.drivers ?? {
-      claude: claudeDriver(claudeDirs(options.config.profiles)),
-      codex: codexDriver(defaultCodex ? { profile: defaultCodex } : {}),
-      agy: agyDriver(defaultAgy ? { profile: defaultAgy } : {}),
-    };
+    this.drivers = driversOf(options);
     this.board = new UsageBoard(options.config.profiles, this.drivers);
     this.modelCatalog = new ModelCatalog(options.config.home);
     this.awake = new Amphetamine(
@@ -670,6 +692,8 @@ export class Pan implements PanClient {
     );
     this.bridge = options.config.bridge ? (options.bridge ?? null) : null;
     this.classifier = classifierOf(options);
+    this.web = options.web ?? createWebService();
+    this.relays = options.mcpRelays ?? createMcpRelays(options.config.mcpServers);
     this.notifier = new WorkerNotifier({
       liveOf: (id) => this.live.get(id),
       isClosing: (id) => this.closing.has(id),
@@ -978,6 +1002,26 @@ export class Pan implements PanClient {
       throw new Error("classify needs a state");
     }
     return this.classifier.classify({ ...req, questions: questionsOf(req.questions) });
+  }
+
+  async webSearch(req: WebSearchRequest, signal?: AbortSignal) {
+    this.refuseDisposed();
+    return this.web.search(req, this.config.web.provider, asSignal(signal));
+  }
+
+  async webReader(req: WebReaderRequest, signal?: AbortSignal) {
+    this.refuseDisposed();
+    return this.web.read(req, this.config.web.provider, asSignal(signal));
+  }
+
+  async mcpTools(signal?: AbortSignal) {
+    this.refuseDisposed();
+    return this.relays.listTools(asSignal(signal));
+  }
+
+  async mcpCall(req: McpRelayCallRequest, signal?: AbortSignal) {
+    this.refuseDisposed();
+    return this.relays.callTool(req, asSignal(signal));
   }
 
   private async runHandyman(prompt: string, cwd: string) {
@@ -1446,7 +1490,7 @@ export class Pan implements PanClient {
     }
     await Promise.allSettled([...this.shells.values()].map(async (shell) => shell.done));
     this.notifier.dispose();
-    await Promise.allSettled([this.awake.disable()]);
+    await Promise.allSettled([this.awake.disable(), this.web.dispose(), this.relays.dispose()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));
     await Promise.allSettled(Object.values(this.drivers).map(async (d) => d.dispose()));
     this.store.unclaimAll();

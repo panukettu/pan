@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { run, spawnLines } from "../src/core/proc.ts";
 import { Shell } from "../src/core/shell.ts";
-import { headlessEnv, terminalEnv } from "../src/shared/env.ts";
+import { expandEnvTemplate, headlessEnv, terminalEnv } from "../src/shared/env.ts";
 
 const REX = { REX_BLOCK: "block:1", REX_SERVER: "/tmp/rex.sock", REX_BIN_DIR: "/tmp/rex-bin" };
 const cwd = import.meta.dir;
@@ -54,4 +54,11 @@ describe("headless spawns started inside a Rex block", () => {
     expect(rexNames(result.stdout.split("\n"))).toEqual([]);
     expect(result.stdout).toContain(`HOME=${process.env["HOME"]}`);
   });
+});
+
+test("templates expand both reference forms once, leaving invalid references alone", () => {
+  const template = "$ROOT/${_path2}?token=$KEY&missing=${MISSING}&price=$3&bad=${not-valid}";
+  expect(expandEnvTemplate(template, { ROOT: "https://host", _path2: "mcp", KEY: "$OTHER" })).toBe(
+    "https://host/mcp?token=$OTHER&missing=&price=$3&bad=${not-valid}",
+  );
 });

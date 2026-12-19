@@ -20,7 +20,7 @@ interface Native {
   reveal: (path: string) => Promise<void>;
   openTarget: (target: OpenTarget) => Promise<void>;
 }
-type Actions = Omit<PanApi, "wait" | "terminal"> & Native;
+type Actions = Omit<PanApi, "wait" | "terminal" | "mcpTools" | "mcpCall"> & Native;
 export type DesktopApi = Actions & Pick<PanClient, "subscribe">;
 
 export type PromptTarget = Pick<PendingPrompt, "id" | "sessionId" | "at">;

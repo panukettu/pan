@@ -5,7 +5,7 @@ import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { wsUrl } from "../client/client.ts";
 import { configPath, filledConfigFile, loadConfig } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
-import { editorArgv, maskedProfile, terminalEnv } from "../shared/env.ts";
+import { editorArgv, maskedMcpServers, maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
 import { isImgProvider, isPermissionMode, isProvider, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
@@ -757,7 +757,11 @@ const configCmd: Command = {
       return;
     }
     const { path, exists, content } = await filledConfigFile();
-    const shown = { ...content, profiles: content.profiles.map(maskedProfile) };
+    const shown = {
+      ...content,
+      profiles: content.profiles.map(maskedProfile),
+      mcpServers: maskedMcpServers(content.mcpServers),
+    };
     process.stderr.write(exists ? `${path}\n` : `${path} (missing)\n`);
     process.stdout.write(`${JSON.stringify(shown, null, 2)}\n`);
   },

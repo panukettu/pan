@@ -1,4 +1,4 @@
-import type { Profile, TerminalCommand } from "../types.ts";
+import type { McpRelayConfig, Profile, TerminalCommand } from "../types.ts";
 
 export function editorArgv(path: string, env: Record<string, string | undefined>) {
   const editor = env["VISUAL"]?.trim() || env["EDITOR"]?.trim() || "vi";
@@ -44,4 +44,72 @@ export function maskedProfile(profile: Profile): Profile {
 
 function maskedValue(value: string) {
   return value === "" || isEnvRef(value) ? value : MASK;
+}
+
+export function expandEnvTemplate(value: string, env: Record<string, string | undefined>) {
+  return value.replaceAll(/\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)/gu, (ref) => {
+    const name = ref.startsWith("${") ? ref.slice(2, -1) : ref.slice(1);
+    return env[name] ?? "";
+  });
+}
+
+const MCP_REF = /^(?:\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})$/u;
+const HEADER_REF = /^(?:Bearer\s+)?(?:\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})$/iu;
+
+function maskedEntries(values: Record<string, string>, ref: RegExp) {
+  const entries = Object.entries(values).map(([key, value]) => [
+    key,
+    value === "" || ref.test(value) ? value : MASK,
+  ]);
+  return Object.fromEntries(entries);
+}
+
+function maskUserinfo(url: string) {
+  return url.replace(
+    /^(?<scheme>[a-z][a-z0-9+.-]*:\/\/)(?<creds>[^/@?#]+)@/iu,
+    (_, scheme: string, creds: string) => {
+      const colon = creds.indexOf(":");
+      if (colon === -1) {
+        return `${scheme}${MCP_REF.test(creds) ? creds : MASK}@`;
+      }
+      const user = creds.slice(0, colon);
+      const pass = creds.slice(colon + 1);
+      const safeUser = user === "" || MCP_REF.test(user) ? user : MASK;
+      const safePass = pass === "" || MCP_REF.test(pass) ? pass : MASK;
+      return `${scheme}${safeUser}:${safePass}@`;
+    },
+  );
+}
+
+function maskedUrl(raw: string) {
+  const url = maskUserinfo(raw);
+  const start = url.indexOf("?");
+  const hash = url.indexOf("#");
+  if (start === -1 || (hash !== -1 && hash < start)) {
+    return url;
+  }
+  const query = url.slice(start + 1, hash === -1 ? undefined : hash);
+  const masked = query.replaceAll(/[=][^&]*/gu, (pair) =>
+    MCP_REF.test(pair.slice(1)) ? pair : `=${MASK}`,
+  );
+  return `${url.slice(0, start + 1)}${masked}${hash === -1 ? "" : url.slice(hash)}`;
+}
+
+function maskedRelay(server: McpRelayConfig): McpRelayConfig {
+  if (server.type === "stdio") {
+    return server.env ? { ...server, env: maskedEntries(server.env, MCP_REF) } : { ...server };
+  }
+  return {
+    ...server,
+    url: maskedUrl(server.url),
+    ...(server.headers && { headers: maskedEntries(server.headers, HEADER_REF) }),
+  };
+}
+
+export function maskedMcpServers(
+  servers: Record<string, McpRelayConfig>,
+): Record<string, McpRelayConfig> {
+  return Object.fromEntries(
+    Object.entries(servers).map(([name, server]) => [name, maskedRelay(server)]),
+  );
 }

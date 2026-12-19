@@ -4,6 +4,7 @@ import {
   IMG_PROVIDERS,
   PERMISSION_MODES,
   WORKTREE_CLEANUPS,
+  WEB_PROVIDERS,
   WORKTREE_MODES,
 } from "./modes.ts";
 
@@ -108,6 +109,11 @@ export const HOST_ROWS: HostRow[] = [
     key: "img.aspectRatio",
     choices: ({ values }) => named([...IMG_ASPECT_RATIOS], values["img.aspectRatio"]),
     about: "default aspect ratio for /img",
+  },
+  {
+    key: "web.provider",
+    choices: () => WEB_PROVIDERS,
+    about: "primary provider for web_search and web_reader",
   },
   ...modelRows("panchestrator"),
   {
