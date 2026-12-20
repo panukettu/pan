@@ -87,16 +87,25 @@ async function mcpServers(patch?: McpServersPatch) {
   return next;
 }
 
-let afterDrain: () => void = Utils.quit;
+let pendingApply = false;
+let drainingForApply = false;
+async function nativeApply() {
+  pendingApply = true;
+  drainingForApply = false;
+  try {
+    await Updater.applyUpdate();
+  } catch (error) {
+    if (!drainingForApply) {
+      throw error;
+    }
+  } finally {
+    pendingApply = false;
+  }
+}
+
 const updater = createUpdater({
   ...systemDeps(home),
-  native: {
-    ...Updater,
-    applyUpdate: async () => {
-      afterDrain = () => void Updater.applyUpdate();
-      await Updater.applyUpdate();
-    },
-  },
+  native: { ...Updater, applyUpdate: nativeApply },
   hostVersion: async () => current().version(),
 });
 
@@ -296,7 +305,10 @@ Electrobun.events.on(
   "before-quit",
   (event: ReturnType<typeof Electrobun.events.events.app.beforeQuit>) => {
     stopNotifications();
-    if (!desktop.beforeQuit(afterDrain)) {
+    const retry = pendingApply;
+    const next = retry ? () => void Updater.applyUpdate() : Utils.quit;
+    if (!desktop.beforeQuit(next)) {
+      drainingForApply = retry;
       event.response = { allow: false };
     }
   },

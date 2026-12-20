@@ -908,7 +908,7 @@ test("host settings update local components, remote hosts hide updates", async (
     await updates.getByText("core updated · restart daemon").waitFor();
     await updates.getByText("core 0.23.0 → 0.24.0").waitFor({ state: "hidden" });
     await updates.getByRole("button", { name: "update all" }).click();
-    await updates.getByText("up to date").waitFor();
+    await updates.getByText("tui 0.23.0 → 0.24.0").waitFor({ state: "hidden" });
     expect(await page.evaluate(() => window.updates.log)).toEqual([
       "update core",
       "update tui",

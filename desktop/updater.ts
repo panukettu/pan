@@ -190,12 +190,26 @@ function targets(target: UpdateTarget, snapshot: UpdateSnapshot): Component[] {
   return order.filter(([, available]) => available).map(([name]) => name);
 }
 
+function relaunching(snapshot: UpdateSnapshot, names: Component[]): UpdateSnapshot {
+  const { core, tui, desktop } = snapshot;
+  const coreDone = { installed: core.latest, available: false };
+  return {
+    ...snapshot,
+    desktop: { ...desktop, ready: true },
+    core: names.includes("core")
+      ? { ...core, ...coreDone, restartDaemon: newer(core.latest, core.current) }
+      : core,
+    tui: names.includes("tui") ? { ...tui, current: tui.latest, available: false } : tui,
+  };
+}
+
 async function apply(deps: UpdaterDeps, target: UpdateTarget) {
   const snapshot = await check(deps);
-  for (const name of targets(target, snapshot)) {
+  const names = targets(target, snapshot);
+  for (const name of names) {
     await (name === "desktop" ? updateDesktop(deps.native, snapshot) : updateComponent(deps, name));
   }
-  return check(deps);
+  return names.includes("desktop") ? relaunching(snapshot, names) : check(deps);
 }
 
 export function createUpdater(deps: UpdaterDeps) {
