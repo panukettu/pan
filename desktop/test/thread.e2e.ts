@@ -693,13 +693,16 @@ test("session links open known sessions, including ones that appear after the re
     pan.sessions = async (query) => (await list(query)).filter((s) => s.id !== late.id);
     await page.reload();
     await page.getByText("connected", { exact: true }).waitFor();
-    const text = `VERBATIM see (${ref(claude)}), \`${ref(codex)}\`, claude:deadbeef and ${ref(late)} [open late](pan://session/${late.nativeId.slice(0, 8)})`;
+    const text = `VERBATIM see (${ref(claude)}), \`${ref(codex)}\`, claude:deadbeef and ${ref(late)} [open late](pan://session/${late.nativeId.slice(0, 8)}) [see (${ref(claude)})](https://example.com) [\`${ref(codex)}\`](https://example.com)`;
     await sendMarkdown(page, text);
     const reply = page.locator(".thread-history article.assistant").last();
     await reply.getByText("claude:deadbeef").waitFor();
     const links = reply.locator("button.link.session");
     expect(await links.allTextContents()).toEqual([ref(claude), ref(codex)]);
     expect(await reply.locator("code button.link.session").count()).toBe(1);
+    const outer = reply.locator("button.link:not(.session)");
+    expect(await outer.allTextContents()).toEqual([`see (${ref(claude)})`, ref(codex)]);
+    expect(await reply.locator("button button").count()).toBe(0);
     expect(await links.first().getAttribute("data-provider")).toBe("claude");
     expect(await links.first().getAttribute("title")).toBe("claude · claude work");
     const color = await links.first().evaluate((node) => getComputedStyle(node).color);

@@ -1,9 +1,12 @@
 import { decodeHTMLStrict } from "entities/decode";
 import { marked, type MarkedToken, type Token, type Tokens } from "marked";
-import { Fragment, memo, useContext, type ReactNode } from "react";
+import { createContext, Fragment, memo, useContext, type ReactNode } from "react";
 
+import { sessionRefFromUrl, splitSessionRefs } from "../src/shared/format.ts";
 import { Clipboard } from "./thread-clipboard.ts";
-import { sessionTarget, splitSessionRefs, useLink, useSessionLink } from "./thread-links.ts";
+import { useLink, useSessionLink } from "./thread-links.ts";
+
+const InLink = createContext(false);
 
 interface CopyProps {
   text: string;
@@ -99,7 +102,7 @@ function List({ ordered, start, items }: Tokens.List) {
 function Link({ href: destination, tokens, text, autolink }: Tokens.Link) {
   const href = autolink ? destination : decodeHTMLStrict(destination);
   const { source, title, click } = useLink(href);
-  const content = autolink ? text : parts(tokens);
+  const content = autolink ? text : <InLink.Provider value>{parts(tokens)}</InLink.Provider>;
   const label = source && text === destination ? source.split("/").at(-1) : content;
   if (!click) {
     return <span title={title}>{label}</span>;
@@ -117,7 +120,8 @@ interface SessionLinkProps {
 }
 function SessionLink({ target, children }: SessionLinkProps) {
   const link = useSessionLink(target);
-  if (!link) {
+  const inLink = useContext(InLink);
+  if (!link || inLink) {
     return children;
   }
   const { session, title, click } = link;
@@ -135,13 +139,9 @@ function SessionLink({ target, children }: SessionLinkProps) {
 }
 
 function linkify(text: string): ReactNode {
-  const pieces = splitSessionRefs(text);
-  if (pieces.length === 1) {
-    return text;
-  }
-  return pieces.map((piece, index) =>
-    index % 2 ? (
-      <SessionLink key={index} target={piece}>
+  return splitSessionRefs(text).map(({ text: piece, ref }, index) =>
+    ref ? (
+      <SessionLink key={index} target={ref}>
         {piece}
       </SessionLink>
     ) : (
@@ -151,7 +151,7 @@ function linkify(text: string): ReactNode {
 }
 
 function linkToken(token: Tokens.Link): ReactNode {
-  const target = sessionTarget(token.href);
+  const target = sessionRefFromUrl(token.autolink ? token.href : decodeHTMLStrict(token.href));
   return target ? <SessionLink target={target}>{token.text}</SessionLink> : <Link {...token} />;
 }
 
