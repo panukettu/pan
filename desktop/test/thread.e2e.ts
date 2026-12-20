@@ -679,6 +679,48 @@ function menuItem(page: Page, name: string) {
   return page.getByRole("menuitem", { name, exact: true });
 }
 
+function ref(session: { id: string }) {
+  return session.id.slice(0, session.id.indexOf(":") + 9);
+}
+
+test("session links open known sessions, including ones that appear after the reply", async () => {
+  await withDesk(async (page, pan) => {
+    const claude = await startSession(pan, "claude", "claude task");
+    const codex = await startSession(pan, "codex", "codex task");
+    const late = await startSession(pan, "agy", "late task");
+    await pan.rename({ id: claude.id, name: "claude work" });
+    const list = pan.sessions.bind(pan);
+    pan.sessions = async (query) => (await list(query)).filter((s) => s.id !== late.id);
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    const text = `VERBATIM see (${ref(claude)}), \`${ref(codex)}\`, claude:deadbeef and ${ref(late)} [open late](pan://session/${late.nativeId.slice(0, 8)})`;
+    await sendMarkdown(page, text);
+    const reply = page.locator(".thread-history article.assistant").last();
+    await reply.getByText("claude:deadbeef").waitFor();
+    const links = reply.locator("button.link.session");
+    expect(await links.allTextContents()).toEqual([ref(claude), ref(codex)]);
+    expect(await reply.locator("code button.link.session").count()).toBe(1);
+    expect(await links.first().getAttribute("data-provider")).toBe("claude");
+    expect(await links.first().getAttribute("title")).toBe("claude · claude work");
+    const color = await links.first().evaluate((node) => getComputedStyle(node).color);
+    expect(color).toBe("rgb(255, 164, 122)");
+
+    await pan.rename({ id: late.id, name: "late work" });
+    await links.getByText(ref(late)).waitFor();
+    await links.getByText("open late").waitFor();
+
+    await links.first().evaluate((node) => {
+      getSelection()?.selectAllChildren(node);
+      node.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    await links.nth(1).click();
+    const history = page.locator(".thread-history");
+    await history.getByText("codex heard: codex task").waitFor();
+    await page.keyboard.press("Meta+[");
+    await history.getByText("claude:deadbeef").first().waitFor();
+  });
+}, 20_000);
+
 test("sidebar rows keep menus, folds, waiting badges and ages current while other sessions change", async () => {
   await withDesk(async (page, pan) => {
     const parent = await startSession(pan, "codex", "parent task");

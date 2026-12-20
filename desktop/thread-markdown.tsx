@@ -3,7 +3,7 @@ import { marked, type MarkedToken, type Token, type Tokens } from "marked";
 import { Fragment, memo, useContext, type ReactNode } from "react";
 
 import { Clipboard } from "./thread-clipboard.ts";
-import { useLink } from "./thread-links.ts";
+import { sessionTarget, splitSessionRefs, useLink, useSessionLink } from "./thread-links.ts";
 
 interface CopyProps {
   text: string;
@@ -111,6 +111,50 @@ function Link({ href: destination, tokens, text, autolink }: Tokens.Link) {
   );
 }
 
+interface SessionLinkProps {
+  target: string;
+  children: ReactNode;
+}
+function SessionLink({ target, children }: SessionLinkProps) {
+  const link = useSessionLink(target);
+  if (!link) {
+    return children;
+  }
+  const { session, title, click } = link;
+  return (
+    <button
+      type="button"
+      className="link session"
+      data-provider={session.provider}
+      title={title}
+      onClick={click}
+    >
+      {children}
+    </button>
+  );
+}
+
+function linkify(text: string): ReactNode {
+  const pieces = splitSessionRefs(text);
+  if (pieces.length === 1) {
+    return text;
+  }
+  return pieces.map((piece, index) =>
+    index % 2 ? (
+      <SessionLink key={index} target={piece}>
+        {piece}
+      </SessionLink>
+    ) : (
+      piece
+    ),
+  );
+}
+
+function linkToken(token: Tokens.Link): ReactNode {
+  const target = sessionTarget(token.href);
+  return target ? <SessionLink target={target}>{token.text}</SessionLink> : <Link {...token} />;
+}
+
 function inline(token: MarkedToken): ReactNode {
   switch (token.type) {
     case "strong": {
@@ -126,10 +170,10 @@ function inline(token: MarkedToken): ReactNode {
       return <input type="checkbox" disabled checked={token.checked} />;
     }
     case "codespan": {
-      return <code>{token.text}</code>;
+      return <code>{linkify(token.text)}</code>;
     }
     case "link": {
-      return <Link {...token} />;
+      return linkToken(token);
     }
     case "br": {
       return <br />;
@@ -147,7 +191,7 @@ function renderText(token: Tokens.Text | Tokens.HTML | Tokens.Tag): ReactNode {
   if (token.tokens) {
     return <span data-find>{parts(token.tokens)}</span>;
   }
-  return token.escaped ? token.text : decodeHTMLStrict(token.text);
+  return linkify(token.escaped ? token.text : decodeHTMLStrict(token.text));
 }
 
 function literal(token: MarkedToken): ReactNode {

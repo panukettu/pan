@@ -204,6 +204,15 @@ article:hover > .thread-author .thread-copy,
   color: var(--blue);
   text-decoration: underline;
 }
+.thread-md button.link.session {
+  color: var(--provider);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, var(--provider) 40%, transparent);
+}
+.thread-md button.link.session:is(:hover, :focus-visible) {
+  text-decoration-color: currentColor;
+}
 .thread-code {
   background: var(--side);
   border: 1px solid var(--line);
