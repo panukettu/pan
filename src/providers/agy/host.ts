@@ -10,6 +10,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 
 import { raceTimeout, stopProc } from "../../core/proc.ts";
+import { isJson } from "../../shared/config.ts";
 import { headlessEnv } from "../../shared/env.ts";
 import { VERSION } from "../../shared/version.ts";
 
@@ -37,7 +38,12 @@ const INITIALIZE: InitializeRequest = {
 export type AcpHost = Pick<
   AgyHost,
   "agent" | "hold" | "hasListener" | "isListener" | "listen" | "dispose"
->;
+> & { supportsSystemPromptAppend?: () => boolean };
+
+function advertisesAppend(antigravity: unknown) {
+  const prompt = isJson(antigravity) ? antigravity["systemPrompt"] : null;
+  return isJson(prompt) && prompt["append"] === true;
+}
 
 /** One `agy acp` process shared by every Antigravity session pan drives; idles out when unused. */
 export class AgyHost {
@@ -49,6 +55,7 @@ export class AgyHost {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
   private busy = 0;
+  private canAppend = false;
 
   constructor(env: Record<string, string>, idleMs = IDLE_MS) {
     this.env = env;
@@ -84,6 +91,10 @@ export class AgyHost {
       }
       throw error;
     }
+  }
+
+  supportsSystemPromptAppend() {
+    return this.canAppend;
   }
 
   hasListener(sessionId: string) {
@@ -162,7 +173,7 @@ export class AgyHost {
 
   private async initialize(connection: ClientConnection, proc: Bun.Subprocess, gen: number) {
     try {
-      await raceTimeout(
+      const { agentCapabilities } = await raceTimeout(
         connection.agent.request("initialize", INITIALIZE),
         HANDSHAKE_MS,
         "agy acp initialize timed out",
@@ -170,6 +181,7 @@ export class AgyHost {
       if (gen !== this.generation) {
         throw new Error("agy host disposed");
       }
+      this.canAppend = advertisesAppend(agentCapabilities?._meta?.["antigravity"]);
     } catch (error) {
       await stopProc(proc);
       throw error;

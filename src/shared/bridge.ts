@@ -5,7 +5,7 @@ const BRIDGE_CLOSE = "</pan-bridge>";
 const BRIDGE_BLOCK = /(?:\n\n)?<pan-bridge>\n[\s\S]*?\n<\/pan-bridge>$/u;
 const BRIDGE_PREVIEW = /\s*<pan-bridge>(?:\n[\s\S]*)?$/u;
 
-/** `instructions.bridge` after the user's text, marked so display and history strip it. */
+/** Fallback for Agy hosts that cannot append `bridge.instructions` to the system prompt. */
 export function appendBridgeNote(text: string, instructions: string) {
   const block = `${BRIDGE_OPEN}\n${instructions}\n${BRIDGE_CLOSE}`;
   return text ? `${text}\n\n${block}` : block;

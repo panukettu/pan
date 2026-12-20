@@ -104,14 +104,14 @@ export interface OrchestratePromptSpec {
   worktree: WorktreeMode;
 }
 
-export function orchestratePrompt(inst: InstructionsConfig, spec: OrchestratePromptSpec) {
+export function orchestratorInstructions(
+  inst: InstructionsConfig,
+  spec: Omit<OrchestratePromptSpec, "task">,
+) {
   return [
-    "<orchestrator>",
     inst.orchestrator,
     `Limits: at most ${spec.maxAgents} live worker(s) at once; allowed profiles: ${spec.profiles.join(", ")}.`,
     spec.worktree === "worktree" ? inst.orchestratorWorktree : inst.orchestratorShared,
-    "</orchestrator>",
-    spec.task,
   ].join("\n\n");
 }
 
@@ -125,14 +125,17 @@ export async function withFiles(text: string, files: string[]) {
   return `${text}\n\n${bodies.join("\n\n")}`;
 }
 
+/** Older transcripts stored the coordinator instructions in the first user turn. */
 const ORCHESTRATOR_BLOCK = /^<orchestrator>\n[\s\S]*?\n<\/orchestrator>\s*/u;
 
-export function stripOrchestratorItem(item: Item): Item {
-  if (item.kind !== "user") {
-    return item;
+export function stripOrchestratorItem(items: Item[]) {
+  const index = items.findIndex((i) => i.kind === "user");
+  const item = items[index];
+  if (item?.kind !== "user") {
+    return items;
   }
   const text = item.text.replace(ORCHESTRATOR_BLOCK, "");
-  return text === item.text ? item : { ...item, text };
+  return text === item.text ? items : items.with(index, { ...item, text });
 }
 
 const CURATE_TRANSCRIPT_CHARS = 4000;

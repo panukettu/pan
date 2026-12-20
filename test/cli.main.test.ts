@@ -454,13 +454,16 @@ describe("pan CLI", () => {
     });
   });
 
-  test("`config` includes handyman defaults and matches config.schema.json", async () => {
+  test("`config` includes handyman defaults and matches the schema's coordinator instructions", async () => {
     const shown = await cli(["config"]);
     expect(shown.code).toBe(0);
     const parsed = JSON.parse(shown.stdout);
     expect(parsed.handyman).toEqual({ profile: "claude", model: "claude-sonnet-5-5" });
     const schema = await Bun.file(SCHEMA).json();
     expect(schema.properties).toHaveProperty("handyman");
+    expect(parsed.instructions.orchestrator).toBe(
+      schema.properties.instructions.properties.orchestrator.default,
+    );
   });
 
   test("`config` masks literal mcpServers secrets while preserving env refs and rejects invalid configs", async () => {

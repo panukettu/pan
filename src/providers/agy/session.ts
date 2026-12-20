@@ -123,7 +123,7 @@ export class AgySession implements Handle {
   private agentRef: Agent | null = null;
   private options: SessionConfigOption[] = [];
   private opts: OpenOptions | null = null;
-  /** `instructions.bridge`, until the first turn after opening carries it: a resumed session may never have had it */
+  /** Fallback for hosts without system prompt append. */
   private pendingBridgeNote: string | null = null;
   private running = false;
   private turnAbort: AbortController | null = null;
@@ -141,7 +141,7 @@ export class AgySession implements Handle {
     try {
       const agent = await this.host.agent();
       this.agentRef = agent;
-      const base: NewSessionRequest = { cwd: opts.cwd, mcpServers: mcpServers(opts) };
+      const base = this.sessionRequest(opts);
       const opened = await newOrResumed(agent, base, opts.resume);
       this.nativeId = opened.sessionId;
       this.onConfig(opened.configOptions);
@@ -159,10 +159,19 @@ export class AgySession implements Handle {
     }
   }
 
+  private sessionRequest(opts: OpenOptions): NewSessionRequest {
+    const base = { cwd: opts.cwd, mcpServers: mcpServers(opts) };
+    const append = opts.bridge?.instructions;
+    if (append && this.host.supportsSystemPromptAppend?.()) {
+      return { ...base, _meta: { antigravity: { systemPrompt: { append } } } };
+    }
+    this.pendingBridgeNote = append || null;
+    return base;
+  }
+
   private async setupOpened(base: NewSessionRequest, opts: OpenOptions) {
     try {
       await this.resumeAndConfigure(this.agent(), base, opts);
-      this.pendingBridgeNote = opts.bridge?.instructions || null;
     } catch (error) {
       await this.close();
       throw error;

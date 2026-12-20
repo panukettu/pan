@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
+import { textItem } from "../src/core/items.ts";
 import { Pan } from "../src/core/pan.ts";
 import { mcpHttpHandler } from "../src/mcp/server.ts";
 import { wire } from "../src/shared/wire.ts";
@@ -121,16 +122,29 @@ describe("panchestrator core and MCP", () => {
         worktree: "none",
       },
     });
-    const session = await pan.orchestrate({ cwd: "/work", text: "FAST ship panchestrator" });
+    const session = await pan.orchestrate({
+      cwd: "/work",
+      text: "FAST ship panchestrator",
+      images: ["design.png"],
+      maxAgents: 1,
+    });
     expect(session.orchestrator).toBe(true);
     expect(session.name).toBe("FAST ship panchestrator");
     expect(session.profile).toBe("claude");
     expect(session.model).toBe("claude-opus-4-6");
     expect(session.effort).toBe("high");
-    expect(world.sent[0]?.text).toContain("<orchestrator>");
-    expect(world.sent[0]?.text).toContain("FAST ship panchestrator");
-    expect(world.sent[0]?.text).toContain("allowed profiles: codex, agy.");
-    expect(world.sent[0]?.text).toContain("end your turn");
+    const instructions = world.opened[0]?.bridge?.instructions;
+    expect(instructions).toStartWith(`use pan\n\n${config.instructions.orchestrator}\n\n`);
+    expect(instructions).toContain(
+      "at most 1 live worker(s) at once; allowed profiles: codex, agy.",
+    );
+    expect(instructions).toEndWith(config.instructions.orchestratorShared);
+    expect(instructions).toContain("end your turn");
+    expect(instructions).not.toContain("FAST ship panchestrator");
+    expect(world.sent[0]).toMatchObject({
+      text: "FAST ship panchestrator",
+      images: ["design.png"],
+    });
 
     const liveDetail = await pan.detail(session.id);
     const liveUser = liveDetail.items.find((i) => i.kind === "user");
@@ -150,6 +164,34 @@ describe("panchestrator core and MCP", () => {
     expect(resumedUser?.kind === "user" ? resumedUser.text : "").toBe("FAST ship panchestrator");
     await pan2.dispose();
     await pan.dispose();
+  });
+
+  test("only the first user turn in older orchestrator history loses its wrapper", async () => {
+    const { pan, world } = rig();
+    try {
+      const { id } = await pan.orchestrate({ cwd: "/work", text: "FAST ship" });
+      await pan.release(id);
+      const saved = world.saved.get(id)!;
+      const old = "<orchestrator>\n\nOld instructions\n\n</orchestrator>\n\nFAST ship";
+      saved.items[0] = textItem("user", old);
+      saved.session.lastMessage = old;
+      const detached = await pan.detail(id);
+      expect(detached.items[0]).toMatchObject({ text: "FAST ship" });
+      expect(detached.session.lastMessage).not.toContain("<orchestrator>");
+
+      const example = "<orchestrator>\nexample\n</orchestrator>\nFAST explain this";
+      await pan.send({ ids: [id], text: example });
+      const resumed = await pan.detail(id);
+      await pan.release(id);
+      for (const { items } of [resumed, await pan.detail(id)]) {
+        expect(items.flatMap((i) => (i.kind === "user" ? [i.text] : []))).toEqual([
+          "FAST ship",
+          example,
+        ]);
+      }
+    } finally {
+      await pan.dispose();
+    }
   });
 
   test("orchestrate does not inherit config model/effort when profile is overridden and cleans up on send failure", async () => {
@@ -416,7 +458,7 @@ describe("panchestrator core and MCP", () => {
   });
 
   test("persisted policy survives restart, enforces resume/handoff limits, and rejects empty allowedProfiles", async () => {
-    const { pan, drivers, config } = rig({
+    const { pan, drivers, config, world } = rig({
       panchestrator: {
         profile: "claude",
         maxAgents: 4,
@@ -443,10 +485,15 @@ describe("panchestrator core and MCP", () => {
       bridge: (token) => ({
         url: "http://127.0.0.1:7433/mcp",
         headers: { "x-pan-session": token },
-        instructions: "use pan",
+        instructions: "",
       }),
     });
     await pan2.send({ ids: [orch.id], text: "FAST resumed" });
+    const instructions = world.opened.at(-1)?.bridge?.instructions;
+    expect(instructions).toStartWith(config.instructions.orchestrator);
+    expect(instructions).toContain("at most 1 live worker(s) at once; allowed profiles: codex.");
+    expect(instructions).toEndWith(config.instructions.orchestratorShared);
+    expect(world.sent.at(-1)?.text).toBe("FAST resumed");
     const w1 = await pan2.start({
       agents: [{ profile: "codex" }],
       cwd: "/work",
@@ -762,13 +809,16 @@ describe("panchestrator core and MCP", () => {
 
   test("start_sessions supports read_only and worktree: none, and release cleans clean orchestrator worktrees", async () => {
     const repo = await gitRepo();
-    const { pan, world, handle } = rig({
+    const { pan, world, handle, config } = rig({
       worktree: "none",
       worktreeCleanup: "keep",
       panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     });
     await pan.orchestrate({ cwd: repo, text: "FAST boss" });
     const orchToken = tokenOf(world);
+    expect(world.opened[0]?.bridge?.instructions).toEndWith(
+      config.instructions.orchestratorWorktree,
+    );
 
     // read_only: true defaults worktree to "none" and opens driver readOnly
     const ro = await callTool(handle, orchToken, "start_sessions", {
@@ -789,6 +839,7 @@ describe("panchestrator core and MCP", () => {
     expect(direct.isError).toBe(false);
     expect(direct.text).toContain(`(${repo})`);
     expect(world.opened.at(-1)?.readOnly).toBe(false);
+    expect(world.opened.at(-1)?.bridge?.instructions).toBe("use pan");
 
     // Invalid worktree mode is rejected
     const badWt = await callTool(handle, orchToken, "start_sessions", {
@@ -1094,12 +1145,12 @@ describe("panchestrator core and MCP", () => {
     const { pan, world, handle } = rig({
       panchestrator: {
         profile: "agy",
-        maxAgents: 2,
+        maxAgents: 4,
         allowedProfiles: ["codex", "claude"],
         worktree: "none",
       },
     });
-    const orch1 = await pan.orchestrate({ cwd: "/work", text: "SLOW ship release" });
+    const orch1 = await pan.orchestrate({ cwd: "/work", text: "SLOW ship release", maxAgents: 2 });
     const wDetached = await pan.start({
       agents: [{ profile: "codex" }],
       cwd: "/work",
@@ -1140,17 +1191,17 @@ describe("panchestrator core and MCP", () => {
 
     const orch2Prompt =
       world.sent.find((m) => `${m.provider}:${m.nativeId}` === orch2.id)?.text ?? "";
-    expect(orch2Prompt).toContain("<orchestrator>");
-    expect(orch2Prompt).toContain("at most 2 live worker(s)");
-    expect(orch2Prompt).toContain("allowed profiles: codex, claude.");
+    const instructions = world.opened.at(-1)?.bridge?.instructions;
+    expect(instructions).toBe(world.opened[0]?.bridge?.instructions);
+    expect(instructions).toContain(
+      "at most 2 live worker(s) at once; allowed profiles: codex, claude.",
+    );
+    expect(orch2Prompt).not.toContain("<orchestrator>");
+    expect(orch2Prompt).not.toContain(pan.config.instructions.orchestrator);
+    expect(orch2Prompt).toEndWith("Your task now: FAST continue coordinating");
     expect(orch2Prompt).toContain("<previous_conversation>");
     expect(orch2Prompt).toContain(wLiveId);
     expect(orch2Prompt).toContain(wQueuedId);
-
-    // Transcript strips the <orchestrator> wrapper just like orchestrate()
-    const detail = await pan.detail(orch2.id);
-    const firstUser = detail.items.find((i) => i.kind === "user");
-    expect(firstUser?.kind === "user" ? firstUser.text : "").not.toContain("<orchestrator>");
 
     // Live and detached workers reparented to orch2
     expect((await pan.detail(wLiveId)).session.parentId).toBe(orch2.id);

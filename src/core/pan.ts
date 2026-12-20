@@ -121,7 +121,7 @@ import {
   handoffCompactPrompt,
   NO_CATEGORY,
   handoffPrompt,
-  orchestratePrompt,
+  orchestratorInstructions,
   stripOrchestratorItem,
   withFiles,
 } from "./prompts.ts";
@@ -198,6 +198,7 @@ interface OpenSpec {
   groupId: string | null;
   parentId: string | null;
   orchestrator?: boolean;
+  policy?: OrchestratorPolicy;
   /** what the native listing showed of a resumed session */
   known?: Known;
   /** an ephemeral session the provider saves anyway, so `keep` can list it */
@@ -802,7 +803,7 @@ export class Pan implements PanClient {
 
   private async historyOf(session: SessionInfo) {
     const raw = await this.drivers[session.provider].history(session.nativeId, session.cwd);
-    return session.orchestrator ? raw.map(stripOrchestratorItem) : raw;
+    return session.orchestrator ? stripOrchestratorItem(raw) : raw;
   }
 
   private liveDetail(live: LiveSession): SessionDetail {
@@ -869,6 +870,7 @@ export class Pan implements PanClient {
       groupId: null,
       parentId: null,
       orchestrator: true,
+      policy: spec.policy,
     });
     return this.launchOrchestrator(live, req, spec);
   }
@@ -1222,6 +1224,7 @@ export class Pan implements PanClient {
       groupId: null,
       parentId: null,
       orchestrator: true,
+      policy,
     });
     return this.launchOrchestratorHandoff(live, source, policy, req.instruction);
   }
@@ -1234,7 +1237,7 @@ export class Pan implements PanClient {
   ) {
     this.initOrchestratorHandoffMeta(live, source.session, policy);
     try {
-      const prompt = await this.orchestratorHandoffPrompt(live, source, policy, instruction);
+      const prompt = await this.orchestratorHandoffPrompt(live, source, instruction);
       await live.send({ text: prompt });
       this.transferWorkers(source.session.id, live.info.id);
       return live.info;
@@ -1261,26 +1264,18 @@ export class Pan implements PanClient {
   private async orchestratorHandoffPrompt(
     live: LiveSession,
     source: ContextSource,
-    policy: OrchestratorPolicy,
     instruction: string,
   ) {
     const [git, summary] = await this.handoffExtras(source);
     const workers = attachedDescendants(source.session.id, this.live, this.store).map(
       (w) => w.info,
     );
-    const task = handoffPrompt(
+    return handoffPrompt(
       this.config.instructions,
       { ...source, git, workers, summary },
       live.info.profile,
       instruction,
     );
-    const profiles = policy.allowedProfiles ?? this.config.profiles.map((p) => p.id);
-    return orchestratePrompt(this.config.instructions, {
-      task,
-      maxAgents: policy.maxAgents,
-      profiles,
-      worktree: policy.worktree,
-    });
   }
 
   private transferWorkers(fromId: string, toId: string) {
@@ -1800,6 +1795,7 @@ export class Pan implements PanClient {
       groupId: info.groupId,
       parentId: info.parentId,
       orchestrator: info.orchestrator,
+      ...(info.orchestrator ? { policy: this.policyOf(info.id) } : {}),
       known: info,
     });
   }
@@ -1951,12 +1947,27 @@ export class Pan implements PanClient {
     return live;
   }
 
+  private sessionBridge(token: string, spec: OpenSpec) {
+    if (!this.bridge || spec.ephemeral || spec.readOnly) {
+      return null;
+    }
+    const bridge = this.bridge(token);
+    if (!spec.orchestrator) {
+      return bridge;
+    }
+    const policy = spec.policy ?? defaultOrchestratorPolicy(this.config);
+    const orch = orchestratorInstructions(this.config.instructions, {
+      maxAgents: policy.maxAgents,
+      profiles: policy.allowedProfiles ?? this.config.profiles.map((p) => p.id),
+      worktree: policy.worktree,
+    });
+    return { ...bridge, instructions: [bridge.instructions, orch].filter(Boolean).join("\n\n") };
+  }
+
   private async attach(live: LiveSession, spec: OpenSpec) {
     const driver = this.drivers[spec.profile.provider];
-    const bridge =
-      this.bridge && !spec.ephemeral && !spec.readOnly ? this.bridge(live.token) : null;
-    const { resume } = spec;
-    const seed = resume ? await orEmpty(async () => driver.history(resume, spec.cwd)) : [];
+    const bridge = this.sessionBridge(live.token, spec);
+    const seed = spec.resume ? await orEmpty(async () => this.historyOf(live.info)) : [];
     const ephemeral = spec.ephemeral && !spec.kept;
     const handle = await driver.open({ ...spec, ephemeral, bridge }, (event) => {
       if (event.type === "models") {
@@ -2335,13 +2346,7 @@ export class Pan implements PanClient {
       if (spec.effort) {
         await live.handle?.configure({ effort: spec.effort });
       }
-      const prompt = orchestratePrompt(this.config.instructions, {
-        task: req.text,
-        maxAgents: spec.policy.maxAgents,
-        profiles: spec.profiles,
-        worktree: spec.policy.worktree,
-      });
-      await live.send({ text: prompt, ...(req.images ? { images: req.images } : {}) });
+      await live.send({ text: req.text, ...(req.images ? { images: req.images } : {}) });
       return live.info;
     } catch (error) {
       this.policies.delete(live.info.id);

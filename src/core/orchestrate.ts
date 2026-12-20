@@ -21,7 +21,6 @@ export interface ResolvedOrchestrate {
   effort: string | null;
   permissions: PermissionMode;
   policy: OrchestratorPolicy;
-  profiles: string[];
 }
 
 export interface WaitRegistration {
@@ -106,7 +105,6 @@ export function resolveOrchestrate(
     effort: inheritedSetting(req.effort, base.effort, same),
     permissions: req.permissions ?? base.permissions ?? config.permissions,
     policy: { maxAgents, allowedProfiles, worktree: base.worktree },
-    profiles: allowedProfiles ?? config.profiles.map((p) => p.id),
   };
 }
 

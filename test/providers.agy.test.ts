@@ -13,7 +13,7 @@ import { agyDriver, listSessions } from "../src/providers/agy/index.ts";
 import { AcpTimeline } from "../src/providers/agy/timeline.ts";
 import type { DriverEvent, Profile } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
-import { openOptions } from "./fakes/harness.ts";
+import { fakeCli, openOptions, Recorder } from "./fakes/harness.ts";
 
 const fixture = path.join(import.meta.dir, "fixtures", "agy-updates.json");
 const updates = (await Bun.file(fixture).json()) as SessionUpdate[];
@@ -639,10 +639,35 @@ test("AgySession.close clears queued prompts and bounds a hung session/close RPC
   expect(prompts).toEqual(["first"]);
 });
 
-test("bridged AgySession appends pan-bridge note once per open on the first non-slash turn and strips it from live, history, and summaries", async () => {
+test("agy uses advertised system prompt append on new and resume without changing user turns", async () => {
+  const cli = fakeCli("agy");
+  const driver = agyDriver();
+  const profile: Profile = { id: "agy", provider: "agy" };
+  const bridge = { url: "http://127.0.0.1:7433/mcp", headers: {} };
+  try {
+    for (const resume of [null, "s1"]) {
+      const rec = new Recorder();
+      const instructions = resume ? "coordinate again" : "coordinate";
+      const opts = openOptions(profile, { bridge: { ...bridge, instructions }, resume });
+      const handle = await driver.open(opts, rec.sink);
+      await handle.send({ text: "Ship it" });
+      expect(await rec.reply(1)).toBe("heard: Ship it");
+      await handle.send({ text: "OPEN_META" });
+      expect(JSON.parse(await rec.reply(2))).toEqual({
+        antigravity: { systemPrompt: { append: instructions } },
+      });
+      await handle.close();
+    }
+  } finally {
+    await driver.dispose();
+    cli.remove();
+  }
+});
+
+test("without advertised append, agy puts a pan-bridge note on the first non-slash turn per open and hides it from live, history, and summaries", async () => {
   const sent: string[] = [];
   let replayListener: AcpListener | null = null;
-  const { host } = fakeHost((method, params) => {
+  const { host, calls } = fakeHost((method, params) => {
     if (method === "session/prompt") {
       sent.push(promptText(params));
       return { stopReason: "end_turn" };
@@ -728,6 +753,11 @@ test("bridged AgySession appends pan-bridge note once per open on the first non-
   await resumed.close();
   expect(sent[3]).toContain(`Again\n\n<pan-bridge>`);
   expect(sent[4]).toBe("And again");
+  for (const call of calls.filter(
+    (c) => c.method === "session/new" || c.method === "session/resume",
+  )) {
+    expect(call.params).not.toHaveProperty("_meta");
+  }
 
   const silent = await driver.open(
     { ...openOptions({ id: "agy", provider: "agy" }), bridge: { ...bridge, instructions: "" } },

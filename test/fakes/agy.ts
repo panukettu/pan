@@ -1,8 +1,9 @@
 /**
  * Just enough of `agy acp` (an ACP agent on stdio) for the driver tests. Prompt texts: PERMIT asks permission
  * with allow and reject options, PERMIT-NOREJECT with an allow option only, and replies with the outcome;
- * SETTINGS replies with the config options' current values and the mode; anything else is echoed. New sessions
- * report their commands right after they open. New sessions report their model and thought level, every reply the context use. Env: FAKE_PID_FILE gets the pid, FAKE_INIT=fail refuses `initialize`.
+ * SETTINGS replies with the config options' current values and the mode, OPEN_META with the last open's metadata.
+ * Anything else is echoed. New sessions report commands, model and thought level. Replies report context use.
+ * Env: FAKE_PID_FILE gets the pid, FAKE_INIT=fail refuses `initialize`.
  */
 import {
   type AgentContext,
@@ -42,6 +43,7 @@ const CONFIG: SessionConfigOption[] = [
 ];
 
 let mode = "";
+let openMeta = "null";
 
 const COMMANDS: AvailableCommand[] = [
   { name: "goal", description: "Set a goal", input: { hint: "<goal>" } },
@@ -72,6 +74,9 @@ async function permit(client: AgentContext, sessionId: string, text: string) {
 }
 
 async function reply(client: AgentContext, sessionId: string, text: string) {
+  if (text === "OPEN_META") {
+    return openMeta;
+  }
   if (text.startsWith("PERMIT")) {
     return permit(client, sessionId, text);
   }
@@ -107,14 +112,20 @@ agent({ name: "fake-agy" })
     if (env["FAKE_INIT"] === "fail") {
       throw new Error("initialize refused");
     }
-    return { protocolVersion: 1 };
+    const _meta = { antigravity: { systemPrompt: { append: true } } };
+    return { protocolVersion: 1, agentCapabilities: { _meta } };
   })
-  .onRequest("session/new", ({ client }) => {
+  .onRequest("session/new", ({ client, params }) => {
+    openMeta = JSON.stringify(params._meta ?? null);
     setTimeout(() => {
       const update = { sessionUpdate: "available_commands_update", availableCommands: COMMANDS };
       void client.notify("session/update", { sessionId: "s1", update });
     }, 10);
     return { sessionId: "s1", configOptions: CONFIG };
+  })
+  .onRequest("session/resume", ({ params }) => {
+    openMeta = JSON.stringify(params._meta ?? null);
+    return { configOptions: CONFIG };
   })
   .onRequest("session/set_mode", ({ params }) => {
     mode = params.modeId;

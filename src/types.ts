@@ -752,7 +752,7 @@ export interface Question {
 export interface McpBridge {
   url: string;
   headers: Record<string, string>;
-  /** `instructions.bridge`, given once through the provider's own channel */
+  /** MCP tool guidance plus any coordinator instructions for this session */
   instructions: string;
 }
 
@@ -959,7 +959,7 @@ export interface InstructionsConfig {
   handoff: string;
   /** the `handoff` task when none is given */
   handoffTask: string;
-  /** the panchestrator instructions sent before the task */
+  /** coordinator instructions added to the bridge on start, handoff, and resume */
   orchestrator: string;
   /** added to `orchestrator` when workers run in worktrees */
   orchestratorWorktree: string;
@@ -969,7 +969,7 @@ export interface InstructionsConfig {
   enhance: string;
   /** the question curate's classifier answers, choosing among the categories (or none) for a session */
   category: string;
-  /** what a session with pan's MCP tools is told about them: claude's system prompt, codex's developer instructions, agy's first message after opening; empty turns it off */
+  /** MCP tool guidance. An empty string leaves any coordinator instructions in place. */
   bridge: string;
 }
 
