@@ -124,7 +124,7 @@ import {
 import { Shell } from "./shell.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
-import { createWebService, type WebService } from "./web.ts";
+import { createWebService, WEB_RELAY_SERVERS, type WebService } from "./web.ts";
 import {
   createWorktree,
   fetchBase,
@@ -692,8 +692,10 @@ export class Pan implements PanClient {
     );
     this.bridge = options.config.bridge ? (options.bridge ?? null) : null;
     this.classifier = classifierOf(options);
-    this.web = options.web ?? createWebService();
-    this.relays = options.mcpRelays ?? createMcpRelays(options.config.mcpServers);
+    this.relays =
+      options.mcpRelays ??
+      createMcpRelays(options.config.mcpServers, { hidden: WEB_RELAY_SERVERS });
+    this.web = options.web ?? createWebService(this.relays);
     this.notifier = new WorkerNotifier({
       liveOf: (id) => this.live.get(id),
       isClosing: (id) => this.closing.has(id),

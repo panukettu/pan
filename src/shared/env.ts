@@ -46,11 +46,24 @@ function maskedValue(value: string) {
   return value === "" || isEnvRef(value) ? value : MASK;
 }
 
+const TEMPLATE_REF = /\$(?:\{(?<braced>[A-Za-z_]\w*)\}|(?<bare>[A-Za-z_]\w*))/gu;
+
 export function expandEnvTemplate(value: string, env: Record<string, string | undefined>) {
-  return value.replaceAll(/\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)/gu, (ref) => {
+  return value.replaceAll(TEMPLATE_REF, (ref) => {
     const name = ref.startsWith("${") ? ref.slice(2, -1) : ref.slice(1);
     return env[name] ?? "";
   });
+}
+
+export function envRefsOf(value: string) {
+  const names: string[] = [];
+  for (const match of value.matchAll(TEMPLATE_REF)) {
+    const name = match.groups?.["braced"] ?? match.groups?.["bare"];
+    if (name) {
+      names.push(name);
+    }
+  }
+  return names;
 }
 
 const MCP_REF = /^(?:\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})$/u;

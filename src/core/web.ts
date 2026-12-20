@@ -1,11 +1,9 @@
 import type { WebProvider, WebReaderRequest, WebSearchRequest, WebToolResult } from "../types.ts";
-import { httpMcpClient, type McpUpstreamClient } from "./mcp-client.ts";
+import type { McpRelayService } from "./mcp-client.ts";
 
-const EXA_MCP_URL = "https://mcp.exa.ai/mcp";
-const ZAI_SEARCH_MCP_URL = "https://api.z.ai/api/mcp/web_search_prime/mcp";
-const ZAI_READER_MCP_URL = "https://api.z.ai/api/mcp/web_reader/mcp";
-const KEYS = { exa: "EXA_API_KEY", zai: "ZAI_API_KEY" };
 const MAX_READ_CONCURRENCY = 5;
+
+export const WEB_RELAY_SERVERS: ReadonlySet<string> = new Set(["exa", "zai-search", "zai-reader"]);
 
 export interface WebService {
   search: (
@@ -21,48 +19,53 @@ export interface WebService {
   dispose: () => Promise<void>;
 }
 
-export interface WebServiceOptions {
-  env?: Record<string, string | undefined>;
-  exaUrl?: string;
-  zaiSearchUrl?: string;
-  zaiReaderUrl?: string;
+type Operation = "web_search" | "web_reader";
+type Execute = (provider: WebProvider, signal: AbortSignal) => Promise<string>;
+
+function serverOf(provider: WebProvider, op: Operation) {
+  if (provider === "exa") {
+    return "exa";
+  }
+  return op === "web_search" ? "zai-search" : "zai-reader";
 }
 
-type Operation = "web_search" | "web_reader";
-type Execute = (
-  client: McpUpstreamClient,
-  provider: WebProvider,
-  signal: AbortSignal,
-) => Promise<string>;
+function unconfiguredNote(relays: McpRelayService, provider: WebProvider, op: Operation) {
+  const server = serverOf(provider, op);
+  const missing = relays.missingEnv(server);
+  if (missing === null) {
+    return `mcpServers.${server}`;
+  }
+  return `mcpServers.${server} (${missing.join(", ")})`;
+}
 
 async function call(
-  client: McpUpstreamClient,
-  provider: WebProvider,
-  name: string,
+  relays: McpRelayService,
+  server: string,
+  tool: string,
   args: Record<string, unknown>,
   signal: AbortSignal,
 ) {
-  const result = await client.callTool(name, args, signal);
+  const result = await relays.callTool({ server, tool, arguments: args }, signal);
   const text = result.content
     .filter((block) => block.type === "text" && typeof block.text === "string")
     .map((block) => block.text)
     .join("\n");
   if (result.isError) {
-    throw new Error(text || `${provider} tool failed`);
+    throw new Error(text || `${server} tool failed`);
   }
   return text;
 }
 
 async function search(
-  client: McpUpstreamClient,
+  relays: McpRelayService,
   provider: WebProvider,
   req: WebSearchRequest,
   signal: AbortSignal,
 ) {
   if (provider === "exa") {
     return call(
-      client,
-      provider,
+      relays,
+      "exa",
       "web_search_exa",
       {
         query: req.query,
@@ -73,8 +76,8 @@ async function search(
     );
   }
   return call(
-    client,
-    provider,
+    relays,
+    "zai-search",
     "web_search_prime",
     {
       search_query: req.query,
@@ -86,7 +89,7 @@ async function search(
   );
 }
 
-async function readManyZai(client: McpUpstreamClient, req: WebReaderRequest, signal: AbortSignal) {
+async function readManyZai(relays: McpRelayService, req: WebReaderRequest, signal: AbortSignal) {
   const batch = new AbortController();
   const stop = AbortSignal.any([signal, batch.signal]);
   const pages: string[] = [];
@@ -97,8 +100,8 @@ async function readManyZai(client: McpUpstreamClient, req: WebReaderRequest, sig
       cursor += 1;
       const url = req.urls[index] ?? "";
       const text = await call(
-        client,
-        "zai",
+        relays,
+        "zai-reader",
         "webReader",
         { url, ...(req.returnFormat && { return_format: req.returnFormat }) },
         stop,
@@ -117,15 +120,15 @@ async function readManyZai(client: McpUpstreamClient, req: WebReaderRequest, sig
 }
 
 async function read(
-  client: McpUpstreamClient,
+  relays: McpRelayService,
   provider: WebProvider,
   req: WebReaderRequest,
   signal: AbortSignal,
 ) {
   if (provider === "exa") {
     return call(
-      client,
-      provider,
+      relays,
+      "exa",
       "web_fetch_exa",
       {
         urls: req.urls,
@@ -135,61 +138,50 @@ async function read(
       signal,
     );
   }
-  return readManyZai(client, req, signal);
+  return readManyZai(relays, req, signal);
 }
 
-function providerRelay(
-  provider: WebProvider,
-  op: Operation,
-  options: WebServiceOptions,
-): { url: string; headers: Record<string, string> } {
-  const {
-    exaUrl = EXA_MCP_URL,
-    zaiReaderUrl = ZAI_READER_MCP_URL,
-    zaiSearchUrl = ZAI_SEARCH_MCP_URL,
-  } = options;
-  if (provider === "exa") {
-    return { url: exaUrl, headers: { "x-api-key": "$EXA_API_KEY" } };
+async function attempt(provider: WebProvider, execute: Execute, stop: AbortSignal) {
+  return { provider, text: await execute(provider, stop) };
+}
+
+async function runFallback(
+  first: WebProvider,
+  second: WebProvider,
+  firstError: unknown,
+  execute: Execute,
+  stop: AbortSignal,
+) {
+  try {
+    return await attempt(second, execute, stop);
+  } catch (error) {
+    stop.throwIfAborted();
+    throw new Error(`${first}: ${String(firstError)}, ${second}: ${String(error)}`, {
+      cause: error,
+    });
   }
-  return {
-    url: op === "web_search" ? zaiSearchUrl : zaiReaderUrl,
-    headers: { authorization: "Bearer $ZAI_API_KEY" },
-  };
 }
 
 class Web implements WebService {
-  private readonly options: WebServiceOptions;
-  private readonly env: Record<string, string | undefined>;
-  private readonly clients = new Map<string, McpUpstreamClient>();
+  private readonly relays: McpRelayService;
   private readonly closed = new AbortController();
 
-  constructor(options: WebServiceOptions) {
-    this.options = options;
-    this.env = options.env ?? process.env;
+  constructor(relays: McpRelayService) {
+    this.relays = relays;
   }
 
-  private client(provider: WebProvider, op: Operation) {
-    const endpoint = provider === "exa" ? provider : op;
-    const existing = this.clients.get(endpoint);
-    if (existing) {
-      return existing;
-    }
-    const client = httpMcpClient(
-      { type: "http", ...providerRelay(provider, op, this.options) },
-      this.env,
-    );
-    this.clients.set(endpoint, client);
-    return client;
-  }
-
-  private providers(primary: WebProvider, choice?: WebProvider) {
+  private providers(op: Operation, primary: WebProvider, choice?: WebProvider) {
     const other: WebProvider = primary === "exa" ? "zai" : "exa";
     const order = choice ? [choice] : [primary, other];
-    return order.filter((provider) => this.env[KEYS[provider]]?.trim());
-  }
-
-  private async attempt(op: Operation, provider: WebProvider, execute: Execute, stop: AbortSignal) {
-    return { provider, text: await execute(this.client(provider, op), provider, stop) };
+    const ready = order.filter((provider) => {
+      const missing = this.relays.missingEnv(serverOf(provider, op));
+      return missing !== null && missing.length === 0;
+    });
+    if (!ready.length) {
+      const needed = order.map((provider) => unconfiguredNote(this.relays, provider, op));
+      throw new Error(`${op} needs ${needed.join(" or ")}`);
+    }
+    return ready;
   }
 
   private async run(
@@ -201,36 +193,18 @@ class Web implements WebService {
   ) {
     const stop = signal ? AbortSignal.any([this.closed.signal, signal]) : this.closed.signal;
     stop.throwIfAborted();
-    const [first, second] = this.providers(primary, choice);
+    const [first, second] = this.providers(op, primary, choice);
     if (!first) {
-      throw new Error(`${op} needs ${choice ? KEYS[choice] : "EXA_API_KEY or ZAI_API_KEY"}`);
+      throw new Error(`${op} has no configured provider`);
     }
     try {
-      return await this.attempt(op, first, execute, stop);
+      return await attempt(first, execute, stop);
     } catch (error) {
       stop.throwIfAborted();
       if (!second) {
         throw error;
       }
-      return this.fallback(op, first, second, error, execute, stop);
-    }
-  }
-
-  private async fallback(
-    op: Operation,
-    first: WebProvider,
-    second: WebProvider,
-    firstError: unknown,
-    execute: Execute,
-    stop: AbortSignal,
-  ) {
-    try {
-      return await this.attempt(op, second, execute, stop);
-    } catch (error) {
-      stop.throwIfAborted();
-      throw new Error(`${first}: ${String(firstError)}, ${second}: ${String(error)}`, {
-        cause: error,
-      });
+      return runFallback(first, second, error, execute, stop);
     }
   }
 
@@ -242,7 +216,7 @@ class Web implements WebService {
       "web_search",
       primary,
       req.provider,
-      async (client, provider, stop) => search(client, provider, req, stop),
+      async (provider, stop) => search(this.relays, provider, req, stop),
       signal,
     );
   }
@@ -255,19 +229,17 @@ class Web implements WebService {
       "web_reader",
       primary,
       req.provider,
-      async (client, provider, stop) => read(client, provider, req, stop),
+      async (provider, stop) => read(this.relays, provider, req, stop),
       signal,
     );
   }
 
   async dispose() {
     this.closed.abort(new Error("web service disposed"));
-    const clients = [...this.clients.values()];
-    this.clients.clear();
-    await Promise.allSettled(clients.map(async (client) => client.close()));
+    return Promise.resolve();
   }
 }
 
-export function createWebService(options: WebServiceOptions = {}): WebService {
-  return new Web(options);
+export function createWebService(relays: McpRelayService): WebService {
+  return new Web(relays);
 }

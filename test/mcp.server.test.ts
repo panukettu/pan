@@ -490,11 +490,16 @@ describe("MCP Streamable HTTP server", () => {
       },
     });
     const config = testConfig(tempHome(), {
-      mcpServers: { docs: { type: "http", url: upstream.url.href } },
+      mcpServers: {
+        exa: { type: "http", url: upstream.url.href },
+        docs: { type: "http", url: upstream.url.href },
+      },
     });
     const { pan, token, handle } = await rig({}, { config });
     const listed = await send(handle, token, rpc(1, "tools/list"), "application/json");
-    expect(listed.replies[0]?.result?.tools?.map((t) => t.name)).toContain("docs__lookup");
+    const names = listed.replies[0]?.result?.tools?.map((t) => t.name) ?? [];
+    expect(names).toContain("docs__lookup");
+    expect(names).not.toContain("exa__lookup");
     const ok = await send(
       handle,
       token,

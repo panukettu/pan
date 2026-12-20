@@ -1,7 +1,9 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 
-import { createWebService } from "../src/core/web.ts";
+import { createMcpRelays } from "../src/core/mcp-client.ts";
+import { createWebService, WEB_RELAY_SERVERS } from "../src/core/web.ts";
 import { wire } from "../src/shared/wire.ts";
+import type { McpRelayConfig } from "../src/types.ts";
 
 const keys = { EXA_API_KEY: "exa-key", ZAI_API_KEY: "zai-key" };
 const urls = ["https://example.org/a", "https://example.org/b"];
@@ -63,17 +65,44 @@ async function serve(req: Request) {
 }
 
 const server = Bun.serve({ port: 0, fetch: serve });
-const options = {
-  exaUrl: `${server.url}exa`,
-  zaiSearchUrl: `${server.url}search`,
-  zaiReaderUrl: `${server.url}reader`,
+const relayConfigs: Record<string, McpRelayConfig> = {
+  exa: { type: "http", url: `${server.url}exa`, headers: { "x-api-key": "$EXA_API_KEY" } },
+  "zai-search": {
+    type: "http",
+    url: `${server.url}search`,
+    headers: { authorization: "Bearer $ZAI_API_KEY" },
+  },
+  "zai-reader": {
+    type: "http",
+    url: `${server.url}reader`,
+    headers: { authorization: "Bearer $ZAI_API_KEY" },
+  },
 };
-let web = createWebService({ ...options, env: keys });
+
+function makeWeb(
+  env: Record<string, string | undefined> = keys,
+  servers: Record<string, McpRelayConfig> = relayConfigs,
+) {
+  const relays = createMcpRelays(servers, { env, hidden: WEB_RELAY_SERVERS });
+  const web = createWebService(relays);
+  return {
+    web,
+    relays,
+    dispose: async () => {
+      await web.dispose();
+      await relays.dispose();
+    },
+  };
+}
+
+let rig = makeWeb();
+let { web } = rig;
 
 afterAll(async () => server.stop(true));
 afterEach(async () => {
-  await web.dispose();
-  web = createWebService({ ...options, env: keys });
+  await rig.dispose();
+  rig = makeWeb();
+  ({ web } = rig);
   failures.clear();
   calls.length = 0;
   starts.length = 0;
@@ -97,7 +126,7 @@ test("Exa defaults objective to query and reuses a single session for search and
     { name: "web_fetch_exa", arguments: { urls, maxCharacters: 100, offset: 0 } },
   ]);
   expect(starts).toEqual(["/exa"]);
-  await web.dispose();
+  await rig.dispose();
   expect(closed).toEqual(["/exa"]);
 });
 
@@ -150,36 +179,46 @@ test("a tool error falls back unless pinned, and both failures are reported", as
   );
   failures.set("/reader", "");
   await expect(web.read({ urls: ["one"] }, "zai")).rejects.toThrow(
-    /zai tool failed.*exa unavailable/s,
+    /zai-reader tool failed.*exa unavailable/s,
   );
 });
 
-test("only configured providers participate, and an explicit choice needs its own key", async () => {
-  const service = createWebService({
-    ...options,
-    env: { EXA_API_KEY: " ", ZAI_API_KEY: keys.ZAI_API_KEY },
-  });
+test("only configured providers participate, and custom mcpServers overrides work with literal keys or custom env vars", async () => {
+  const onlyZai = makeWeb({ EXA_API_KEY: " ", ZAI_API_KEY: keys.ZAI_API_KEY });
   try {
-    expect((await service.search({ query: "q" }, "exa")).provider).toBe("zai");
-    await expect(service.read({ urls, provider: "exa" }, "zai")).rejects.toThrow(
-      "needs EXA_API_KEY",
+    expect((await onlyZai.web.search({ query: "q" }, "exa")).provider).toBe("zai");
+    await expect(onlyZai.web.read({ urls, provider: "exa" }, "zai")).rejects.toThrow(
+      "mcpServers.exa (EXA_API_KEY)",
     );
     expect(starts).toEqual(["/search"]);
   } finally {
-    await service.dispose();
+    await onlyZai.dispose();
+  }
+
+  const literalOverride = makeWeb(
+    {},
+    { exa: { type: "http", url: `${server.url}exa`, headers: { "x-api-key": "exa-key" } } },
+  );
+  try {
+    expect((await literalOverride.web.search({ query: "q" }, "exa")).provider).toBe("exa");
+  } finally {
+    await literalOverride.dispose();
   }
 });
 
 test("missing credentials and blank inputs fail before contacting any server", async () => {
-  const empty = createWebService({ ...options, env: {} });
-  await expect(empty.search({ query: "q" }, "exa")).rejects.toThrow(
-    "needs EXA_API_KEY or ZAI_API_KEY",
+  const empty = makeWeb({});
+  await expect(empty.web.search({ query: "q" }, "exa")).rejects.toThrow(
+    "mcpServers.exa (EXA_API_KEY) or mcpServers.zai-search (ZAI_API_KEY)",
   );
-  await expect(empty.read({ urls, provider: "zai" }, "exa")).rejects.toThrow("needs ZAI_API_KEY");
+  await expect(empty.web.read({ urls, provider: "zai" }, "exa")).rejects.toThrow(
+    "mcpServers.zai-reader (ZAI_API_KEY)",
+  );
   await expect(web.search({ query: " " }, "exa")).rejects.toThrow();
   await expect(web.read({ urls: [] }, "zai")).rejects.toThrow();
   await expect(web.read({ urls: ["one", " "] }, "zai")).rejects.toThrow();
   expect(starts).toEqual([]);
+  await empty.dispose();
 });
 
 test("dispose aborts active search without starting fallback", async () => {
@@ -211,15 +250,17 @@ test("dispose aborts active search without starting fallback", async () => {
       });
     },
   });
-  const service = createWebService({
-    env: keys,
-    exaUrl: `${slow.url.origin}/exa`,
-    zaiSearchUrl: `${slow.url.origin}/search`,
-    zaiReaderUrl: `${slow.url.origin}/reader`,
+  const slowRig = makeWeb(keys, {
+    exa: { type: "http", url: `${slow.url.origin}/exa`, headers: { "x-api-key": "$EXA_API_KEY" } },
+    "zai-search": {
+      type: "http",
+      url: `${slow.url.origin}/search`,
+      headers: { authorization: "Bearer $ZAI_API_KEY" },
+    },
   });
-  const pending = service.search({ query: "q" }, "exa");
+  const pending = slowRig.web.search({ query: "q" }, "exa");
   await Bun.sleep(20);
-  await service.dispose();
+  await slowRig.dispose();
   await expect(pending).rejects.toThrow();
   expect(seen.includes("/search")).toBe(false);
 });

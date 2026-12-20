@@ -175,6 +175,24 @@ const IMG_MODEL = "google/gemini-3.1-flash-image";
 
 const WEB_DEFAULTS: WebConfig = { provider: "exa" };
 
+export const DEFAULT_MCP_SERVERS: Record<string, McpRelayConfig> = {
+  exa: {
+    type: "http",
+    url: "https://mcp.exa.ai/mcp",
+    headers: { "x-api-key": "$EXA_API_KEY" },
+  },
+  "zai-search": {
+    type: "http",
+    url: "https://api.z.ai/api/mcp/web_search_prime/mcp",
+    headers: { Authorization: "Bearer $ZAI_API_KEY" },
+  },
+  "zai-reader": {
+    type: "http",
+    url: "https://api.z.ai/api/mcp/web_reader/mcp",
+    headers: { Authorization: "Bearer $ZAI_API_KEY" },
+  },
+};
+
 const PANCHESTRATOR_DEFAULTS: PanchestratorConfig = {
   profile: "claude",
   maxAgents: 4,
@@ -231,6 +249,12 @@ function handymanDefaults(raw: Partial<HandymanConfig> | undefined): HandymanCon
 
 function webDefaults(raw: Partial<WebConfig> | undefined): WebConfig {
   return { ...WEB_DEFAULTS, ...raw };
+}
+
+function mcpServersDefaults(
+  raw: Record<string, McpRelayConfig> | undefined,
+): Record<string, McpRelayConfig> {
+  return { ...DEFAULT_MCP_SERVERS, ...raw };
 }
 
 function instructionsDefaults(raw: Partial<InstructionsConfig> | undefined): InstructionsConfig {
@@ -574,7 +598,7 @@ export async function filledConfigFile() {
     ...raw,
     img: imgDefaults(home, raw.img),
     web: webDefaults(raw.web),
-    mcpServers: raw.mcpServers ?? {},
+    mcpServers: mcpServersDefaults(raw.mcpServers),
     panchestrator: panchestratorDefaults(raw.panchestrator),
     handyman: handymanDefaults(raw.handyman),
     instructions: instructionsDefaults(raw.instructions),
@@ -597,7 +621,7 @@ export async function loadConfig(): Promise<Config> {
     profiles: mergeProfiles(profiles ?? []),
     img: imgConfig(home, img),
     web: webDefaults(web),
-    mcpServers: mcpServers ?? {},
+    mcpServers: mcpServersDefaults(mcpServers),
     panchestrator: panchestratorDefaults(panchestrator),
     handyman: handymanDefaults(handyman),
     instructions: instructionsDefaults(instructions),

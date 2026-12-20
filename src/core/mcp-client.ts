@@ -1,6 +1,6 @@
 import type { Subprocess } from "bun";
 
-import { expandEnvTemplate, headlessEnv } from "../shared/env.ts";
+import { envRefsOf, expandEnvTemplate, headlessEnv } from "../shared/env.ts";
 import { VERSION } from "../shared/version.ts";
 import { parseJson, wire } from "../shared/wire.ts";
 import type {
@@ -31,9 +31,17 @@ export interface McpUpstreamClient {
 }
 
 export interface McpRelayService {
+  /** Missing env var names for `server`, or `null` when `server` is not configured. */
+  missingEnv: (server: string) => string[] | null;
   listTools: (signal?: AbortSignal) => Promise<McpRelayTool[]>;
   callTool: (req: McpRelayCallRequest, signal?: AbortSignal) => Promise<McpRelayCallResult>;
   dispose: () => Promise<void>;
+}
+
+export interface McpRelayOptions {
+  env?: Env;
+  /** Server names kept out of `listTools` (e.g. built-in web backends exposed via dedicated tools). */
+  hidden?: ReadonlySet<string>;
 }
 
 interface RpcRequest {
@@ -538,8 +546,21 @@ export function stdioMcpClient(config: StdioMcpRelay, env: Env = process.env): M
 
 interface Relay {
   server: string;
+  config: McpRelayConfig;
   client: McpUpstreamClient;
   cache?: { generation: number; tools: McpRelayTool[] };
+}
+
+function relayEnvRefs(config: McpRelayConfig) {
+  if (config.type === "stdio") {
+    return Object.values(config.env ?? {}).flatMap(envRefsOf);
+  }
+  return [...envRefsOf(config.url), ...Object.values(config.headers ?? {}).flatMap(envRefsOf)];
+}
+
+function missingEnvOf(config: McpRelayConfig, env: Env) {
+  const unique = [...new Set(relayEnvRefs(config))];
+  return unique.filter((name) => !env[name]?.trim());
 }
 
 async function discover(relay: Relay, signal?: AbortSignal) {
@@ -559,28 +580,42 @@ async function discover(relay: Relay, signal?: AbortSignal) {
   return mapped;
 }
 
-export function createMcpRelays(
-  servers: Record<string, McpRelayConfig>,
-  env: Env = process.env,
-): McpRelayService {
+function buildRelays(servers: Record<string, McpRelayConfig>, env: Env) {
   const relays = new Map<string, Relay>();
   for (const [server, config] of Object.entries(servers)) {
     const client =
       config.type === "http" ? httpMcpClient(config, env) : stdioMcpClient(config, env);
-    relays.set(server, { server, client });
+    relays.set(server, { server, config, client });
   }
+  return relays;
+}
+
+async function listRelays(listed: Relay[], signal?: AbortSignal) {
+  const results = await Promise.allSettled(listed.map(async (relay) => discover(relay, signal)));
+  return results.flatMap((result, index) => {
+    if (result.status === "fulfilled") {
+      return result.value;
+    }
+    process.stderr.write(`pan: MCP ${listed[index]?.server}: ${String(result.reason)}\n`);
+    return [];
+  });
+}
+
+export function createMcpRelays(
+  servers: Record<string, McpRelayConfig>,
+  options: McpRelayOptions = {},
+): McpRelayService {
+  const env = options.env ?? process.env;
+  const hidden = options.hidden ?? new Set<string>();
+  const relays = buildRelays(servers, env);
   const all = [...relays.values()];
+  const listed = all.filter(({ server }) => !hidden.has(server));
   return {
-    listTools: async (signal) => {
-      const results = await Promise.allSettled(all.map(async (relay) => discover(relay, signal)));
-      return results.flatMap((result, index) => {
-        if (result.status === "fulfilled") {
-          return result.value;
-        }
-        process.stderr.write(`pan: MCP ${all[index]?.server}: ${String(result.reason)}\n`);
-        return [];
-      });
+    missingEnv: (server) => {
+      const relay = relays.get(server);
+      return relay ? missingEnvOf(relay.config, env) : null;
     },
+    listTools: async (signal) => listRelays(listed, signal),
     callTool: async (req, signal) => {
       const relay = relays.get(req.server);
       if (!relay) {

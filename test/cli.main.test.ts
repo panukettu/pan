@@ -3,6 +3,7 @@ import { chmodSync, existsSync } from "node:fs";
 import path from "node:path";
 
 import { writeDaemonInfo } from "../src/cli/daemon.ts";
+import { DEFAULT_MCP_SERVERS } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import { saveConfig } from "../src/native/preferences.ts";
 import { serve } from "../src/server/server.ts";
@@ -121,7 +122,7 @@ describe("pan CLI", () => {
       },
       profiles: [],
       web: { provider: "exa" },
-      mcpServers: {},
+      mcpServers: DEFAULT_MCP_SERVERS,
     });
     expect(existsSync(file)).toBe(false);
     await Bun.write(
@@ -172,7 +173,10 @@ describe("pan CLI", () => {
     const home = tempHome();
     await Bun.write(path.join(home, "config.json"), JSON.stringify({ mcpServers }));
     const shown = await cli(["config"], home);
-    expect(JSON.parse(shown.stdout).mcpServers).toEqual(mcpServers);
+    expect(JSON.parse(shown.stdout).mcpServers).toEqual({
+      ...DEFAULT_MCP_SERVERS,
+      ...mcpServers,
+    });
     const bad = [
       [{ pan: { type: "http", url: "https://x" } }, '"pan"'],
       [{ a__b: { type: "http", url: "https://x" } }, '"a__b"'],
@@ -486,6 +490,7 @@ describe("pan CLI", () => {
     expect(shown.code).toBe(0);
     const parsed = JSON.parse(shown.stdout);
     expect(parsed.mcpServers).toEqual({
+      ...DEFAULT_MCP_SERVERS,
       remote: {
         type: "http",
         url: "https://***:***@mcp.example.com/mcp?apiKey=***&ref=$MY_REF",
