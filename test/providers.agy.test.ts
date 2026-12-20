@@ -18,7 +18,7 @@ import { agyDriver, listSessions } from "../src/providers/agy/index.ts";
 import { AcpTimeline } from "../src/providers/agy/timeline.ts";
 import type { DriverEvent, Profile } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
-import { fakeCli, openOptions, Recorder } from "./fakes/harness.ts";
+import { fakeCli, openOptions, Recorder, until } from "./fakes/harness.ts";
 
 const fixture = path.join(import.meta.dir, "fixtures", "agy-updates.json");
 const updates = (await Bun.file(fixture).json()) as SessionUpdate[];
@@ -636,7 +636,8 @@ test("AgySession.close clears queued prompts and bounds a hung session/close RPC
     jest.useRealTimers();
   }
   releaseFirst();
-  await waitForTurnEnd(events);
+  await Bun.sleep(0);
+  expect(events.some((e) => e.type === "turn" && e.phase === "ended")).toBe(false);
 
   const prompts = calls
     .filter((c) => c.method === "session/prompt")
@@ -908,4 +909,38 @@ test("agy cancels URL, empty, unsupported and already aborted forms without prom
     action: "cancel",
   });
   expect(rec.prompts()).toEqual([]);
+});
+
+test("concurrent agy history readers receive the same replay once its listener is installed", async () => {
+  let finish!: () => void;
+  const replay = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const { host, calls, listeners } = fakeHost((method) =>
+    method === "session/load" ? replay : {},
+  );
+  const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
+  const first = driver.history("saved", "/work");
+  const listener = await until(() => listeners.get("saved"));
+  const second = driver.history("saved", "/work");
+  for (const update of updates) {
+    listener.update({ sessionId: "saved", update });
+  }
+  finish();
+  expect(await first).toHaveLength(4);
+  expect(await second).toEqual(await first);
+  expect(calls.map((c) => c.method)).toEqual(["session/load", "session/close"]);
+});
+
+test("interrupting agy during prompt preparation prevents session/prompt", async () => {
+  const { host, calls } = fakeHost(() => ({ sessionId: "s1" }));
+  const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
+  const rec = new Recorder();
+  const handle = await driver.open(openOptions({ id: "agy", provider: "agy" }), rec.sink);
+  const sending = handle.send({ text: "cancel immediately" });
+  await handle.interrupt();
+  await sending;
+  await rec.reply(1);
+  await handle.close();
+  expect(calls.some((c) => c.method === "session/prompt")).toBe(false);
 });

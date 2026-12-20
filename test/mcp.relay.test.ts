@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 
 import { createMcpRelays, httpMcpClient, stdioMcpClient } from "../src/core/mcp-client.ts";
 import { VERSION } from "../src/shared/version.ts";
@@ -483,6 +483,46 @@ test("stdio ignores server-initiated requests and sends notifications/cancelled 
     const check = await client.callTool("check", {});
     expect(JSON.parse(check.content[0]?.text ?? "[]")).toHaveLength(1);
   } finally {
+    await client.close();
+  }
+});
+
+test("HTTP rejects an unfinished SSE event larger than 16 MiB", async () => {
+  using server = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response("data:" + "a".repeat(16 * 1024 * 1024), {
+        headers: { "content-type": "text/event-stream" },
+      }),
+  });
+  const client = httpMcpClient({ type: "http", url: server.url.href });
+  try {
+    await expect(client.listTools()).rejects.toThrow("16 MiB");
+  } finally {
+    await client.close();
+  }
+});
+
+test("HTTP matches SSE replies across split line endings and UTF-8 characters", async () => {
+  const value = { content: [{ type: "text", text: "🔎" }] };
+  const message = JSON.stringify({ jsonrpc: "2.0", id: 2, result: value });
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const byte of Buffer.from(`: keepalive\n\ndata: ${message}\r\n\r\n`)) {
+        controller.enqueue(Uint8Array.of(byte));
+      }
+    },
+  });
+  const headers = { "content-type": "text/event-stream" };
+  const fetch = spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(reply(1, {}))
+    .mockResolvedValueOnce(new Response(null, { status: 202 }))
+    .mockResolvedValueOnce(new Response(body, { headers }));
+  const client = httpMcpClient({ type: "http", url: "https://example.test" });
+  try {
+    expect(await client.callTool("echo", {})).toEqual(value);
+  } finally {
+    fetch.mockRestore();
     await client.close();
   }
 });

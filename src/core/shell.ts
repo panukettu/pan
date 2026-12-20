@@ -50,6 +50,18 @@ function terminate(proc: ShellProcess, signal: NodeJS.Signals) {
   }
 }
 
+function groupExists(pid: number) {
+  if (!DETACHED) {
+    return false;
+  }
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
+}
+
 function utf8Prefix(text: string, limit: number) {
   const { read } = new TextEncoder().encodeInto(text, new Uint8Array(limit));
   return text.slice(0, read);
@@ -98,7 +110,9 @@ export class Shell {
       };
     } finally {
       this.proc = undefined;
-      clearTimeout(this.escalation);
+      if (this.escalation && !groupExists(proc.pid)) {
+        clearTimeout(this.escalation);
+      }
       this.flush();
     }
   }
@@ -111,7 +125,7 @@ export class Shell {
     const { proc } = this;
     if (proc) {
       terminate(proc, "SIGTERM");
-      this.escalation = setTimeout(() => terminate(proc, "SIGKILL"), KILL_MS).unref();
+      this.escalation = setTimeout(() => terminate(proc, "SIGKILL"), KILL_MS);
     }
   }
 

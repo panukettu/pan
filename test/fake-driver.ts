@@ -359,3 +359,20 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     ...extra,
   };
 }
+
+export function pauseOpen(driver: Driver) {
+  const { open } = driver;
+  let resume!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const opening = new Promise<void>((resolve) => {
+    driver.open = async (opts, sink) => {
+      const handle = await open(opts, sink);
+      resolve();
+      await paused;
+      return handle;
+    };
+  });
+  return { opening, resume };
+}

@@ -13,7 +13,7 @@ import { Store } from "../src/core/store.ts";
 import { UsageBoard } from "../src/core/usage.ts";
 import { serve } from "../src/server/server.ts";
 import type { ClassifyRequest, PanClient, PanEvent } from "../src/types.ts";
-import { FAKE_CONTEXT, fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { FAKE_CONTEXT, fakeDrivers, pauseOpen, tempHome, testConfig } from "./fake-driver.ts";
 import { until } from "./fakes/harness.ts";
 
 const home = tempHome();
@@ -1983,3 +1983,94 @@ test("status and handoff discard output when a descendant holds git stdout past 
     spawn.mockRestore();
   }
 }, 9000);
+
+test("disposal drains opening sessions and closes their handles before disposing drivers", async () => {
+  const { world, drivers } = fakeDrivers();
+  const core = new Pan({ config: testConfig(tempHome()), drivers });
+  const gate = pauseOpen(drivers.codex);
+  const remaining: string[] = [];
+  drivers.codex.dispose = async () => {
+    remaining.push(...world.alive);
+  };
+  let token = "";
+  const starting = core.start(
+    { cwd: "/work", text: "late", agents: [{ profile: "codex" }] },
+    (value) => {
+      token = value;
+    },
+  );
+  await gate.opening;
+  const disposing = core.dispose();
+  await Bun.sleep(0);
+  gate.resume();
+  const [result] = await Promise.all([starting, disposing]);
+  expect(result.errors[0]).toContain("shutting down");
+  expect(remaining).toEqual([]);
+  expect(world.alive.size).toBe(0);
+  expect(core.tokenInfo(token)).toBeNull();
+  expect(world.sent).toEqual([]);
+});
+
+test("a late turn completion cannot cancel a resumed session's consult", async () => {
+  const { world, drivers } = fakeDrivers();
+  const core = new Pan({ config: testConfig(tempHome()), drivers });
+  try {
+    const start = await core.start({ cwd: "/work", text: "SLOW", agents: [{ profile: "agy" }] });
+    const id = start.sessions[0]!.id;
+    const old = world.sinks.get(id)!;
+    await core.release(id);
+    await core.send({ ids: [id], text: "PERMIT resumed" });
+    const consult = core.consult({
+      id,
+      profiles: ["codex"],
+      question: "SLOW review",
+      context: false,
+      withTurn: true,
+      deliver: false,
+    });
+    await until(() => world.sent.some((m) => m.provider === "codex"));
+    old({ type: "turn", phase: "ended", error: null });
+    expect((await consult)[0]?.ok).toBe(true);
+  } finally {
+    await core.dispose();
+  }
+});
+
+test("a rejected MCP header leaves the previous server configuration active", async () => {
+  const core = new Pan({ config: testConfig(tempHome()), drivers: fakeDrivers().drivers });
+  try {
+    const before = await core.mcpServers({ docs: { type: "http", url: "https://docs.test" } });
+    await expect(
+      core.mcpServers({
+        bad: { type: "http", url: "https://bad.test", headers: { bad: "a\nb" } },
+      }),
+    ).rejects.toThrow();
+    expect(await core.mcpServers()).toEqual(before);
+  } finally {
+    await core.dispose();
+  }
+});
+
+test("only natively saved asks leave session metadata after disposal", async () => {
+  const dir = tempHome();
+  const core = new Pan({ config: testConfig(dir), drivers: fakeDrivers().drivers });
+  try {
+    for (const profile of ["claude", "codex", "agy"]) {
+      await core.ask({ profile, cwd: "/work", text: "FAST ephemeral" });
+    }
+    const saved = await core.ask({
+      profile: "codex",
+      cwd: "/work",
+      text: "FAST saved",
+      keep: true,
+    });
+    await core.keep(saved.id!);
+  } finally {
+    await core.dispose();
+  }
+  using db = new Database(path.join(dir, "pan.db"), { readonly: true });
+  expect(db.query("select profile, ephemeral from sessions order by profile").all()).toEqual([
+    { profile: "agy", ephemeral: 1 },
+    { profile: "codex", ephemeral: 0 },
+  ]);
+});

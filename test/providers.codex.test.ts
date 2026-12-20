@@ -3,6 +3,7 @@ import { expect, jest, test } from "bun:test";
 import { utimesSync } from "node:fs";
 import path from "node:path";
 
+import { Pan } from "../src/core/pan.ts";
 import type { CodexHost } from "../src/providers/codex/host.ts";
 import { codexDriver, listThreads, type ListHost } from "../src/providers/codex/index.ts";
 import { threadItems, threadTitle } from "../src/providers/codex/items.ts";
@@ -11,7 +12,8 @@ import type { ServerRequest } from "../src/providers/codex/protocol/ServerReques
 import type { Thread } from "../src/providers/codex/protocol/v2/Thread.ts";
 import { type ThreadListener, ThreadRouter } from "../src/providers/codex/router.ts";
 import { CodexSession, labelled } from "../src/providers/codex/session.ts";
-import { tempHome } from "./fake-driver.ts";
+import type { Profile } from "../src/types.ts";
+import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 import { openOptions } from "./fakes/harness.ts";
 
 const fixture = path.join(import.meta.dir, "fixtures", "codex-thread.json");
@@ -427,4 +429,99 @@ test("CodexSession sends developerInstructions independently of MCP on start and
   expect(calls.find(([m]) => m === "thread/start")?.[1]).not.toHaveProperty(
     "developerInstructions",
   );
+});
+
+test("interrupting codex during turn/start targets that turn when the ID arrives", async () => {
+  const interrupts: unknown[] = [];
+  let listener!: ThreadListener;
+  const host = {
+    listen: (_id: string, value: ThreadListener) => {
+      listener = value;
+      return () => {};
+    },
+    request: async (method: string, params: unknown) => {
+      if (method === "thread/start") return { thread, model: thread.model };
+      if (method === "turn/start") return { turn: { id: "late" } };
+      if (method === "turn/interrupt") interrupts.push(params);
+      return { data: [], nextCursor: null };
+    },
+  } as unknown as CodexHost;
+  const session = new CodexSession(host, () => {});
+  await session.open(openOptions({ id: "codex", provider: "codex" }));
+  const sending = session.send({ text: "go" });
+  await session.interrupt();
+  await sending;
+  expect(interrupts).toEqual([{ threadId: thread.id, turnId: "late" }]);
+  listener.notify({
+    method: "turn/started",
+    params: { turn: { id: "late" } },
+  } as ServerNotification);
+  expect(interrupts).toHaveLength(1);
+});
+
+function profileHost(home: string, calls: string[]): CodexHost {
+  return {
+    listen: () => () => {},
+    isRunning: () => true,
+    dispose: async () => {},
+    request: async (method: string) => {
+      calls.push(`${home}:${method}`);
+      if (method === "thread/list") return { data: [], nextCursor: null };
+      if (method.startsWith("thread/")) return { thread, model: thread.model };
+      if (method === "turn/start") return { turn: { id: "first" } };
+      return { data: [], nextCursor: null };
+    },
+  } as unknown as CodexHost;
+}
+
+async function resumeBeforeIndexUpdate(core: Pan) {
+  const start = await core.start({ cwd: thread.cwd, text: "go", agents: [{ profile: "alias" }] });
+  const id = start.sessions[0]!.id;
+  try {
+    await core.release(id);
+    await core.send({ ids: [id], text: "before index update" });
+    return id;
+  } finally {
+    await core.dispose();
+  }
+}
+
+test("a custom codex home owns released and externally created threads across restarts", async () => {
+  const config = testConfig(tempHome());
+  const home = tempHome();
+  const profiles: Profile[] = [
+    { id: "codex", provider: "codex", env: { CODEX_HOME: tempHome() } },
+    { id: "team", provider: "codex", env: { CODEX_HOME: home } },
+    { id: "alias", provider: "codex", env: { CODEX_HOME: home, ACCOUNT: "alias" } },
+  ];
+  config.profiles = profiles;
+  const calls: string[] = [];
+  const options = {
+    profiles,
+    host: (env: Record<string, string>) => profileHost(env["ACCOUNT"] ?? env["CODEX_HOME"]!, calls),
+  };
+  const { drivers } = fakeDrivers();
+  drivers.codex = codexDriver(options);
+  const first = new Pan({ config, drivers });
+  const id = await resumeBeforeIndexUpdate(first);
+  calls.length = 0;
+  writeStateDb(path.join(home, "state_5.sqlite"), [
+    [thread.id, thread.cwd, "cli", 0, null, "", "saved", 100, null, null, null],
+    ["external", thread.cwd, "cli", 0, null, "", "saved", 101, null, null, null],
+  ]);
+  drivers.codex = codexDriver(options);
+  const core = new Pan({ config, drivers });
+  try {
+    const listed = await core.sessions({ provider: "codex" });
+    expect(listed.map((s) => s.profile)).toEqual(["team", "alias"]);
+    expect((await core.detail(id)).items).toEqual(threadItems(thread));
+    await core.send({ ids: [id], text: "again" });
+    expect(calls.filter((s) => s.endsWith(":thread/read"))).toEqual([
+      "alias:thread/read",
+      "alias:thread/read",
+    ]);
+    expect(calls).toContain("alias:thread/resume");
+  } finally {
+    await core.dispose();
+  }
 });

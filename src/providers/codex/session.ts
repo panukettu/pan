@@ -27,12 +27,14 @@ import type { SandboxMode } from "./protocol/v2/SandboxMode.ts";
 import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.ts";
 import type { SkillMetadata } from "./protocol/v2/SkillMetadata.ts";
 import type { SkillsListResponse } from "./protocol/v2/SkillsListResponse.ts";
+import type { ThreadCompactStartResponse } from "./protocol/v2/ThreadCompactStartResponse.ts";
 import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.ts";
 import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.ts";
 import type { ToolRequestUserInputAnswer } from "./protocol/v2/ToolRequestUserInputAnswer.ts";
 import type { ToolRequestUserInputQuestion } from "./protocol/v2/ToolRequestUserInputQuestion.ts";
 import type { ToolRequestUserInputResponse } from "./protocol/v2/ToolRequestUserInputResponse.ts";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.ts";
+import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import type { UserInput } from "./protocol/v2/UserInput.ts";
 
 interface Policy {
@@ -154,12 +156,21 @@ export function toUserInput(input: Input): UserInput[] {
   return [{ type: "text", text: input.text, text_elements: [] }, ...images];
 }
 
+function pendingTurn() {
+  let resolve!: (id: string | null) => void;
+  const id = new Promise<string | null>((ready) => {
+    resolve = ready;
+  });
+  return { id, resolve };
+}
+
 export class CodexSession implements Handle {
   nativeId = "";
   private readonly host: CodexHost;
   private readonly sink: DriverSink;
   private readonly waiting = new Map<string, Waiting>();
   private turnId: string | null = null;
+  private pending: ReturnType<typeof pendingTurn> | null = null;
   private model = "";
   private cwd = "";
   /** what `configure` asked for; every `turn/start` carries it */
@@ -223,10 +234,10 @@ export class CodexSession implements Handle {
   }
 
   async interrupt() {
-    if (!this.turnId) {
-      return;
+    const turnId = this.turnId ?? (await this.pending?.id);
+    if (turnId && turnId === this.turnId) {
+      await this.host.request("turn/interrupt", { threadId: this.nativeId, turnId });
     }
-    await this.host.request("turn/interrupt", { threadId: this.nativeId, turnId: this.turnId });
   }
 
   /** Model and effort are checked against `model/list` now; everything applies from the next `turn/start` on. */
@@ -292,6 +303,8 @@ export class CodexSession implements Handle {
 
   async close() {
     this.unlisten?.();
+    this.pending?.resolve(null);
+    this.pending = null;
     for (const waiting of this.waiting.values()) {
       waiting.respond(reply(waiting.request, "decline"));
     }
@@ -334,23 +347,33 @@ export class CodexSession implements Handle {
       return;
     }
     await this.starting(async () =>
-      this.host.request("turn/start", { ...params, ...this.overrides }),
+      this.host.request<TurnStartResponse>("turn/start", { ...params, ...this.overrides }),
     );
   }
 
   private async compact() {
     this.sink({ type: "item", item: textItem("user", `/${COMPACT.name}`) });
     await this.starting(async () =>
-      this.host.request("thread/compact/start", { threadId: this.nativeId }),
+      this.host.request<ThreadCompactStartResponse>("thread/compact/start", {
+        threadId: this.nativeId,
+      }),
     );
   }
 
   /** A turn the request starts; a refused request ends it at once. */
-  private async starting(request: () => Promise<unknown>) {
+  private async starting(request: () => Promise<TurnStartResponse | ThreadCompactStartResponse>) {
+    const pending = pendingTurn();
+    this.pending = pending;
     this.sink({ type: "turn", phase: "started", error: null });
     try {
-      await request();
+      const response = await request();
+      if (this.pending === pending && response?.turn) {
+        this.setTurn(response.turn.id);
+      }
     } catch (error) {
+      if (this.pending === pending) {
+        this.setTurn(null);
+      }
       const message = error instanceof Error ? error.message : String(error);
       this.sink({ type: "turn", phase: "ended", error: message });
       throw error;
@@ -404,9 +427,15 @@ export class CodexSession implements Handle {
     }
   }
 
+  private setTurn(id: string | null) {
+    this.turnId = id;
+    this.pending?.resolve(id);
+    this.pending = null;
+  }
+
   private onLifecycle(message: ServerNotification) {
     if (message.method === "turn/started") {
-      this.turnId = message.params.turn.id;
+      this.setTurn(message.params.turn.id);
     }
     if (message.method === "turn/completed") {
       this.onTurnCompleted(message.params.turn.error?.message ?? null);
@@ -455,7 +484,7 @@ export class CodexSession implements Handle {
   }
 
   private onTurnCompleted(error: string | null) {
-    this.turnId = null;
+    this.setTurn(null);
     if (error) {
       this.sink({ type: "item", item: notice(error, "error") });
     }

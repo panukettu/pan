@@ -43,17 +43,19 @@ export class AgyHistory {
   }
 
   async read(nativeId: string, cwd: string) {
+    const reading = this.reads.get(nativeId);
+    if (reading) {
+      return reading;
+    }
     if (this.host.hasListener(nativeId)) {
       return [];
     }
-    const pending = this.reads.get(nativeId) ?? this.load(nativeId, cwd);
+    const pending = this.load(nativeId, cwd);
     this.reads.set(nativeId, pending);
     try {
       return await pending;
     } finally {
-      if (this.reads.get(nativeId) === pending) {
-        this.reads.delete(nativeId);
-      }
+      this.reads.delete(nativeId);
     }
   }
 

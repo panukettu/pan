@@ -4,7 +4,7 @@ import nodePath from "node:path";
 
 import { agyDriver } from "../providers/agy/index.ts";
 import { claudeDriver } from "../providers/claude/index.ts";
-import { codexDriver } from "../providers/codex/index.ts";
+import { codexDriver, type ProfileDriver } from "../providers/codex/index.ts";
 import { maskedMcpServers, maskedProfile, unmaskRelay } from "../shared/env.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
 import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
@@ -189,8 +189,15 @@ export interface PanOptions {
 
 export type OnOpening = (token: string, cwd: string) => void;
 
+interface WorkerSlots {
+  rootId: string;
+  count: number;
+  worktree: WorktreeMode;
+}
+
 interface OpenSpec extends Omit<OpenOptions, "bridge"> {
   onOpening?: OnOpening | undefined;
+  slots?: WorkerSlots | undefined;
   groupId: string | null;
   parentId: string | null;
   orchestrator?: boolean;
@@ -271,12 +278,9 @@ function driversOf({ drivers, config }: PanOptions): Record<ProviderId, Driver> 
   const defaultAgy =
     config.profiles.find((p) => p.id === "agy") ??
     config.profiles.find((p) => p.provider === "agy");
-  const defaultCodex =
-    config.profiles.find((p) => p.id === "codex") ??
-    config.profiles.find((p) => p.provider === "codex");
   return {
     claude: claudeDriver(claudeDirs(config.profiles)),
-    codex: codexDriver(defaultCodex ? { profile: defaultCodex } : {}),
+    codex: codexDriver({ profiles: config.profiles.filter((p) => p.provider === "codex") }),
     agy: agyDriver(defaultAgy ? { profile: defaultAgy } : {}),
   };
 }
@@ -514,10 +518,14 @@ type MetaFields = Pick<
   "profile" | "groupId" | "parentId" | "ephemeral" | "permissions" | "orchestrator"
 >;
 
-function metaOrDefault(provider: ProviderId, meta: MetaFields | undefined): MetaFields {
+interface ListedSession extends NativeSession {
+  profile?: string;
+}
+
+function metaOrDefault(profile: string, meta: MetaFields | undefined): MetaFields {
   return (
     meta ?? {
-      profile: provider,
+      profile,
       groupId: null,
       parentId: null,
       ephemeral: false,
@@ -571,11 +579,11 @@ function nativeLastMessage(session: NativeSession, meta: MetaFields, seen: Seen 
 
 function nativeInfo(
   provider: ProviderId,
-  session: NativeSession,
+  session: ListedSession,
   found: MetaFields | undefined,
   memory: Memory,
 ): SessionInfo {
-  const meta = metaOrDefault(provider, found);
+  const meta = metaOrDefault(session.profile ?? provider, found);
   const id = `${provider}:${session.nativeId}`;
   const seen = memory.seen.get(id);
   return {
@@ -668,16 +676,6 @@ function settledEntry(live: LiveSession, event: PanEvent): WaitEntry | null {
   return null;
 }
 
-/** The agent's model and effort apply first: one its profile doesn't offer fails before the message is sent. */
-async function firstTurn(live: LiveSession, req: StartRequest) {
-  const { model, effort } = req.agents.find((a) => a.profile === live.info.profile) ?? {};
-  if (model || effort) {
-    await live.handle?.configure({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
-  }
-  live.owesParent = live.info.parentId !== null;
-  await live.send(req);
-}
-
 async function emitWorktreeNotices(live: LiveSession, tree: Worktree) {
   try {
     const notices = await worktreeNotices(tree);
@@ -705,15 +703,17 @@ interface ActiveShell {
 export class Pan implements PanClient {
   readonly config: Config;
   private readonly store: Store;
-  private readonly drivers: Record<ProviderId, Driver>;
+  private readonly drivers: Record<ProviderId, ProfileDriver>;
   private readonly live = new Map<string, LiveSession>();
   private readonly opening = new Map<string, Promise<LiveSession>>();
+  private readonly pendingOpens = new Set<Promise<unknown>>();
+  private readonly releasing = new Set<string>();
   private readonly closing = new Map<string, Promise<void>>();
   private readonly byToken = new Map<string, LiveSession>();
   /** per orchestrator root: effective spawn policy (falls back to config on resume) */
   private readonly policies = new Map<string, OrchestratorPolicy>();
   /** per orchestrator root: worker slots reserved synchronously while `openAll` runs */
-  private readonly pendingChildren = new Map<string, number>();
+  private readonly pendingChildren = new Map<string, WorkerSlots>();
   /** serializes `git worktree add` across concurrent `start` calls */
   private worktreeLock: Promise<void> = Promise.resolve();
   /** last snapshot captured before a live session detached, for `wait` */
@@ -799,7 +799,12 @@ export class Pan implements PanClient {
   }
 
   private async historyOf(session: SessionInfo) {
-    const raw = await this.drivers[session.provider].history(session.nativeId, session.cwd);
+    const profile = this.config.profiles.find((p) => p.id === session.profile);
+    const raw = await this.drivers[session.provider].history(
+      session.nativeId,
+      session.cwd,
+      profile,
+    );
     return session.orchestrator ? stripOrchestratorItem(raw) : raw;
   }
 
@@ -816,19 +821,30 @@ export class Pan implements PanClient {
   }
 
   async start(request: StartRequest, onOpening?: OnOpening): Promise<StartResult> {
+    this.refuseDisposed();
     const req = { ...request, agents: expandAgents(request.agents) };
     const profiles = req.agents.map((a) => this.profile(a.profile));
     const { parentId } = this.lineage(req);
     const rootId = orchestratorRoot(parentId, this.live, this.store);
-    const defaultWorktree = rootId ? this.reserveSlots(rootId, profiles) : this.config.worktree;
-    const worktreeMode = req.worktree ?? (req.readOnly ? "none" : defaultWorktree);
+    const slots = rootId ? this.reserveSlots(rootId, profiles) : undefined;
+    return this.trackOpen(this.startSessions(req, profiles, slots, onOpening));
+  }
+
+  private async startSessions(
+    req: StartRequest,
+    profiles: Profile[],
+    slots: WorkerSlots | undefined,
+    onOpening?: OnOpening,
+  ) {
+    const worktreeMode =
+      req.worktree ?? (req.readOnly ? "none" : (slots?.worktree ?? this.config.worktree));
     const group = profiles.length > 1 ? newGroup(req) : null;
     const { lives, errors } = await this.openAll(
       req,
       profiles,
       group?.id ?? null,
       worktreeMode,
-      rootId,
+      slots,
       onOpening,
     );
     return this.finishStart(req, group, lives, errors);
@@ -1091,12 +1107,13 @@ export class Pan implements PanClient {
     if (patch && Object.keys(patch).length > 0) {
       const next = patchedMcpServers(this.config.mcpServers, patch);
       checkConfig({ mcpServers: next });
-      const prevWeb = this.web;
-      const prevRelays = this.relays;
+      const { web, relays } = this;
+      const nextRelays = createMcpRelays(next, { hidden: WEB_RELAY_SERVERS });
+      const nextWeb = createWebService(nextRelays);
       this.config.mcpServers = next;
-      this.relays = createMcpRelays(next, { hidden: WEB_RELAY_SERVERS });
-      this.web = createWebService(this.relays);
-      await Promise.allSettled([prevWeb.dispose(), prevRelays.dispose()]);
+      this.relays = nextRelays;
+      this.web = nextWeb;
+      await Promise.allSettled([web.dispose(), relays.dispose()]);
     }
     return mcpServerStatuses(this.config.mcpServers, this.relays);
   }
@@ -1131,13 +1148,24 @@ export class Pan implements PanClient {
   /** With `worktreeCleanup: "delete"`, the session's worktree goes too unless it has changes. */
   async release(id: string) {
     const live = this.requireLive(id);
-    const { orchestrator } = live.info;
-    this.cancelTurn(live.info.id);
-    await this.releaseOne(live);
-    if (!orchestrator) {
-      return;
+    const { id: rootId, orchestrator } = live.info;
+    if (orchestrator) {
+      this.releasing.add(rootId);
+      this.pendingChildren.delete(rootId);
     }
-    const descendants = attachedDescendants(live.info.id, this.live, this.store);
+    try {
+      this.cancelTurn(rootId);
+      await this.releaseOne(live);
+      if (orchestrator) {
+        await this.releaseWorkers(rootId);
+      }
+    } finally {
+      this.releasing.delete(rootId);
+    }
+  }
+
+  private async releaseWorkers(rootId: string) {
+    const descendants = attachedDescendants(rootId, this.live, this.store);
     for (const child of descendants) {
       this.cancelTurn(child.info.id);
     }
@@ -1308,17 +1336,14 @@ export class Pan implements PanClient {
     permissions: PermissionMode | undefined,
   ) {
     const rootId = orchestratorRoot(source.session.parentId, this.live, this.store);
-    if (rootId) {
-      this.reserveSlots(rootId, [target]);
-    }
+    const slots = rootId ? this.reserveSlots(rootId, [target]) : undefined;
     try {
-      return await this.withRestored(source.session.id, async (tree) =>
-        this.openHandoff(source, target, permissions, tree),
+      const opening = this.withRestored(source.session.id, async (tree) =>
+        this.openHandoff(source, target, permissions, tree, slots),
       );
+      return await this.trackOpen(opening);
     } finally {
-      if (rootId) {
-        this.releaseSlots(rootId, 1);
-      }
+      this.releaseSlots(slots, 1);
     }
   }
 
@@ -1327,8 +1352,10 @@ export class Pan implements PanClient {
     target: Profile,
     permissions: PermissionMode | undefined,
     tree: Worktree | undefined,
+    slots: WorkerSlots | undefined,
   ) {
     const live = await this.open({
+      slots,
       profile: target,
       cwd: source.session.cwd,
       resume: null,
@@ -1553,6 +1580,7 @@ export class Pan implements PanClient {
     this.notifier.dispose();
     await Promise.allSettled([this.awake.disable(), this.web.dispose(), this.relays.dispose()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));
+    await Promise.allSettled([...this.pendingOpens, ...this.opening.values()]);
     await Promise.allSettled(Object.values(this.drivers).map(async (d) => d.dispose()));
     this.store.unclaimAll();
     this.store.close();
@@ -1720,7 +1748,7 @@ export class Pan implements PanClient {
         nativeId,
         title: "",
         lastMessage: "",
-        cwd: "",
+        cwd: meta?.cwd ?? "",
         updatedAt: 0,
         model: null,
         effort: null,
@@ -1765,20 +1793,17 @@ export class Pan implements PanClient {
     }
     const profile = this.profile(info.profile);
     const rootId = orchestratorRoot(info.parentId, this.live, this.store);
-    if (rootId) {
-      this.reserveSlots(rootId, [profile]);
-    }
+    const slots = rootId ? this.reserveSlots(rootId, [profile]) : undefined;
     try {
-      return await this.withRestored(info.id, async () => this.openResume(info, profile));
+      return await this.withRestored(info.id, async () => this.openResume(info, profile, slots));
     } finally {
-      if (rootId) {
-        this.releaseSlots(rootId, 1);
-      }
+      this.releaseSlots(slots, 1);
     }
   }
 
-  private async openResume(info: SessionInfo, profile: Profile) {
+  private async openResume(info: SessionInfo, profile: Profile, slots?: WorkerSlots) {
     return this.open({
+      slots,
       profile,
       cwd: info.cwd,
       resume: info.nativeId,
@@ -1800,18 +1825,24 @@ export class Pan implements PanClient {
     profiles: Profile[],
     groupId: string | null,
     worktreeMode: WorktreeMode,
-    rootId: string | null,
+    slots: WorkerSlots | undefined,
     onOpening?: OnOpening,
   ) {
-    const spec = { onOpening, cwd: req.cwd, resume: null, model: null, ...this.lineage(req) };
-    const trees = await this.openWorktrees(req.cwd, profiles, worktreeMode, rootId);
+    const spec = {
+      slots,
+      onOpening,
+      cwd: req.cwd,
+      resume: null,
+      model: null,
+      ...this.lineage(req),
+    };
+    const trees = await this.openWorktrees(req.cwd, profiles, worktreeMode, slots);
     const readOnly = Boolean(req.readOnly);
     const opened = await Promise.allSettled(
       profiles.map(async (profile, i) =>
         this.openReserved(
           { ...spec, profile, ephemeral: false, readOnly, groupId },
           trees[i] ?? null,
-          rootId,
         ),
       ),
     );
@@ -1826,25 +1857,21 @@ export class Pan implements PanClient {
     cwd: string,
     profiles: Profile[],
     mode: WorktreeMode,
-    rootId: string | null,
+    slots: WorkerSlots | undefined,
   ) {
     try {
       return await this.newWorktrees(cwd, profiles, mode);
     } catch (error) {
-      if (rootId) {
-        this.releaseSlots(rootId, profiles.length);
-      }
+      this.releaseSlots(slots, profiles.length);
       throw error;
     }
   }
 
-  private async openReserved(spec: OpenSpec, tree: Worktree | null, rootId: string | null) {
+  private async openReserved(spec: OpenSpec, tree: Worktree | null) {
     try {
       return await this.openNew(spec, tree);
     } finally {
-      if (rootId) {
-        this.releaseSlots(rootId, 1);
-      }
+      this.releaseSlots(spec.slots, 1);
     }
   }
 
@@ -1932,8 +1959,28 @@ export class Pan implements PanClient {
     return id;
   }
 
-  private async open(spec: OpenSpec) {
+  private async trackOpen<T>(opening: Promise<T>) {
+    this.pendingOpens.add(opening);
+    try {
+      return await opening;
+    } finally {
+      this.pendingOpens.delete(opening);
+    }
+  }
+
+  private checkOpening({ slots }: OpenSpec) {
     this.refuseDisposed();
+    if (slots && this.pendingChildren.get(slots.rootId) !== slots) {
+      throw new Error(`orchestrator ${slots.rootId} was released`);
+    }
+  }
+
+  private async open(spec: OpenSpec) {
+    this.checkOpening(spec);
+    return this.trackOpen(this.openSession(spec));
+  }
+
+  private async openSession(spec: OpenSpec) {
     const live = this.newLive(spec);
     const leaseId = this.leaseResume(spec);
     this.byToken.set(live.token, live);
@@ -1946,7 +1993,6 @@ export class Pan implements PanClient {
       }
       throw error;
     }
-    this.adopt(live, spec);
     return live;
   }
 
@@ -1985,6 +2031,7 @@ export class Pan implements PanClient {
     const driver = this.drivers[spec.profile.provider];
     const opts = this.providerOptions(live.token, spec);
     const seed = spec.resume ? await orEmpty(async () => this.historyOf(live.info)) : [];
+    this.checkOpening(spec);
     const handle = await driver.open(opts, (event) => {
       if (event.type === "models") {
         this.modelCatalog.update(spec.profile.id, event.models);
@@ -1992,18 +2039,14 @@ export class Pan implements PanClient {
       live.apply(event);
     });
     try {
-      if (!spec.ephemeral) {
-        this.claimHandle(spec, handle);
-      }
-      live.activate(handle, seed);
+      this.adopt(live, spec, handle, seed);
     } catch (error) {
       await closeQuietly(handle);
       throw error;
     }
   }
 
-  private claimHandle(spec: OpenSpec, handle: Handle) {
-    const id = `${spec.profile.provider}:${handle.nativeId}`;
+  private claimHandle(spec: OpenSpec, id: string) {
     if (spec.resume && !this.store.hasLease(id)) {
       throw new Error(`session ${id} lost its lease while opening`);
     }
@@ -2028,13 +2071,23 @@ export class Pan implements PanClient {
     live.apply({ type: "exit", error: `session ${id} lost its lease` });
   }
 
-  private adopt(live: LiveSession, spec: OpenSpec) {
-    this.live.set(live.info.id, live);
-    this.exited.delete(live.info.id);
+  private adopt(live: LiveSession, spec: OpenSpec, handle: Handle, seed: Item[]) {
+    this.checkOpening(spec);
+    const id = `${spec.profile.provider}:${handle.nativeId}`;
+    if (!spec.ephemeral) {
+      this.claimHandle(spec, id);
+    }
+    this.live.set(id, live);
+    this.exited.delete(id);
     this.invalidateListCache();
+    live.activate(handle, seed);
+    if (spec.ephemeral && !spec.kept && spec.profile.provider !== "agy") {
+      return;
+    }
     this.store.putMeta({
       id: live.info.id,
       profile: spec.profile.id,
+      cwd: spec.profile.provider === "codex" ? spec.cwd : null,
       groupId: spec.groupId,
       parentId: spec.parentId,
       ephemeral: spec.ephemeral,
@@ -2047,6 +2100,9 @@ export class Pan implements PanClient {
   }
 
   private fromLive(live: LiveSession, event: PanEvent) {
+    if (this.live.get(live.info.id) !== live) {
+      return;
+    }
     if (event.type === "session" && !this.disposed) {
       this.onSession(live, event.session);
     }
@@ -2165,9 +2221,19 @@ export class Pan implements PanClient {
     await closing;
   }
 
+  private async firstTurn(live: LiveSession, req: StartRequest) {
+    const { model, effort } = req.agents.find((a) => a.profile === live.info.profile) ?? {};
+    if (model || effort) {
+      await live.handle?.configure({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    }
+    this.checkRoot(orchestratorRoot(live.info.parentId, this.live, this.store));
+    live.owesParent = live.info.parentId !== null;
+    await live.send(req);
+  }
+
   /** Start = open + first turn: a session whose first turn failed is released and reported as an error. */
   private async sendFirst(lives: LiveSession[], req: StartRequest) {
-    const sent = await Promise.allSettled(lives.map(async (l) => firstTurn(l, req)));
+    const sent = await Promise.allSettled(lives.map(async (l) => this.firstTurn(l, req)));
     const failed = lives.filter((_, i) => sent[i]?.status === "rejected");
     await Promise.allSettled(failed.map(async (l) => this.releaseOne(l, true)));
     const errors = sent.flatMap((r, i) =>
@@ -2328,20 +2394,34 @@ export class Pan implements PanClient {
     );
   }
 
-  private reserveSlots(rootId: string, profiles: Profile[]) {
-    const policy = this.policyOf(rootId);
-    const reserved = this.pendingChildren.get(rootId) ?? 0;
-    checkOrchestratorSpawn(rootId, profiles, policy, this.live, this.store, reserved);
-    this.pendingChildren.set(rootId, reserved + profiles.length);
-    return policy.worktree;
+  private checkRoot(rootId: string | null) {
+    this.refuseDisposed();
+    if (rootId && this.releasing.has(rootId)) {
+      throw new Error(`orchestrator ${rootId} is being released`);
+    }
   }
 
-  private releaseSlots(rootId: string, count: number) {
-    const next = (this.pendingChildren.get(rootId) ?? 0) - count;
-    if (next > 0) {
-      this.pendingChildren.set(rootId, next);
-    } else {
-      this.pendingChildren.delete(rootId);
+  private reserveSlots(rootId: string, profiles: Profile[]) {
+    this.checkRoot(rootId);
+    const policy = this.policyOf(rootId);
+    const slots = this.pendingChildren.get(rootId) ?? {
+      rootId,
+      count: 0,
+      worktree: policy.worktree,
+    };
+    checkOrchestratorSpawn(rootId, profiles, policy, this.live, this.store, slots.count);
+    slots.count += profiles.length;
+    this.pendingChildren.set(rootId, slots);
+    return slots;
+  }
+
+  private releaseSlots(slots: WorkerSlots | undefined, count: number) {
+    if (!slots || this.pendingChildren.get(slots.rootId) !== slots) {
+      return;
+    }
+    slots.count -= count;
+    if (slots.count === 0) {
+      this.pendingChildren.delete(slots.rootId);
     }
   }
 

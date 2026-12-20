@@ -7,6 +7,7 @@ import type { ContextUse, Group, OrchestratorPolicy, PermissionMode, Worktree } 
 
 export interface SessionMeta {
   id: string;
+  cwd: string | null;
   profile: string;
   groupId: string | null;
   parentId: string | null;
@@ -21,6 +22,7 @@ export interface SessionMeta {
 
 interface MetaRow {
   id: string;
+  cwd: string | null;
   profile: string;
   group_id: string | null;
   parent_id: string | null;
@@ -161,6 +163,7 @@ function parsePolicy(raw: string | null): OrchestratorPolicy | null {
 function toMeta(r: MetaRow): SessionMeta {
   return {
     id: r.id,
+    cwd: r.cwd,
     profile: r.profile,
     groupId: r.group_id,
     parentId: r.parent_id,
@@ -195,6 +198,7 @@ export class Store {
 
   private migrate() {
     this.addColumns("sessions", [
+      ["cwd", "text"],
       ["permissions", "text"],
       ["orchestrator", "integer not null default 0"],
       ["policy", "text"],
@@ -218,12 +222,12 @@ export class Store {
   putMeta(meta: SessionMeta) {
     this.db
       .query(
-        `insert into sessions (id, profile, group_id, parent_id, ephemeral, created_at, permissions, orchestrator, policy, read_only)
-         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        `insert into sessions (id, profile, group_id, parent_id, ephemeral, created_at, permissions, orchestrator, policy, read_only, cwd)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          on conflict(id) do update set profile = ?2, group_id = coalesce(?3, group_id),
            parent_id = coalesce(?4, parent_id), ephemeral = ?5, permissions = coalesce(?7, permissions),
            orchestrator = max(orchestrator, ?8), policy = coalesce(?9, policy),
-           read_only = ?10`,
+           read_only = ?10, cwd = ?11`,
       )
       .run(
         meta.id,
@@ -236,6 +240,7 @@ export class Store {
         meta.orchestrator ? 1 : 0,
         meta.policy ? JSON.stringify(meta.policy) : null,
         meta.readOnly ? 1 : 0,
+        meta.cwd,
       );
   }
 

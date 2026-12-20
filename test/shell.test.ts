@@ -167,3 +167,23 @@ test("WebSocket shell output is live without advancing or replacing session repl
     await server.stop(true);
   }
 });
+
+test("cancellation kills a TERM-ignoring descendant after the shell and pipes exit", async () => {
+  const id = "redirected";
+  const ready = nextOutput(pan, id);
+  const command = `exec /bin/sh -c '(
+    trap "" TERM
+    touch ready
+    sleep 0.6
+    touch survived
+  ) >/dev/null 2>&1 &
+  while [ ! -f ready ]; do sleep 0.01; done
+  printf ready
+  wait'`;
+  const pending = pan.shell({ id, cwd, command });
+  await ready;
+  await pan.cancelShell(id);
+  await pending;
+  await Bun.sleep(700);
+  expect(await Bun.file(`${cwd}/survived`).exists()).toBe(false);
+});

@@ -1,5 +1,12 @@
 import { profileEnv } from "../../core/config.ts";
-import type { Driver, NativeSession, Profile, UsageReport, UsageWindow } from "../../types.ts";
+import type {
+  Driver,
+  Item,
+  NativeSession,
+  Profile,
+  UsageReport,
+  UsageWindow,
+} from "../../types.ts";
 import { CodexHost } from "./host.ts";
 import { threadItems, threadTitle } from "./items.ts";
 import type { GetAccountRateLimitsResponse } from "./protocol/v2/GetAccountRateLimitsResponse.ts";
@@ -119,8 +126,7 @@ export interface CodexDriverOptions {
   host?: (env: Record<string, string>) => CodexHost;
   /** codex home directory holding `state_*.sqlite` */
   codexHome?: string;
-  /** configured default codex profile so its env applies to the default host */
-  profile?: Profile;
+  profiles?: Profile[];
 }
 
 function usageExpired(report: UsageReport) {
@@ -143,35 +149,96 @@ async function readCachedUsage(
   return report;
 }
 
-export function codexDriver(options: CodexDriverOptions = {}): Driver {
-  const makeHost = options.host ?? ((env) => new CodexHost(env));
-  const hosts = new Map<string, CodexHost>();
-  const cachedUsage = new Map<string, UsageReport>();
-  const hostFor = (profile: Profile) => {
-    const host = hosts.get(profile.id) ?? makeHost(profileEnv(profile));
-    hosts.set(profile.id, host);
+export interface ProfileDriver extends Driver {
+  history: (nativeId: string, cwd: string, profile?: Profile) => Promise<Item[]>;
+}
+
+class CodexHosts {
+  private readonly hosts = new Map<string, CodexHost>();
+  private readonly homes = new Map<string, Profile>();
+  private readonly makeHost: (env: Record<string, string>) => CodexHost;
+  private readonly primary: Profile;
+  private readonly owners = new Map<string, Profile>();
+
+  constructor(options: CodexDriverOptions) {
+    this.makeHost = options.host ?? ((env) => new CodexHost(env));
+    const profiles = options.profiles ?? [];
+    this.primary = profiles.find((p) => p.id === "codex") ??
+      profiles[0] ?? { id: "codex", provider: "codex" };
+    this.homes.set(options.codexHome ?? codexHome(profileEnv(this.primary)), this.primary);
+    this.addHomes(profiles);
+  }
+
+  private addHomes(profiles: Profile[]) {
+    for (const profile of profiles) {
+      const home = codexHome(profileEnv(profile));
+      if (profile !== this.primary && !this.homes.has(home)) {
+        this.homes.set(home, profile);
+      }
+    }
+  }
+
+  hostFor(profile: Profile) {
+    const host = this.hosts.get(profile.id) ?? this.makeHost(profileEnv(profile));
+    this.hosts.set(profile.id, host);
     return host;
-  };
-  const defaultProfile = options.profile ?? { id: "codex", provider: "codex" };
-  const defaultHost = hostFor(defaultProfile);
-  const storeHome = options.codexHome ?? codexHome(profileEnv(defaultProfile));
+  }
+
+  private async listHome(home: string, profile: Profile) {
+    const threads = listStoredThreads(home) ?? (await listThreads(this.hostFor(profile)));
+    return { threads, profile };
+  }
+
+  async list() {
+    const lists = await Promise.allSettled(
+      [...this.homes].map(async ([home, profile]) => this.listHome(home, profile)),
+    );
+    this.owners.clear();
+    return lists.flatMap((list) => {
+      if (list.status === "rejected") {
+        return [];
+      }
+      const { threads, profile } = list.value;
+      if (profile.id === "codex") {
+        return threads;
+      }
+      return threads.map((thread) => {
+        this.owners.set(thread.nativeId, profile);
+        return { ...thread, profile: profile.id };
+      });
+    });
+  }
+
+  async history(nativeId: string, profile?: Profile) {
+    const owner = profile ?? this.owners.get(nativeId) ?? this.primary;
+    return readThread(this.hostFor(owner), nativeId);
+  }
+
+  async dispose() {
+    await Promise.all([...this.hosts.values()].map(async (h) => h.dispose()));
+  }
+}
+
+export function codexDriver(options: CodexDriverOptions = {}): ProfileDriver {
+  const hosts = new CodexHosts(options);
+  const cachedUsage = new Map<string, UsageReport>();
   return {
     provider: "codex",
-    list: async () => listStoredThreads(storeHome) ?? listThreads(defaultHost),
-    history: async (nativeId) => readThread(defaultHost, nativeId),
+    list: async () => hosts.list(),
+    history: async (nativeId, _cwd, profile) => hosts.history(nativeId, profile),
     open: async (opts, sink) => {
-      const session = new CodexSession(hostFor(opts.profile), sink);
+      const session = new CodexSession(hosts.hostFor(opts.profile), sink);
       await session.open(opts);
       return session;
     },
     usage: async (profile, refresh = false) =>
-      readCachedUsage(hostFor(profile), profile.id, cachedUsage, refresh),
+      readCachedUsage(hosts.hostFor(profile), profile.id, cachedUsage, refresh),
     remove: async (nativeId, profile) => {
-      await hostFor(profile).request<ThreadDeleteResponse>("thread/delete", { threadId: nativeId });
+      await hosts
+        .hostFor(profile)
+        .request<ThreadDeleteResponse>("thread/delete", { threadId: nativeId });
     },
     terminal: (nativeId, profile) => ["codex", "resume", nativeId, ...(profile.args ?? [])],
-    dispose: async () => {
-      await Promise.all([...hosts.values()].map(async (h) => h.dispose()));
-    },
+    dispose: async () => hosts.dispose(),
   };
 }

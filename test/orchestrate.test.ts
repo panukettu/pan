@@ -7,7 +7,7 @@ import { Pan } from "../src/core/pan.ts";
 import { mcpHttpHandler } from "../src/mcp/server.ts";
 import { wire } from "../src/shared/wire.ts";
 import type { Config, PanEvent } from "../src/types.ts";
-import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { fakeDrivers, pauseOpen, tempHome, testConfig } from "./fake-driver.ts";
 
 interface McpReply {
   id: number | null;
@@ -1304,6 +1304,34 @@ test("a failed handoff of a released worker cleans its restored worktree", async
     ).rejects.toThrow("send failed");
     expect(existsSync(worker.cwd)).toBe(false);
   } finally {
+    await pan.dispose();
+  }
+});
+
+test("releasing an orchestrator stops a worker still opening before its first prompt", async () => {
+  const { pan, drivers, world } = rig();
+  const gate = pauseOpen(drivers.codex);
+  try {
+    const root = await pan.orchestrate({ cwd: "/work", text: "FAST root" });
+    const starting = pan.start({
+      agents: [{ profile: "codex" }],
+      cwd: "/work",
+      text: "late worker",
+      worktree: "none",
+      parentId: root.id,
+    });
+    await gate.opening;
+    const token = tokenOf(world);
+    await pan.release(root.id);
+    gate.resume();
+    const result = await starting;
+    expect(result.sessions).toEqual([]);
+    expect(result.errors[0]).toContain("releas");
+    expect(world.sent.some((m) => m.text === "late worker")).toBe(false);
+    expect(world.alive.size).toBe(0);
+    expect(pan.tokenInfo(token)).toBeNull();
+  } finally {
+    gate.resume();
     await pan.dispose();
   }
 });

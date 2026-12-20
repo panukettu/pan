@@ -136,6 +136,7 @@ export class AgySession implements Handle {
   /** Fallback for hosts without system prompt append. */
   private pendingBridgeNote: string | null = null;
   private running = false;
+  private closed = false;
   private turnAbort = new AbortController();
   private unlisten: (() => void) | null = null;
 
@@ -252,6 +253,7 @@ export class AgySession implements Handle {
   }
 
   async close() {
+    this.closed = true;
     this.stopTurn();
     this.unlisten?.();
     if (!this.agentRef || !this.nativeId) {
@@ -346,7 +348,9 @@ export class AgySession implements Handle {
       error = await this.runWithContinuations(this.withBridgeNote(input), this.turnAbort.signal);
     }
     this.running = false;
-    this.sink({ type: "turn", phase: "ended", error });
+    if (!this.closed) {
+      this.sink({ type: "turn", phase: "ended", error });
+    }
   }
 
   private async runWithContinuations(input: Input, signal: AbortSignal) {
@@ -377,12 +381,18 @@ export class AgySession implements Handle {
   private async prompt(input: Input, signal: AbortSignal): Promise<PromptOutcome> {
     try {
       const prompt = await promptBlocks(input);
+      if (signal.aborted) {
+        return { error: null, retryable: false };
+      }
       const response = await this.agent().request("session/prompt", {
         sessionId: this.nativeId,
         prompt,
       });
       return this.promptOutcome(response.stopReason, signal);
     } catch (error) {
+      if (signal.aborted) {
+        return { error: null, retryable: false };
+      }
       const message = error instanceof Error ? error.message : String(error);
       this.sink({ type: "item", item: notice(message, "error") });
       return { error: message, retryable: false };

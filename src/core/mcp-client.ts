@@ -76,6 +76,9 @@ const PROTOCOL_VERSION = "2025-06-18";
 const SUPPORTED_VERSIONS = new Set(["2024-11-05", "2025-03-26", PROTOCOL_VERSION]);
 const MAX_TOOL_PAGES = 50;
 const MAX_REDIRECTS = 3;
+const MAX_EVENT_BYTES = 16 * 1024 * 1024;
+const LF = 10;
+const CR = 13;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const SESSION_HEADER = "mcp-session-id";
 const PROTOCOL_HEADER = "mcp-protocol-version";
@@ -218,28 +221,66 @@ function matchingReply(value: unknown, id: number): Reply | undefined {
   return items.find((item): item is Reply => isRpcReply(item, id));
 }
 
+class EventBuffer {
+  private readonly bytes = new Bun.ArrayBufferSink();
+  private readonly decoder = new TextDecoder();
+  private size = 0;
+  private previous: number | undefined;
+  private prior: number | undefined;
+
+  constructor() {
+    this.bytes.start();
+  }
+
+  private boundary(byte: number | undefined) {
+    const end =
+      byte === LF && (this.previous === LF || (this.previous === CR && this.prior === LF));
+    this.prior = this.previous;
+    this.previous = end ? undefined : byte;
+    return end;
+  }
+
+  private append(bytes: Uint8Array) {
+    this.size += bytes.length;
+    if (this.size > MAX_EVENT_BYTES) {
+      throw new Error("MCP SSE event exceeds 16 MiB");
+    }
+    this.bytes.write(bytes);
+  }
+
+  read(chunk: Uint8Array, id: number) {
+    let start = 0;
+    let reply: Reply | undefined;
+    for (let i = 0; i < chunk.length && !reply; i += 1) {
+      if (this.boundary(chunk[i])) {
+        this.append(chunk.subarray(start, i + 1));
+        reply = matchingReply(this.finish(), id);
+        start = i + 1;
+      }
+    }
+    if (!reply) {
+      this.append(chunk.subarray(start));
+    }
+    return reply;
+  }
+
+  finish() {
+    const event = this.decoder.decode(this.bytes.end());
+    this.bytes.start();
+    this.size = 0;
+    return eventData(event);
+  }
+}
+
 async function eventReply(body: ReadableStream<Uint8Array>, id: number) {
-  const decoder = new TextDecoder();
-  let pending = "";
+  const buffer = new EventBuffer();
   for await (const chunk of body) {
-    const events = (pending + decoder.decode(chunk, { stream: true })).split(/\r?\n\r?\n/u);
-    pending = events.pop() ?? "";
-    const match = findEvent(events, id);
+    const match = buffer.read(chunk, id);
     if (match) {
       return match;
     }
   }
-  return matchingReply(eventData(pending + decoder.decode()), id);
-}
-
-function findEvent(events: string[], id: number) {
-  for (const event of events) {
-    const reply = matchingReply(eventData(event), id);
-    if (reply) {
-      return reply;
-    }
-  }
-  return null;
+  return matchingReply(buffer.finish(), id);
 }
 
 function eventData(event: string) {
