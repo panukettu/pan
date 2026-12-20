@@ -2,7 +2,12 @@ import { Database } from "bun:sqlite";
 import { expect, jest, test } from "bun:test";
 import path from "node:path";
 
-import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
+import type {
+  CreateElicitationRequest,
+  ElicitationSchema,
+  SessionNotification,
+  SessionUpdate,
+} from "@agentclientprotocol/sdk";
 
 import { lastReply } from "../src/core/items.ts";
 import { Pan } from "../src/core/pan.ts";
@@ -760,4 +765,147 @@ test("agy without append sends the current instructions once on resume and skips
   await waitForTurnEnd(events, 3);
   await silent.close();
   expect(sent).toEqual(["Again\n\n<pan-bridge>\nUse pan\n</pan-bridge>", "And again", "Quiet"]);
+});
+
+const pick = { type: "string", title: "Pick one", enum: ["Alpha", "Beta"] };
+const other = { type: "string", title: "Other" };
+const many = { type: "array", title: "Pick several", items: pick };
+
+async function questionSession() {
+  const { host, listeners } = fakeHost(() => ({ sessionId: "s1" }));
+  const driver = agyDriver({ host: () => host });
+  const rec = new Recorder();
+  const opts = openOptions({ id: "agy", provider: "agy" }, { readOnly: true });
+  const handle = await driver.open(opts, rec.sink);
+  const listener = listeners.get(handle.nativeId)!;
+  const controller = new AbortController();
+  return { handle, rec, listener, controller };
+}
+
+function form(properties: ElicitationSchema["properties"]): CreateElicitationRequest {
+  return {
+    sessionId: "s1",
+    mode: "form",
+    message: "The agent has a question.",
+    requestedSchema: { type: "object", properties },
+  };
+}
+
+test("agy asks read-only users each question in turn and accepts free text without an other field", async () => {
+  const { handle, rec, listener, controller } = await questionSession();
+  const request = form({ q1_other: other, q1: pick, q2: { ...pick, title: "Pick another" } });
+  const response = listener.elicitation(request, controller.signal);
+  const first = await rec.prompt((p) => p.id.endsWith("#0"));
+  expect(rec.prompts()).toHaveLength(1);
+  expect(first).toMatchObject({ kind: "question", title: "Pick one", detail: "1/2" });
+  await expect(handle.answer(first.id, "2")).rejects.toThrow("unknown option");
+  await handle.answer(first.id, "1");
+  const second = await rec.prompt((p) => p.id.endsWith("#1"));
+  expect(second).toMatchObject({ title: "Pick another", detail: "2/2" });
+  await handle.answer(second.id, "text", "another");
+  expect(await response).toEqual({
+    action: "accept",
+    content: { q1: "Beta", q2: "another" },
+  });
+  expect(rec.events.filter((e) => e.type === "prompt_resolved")).toEqual([
+    { type: "prompt_resolved", promptId: first.id, outcome: "allowed" },
+    { type: "prompt_resolved", promptId: second.id, outcome: "allowed" },
+  ]);
+});
+
+test("agy returns clicked arrays and preserves unmatched text with or without an other field", async () => {
+  const { handle, rec, listener, controller } = await questionSession();
+  const request = form({ q1: many, q2: many, q2_other: other, q3: many });
+  const response = listener.elicitation(request, controller.signal);
+  await handle.answer((await rec.prompt((p) => p.id.endsWith("#0"))).id, "1");
+  await handle.answer((await rec.prompt((p) => p.id.endsWith("#1"))).id, "text", "Alpha, custom");
+  await handle.answer((await rec.prompt((p) => p.id.endsWith("#2"))).id, "text", "custom");
+  expect(await response).toEqual({
+    action: "accept",
+    content: { q1: ["Beta"], q2_other: "Alpha, custom", q3: ["custom"] },
+  });
+});
+
+test("agy validates typed answers without advancing the form on invalid input", async () => {
+  const { handle, rec, listener, controller } = await questionSession();
+  const request = form({
+    enabled: { type: "boolean" },
+    verbose: { type: "boolean" },
+    count: { type: "integer" },
+    weight: { type: "number" },
+    note: { type: "string", title: "Note" },
+  });
+  const response = listener.elicitation(request, controller.signal);
+  const enabled = await rec.prompt((p) => p.id.endsWith("#0"));
+  expect(enabled.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+  await handle.answer(enabled.id, "0");
+  const verbose = await rec.prompt((p) => p.id.endsWith("#1"));
+  await expect(handle.answer(verbose.id, "text", "maybe")).rejects.toThrow();
+  await handle.answer(verbose.id, "text", "false");
+  const count = await rec.prompt((p) => p.id.endsWith("#2"));
+  await expect(handle.answer(count.id, "text", "1.5")).rejects.toThrow();
+  await handle.answer(count.id, "text", "3");
+  const weight = await rec.prompt((p) => p.id.endsWith("#3"));
+  await expect(handle.answer(weight.id, "text", "Infinity")).rejects.toThrow();
+  await handle.answer(weight.id, "text", "2.5");
+  const note = await rec.prompt((p) => p.title === "Note");
+  expect(note.options).toEqual([]);
+  await handle.answer(note.id, "text", "ok");
+  expect(await response).toEqual({
+    action: "accept",
+    content: { enabled: true, verbose: false, count: 3, weight: 2.5, note: "ok" },
+  });
+});
+
+for (const reason of ["abort", "close", "interrupt", "exit", "deny", "cancel"] as const) {
+  test(`agy discards a partially answered form on ${reason}`, async () => {
+    const { handle, rec, listener, controller } = await questionSession();
+    const response = listener.elicitation(form({ q1: pick, q2: pick }), controller.signal);
+    await handle.answer((await rec.prompt((p) => p.id.endsWith("#0"))).id, "0");
+    const prompt = await rec.prompt((p) => p.id.endsWith("#1"));
+    if (reason === "abort") {
+      controller.abort();
+    } else if (reason === "exit") {
+      listener.exit("exited");
+    } else if (reason === "deny" || reason === "cancel") {
+      await handle.answer(prompt.id, reason);
+    } else {
+      await handle[reason]();
+    }
+    expect(await response).toEqual({ action: reason === "deny" ? "decline" : "cancel" });
+    controller.abort();
+    expect(
+      rec.events.filter((e) => e.type === "prompt_resolved" && e.promptId === prompt.id),
+    ).toEqual([
+      {
+        type: "prompt_resolved",
+        promptId: prompt.id,
+        outcome: reason === "deny" ? "denied" : "cancelled",
+      },
+    ]);
+    await expect(handle.answer(prompt.id, "0")).rejects.toThrow("no pending request");
+  });
+}
+
+test("agy cancels URL, empty, unsupported and already aborted forms without prompting", async () => {
+  const { rec, listener, controller } = await questionSession();
+  const url: CreateElicitationRequest = {
+    sessionId: "s1",
+    mode: "url",
+    url: "https://example.com",
+    elicitationId: "1",
+    message: "Open",
+  };
+  for (const request of [
+    url,
+    form({}),
+    form({ nested: { type: "object" }, nested_other: other }),
+  ]) {
+    expect(await listener.elicitation(request, controller.signal)).toEqual({ action: "cancel" });
+  }
+  controller.abort();
+  expect(await listener.elicitation(form({ q1: pick }), controller.signal)).toEqual({
+    action: "cancel",
+  });
+  expect(rec.prompts()).toEqual([]);
 });

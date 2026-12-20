@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 
 import { stripBridgeNoteItem } from "../../shared/bridge.ts";
 import type { DriverEvent, Item } from "../../types.ts";
-import type { AcpHost } from "./host.ts";
+import type { AcpHost, AcpListener } from "./host.ts";
 import { AcpTimeline } from "./timeline.ts";
 
 /** Folds driver events (items + text deltas) into a list of items, keyed by id. */
@@ -20,11 +20,11 @@ export function collector() {
   return { collect, items: () => [...items.values()] };
 }
 
-function replayListener(timeline: AcpTimeline) {
+function replayListener(timeline: AcpTimeline): AcpListener {
   return {
-    update: (n: Parameters<Parameters<AcpHost["listen"]>[1]["update"]>[0]) =>
-      timeline.apply(n.update),
-    permission: async () => Promise.resolve({ outcome: { outcome: "cancelled" as const } }),
+    update: (n) => timeline.apply(n.update),
+    permission: async () => Promise.resolve({ outcome: { outcome: "cancelled" } }),
+    elicitation: async () => Promise.resolve({ action: "cancel" }),
     exit: () => undefined,
   };
 }
@@ -84,7 +84,7 @@ export class AgyHistory {
     agent: Awaited<ReturnType<AcpHost["agent"]>>,
     nativeId: string,
     cwd: string,
-    listener: ReturnType<typeof replayListener>,
+    listener: AcpListener,
   ) {
     const unlisten = this.host.listen(nativeId, listener);
     try {

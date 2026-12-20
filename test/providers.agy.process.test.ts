@@ -5,7 +5,7 @@ import path from "node:path";
 import { stopProc } from "../src/core/proc.ts";
 import { AgyHost } from "../src/providers/agy/host.ts";
 import { agyDriver } from "../src/providers/agy/index.ts";
-import type { OpenOptions, Profile, SessionCommand } from "../src/types.ts";
+import type { OpenOptions, PendingPrompt, Profile, SessionCommand } from "../src/types.ts";
 import {
   afterFirstTurn,
   fakeCli,
@@ -97,6 +97,62 @@ test("agy switched to full approves its permission requests itself", async () =>
   expect(await replyTo(pan, id, "PERMIT")).toBe("allow");
   expect(await pan.pending()).toEqual([]);
   await pan.dispose();
+});
+
+test("agy advertises form elicitation and asks the user even with full permissions", async () => {
+  const { driver, handle, rec } = await open({ permissions: "full" });
+  try {
+    await handle.send({ text: "CAPABILITIES" });
+    expect(JSON.parse(await rec.reply(1))).toMatchObject({ elicitation: { form: {} } });
+    await handle.send({ text: "ASK" });
+    const prompt = await rec.prompt((p) => p.kind === "question");
+    expect(prompt).toMatchObject({
+      title: "Pick one",
+      options: [
+        { id: "0", kind: "answer", label: "Alpha" },
+        { id: "1", kind: "answer", label: "Beta" },
+      ],
+    });
+    await handle.answer(prompt.id, "0");
+    expect(JSON.parse(await rec.reply(2))).toEqual({ action: "accept", content: { q1: "1" } });
+    expect(rec.prompts()).toHaveLength(1);
+  } finally {
+    await driver.dispose();
+  }
+});
+
+test("agy sends a custom answer from Pan to the paired other field", async () => {
+  const pan = panOn(agyDriver());
+  try {
+    const { id } = await afterFirstTurn(pan, "agy", "hello");
+    const asked = new Promise<PendingPrompt>((resolve) => {
+      pan.subscribe((e) => e.type === "prompt" && resolve(e.prompt));
+    });
+    const reply = replyTo(pan, id, "ASK");
+    const prompt = await asked;
+    expect(await pan.pending()).toEqual([prompt]);
+    await pan.answer({ sessionId: id, promptId: prompt.id, optionId: "text", text: "custom" });
+    expect(JSON.parse(await reply)).toEqual({ action: "accept", content: { q1_other: "custom" } });
+    expect(await pan.pending()).toEqual([]);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("agy accepts multi-select titles and constants over ACP", async () => {
+  const { driver, handle, rec } = await open();
+  try {
+    await handle.send({ text: "ASK-MANY" });
+    const prompt = await rec.prompt((p) => p.kind === "question");
+    expect(prompt.options.map((o) => o.label)).toEqual(["Alpha", "Beta"]);
+    await handle.answer(prompt.id, "text", "Beta, 1");
+    expect(JSON.parse(await rec.reply(1))).toEqual({
+      action: "accept",
+      content: { q1: ["2", "1"] },
+    });
+  } finally {
+    await driver.dispose();
+  }
 });
 
 test("agy permission requests round-trip an allow and a reject, refusing unlisted options", async () => {

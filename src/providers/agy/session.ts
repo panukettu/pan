@@ -1,6 +1,8 @@
 import type {
   AvailableCommand,
   ContentBlock,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   McpServer,
   NewSessionRequest,
   NewSessionResponse,
@@ -16,16 +18,19 @@ import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
 import { appendBridgeNote } from "../../shared/bridge.ts";
 import type {
+  DriverPrompt,
   DriverSink,
   Handle,
   Input,
   OpenOptions,
   OptionKind,
   PromptOption,
+  PromptOutcome as Resolution,
   SessionSettings,
 } from "../../types.ts";
 import { type Unoffered, unoffered } from "../offer.ts";
-import { requireOption } from "../questions.ts";
+import { questionPrompt, requireOption } from "../questions.ts";
+import { type Content, fieldAnswer, formFields } from "./elicitation.ts";
 import type { AcpHost } from "./host.ts";
 import { AcpTimeline, choices, configEvents } from "./timeline.ts";
 
@@ -43,8 +48,13 @@ const OPTION_KINDS: Record<PermissionOption["kind"], OptionKind> = {
 };
 
 interface Waiting {
-  options: PromptOption[];
-  resolve: (response: RequestPermissionResponse) => void;
+  answer: (optionId: string, text?: string) => Resolution;
+  cancel: () => void;
+}
+
+interface Selection<T> {
+  outcome: Resolution;
+  value: T;
 }
 
 interface PromptOutcome {
@@ -126,7 +136,7 @@ export class AgySession implements Handle {
   /** Fallback for hosts without system prompt append. */
   private pendingBridgeNote: string | null = null;
   private running = false;
-  private turnAbort: AbortController | null = null;
+  private turnAbort = new AbortController();
   private unlisten: (() => void) | null = null;
 
   constructor(host: AcpHost, sink: DriverSink) {
@@ -148,8 +158,9 @@ export class AgySession implements Handle {
       this.unlisten = this.host.listen(this.nativeId, {
         update: (n) => this.onUpdate(n),
         permission: async (request, signal) => this.onPermission(request, signal),
+        elicitation: async (request, signal) => this.onElicitation(request, signal),
         exit: (error) => {
-          this.turnAbort?.abort();
+          this.stopTurn();
           this.sink({ type: "exit", error });
         },
       });
@@ -196,16 +207,17 @@ export class AgySession implements Handle {
     return { ...input, text: appendBridgeNote(input.text, note) };
   }
 
-  async interrupt() {
+  private stopTurn() {
     this.queue.length = 0;
-    this.turnAbort?.abort();
-    await this.agent().notify("session/cancel", { sessionId: this.nativeId });
-    for (const id of this.waiting.keys()) {
-      this.cancelPrompt(id);
-    }
+    this.turnAbort.abort();
   }
 
-  /** `full` is agy's auto mode with pan approving what agy still asks. */
+  async interrupt() {
+    this.stopTurn();
+    await this.agent().notify("session/cancel", { sessionId: this.nativeId });
+  }
+
+  /** `full` is agy's auto mode with pan approving remaining permission requests. */
   async configure({ model, effort, permissions }: SessionSettings) {
     if (model) {
       await this.setOption("model", model);
@@ -228,26 +240,20 @@ export class AgySession implements Handle {
     await this.send({ text: `/${name} ${args}`.trim() });
   }
 
-  async answer(promptId: string, optionId: string) {
+  async answer(promptId: string, optionId: string, text?: string) {
     const waiting = this.waiting.get(promptId);
     if (!waiting) {
       throw new Error(`no pending request ${promptId}`);
     }
-    requireOption(waiting.options, optionId);
+    const outcome = waiting.answer(optionId, text);
     this.waiting.delete(promptId);
-    waiting.resolve({ outcome: { outcome: "selected", optionId } });
-    this.sink({ type: "prompt_resolved", promptId });
+    this.sink({ type: "prompt_resolved", promptId, outcome });
     await Promise.resolve();
   }
 
   async close() {
-    this.queue.length = 0;
-    this.turnAbort?.abort();
+    this.stopTurn();
     this.unlisten?.();
-    for (const waiting of this.waiting.values()) {
-      waiting.resolve({ outcome: { outcome: "cancelled" } });
-    }
-    this.waiting.clear();
     if (!this.agentRef || !this.nativeId) {
       return;
     }
@@ -318,8 +324,8 @@ export class AgySession implements Handle {
       return;
     }
     this.waiting.delete(id);
-    waiting.resolve({ outcome: { outcome: "cancelled" } });
-    this.sink({ type: "prompt_resolved", promptId: id });
+    waiting.cancel();
+    this.sink({ type: "prompt_resolved", promptId: id, outcome: "cancelled" });
   }
 
   private agent() {
@@ -334,22 +340,13 @@ export class AgySession implements Handle {
     this.sink({ type: "turn", phase: "started", error: null });
     let error: string | null = null;
     for (let input = this.queue.shift(); input; input = this.queue.shift()) {
-      error = await this.runInput(input);
+      if (this.turnAbort.signal.aborted) {
+        this.turnAbort = new AbortController();
+      }
+      error = await this.runWithContinuations(this.withBridgeNote(input), this.turnAbort.signal);
     }
     this.running = false;
     this.sink({ type: "turn", phase: "ended", error });
-  }
-
-  private async runInput(input: Input) {
-    const abort = new AbortController();
-    this.turnAbort = abort;
-    try {
-      return await this.runWithContinuations(this.withBridgeNote(input), abort.signal);
-    } finally {
-      if (this.turnAbort === abort) {
-        this.turnAbort = null;
-      }
-    }
   }
 
   private async runWithContinuations(input: Input, signal: AbortSignal) {
@@ -417,31 +414,94 @@ export class AgySession implements Handle {
     if (opts?.permissions === "full") {
       return selected(pickOption(request, ["allow_always", "allow_once"]));
     }
-    const id = crypto.randomUUID();
-    const options = request.options.map((o): PromptOption => ({
-      id: o.optionId,
-      label: o.name,
-      kind: OPTION_KINDS[o.kind],
-    }));
-    const tool = request.toolCall;
-    const detail = summarizeInput(tool.rawInput ?? tool.title ?? "");
-    const response = await new Promise<RequestPermissionResponse>((resolve) => {
-      this.waiting.set(id, { options, resolve });
-      signal.addEventListener("abort", () => this.cancelPrompt(id), { once: true });
-      this.sink({
-        type: "prompt",
-        prompt: {
-          id,
-          kind: "permission",
-          title: tool.title ?? "tool",
-          detail,
-          options,
-          at: Date.now(),
-        },
-      });
+    const prompt = permissionPrompt(request);
+    const pending = AbortSignal.any([signal, this.turnAbort.signal]);
+    const option = await this.ask(prompt, pending, (optionId) => {
+      requireOption(prompt.options, optionId);
+      const value = request.options.find((o) => o.optionId === optionId);
+      return {
+        value,
+        outcome: value && OPTION_KINDS[value.kind] === "deny" ? "denied" : "allowed",
+      };
     });
-    return response;
+    return selected(option?.value);
   }
+
+  private async onElicitation(
+    request: CreateElicitationRequest,
+    signal: AbortSignal,
+  ): Promise<CreateElicitationResponse> {
+    const fields = formFields(request);
+    if (!fields.length) {
+      return { action: "cancel" };
+    }
+    const pending = AbortSignal.any([signal, this.turnAbort.signal]);
+    const requestId = crypto.randomUUID();
+    let content: Content = {};
+    for (const [index, field] of fields.entries()) {
+      const answer = await this.ask(
+        questionPrompt(requestId, fields, index),
+        pending,
+        (optionId, text) => {
+          if (optionId === "deny" || optionId === "cancel") {
+            return { value: null, outcome: optionId === "deny" ? "denied" : "cancelled" };
+          }
+          return { value: fieldAnswer(field, optionId, text), outcome: "allowed" };
+        },
+      );
+      if (!answer?.value) {
+        return { action: answer?.outcome === "denied" ? "decline" : "cancel" };
+      }
+      content = { ...content, ...answer.value };
+    }
+    return { action: "accept", content };
+  }
+
+  private async ask<T>(
+    prompt: DriverPrompt,
+    signal: AbortSignal,
+    select: (optionId: string, text?: string) => Selection<T>,
+  ): Promise<Selection<T> | null> {
+    if (signal.aborted) {
+      return null;
+    }
+    const abort = () => this.cancelPrompt(prompt.id);
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      return await new Promise<Selection<T> | null>((resolve) => {
+        this.waiting.set(prompt.id, {
+          answer: (optionId, text) => {
+            const selection = select(optionId, text);
+            resolve(selection);
+            return selection.outcome;
+          },
+          cancel: () => resolve(null),
+        });
+        this.sink({ type: "prompt", prompt });
+      });
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+  }
+}
+
+function permissionPrompt({
+  toolCall: tool,
+  options: offered,
+}: RequestPermissionRequest): DriverPrompt {
+  const options = offered.map((o): PromptOption => ({
+    id: o.optionId,
+    label: o.name,
+    kind: OPTION_KINDS[o.kind],
+  }));
+  return {
+    id: crypto.randomUUID(),
+    kind: "permission",
+    title: tool.title ?? "tool",
+    detail: summarizeInput(tool.rawInput ?? tool.title ?? ""),
+    options,
+    at: Date.now(),
+  };
 }
 
 function selected(option: PermissionOption | undefined): RequestPermissionResponse {

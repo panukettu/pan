@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import type {
   client as AcpClientFactory,
   ClientConnection,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   InitializeRequest,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -13,6 +15,7 @@ import { raceTimeout, stopProc } from "../../core/proc.ts";
 import { isJson } from "../../shared/config.ts";
 import { headlessEnv } from "../../shared/env.ts";
 import { VERSION } from "../../shared/version.ts";
+import { elicitationParams } from "./elicitation.ts";
 
 /** What one ACP session listens to on the shared connection. */
 export interface AcpListener {
@@ -21,6 +24,10 @@ export interface AcpListener {
     request: RequestPermissionRequest,
     signal: AbortSignal,
   ) => Promise<RequestPermissionResponse>;
+  elicitation: (
+    request: CreateElicitationRequest,
+    signal: AbortSignal,
+  ) => Promise<CreateElicitationResponse>;
   exit: (error: string) => void;
 }
 
@@ -30,7 +37,7 @@ const HANDSHAKE_MS = 30_000;
 
 const INITIALIZE: InitializeRequest = {
   protocolVersion: 1,
-  clientCapabilities: {},
+  clientCapabilities: { elicitation: { form: {} } },
   clientInfo: { name: "pan", version: VERSION },
 };
 
@@ -196,6 +203,13 @@ export class AgyHost {
       .onRequest("session/request_permission", async (ctx) => {
         const listener = this.listeners.get(ctx.params.sessionId);
         return listener ? listener.permission(ctx.params, ctx.signal) : CANCELLED;
+      })
+      .onRequest("elicitation/create", elicitationParams, async ({ params, signal }) => {
+        if (!params) {
+          return { action: "cancel" };
+        }
+        const listener = this.listeners.get(params.sessionId);
+        return listener ? listener.elicitation(params, signal) : { action: "cancel" };
       });
   }
 

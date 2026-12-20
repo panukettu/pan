@@ -44,6 +44,7 @@ const CONFIG: SessionConfigOption[] = [
 
 let mode = "";
 let openMeta = "null";
+let capabilities = "null";
 
 const COMMANDS: AvailableCommand[] = [
   { name: "goal", description: "Set a goal", input: { hint: "<goal>" } },
@@ -73,7 +74,44 @@ async function permit(client: AgentContext, sessionId: string, text: string) {
   return outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
 }
 
+async function ask(client: AgentContext, sessionId: string, multiple: boolean) {
+  const items = {
+    type: "string",
+    oneOf: [
+      { const: "1", title: "Alpha" },
+      { const: "2", title: "Beta" },
+    ],
+  };
+  const q1 = multiple
+    ? { type: "array", title: "Pick several", items }
+    : { ...items, title: "Pick one" };
+  const response = await client.request("elicitation/create", {
+    sessionId,
+    toolCallId: "call_1",
+    mode: "form",
+    message: "The agent has a question.",
+    requestedSchema: {
+      type: "object",
+      properties: {
+        q1,
+        q1_other: {
+          type: "string",
+          title: "Other",
+          description: "Optional free-form answer to: Pick one",
+        },
+      },
+    },
+  });
+  return JSON.stringify(response);
+}
+
 async function reply(client: AgentContext, sessionId: string, text: string) {
+  if (text === "CAPABILITIES") {
+    return capabilities;
+  }
+  if (text === "ASK" || text === "ASK-MANY") {
+    return ask(client, sessionId, text === "ASK-MANY");
+  }
   if (text === "OPEN_META") {
     return openMeta;
   }
@@ -108,7 +146,8 @@ const stdout = new WritableStream<Uint8Array>({
 });
 
 agent({ name: "fake-agy" })
-  .onRequest("initialize", () => {
+  .onRequest("initialize", ({ params }) => {
+    capabilities = JSON.stringify(params.clientCapabilities);
     if (env["FAKE_INIT"] === "fail") {
       throw new Error("initialize refused");
     }
