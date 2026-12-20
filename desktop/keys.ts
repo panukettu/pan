@@ -87,13 +87,20 @@ function normalize(value: string) {
     .split("+")
     .map((part) => part.trim());
   const key = tokens.pop() ?? "";
-  const parts = tokens.map((part) => (part === "alt" ? "opt" : part));
+  const parts = tokens.flatMap(modifierAlias);
   const ordered = modifiers.filter((part) => parts.includes(part));
   if (ordered.length !== parts.length) {
     throw new Error("invalid modifier");
   }
   validateKey(ordered, key);
   return [...ordered, key].join("+");
+}
+
+function modifierAlias(part: string) {
+  if (part === "hyper") {
+    return modifiers;
+  }
+  return [part === "alt" ? "opt" : part];
 }
 
 function validateKey(ordered: string[], key: string) {
@@ -186,7 +193,17 @@ export function shortcut(event: KeyboardEvent, bindings: Bindings) {
   if (event.altKey && event.key === "–") {
     return matchStroke(event, bindings, "-");
   }
-  return bracketShortcut(event, bindings);
+  return bracketShortcut(event, bindings) ?? hyperShortcut(event);
+}
+
+const hyperKeys: Record<string, Command> = { a: "session.back", d: "session.forward" };
+
+function hyperShortcut(event: KeyboardEvent) {
+  const { ctrlKey, altKey, metaKey, shiftKey } = event;
+  if (ctrlKey && altKey && metaKey && shiftKey) {
+    return hyperKeys[shortcutKey(event)];
+  }
+  return undefined;
 }
 
 function bracketShortcut(event: KeyboardEvent, bindings: Bindings) {

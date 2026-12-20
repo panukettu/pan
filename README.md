@@ -106,6 +106,8 @@ Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command
 | `Cmd+Shift+C`                   | copy last reply                      |
 | `Cmd+,`                         | settings, host and keybindings       |
 
+`Cmd+[` / `Cmd+]`, `Hyper+A` / `Hyper+D` and mouse buttons 4 / 5 go back / forward. `Hyper` = `Ctrl+Opt+Cmd+Shift`.
+
 Remap in `~/.pan/desktop/keybindings.json` ([defaults](desktop/default-keybindings.json)).
 
 ## MCP tools

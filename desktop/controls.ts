@@ -103,6 +103,16 @@ function closeTool(event: KeyboardEvent) {
   return true;
 }
 
+function hideOverlay(event: KeyboardEvent, hide: () => void) {
+  if (event.key !== "Escape" || document.querySelector(".sidebar-menu")) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  hide();
+  return true;
+}
+
 function runKey(run: Run, id: Command, repeat: boolean) {
   if (!repeat) {
     run(id);
@@ -117,15 +127,13 @@ function useKeys(
   overlay: boolean,
   hide: () => void,
 ) {
+  useMouseNavigation(run);
   const press = useEffectEvent((event: KeyboardEvent) => {
     const id = shortcut(event, bindings);
     if (ignoreKey(event, id)) {
       return;
     }
-    if (event.key === "Escape" && overlay && !document.querySelector(".sidebar-menu")) {
-      event.preventDefault();
-      event.stopPropagation();
-      hide();
+    if (overlay && hideOverlay(event, hide)) {
       return;
     }
     if (id && !historyShortcut(id)) {
@@ -144,6 +152,32 @@ function useKeys(
     return () => {
       globalThis.removeEventListener("keydown", press, true);
       globalThis.removeEventListener("pan-command", menu);
+    };
+  }, []);
+}
+
+const mouseCommands: Record<number, Command> = { 3: "session.back", 4: "session.forward" };
+
+function useMouseNavigation(run: Run) {
+  const press = useEffectEvent((event: MouseEvent) => {
+    const id = mouseCommands[event.button];
+    if (!id || event.defaultPrevented) {
+      return;
+    }
+    event.preventDefault();
+    if (event.type === "mousedown" && !blockedByDialog()) {
+      run(id);
+    }
+  });
+  useEffect(() => {
+    const types = ["mousedown", "mouseup", "auxclick"] as const;
+    for (const type of types) {
+      globalThis.addEventListener(type, press, true);
+    }
+    return () => {
+      for (const type of types) {
+        globalThis.removeEventListener(type, press, true);
+      }
     };
   }, []);
 }
