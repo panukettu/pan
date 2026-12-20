@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { symlink } from "node:fs/promises";
+import { mkdir, symlink } from "node:fs/promises";
 import { homedir } from "node:os";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
   type ActionType,
+  type CreateSessionParams,
   type SessionActiveClient,
   type ToolCallResult,
   MessageKind,
@@ -64,6 +66,7 @@ let ahp: ReturnType<typeof ahpHandler>;
 let client: AhpClient;
 let url: string;
 let cwd: string;
+let vscodeStoragePath: string;
 let mirror: AhpStateMirror;
 let events: SubscriptionEvent[];
 
@@ -86,7 +89,8 @@ beforeEach(async () => {
       instructions: "",
     }),
   });
-  ahp = ahpHandler(pan);
+  vscodeStoragePath = path.join(config.home, "storage.json");
+  ahp = ahpHandler(pan, { vscodeStoragePath });
   server = serve(pan, 0, {
     token: "secret",
     ahp,
@@ -147,18 +151,22 @@ async function snapshot(uri: string) {
   return result.snapshot!.state;
 }
 
-async function draft(provider = "codex", activeClient?: SessionActiveClient) {
-  await initialize();
+async function createSession(params: Omit<CreateSessionParams, "channel"> = {}) {
   expect(
-    await client.request("createSession", {
-      channel,
-      provider,
-      workingDirectories: [cwd],
-      ...(activeClient ? { activeClient } : {}),
-    }),
+    await client.request("createSession", { channel, provider: "codex", ...params }),
   ).toBeNull();
   await snapshot(channel);
-  const chat = mirror.getSession(channel)!.defaultChat!;
+  return mirror.getSession(channel)!;
+}
+
+async function draft(provider = "codex", activeClient?: SessionActiveClient) {
+  await initialize();
+  const session = await createSession({
+    provider,
+    workingDirectories: [cwd],
+    ...(activeClient ? { activeClient } : {}),
+  });
+  const chat = session.defaultChat!;
   expect(chat).toStartWith("ahp-chat:/");
   return (await snapshot(chat)) as ChatState;
 }
@@ -254,6 +262,74 @@ test("negotiates only 1.0.0 and offers usable profiles without sign-in", async (
     {},
   );
 });
+
+async function saveWindow(folder?: string, configURIPath?: string) {
+  const lastActiveWindow = { folder, workspaceIdentifier: { configURIPath } };
+  await Bun.write(vscodeStoragePath, JSON.stringify({ windowsState: { lastActiveWindow } }));
+}
+
+test("createSession launches in VS Code's last active folder while the picker starts at home", async () => {
+  const project = path.join(pan.config.home, "my project");
+  await mkdir(project);
+  await saveWindow(cwd + "/my project");
+  expect((await initialize()).defaultDirectory).toBe(pathToFileURL(homedir()).href);
+  const session = await createSession();
+  const directories = [pathToFileURL(project).href];
+  expect(session.workingDirectories).toEqual(directories);
+  const { items } = await client.request("listSessions", { channel: root });
+  expect(items[0]?.workingDirectories).toEqual(directories);
+  start((await snapshot(session.defaultChat!)) as ChatState, "FAST");
+  await seen(A.ChatTurnComplete);
+  expect(world.opened[0]?.cwd).toBe(project);
+});
+
+test("createSession resolves local JSONC workspace folders in order for an empty directory list", async () => {
+  const project = path.join(pan.config.home, "src");
+  await mkdir(project);
+  const file = path.join(pan.config.home, "configs", "pan.code-workspace");
+  await Bun.write(
+    file,
+    `{
+    // Paths are relative to the workspace file.
+    "folders": [
+      { "path": "../missing" },
+      { "path": "../src" },
+      { "uri": "vscode-remote://host/project" },
+      { "path": "pan.code-workspace" },
+      { "uri": "${cwd}" },
+    ]
+  }`,
+  );
+  await saveWindow(cwd + "/gone", pathToFileURL(file).href);
+  await initialize();
+  const session = await createSession({ workingDirectories: [] });
+  expect(session.workingDirectories).toEqual([pathToFileURL(project).href, cwd]);
+});
+
+test("createSession falls back to home when the active workspace file is malformed", async () => {
+  const file = path.join(pan.config.home, "broken.code-workspace");
+  await Bun.write(file, '{"folders": [');
+  await saveWindow(undefined, pathToFileURL(file).href);
+  await initialize();
+  expect((await createSession()).workingDirectories).toEqual([pathToFileURL(homedir()).href]);
+});
+
+test("createSession keeps explicit directories ahead of VS Code's last active folder", async () => {
+  await saveWindow(cwd);
+  await initialize();
+  const workingDirectories = [pathToFileURL(tempHome()).href + "/", pathToFileURL(tempHome()).href];
+  const session = await createSession({ workingDirectories });
+  expect(session.workingDirectories).toEqual(workingDirectories);
+});
+
+for (const state of ["missing", "malformed", "stale"]) {
+  test(`createSession falls back to home for ${state} VS Code storage`, async () => {
+    if (state === "malformed") await Bun.write(vscodeStoragePath, "{");
+    if (state === "stale") await saveWindow(cwd + "/gone");
+    await initialize();
+    expect((await createSession()).workingDirectories).toEqual([pathToFileURL(homedir()).href]);
+  });
+}
 
 test("hydrates Pan turns and follows another client's live turn", async () => {
   const {

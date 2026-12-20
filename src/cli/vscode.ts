@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 
+import { vscodeUserDirectory } from "../ahp/vscode-workspace.ts";
 import type { Config } from "../types.ts";
 import { ahpTokenPath, ensureAhpToken, ownerOnly, readAhpToken } from "./ahp-token.ts";
 import { liveDaemon } from "./daemon.ts";
@@ -48,7 +48,6 @@ interface SettingsFile {
 const ENABLED_KEY = "chat.remoteAgentHostsEnabled";
 /** the Agents window's hosts, then the editor sidebar's */
 const HOST_KEYS = ["chat.remoteAgentHosts", "chat.workspaceRemoteAgentHosts"];
-const CODE_SETTINGS = ["Code", "User", "settings.json"];
 /** VS Code writes settings.json with 4-space indents */
 const INDENT = "    ";
 const EMPTY = "{}\n";
@@ -60,18 +59,11 @@ const LITERAL = /-?\d[\d.eE+-]*|true|false|null/y;
 const LINE_TAIL = /[ \t]*(?<comma>,?)(?:[ \t]*(?:\/\/[^\n]*|\/\*[^\n]*?\*\/))?[ \t]*(?=\r?\n|$)/y;
 
 export function defaultSettingsPath() {
-  if (process.platform === "darwin") {
-    return path.join(homedir(), "Library", "Application Support", ...CODE_SETTINGS);
+  const user = vscodeUserDirectory();
+  if (!user) {
+    throw new Error("APPDATA is not set; pass --settings PATH");
   }
-  if (process.platform === "win32") {
-    const appData = process.env["APPDATA"];
-    if (!appData) {
-      throw new Error("APPDATA is not set; pass --settings PATH");
-    }
-    return path.join(appData, ...CODE_SETTINGS);
-  }
-  const config = process.env["XDG_CONFIG_HOME"] || path.join(homedir(), ".config");
-  return path.join(config, ...CODE_SETTINGS);
+  return path.join(user, "settings.json");
 }
 
 function invalid(at: number) {

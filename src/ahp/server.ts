@@ -119,7 +119,7 @@ async function sessionRequest(ws: Workspace, request: AhpRequest) {
       return resolveConfig(ws, request.params);
     }
     case "createSession": {
-      ws.create(request.params);
+      await ws.create(request.params);
       return null;
     }
     case "createChat":
@@ -264,8 +264,12 @@ class Connection implements Peer {
   }
 }
 
-export function ahpHandler(pan: Pan): Required<AhpHandler> {
-  const ws = new Workspace(pan);
+interface AhpOptions {
+  vscodeStoragePath?: string;
+}
+
+export function ahpHandler(pan: Pan, options: AhpOptions = {}): Required<AhpHandler> {
+  const ws = new Workspace(pan, options.vscodeStoragePath);
   const { peers } = ws.channels;
   return {
     clientTools: ws.clientTools,

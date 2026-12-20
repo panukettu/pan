@@ -17,7 +17,7 @@ import type {
   SessionDetail,
   Config,
 } from "../types.ts";
-import { COORDINATOR, HOME, defaultPermissions, sessionConfig, sessionMode } from "./agents.ts";
+import { COORDINATOR, defaultPermissions, sessionConfig, sessionMode } from "./agents.ts";
 import { ROOT, type Channels } from "./channels.ts";
 import { Chat, timestamp } from "./chat.ts";
 import { ClientTools } from "./client-tools.ts";
@@ -76,12 +76,10 @@ function chatSummary(resource: string, modifiedAt: string): ChatSummary {
   return { resource, title: "New chat", status: S.Idle, modifiedAt };
 }
 
-function initialState(
-  params: CreateSessionParams,
-  chat: ChatSummary,
-  config: Config,
-): SessionState {
-  const { provider = COORDINATOR, activeClient, workingDirectories = [HOME] } = params;
+type SessionParams = CreateSessionParams & { workingDirectories: string[] };
+
+function initialState(params: SessionParams, chat: ChatSummary, config: Config): SessionState {
+  const { provider = COORDINATOR, activeClient, workingDirectories } = params;
   return {
     provider,
     title: "New session",
@@ -109,7 +107,7 @@ export class Session {
   private running = false;
   private deferred: PanEvent[] | undefined;
 
-  constructor(channels: Channels, config: Config, params: CreateSessionParams, info?: SessionInfo) {
+  constructor(channels: Channels, config: Config, params: SessionParams, info?: SessionInfo) {
     this.channels = channels;
     this.resource = params.channel;
     this.createdAt = timestamp(info?.updatedAt);

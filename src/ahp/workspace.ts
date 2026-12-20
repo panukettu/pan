@@ -14,11 +14,12 @@ import { RpcError } from "@microsoft/agent-host-protocol/client";
 
 import type { OnOpening, Pan } from "../core/pan.ts";
 import type { ClientToolBridge, PanEvent, SessionInfo } from "../types.ts";
-import { agents, providers, COORDINATOR } from "./agents.ts";
+import { agents, providers, COORDINATOR, HOME } from "./agents.ts";
 import { Channels, ROOT } from "./channels.ts";
 import { sendPending } from "./dispatch.ts";
 import { ActionType as A } from "./enums.ts";
 import { Session } from "./session.ts";
+import { vscodeWorkspace } from "./vscode-workspace.ts";
 
 function sessionId(event: PanEvent) {
   if ("sessionId" in event) {
@@ -42,6 +43,7 @@ export class Workspace {
   readonly pan: Pan;
   readonly channels = new Channels();
   readonly ids: Map<string, string>;
+  private readonly vscodeStoragePath: string | undefined;
   private readonly unsubscribe: () => void;
   readonly clientTools: ClientToolBridge = {
     list: (token) => this.forToken(token)?.clientTools.list() ?? [],
@@ -63,8 +65,9 @@ export class Workspace {
   private readonly pendingLaunches = new Map<Session, PendingLaunch>();
   private readonly disposed = new Set<string>();
 
-  constructor(pan: Pan) {
+  constructor(pan: Pan, vscodeStoragePath?: string) {
     this.pan = pan;
+    this.vscodeStoragePath = vscodeStoragePath;
     this.ids = providers(pan.config);
     this.unsubscribe = pan.subscribe((event) => this.onEvent(event));
   }
@@ -120,21 +123,28 @@ export class Workspace {
     return profile;
   }
 
-  create(params: CreateSessionParams) {
-    const { channel, provider = COORDINATOR } = params;
-    if (!channel?.startsWith("ahp-session:/")) {
-      throw new RpcError(JsonRpcErrorCodes.InvalidParams, "Invalid session URI");
-    }
-    if (this.sessions.has(channel)) {
-      throw new RpcError(AhpErrorCodes.SessionAlreadyExists, "Session already exists");
-    }
+  private validateProvider(provider: string) {
     if (provider === COORDINATOR && !this.pan.config.bridge) {
       throw new RpcError(AhpErrorCodes.ProviderNotFound, "Panchestrator requires the bridge");
     }
     if (provider !== COORDINATOR) {
       this.profile(provider);
     }
-    const session = new Session(this.channels, this.pan.config, params);
+  }
+
+  async create(params: CreateSessionParams) {
+    const { channel, provider = COORDINATOR } = params;
+    if (!channel?.startsWith("ahp-session:/")) {
+      throw new RpcError(JsonRpcErrorCodes.InvalidParams, "Invalid session URI");
+    }
+    const workingDirectories = params.workingDirectories?.length
+      ? params.workingDirectories
+      : ((await vscodeWorkspace(this.vscodeStoragePath)) ?? [HOME]);
+    if (this.sessions.has(channel)) {
+      throw new RpcError(AhpErrorCodes.SessionAlreadyExists, "Session already exists");
+    }
+    this.validateProvider(provider);
+    const session = new Session(this.channels, this.pan.config, { ...params, workingDirectories });
     this.sessions.set(channel, session);
     session.added();
   }
