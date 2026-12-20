@@ -1,10 +1,15 @@
+import { ahpHandler } from "../ahp/server.ts";
 import { Pan } from "../core/pan.ts";
 import { mcpHttpHandler } from "../mcp/server.ts";
 import { serve } from "../server/server.ts";
 import type { Config, DaemonInfo } from "../types.ts";
+import { ensureAhpToken } from "./ahp-token.ts";
 import { lockLaunch, removeDaemonInfo, writeDaemonInfo } from "./daemon.ts";
 
-/** Run the core and serve it with a fresh token and Streamable HTTP MCP bridge on `/mcp`. */
+/**
+ * Run the core and serve it with a fresh token, the Streamable HTTP MCP bridge on `/mcp` and the AHP endpoint on
+ * `/ahp` (persistent `<home>/ahp-token`).
+ */
 export function startHost(config: Config) {
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
   let { port } = config;
@@ -16,7 +21,9 @@ export function startHost(config: Config) {
       instructions: config.instructions.bridge,
     }),
   });
-  const server = serve(pan, config.port, { token, mcp: mcpHttpHandler(pan) });
+  const ahpToken = ensureAhpToken(config.home);
+  const ahp = ahpHandler(pan);
+  const server = serve(pan, config.port, { token, ahpToken, mcp: mcpHttpHandler(pan), ahp });
   port = server.port ?? config.port;
   const info: DaemonInfo = {
     port,
@@ -25,7 +32,7 @@ export function startHost(config: Config) {
     home: config.home,
   };
   writeDaemonInfo(info);
-  return { pan, server, info };
+  return { pan, server, ahp, info };
 }
 
 export type Host = ReturnType<typeof startHost>;
@@ -34,9 +41,10 @@ export type Host = ReturnType<typeof startHost>;
  * Stop serving, drain the sessions, then unpublish `daemon.json`, all under the launch lock: a launcher that comes
  * in meanwhile waits and then starts a fresh daemon, never one beside this one while its CLIs are still exiting.
  */
-export async function stopHost({ pan, server, info }: Host) {
+export async function stopHost({ pan, server, ahp, info }: Host) {
   const lock = lockLaunch(info.home);
   try {
+    ahp.dispose();
     await server.stop(true);
     await pan.dispose();
     await removeDaemonInfo(info.home);

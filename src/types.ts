@@ -215,13 +215,15 @@ export interface AmphetamineState {
   lidClosed: boolean;
 }
 
+export type PromptOutcome = "allowed" | "denied" | "cancelled";
+
 export type PanEvent =
   | { type: "shell"; id: string; chunk: string }
   | { type: "session"; session: SessionInfo }
   | { type: "item"; sessionId: string; item: Item }
   | { type: "delta"; sessionId: string; itemId: string; text: string }
   | { type: "prompt"; prompt: PendingPrompt }
-  | { type: "prompt_resolved"; sessionId: string; promptId: string }
+  | { type: "prompt_resolved"; sessionId: string; promptId: string; outcome?: PromptOutcome }
   | { type: "turn"; sessionId: string; phase: "started" | "ended"; error: string | null }
   | { type: "usage"; usage: UsageReport }
   | { type: "group"; group: Group }
@@ -661,7 +663,21 @@ export interface ConnectOptions {
 
 export type McpHandler = (request: Request, sessionToken: string) => Promise<Response>;
 
+export interface AhpSocket {
+  send: (data: string) => number;
+  close: (code?: number, reason?: string) => void;
+}
+
+export interface AhpHandler {
+  open: (socket: AhpSocket) => void;
+  message: (socket: AhpSocket, raw: string) => void;
+  close: (socket: AhpSocket) => void;
+  dispose: () => void;
+}
+
 export interface ServeOptions {
+  ahp?: AhpHandler;
+  ahpToken?: string;
   /** required as `Authorization: Bearer <token>` or the `pan.bearer.<token>` WebSocket subprotocol */
   token: string;
   /** app-level heartbeat period (default 10 s); clients drop a socket after three silent periods */
@@ -721,7 +737,7 @@ export type DriverEvent =
   | { type: "item"; item: Item }
   | { type: "delta"; itemId: string; text: string }
   | { type: "prompt"; prompt: Omit<PendingPrompt, "sessionId"> }
-  | { type: "prompt_resolved"; promptId: string }
+  | { type: "prompt_resolved"; promptId: string; outcome?: PromptOutcome }
   | { type: "turn"; phase: "started" | "ended"; error: string | null }
   | {
       type: "meta";

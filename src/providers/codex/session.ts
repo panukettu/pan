@@ -267,7 +267,7 @@ export class CodexSession implements Handle {
       if (APPROVALS.has(waiting.request.method)) {
         waiting.respond(reply(waiting.request, "accept"));
         this.waiting.delete(promptId);
-        this.sink({ type: "prompt_resolved", promptId });
+        this.sink({ type: "prompt_resolved", promptId, outcome: "allowed" });
       }
     }
   }

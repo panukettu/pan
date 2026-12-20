@@ -4,6 +4,7 @@ import type { Pan } from "../core/pan.ts";
 import { isMethod, parseFrame } from "../shared/methods.ts";
 import { wire } from "../shared/wire.ts";
 import type {
+  AhpSocket,
   AskResult,
   EventFilter,
   McpHandler,
@@ -11,21 +12,34 @@ import type {
   ServeOptions,
   StreamCursor,
 } from "../types.ts";
-import { authorized, upgradeHeaders } from "./auth.ts";
-import { hostAllowed, originAllowed, preflight, withCors } from "./origin.ts";
-import { join, leave, sendFrame, type SocketData, type Stream, streamOf } from "./stream.ts";
+import { ahpAuthorized, authorized, upgradeHeaders } from "./auth.ts";
+import { ahpOriginAllowed, hostAllowed, originAllowed, preflight, withCors } from "./origin.ts";
+import {
+  join,
+  leave,
+  sendFrame,
+  type SocketData as StreamData,
+  type Stream,
+  streamOf,
+} from "./stream.ts";
 
 const HEARTBEAT_MS = 10_000;
 const JSON_TYPE = "application/json";
 
-interface Host {
+interface Host extends ServeOptions {
   pan: Pan;
-  token: string;
   heartbeatMs: number;
   stream: Stream;
-  mcp?: McpHandler;
 }
 
+class AhpData {
+  readonly kind = "ahp";
+  socket!: AhpSocket;
+}
+
+type PanData = StreamData & { kind: "pan" };
+type SocketData = PanData | AhpData;
+type Socket = ServerWebSocket<SocketData>;
 type Upgrader = Bun.Server<SocketData>;
 
 function errorText(error: unknown) {
@@ -48,7 +62,7 @@ async function discardUndelivered(pan: Pan, request: RpcRequest<"ask">, result: 
   }
 }
 
-async function onMessage(pan: Pan, ws: ServerWebSocket<SocketData>, raw: string | Buffer) {
+async function onMessage(pan: Pan, ws: ServerWebSocket<PanData>, raw: string | Buffer) {
   const frame = parseFrame(String(raw));
   if (!frame) {
     return;
@@ -99,7 +113,8 @@ function resumeOf(url: URL): StreamCursor | null {
 }
 
 function upgrade(request: Request, server: Upgrader, url: URL) {
-  const data: SocketData = {
+  const data: PanData = {
+    kind: "pan",
     filter: filterOf(url.searchParams.get("events")),
     resume: resumeOf(url),
     heartbeat: undefined,
@@ -122,6 +137,18 @@ async function route(host: Host, request: Request, server: Upgrader) {
   if (url.pathname === "/health") {
     return Response.json({ ok: true, pid: process.pid });
   }
+  if (url.pathname === "/ahp" && host.ahp) {
+    if (!ahpAuthorized(request, url, host)) {
+      return new Response("unauthorized", { status: 401 });
+    }
+    return server.upgrade(request, { data: new AhpData() })
+      ? undefined
+      : new Response("websocket upgrade expected", { status: 400 });
+  }
+  return panRoute(host, request, server, url);
+}
+
+async function panRoute(host: Host, request: Request, server: Upgrader, url: URL) {
   if (!authorized(request, host.token)) {
     return new Response("unauthorized", { status: 401 });
   }
@@ -142,7 +169,9 @@ async function onRequest(host: Host, request: Request, server: Upgrader) {
     return new Response("host not allowed", { status: 403 });
   }
   const origin = request.headers.get("origin");
-  if (!originAllowed(origin, host.pan.config.allowedOrigins ?? [])) {
+  const allowed =
+    host.ahp && new URL(request.url).pathname === "/ahp" ? ahpOriginAllowed : originAllowed;
+  if (!allowed(origin, host.pan.config.allowedOrigins ?? [])) {
     return new Response("origin not allowed", { status: 403 });
   }
   if (request.method === "OPTIONS") {
@@ -152,17 +181,43 @@ async function onRequest(host: Host, request: Request, server: Upgrader) {
   return response && withCors(response, origin);
 }
 
-/**
- * Serves the core on localhost over WebSocket (`/ws`: RPC + numbered event stream with replay) and plain HTTP
- * (`POST /rpc/<method>` with a JSON array of arguments). Everything but `/health` needs the bearer token.
- */
+function isPan(ws: Socket): ws is ServerWebSocket<PanData> {
+  return ws.data.kind === "pan";
+}
+
+function openSocket(host: Host, ws: Socket) {
+  if (isPan(ws)) {
+    join(host.stream, ws, host.heartbeatMs);
+  } else if (ws.data.kind === "ahp") {
+    ws.data.socket = ws;
+    host.ahp?.open(ws);
+  }
+}
+
+function receive(host: Host, ws: Socket, raw: string | Buffer) {
+  if (isPan(ws)) {
+    void onMessage(host.pan, ws, raw);
+  } else if (typeof raw !== "string") {
+    ws.close(4002, "text frames only");
+  } else if (ws.data.kind === "ahp") {
+    host.ahp?.message(ws.data.socket, raw);
+  }
+}
+
+function closeSocket(host: Host, ws: Socket) {
+  if (isPan(ws)) {
+    leave(host.stream, ws);
+  } else if (ws.data.kind === "ahp") {
+    host.ahp?.close(ws.data.socket);
+  }
+}
+
 export function serve(pan: Pan, port: number, options: ServeOptions) {
   const host: Host = {
     pan,
-    token: options.token,
+    ...options,
     heartbeatMs: options.heartbeatMs ?? HEARTBEAT_MS,
     stream: streamOf(pan),
-    ...(options.mcp ? { mcp: options.mcp } : {}),
   };
   return Bun.serve<SocketData>({
     hostname: "127.0.0.1",
@@ -171,9 +226,9 @@ export function serve(pan: Pan, port: number, options: ServeOptions) {
     fetch: async (request, server) => onRequest(host, request, server),
     websocket: {
       idleTimeout: 0,
-      open: (ws) => join(host.stream, ws, host.heartbeatMs),
-      message: (ws, raw) => void onMessage(pan, ws, raw),
-      close: (ws) => leave(host.stream, ws),
+      open: (ws) => openSocket(host, ws),
+      message: (ws, raw) => receive(host, ws, raw),
+      close: (ws) => closeSocket(host, ws),
     },
   });
 }

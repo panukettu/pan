@@ -113,7 +113,11 @@ test("switched to full, codex's running turn has its approvals granted, the one 
   const waiting = await rec.prompt((p) => p.kind === "permission");
   await handle.configure({ permissions: "full" });
   expect(await rec.reply(1)).toBe("accept");
-  expect(rec.events).toContainEqual({ type: "prompt_resolved", promptId: waiting.id });
+  expect(rec.events).toContainEqual({
+    type: "prompt_resolved",
+    promptId: waiting.id,
+    outcome: "allowed",
+  });
   await handle.send({ text: "PERMIT" });
   expect(await rec.reply(2)).toBe("accept");
   expect(rec.prompts()).toHaveLength(1);

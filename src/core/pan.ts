@@ -1120,7 +1120,7 @@ export class Pan implements PanClient {
   }
 
   async answer(req: AnswerRequest) {
-    await this.requireLive(req.sessionId).handle?.answer(req.promptId, req.optionId, req.text);
+    await this.requireLive(req.sessionId).answer(req);
   }
 
   /** With `worktreeCleanup: "delete"`, the session's worktree goes too unless it has changes. */

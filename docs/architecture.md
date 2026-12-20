@@ -4,12 +4,13 @@
 desk ─┐
  TUI ─┤                                                             ┌─ claude -p --input/output-format stream-json  (one process per session)
  CLI ─┼─ WS /ws · POST /rpc/<method> · POST /mcp ─ host (Pan core) ─┼─ codex app-server  (JSON-RPC, one process, many threads)
- MCP ─┘               127.0.0.1:7433                      │         └─ agy acp           (Agent Client Protocol, one process)
- (agents)                                                 └─ ~/.pan/pan.db (profiles, groups, parent links, names, archived, last seen)
+ MCP ─┤               127.0.0.1:7433                      │         └─ agy acp           (Agent Client Protocol, one process)
+ (agents)             WS /ahp (AHP 1.0.0)                 └─ ~/.pan/pan.db (profiles, groups, parent links, names, archived, last seen)
+ VS Code ─┘
 ```
 
 - `src/types.ts`: every shared type. `PanApi` is the full UI surface. `PanClient` adds `subscribe`, `close`, and optional `disconnect` and `reconnect`.
-- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), shell execution, streaming and cancellation (`shell.ts`), orchestrator policy and wait (`orchestrate.ts`), TypeSafe's Jev classifier client (`classify.ts`), upstream HTTP/stdio MCP relay client (`mcp-client.ts`), Exa/Z.AI web search & reader (`web.ts`), worker settlement notifications (`notify.ts`), usage board, prompts for handoff/consult/orchestrate/curate/enhance, image generation, and store. Imports nothing from `server/`, `mcp/`, `cli/`, or `tui/` (lint-enforced).
+- `src/core/`: the service (`Pan`), live-session state (`LiveSession`), shell execution, streaming and cancellation (`shell.ts`), orchestrator policy and wait (`orchestrate.ts`), TypeSafe's Jev classifier client (`classify.ts`), upstream HTTP/stdio MCP relay client (`mcp-client.ts`), Exa/Z.AI web search & reader (`web.ts`), worker settlement notifications (`notify.ts`), usage board, prompts for handoff/consult/orchestrate/curate/enhance, image generation, and store. Imports nothing from `server/`, `mcp/`, `ahp/`, `cli/`, or `tui/` (lint-enforced).
 - `src/providers/<name>/`: one `Driver` per provider: list native sessions, read native history, open/resume a live session (`Handle`: send, interrupt, answer, close), read usage, build native resume command, and delete a saved session (`null` for agy, which can't).
 - `src/shared/`: pure helpers shared across layers: `classify` question validation (`questions.ts`), formatting plus the glyph, color, and usage-level tables used by both terminal UIs (`format.ts`), markdown parsing and layout into styled segments (`markdown.ts`), ANSI rendering with 24-bit or xterm-256 colors and OSC-8 links (`ansi.ts`), session list filter parsing and matching plus `/filter` flags (`filter.ts`), the slash commands both clients run with their argument choices (`slash.ts`), tool-call grouping, verbs, nouns, and target normalization (`work.ts`), provider image types (`images.ts`), transcript text, Git status parsing, connection errors, RPC method list, and `wire`.
 - `src/server/`: WebSocket + HTTP transport over a `Pan`: bearer token, loopback `Host`/`Origin` checks, a numbered event stream per core (4096-event replay buffer, per-start epoch), per-socket event filters, and heartbeats.
@@ -22,6 +23,7 @@ desk ─┐
   - The command palette, native menus and shortcuts use the same command IDs. `$PAN_HOME/desktop/keybindings.json` overrides the bundled defaults. The Dock badge and notification targets follow pending requests. Clicks are checked against the session, prompt ID and timestamp. Normal window bounds are saved relative to the display’s work area in `$PAN_HOME/desktop/window.json`.
   - On quit, the app cancels its shells, discards unclaimed ask replies and waits up to two seconds for outstanding cleanup, including asks still awaiting an ID. The desktop opts into `discardIfUndelivered` so the WebSocket server also discards a late answer if sending it fails. This depends on the provider supporting deletion. A successful socket write does not confirm the client received the reply. Browser and native tests connect to a temporary host with fake providers.
 - `src/mcp/`: Streamable HTTP MCP handler mounted at `/mcp` on `pan serve`, allowing agents to ask or hand off to each other without per-session subprocesses.
+- `src/ahp/`: Agent Host Protocol 1.0.0 adapter mounted at `/ahp` on `pan serve` (`ahpHandler(pan)`), wrapping the in-process core for VS Code's Agents window. Auth is `?tkn=` (or bearer) with the persistent `<home>/ahp-token` (`src/cli/ahp-token.ts`) or the daemon token; `vscode-file://` origins are accepted on this path only. The root channel lists pan profiles (plus Panchestrator with `bridge: true`) as agents; each pan session maps to an `ahp-session:` channel with `ahp-chat:` chats; turns, cancellations, prompt answers, tool confirmations and title/archive/config changes dispatch to `Pan`; `resource*` RPCs read and write host files. `pan vscode` (`src/cli/vscode.ts`) writes the host entry into VS Code's settings (owner-only on POSIX).
 - `src/cli/` contains two executable entry points. `cli.ts` builds the headless core and launcher. `terminal.ts` builds the OpenTUI client. Installed `pan` replaces its process with the adjacent `pan-tui` for terminal sessions. The TUI starts the adjacent `pan serve` when needed. Source runs load the terminal entry dynamically.
   - Component installs from the CLI share a per-user lock. One published `versions.json` pins the core, TUI and desktop artifacts for each update. The installer verifies downloads before replacing binaries or the app and restores prior components if a replacement fails. `pan update` targets the running CLI's directory and the user's Applications folder. Updating a client leaves active sessions and the host process alone. Local desktop launches compare the signed app’s protocol marker with the local core. Remote launches check compatibility with the actual SSH host instead.
   - The release workflow serializes publication. Joint releases use `vX.Y.Z`. Independent releases append `-core`, `-tui` or `-desktop`. Downloads use the full tag while binaries and app metadata use the numeric version. Each tag builds the components pinned to it and fetches the unchanged artifacts for installation tests. A backfilled older release stays available by tag. Only the manifest on main can become the default download.
@@ -130,13 +132,14 @@ Consults and CLI asks aren't saved by the provider (claude `--no-session-persist
 
 `oxlint.config.mts` forbids imports from sibling layers per folder:
 
-| layer                                       | may not import                                        |
-| ------------------------------------------- | ----------------------------------------------------- |
-| `shared`, `types.ts`                        | anything but `shared` and `types.ts`                  |
-| `core`, `providers`                         | `server`, `client`, `mcp`, `cli`, `native`, UIs       |
-| `server`                                    | `client`, `mcp`, `cli`, `native`, UIs                 |
-| `client`                                    | `core`, `providers`, `server`, `cli`, `native`, UIs   |
-| `native`, `mcp`, `tui`, `web`, `desktop/**` | `core`, `providers`, `server`, `cli`, other UI layers |
-| `native/preferences.ts`                     | additionally `client` and other `native` modules      |
+| layer                                       | may not import                                               |
+| ------------------------------------------- | ------------------------------------------------------------ |
+| `shared`, `types.ts`                        | anything but `shared` and `types.ts`                         |
+| `core`, `providers`                         | `server`, `client`, `mcp`, `ahp`, `cli`, `native`, UIs       |
+| `server`                                    | `client`, `mcp`, `ahp`, `cli`, `native`, UIs                 |
+| `ahp`                                       | `providers`, `server`, `client`, `mcp`, `cli`, `native`, UIs |
+| `client`                                    | `core`, `providers`, `server`, `cli`, `native`, UIs          |
+| `native`, `mcp`, `tui`, `web`, `desktop/**` | `core`, `providers`, `server`, `cli`, other UI layers        |
+| `native/preferences.ts`                     | additionally `client` and other `native` modules             |
 
 `cli` and `src/index.ts` are the only places that wire the core, server, and UIs together. Layers may not import `src/index.ts` or the package's own name (`pan`, `pan/…`), which re-export every layer. `shared`, `types.ts`, and `client` also run in browsers (no `node:*` or `bun:*` imports). `test/isolation.test.ts` lints a probe import per rule and bundles `src/client` for the browser.

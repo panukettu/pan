@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.1",
+    "@microsoft/agent-host-protocol": "1.0.0",
     "@opentui/core": "^0.9.13"
   },
   "devDependencies": {

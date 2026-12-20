@@ -36,6 +36,14 @@ import {
   usageLines,
 } from "./output.ts";
 import type * as Terminal from "./terminal.ts";
+import {
+  defaultSettingsPath,
+  type VscodeAction,
+  type VscodeTarget,
+  vscodeRemove,
+  vscodeSetup,
+  vscodeStatus,
+} from "./vscode.ts";
 import { COLOR, follow, out, startWatch, watch } from "./watch.ts";
 
 type CommandGroup = "sessions" | "multi-agent" | "one-shot" | "info" | "internal";
@@ -694,6 +702,54 @@ const amphetamineCmd: Command = {
   },
 };
 
+const MAX_PORT = 65_535;
+
+function vscodeAction(positionals: string[]): VscodeAction {
+  const [action = "setup", ...more] = positionals;
+  if (more.length === 0 && (action === "setup" || action === "remove" || action === "status")) {
+    return action;
+  }
+  throw new UsageError("expected setup, remove or status");
+}
+
+function portOf(value: string) {
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > MAX_PORT) {
+    throw new UsageError(`--port expects 1-${MAX_PORT}, got "${value}"`);
+  }
+  return port;
+}
+
+async function runVscode(action: VscodeAction, target: VscodeTarget, config: Config, port: number) {
+  if (action === "setup") {
+    return vscodeSetup(config, target, port);
+  }
+  return action === "remove" ? vscodeRemove(target) : vscodeStatus(config, target);
+}
+
+const vscodeCmd: Command = {
+  group: "info",
+  args: "[setup|remove|status] [--settings PATH] [--name NAME] [--port PORT]",
+  about: "add pan to VS Code's remote agent hosts (default), remove it, or check it",
+  run: async (argv, config) => {
+    const { values, positionals } = parse(argv, {
+      settings: { type: "string" },
+      name: { type: "string" },
+      port: { type: "string" },
+    });
+    const action = vscodeAction(positionals);
+    if (values.port !== undefined && action !== "setup") {
+      throw new UsageError("--port only applies to setup");
+    }
+    const target: VscodeTarget = {
+      settings: nodePath.resolve(values.settings ?? defaultSettingsPath()),
+      name: values.name ?? "pan",
+    };
+    const port = values.port === undefined ? config.port : portOf(values.port);
+    outLines(await runVscode(action, target, config, port));
+  },
+};
+
 const kill: Command = {
   group: "internal",
   args: "",
@@ -1070,6 +1126,7 @@ export const COMMANDS: Record<string, Command> = {
   }),
   config: configCmd,
   amphetamine: amphetamineCmd,
+  vscode: vscodeCmd,
   version,
   update: {
     group: "info",

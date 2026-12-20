@@ -545,7 +545,7 @@ export default defineConfig({
     {
       files: ["src/shared/**", "src/types.ts"],
       rules: forbid(
-        ["core", "providers", "server", "client", "mcp", "cli", "native", ...UI],
+        ["core", "providers", "server", "client", "mcp", "ahp", "cli", "native", ...UI],
         "shared code is pure: it imports only types and other shared modules",
         [RUNTIME],
       ),
@@ -553,15 +553,22 @@ export default defineConfig({
     {
       files: ["src/core/**", "src/providers/**"],
       rules: forbid(
-        ["server", "client", "mcp", "cli", "native", ...UI],
+        ["server", "client", "mcp", "ahp", "cli", "native", ...UI],
         "the core imports no transport, client or UI code",
       ),
     },
     {
       files: ["src/server/**"],
       rules: forbid(
-        ["client", "mcp", "cli", "native", ...UI],
+        ["client", "mcp", "ahp", "cli", "native", ...UI],
         "the server only exposes the core; it imports no client or UI",
+      ),
+    },
+    {
+      files: ["src/ahp/**"],
+      rules: forbid(
+        ["providers", "server", "client", "mcp", "cli", "native", ...UI],
+        "the AHP adapter wraps the core in-process; it imports no transport, client or UI code",
       ),
     },
     {

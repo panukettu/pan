@@ -1,11 +1,13 @@
 import { clip } from "../shared/text.ts";
 import type {
+  AnswerRequest,
   DriverEvent,
   Handle,
   Input,
   Item,
   PanEvent,
   PendingPrompt,
+  PromptOutcome,
   SessionCommand,
   SessionModel,
   SessionInfo,
@@ -21,6 +23,14 @@ type MetaEvent = Extract<DriverEvent, { type: "meta" }>;
 
 interface TurnWaiter {
   resolve: (error: string | null) => void;
+}
+
+function answerOutcome(prompt: PendingPrompt | undefined, optionId: string): PromptOutcome {
+  const option = prompt?.options.find((o) => o.id === optionId);
+  if (option?.kind === "deny" || (prompt?.kind === "question" && optionId === "deny")) {
+    return "denied";
+  }
+  return optionId === "cancel" ? "cancelled" : "allowed";
 }
 
 /** Sync live status when assistant starts streaming or a reasoning block finishes its first line. */
@@ -41,6 +51,7 @@ export class LiveSession {
   private readonly items: Item[] = [];
   private readonly index = new Map<string, number>();
   private readonly prompts = new Map<string, PendingPrompt>();
+  private readonly answering = new Map<string, PromptOutcome>();
   private readonly waiters: TurnWaiter[] = [];
   private offered: SessionCommand[] = [];
   private models: SessionModel[] = [];
@@ -115,6 +126,16 @@ export class LiveSession {
     }
   }
 
+  async answer({ promptId, optionId, text }: AnswerRequest) {
+    const prompt = this.prompts.get(promptId);
+    this.answering.set(promptId, answerOutcome(prompt, optionId));
+    try {
+      await this.handle?.answer(promptId, optionId, text);
+    } finally {
+      this.answering.delete(promptId);
+    }
+  }
+
   isInFlight() {
     return this.startingTurn || this.running;
   }
@@ -175,7 +196,7 @@ export class LiveSession {
 
   private applyLifecycle(event: DriverEvent) {
     if (event.type === "prompt_resolved") {
-      this.onResolved(event.promptId);
+      this.onResolved(event.promptId, event.outcome);
     }
     if (event.type === "turn") {
       this.onTurn(event.phase, event.error);
@@ -204,16 +225,19 @@ export class LiveSession {
     }
   }
 
-  private onResolved(promptId: string) {
+  private onResolved(promptId: string, outcome = this.answering.get(promptId) ?? "cancelled") {
     if (!this.prompts.delete(promptId)) {
       return;
     }
     const afterPrompt = this.running ? "running" : "idle";
     this.setState(this.prompts.size > 0 ? "waiting" : afterPrompt);
-    this.publish({ type: "prompt_resolved", sessionId: this.info.id, promptId });
+    this.publish({ type: "prompt_resolved", sessionId: this.info.id, promptId, outcome });
   }
 
   private onTurn(phase: "started" | "ended", error: string | null) {
+    if (phase === "ended") {
+      this.dropPrompts();
+    }
     this.running = phase === "started";
     this.startingTurn = false;
     this.turnError = phase === "started" ? null : error;
@@ -277,7 +301,12 @@ export class LiveSession {
 
   private dropPrompts() {
     for (const promptId of this.prompts.keys()) {
-      this.publish({ type: "prompt_resolved", sessionId: this.info.id, promptId });
+      this.publish({
+        type: "prompt_resolved",
+        sessionId: this.info.id,
+        promptId,
+        outcome: "cancelled",
+      });
     }
     this.prompts.clear();
   }

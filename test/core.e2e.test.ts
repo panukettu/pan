@@ -301,7 +301,12 @@ describe("pan core over the websocket API", () => {
     }
     await client.release(id);
     await Bun.sleep(50);
-    expect(events).toContainEqual({ type: "prompt_resolved", sessionId: id, promptId: "p1" });
+    expect(events).toContainEqual({
+      type: "prompt_resolved",
+      sessionId: id,
+      promptId: "p1",
+      outcome: "cancelled",
+    });
     expect(await client.pending()).toEqual([]);
   });
 

@@ -29,6 +29,10 @@ export function originAllowed(origin: string | null, allowed: string[]) {
   return origin === null || isLoopback(origin) || listed(origin, allowed);
 }
 
+export function ahpOriginAllowed(origin: string | null, allowed: string[]) {
+  return originAllowed(origin, allowed) || origin?.startsWith("vscode-file://");
+}
+
 function corsHeaders(origin: string | null): Record<string, string> {
   return origin
     ? {

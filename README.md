@@ -80,6 +80,7 @@ pan config                            # config with defaults; --write saves, --e
 pan help                              # duping: `pan ls --help`
 pan version                           # pan + running host version (also -v, --version)
 pan kill                              # stop the host and its sessions
+pan vscode                            # add pan to VS Code's remote agent hosts (also `setup`; `remove`, `status`)
 ```
 
 ### Info
@@ -88,6 +89,7 @@ pan kill                              # stop the host and its sessions
 - `ID`: short unique native ID, interchangeable with `provider:id`.
 - Output: colored text for humans (24-bit when `COLORTERM` is `truecolor` or `24bit`, fallback 256 colors); pipes are plaintext. `NO_COLOR` turns color off; `FORCE_COLOR` forces it (`FORCE_COLOR=0` off). Scripts use `--json` (`ls`, `pending`, `profiles`, `groups`, `usage`); profile `env` literals print as `"***"` (`"$NAME"` and `""` as written).
 - Daemon: session commands and `pan serve` start a single daemon (port 7433, logs `~/.pan/daemon.log`). It keeps sessions alive after the TUI or CLI exits, and authenticates clients with a per-start bearer token (`~/.pan/daemon.json`, mode 0600).
+- VS Code: `pan vscode [setup|remove|status] [--settings PATH] [--name NAME] [--port PORT]` edits VS Code's user `settings.json` (JSONC, comments kept). `setup` (default) sets `chat.remoteAgentHostsEnabled` and upserts `{address: "127.0.0.1:<port>/ahp", name: "pan", connectionToken}` in `chat.remoteAgentHosts` and `chat.workspaceRemoteAgentHosts`; the token is `~/.pan/ahp-token` (mode 0600, created on first use, kept across restarts). `remove` drops only that entry; `status` shows the entries, whether the token matches and whether `pan serve` is running. `pan serve` then serves VS Code's Agents window over AHP 1.0.0 on `/ahp`: pan profiles and Panchestrator as agents, pan sessions as chats, and host file access.
 - Docs: [docs/api.md](docs/api.md), config: [docs/api.md#config](docs/api.md#config-panconfigjson-pan_home-to-move-it).
 
 ### TUI

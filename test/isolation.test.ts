@@ -22,6 +22,9 @@ const REJECTED: Probe[] = [
   ["src/server/rogue.ts", "../client/client"],
   ["src/client/rogue.ts", "../core/pan"],
   ["src/mcp/rogue.ts", "../providers/keyed"],
+  ["src/server/ahp.ts", "../ahp/server"],
+  ["src/core/ahp.ts", "../ahp/server"],
+  ["src/ahp/rogue.ts", "../server/server"],
   ["src/tui/rogue.ts", "../server/server"],
   ["src/shared/native.ts", "node:path"],
   ["src/shared/runtime.ts", "bun:sqlite"],
@@ -43,6 +46,7 @@ const ALLOWED: Probe[] = [
   ["src/tui/native.ts", "node:path"],
   ["src/core/runtime.ts", "bun:sqlite"],
   ["src/core/shared.ts", "../shared/text"],
+  ["src/ahp/core.ts", "../core/pan"],
 
   ["src/native/remote.ts", "../client/client"],
 ];
