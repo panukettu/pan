@@ -15,6 +15,7 @@ import { focusComposer } from "./focus.ts";
 import {
   defaultText,
   isCommand,
+  mouseCommands,
   parseBindings,
   shortcut,
   type Command,
@@ -155,8 +156,6 @@ function useKeys(
     };
   }, []);
 }
-
-const mouseCommands: Record<number, Command> = { 3: "session.back", 4: "session.forward" };
 
 function useMouseNavigation(run: Run) {
   const press = useEffectEvent((event: MouseEvent) => {

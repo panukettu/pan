@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { chmod, cp, rename } from "node:fs/promises";
 import path from "node:path";
 
+import { $ } from "bun";
+
 import { Pan } from "../../src/core/pan.ts";
 import { serve } from "../../src/server/server.ts";
 import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
@@ -118,7 +120,7 @@ const timer = setInterval(async () => {
 }, 50);
 `;
 
-async function prepare(home: string) {
+async function prepare(home: string, bun = probe, view = browser) {
   const bundle = path.resolve(import.meta.dir, "../build/dev-macos-" + process.arch, "pan-dev.app");
   const contents = path.join(home, "smoke.app/Contents");
   await cp(path.join(bundle, "Contents"), contents, { recursive: true });
@@ -126,7 +128,7 @@ async function prepare(home: string) {
     const target = Bun.file(path.join(contents, file));
     await Bun.write(target, (await target.text()).replace("dev.pk.pan", "dev.pk.pan.smoke"));
   }
-  for (const [name, script] of Object.entries({ bun: probe, "views/desk": browser })) {
+  for (const [name, script] of Object.entries({ bun, "views/desk": view })) {
     const dir = path.join(contents, "Resources/app", name);
     await rename(path.join(dir, "index.js"), path.join(dir, "pan.js"));
     await Bun.write(path.join(dir, "index.js"), script);
@@ -158,6 +160,42 @@ async function launch(home: string, cwd: string, resize: boolean) {
     clearTimeout(timer);
   }
 }
+
+const mouseView = `
+import { view } from "./pan.js";
+const commands = [];
+addEventListener("pan-command", event => commands.push(event.detail));
+setInterval(() => view.rpc.send.title(commands.join(",") || "mouse-ready"), 50);
+`;
+
+const mouseProbe = `
+import { dlopen } from "bun:ffi";
+import { window as desk } from "./pan.js";
+const mouse = dlopen(process.env.PAN_HOME + "/events.dylib", {
+  send_mouse_events: { args: [], returns: "i32" },
+});
+const timer = setInterval(async () => {
+  if (desk.title !== "mouse-ready") return;
+  clearInterval(timer);
+  const received = mouse.symbols.send_mouse_events();
+  for (let i = 0; i < 80 && !desk.title.includes("session.forward"); i++) await Bun.sleep(20);
+  await Bun.write(process.env.PAN_HOME + "/result.json", JSON.stringify({received, title: desk.title}));
+  desk.requestClose();
+}, 50);
+`;
+
+test.skipIf(process.platform !== "darwin")(
+  "AppKit passes through middle click and sends back and forward to WebKit once each",
+  async () => {
+    const home = tempHome();
+    const cwd = await prepare(home, mouseProbe, mouseView);
+    await $`clang -shared -fobjc-arc -framework AppKit ${import.meta.dir}/mouse-events.m -o ${home}/events.dylib`;
+    const result = await launch(home, cwd, false);
+    expect(result.title).toBe("session.back,session.forward");
+    expect(result.received).toBe(1 << 2);
+  },
+  12000,
+);
 
 test.skipIf(process.platform !== "darwin")(
   "WebKit follows replies, toggles usage with Option-U, blocks navigation and restores window size",

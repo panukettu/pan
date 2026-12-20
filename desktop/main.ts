@@ -23,6 +23,7 @@ import { type Bridge, webLink } from "./bridge.ts";
 import { connectLocal, DesktopConnection } from "./connection.ts";
 import { keyStore } from "./keyfile.ts";
 import { isCommand } from "./keys.ts";
+import { installMouseNavigation } from "./mouse-nav.ts";
 import { openSource, openTarget, saveImage } from "./native.ts";
 import { Notifications } from "./notifications.ts";
 import { createUpdater, systemDeps, type UpdateTarget } from "./updater.ts";
@@ -298,12 +299,14 @@ export const window = new BrowserWindow({
   navigationRules: JSON.stringify(["^*", url]),
   rpc,
 });
+const stopMouseNavigation = installMouseNavigation((command) => rpc.send.command(command));
 const stopNotifications = Utils.onNotificationClick(({ id }) => notifications.click(id));
 window.on("will-close", stopNotifications);
 rememberFrame(home, window);
 Electrobun.events.on(
   "before-quit",
   (event: ReturnType<typeof Electrobun.events.events.app.beforeQuit>) => {
+    stopMouseNavigation();
     stopNotifications();
     const retry = pendingApply;
     const next = retry ? () => void Updater.applyUpdate() : Utils.quit;

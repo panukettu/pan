@@ -10,7 +10,7 @@ export default {
     baseUrl: "https://github.com/panukettu/pan/releases/latest/download",
     generatePatch: false,
   },
-  scripts: { postWrap: "write-protocol.ts" },
+  scripts: { postBuild: "build-mouse-nav.ts", postWrap: "write-protocol.ts" },
   build: {
     mainProcess: "bun",
     bun: { entrypoint: "main.ts" },

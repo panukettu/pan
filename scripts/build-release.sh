@@ -41,6 +41,7 @@ desktop() {
   [[ "$(plutil -extract updateAuthority raw -o - "$metadata")" == direct ]]
   [[ "$(cat "$app/Contents/Resources/pan-protocol")" == "$(bun -p 'require("./src/shared/version.ts").HOST_PROTOCOL')" ]]
   [[ "$(lipo -archs "$app/Contents/MacOS/launcher")" == arm64 ]]
+  codesign --verify --strict "$app/Contents/Resources/libpan-mouse.dylib"
   codesign --verify --deep --strict "$app"
   ditto -c -k --keepParent --norsrc "$app" "dist/$zip"
   checksum "$zip"

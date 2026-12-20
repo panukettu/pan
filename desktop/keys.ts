@@ -196,6 +196,7 @@ export function shortcut(event: KeyboardEvent, bindings: Bindings) {
   return bracketShortcut(event, bindings) ?? hyperShortcut(event);
 }
 
+export const mouseCommands: Record<number, Command> = { 3: "session.back", 4: "session.forward" };
 const hyperKeys: Record<string, Command> = { a: "session.back", d: "session.forward" };
 
 function hyperShortcut(event: KeyboardEvent) {
