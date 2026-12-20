@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { bumpVersion, highestVersion, preflight } from "../scripts/release.ts";
@@ -153,3 +153,89 @@ test("preflight rejects a manifest whose core disagrees with the package", async
   const release = await preflight(repo, "patch", "desktop");
   expect(release.errors.join(" ")).toContain("package.json");
 });
+
+const updateManifest = "stable-macos-arm64-update.json";
+const updateArchive = "stable-macos-arm64-pan.app.tar.zst";
+const desktopZip = "pan-desktop-darwin-arm64.zip";
+
+async function stagingRepo() {
+  const repo = tempHome();
+  const scripts = { "build:release": "bash build.sh" };
+  await Bun.write(path.join(repo, "package.json"), JSON.stringify({ version: "1.0.0", scripts }));
+  await Bun.write(path.join(repo, "src/shared/version.ts"), Bun.file("src/shared/version.ts"));
+  await Bun.write(path.join(repo, "install.sh"), "");
+  await Bun.write(path.join(repo, "build.sh"), 'cp "$1"/* dist/');
+  await Bun.write(path.join(repo, "desktop", updateManifest), "built manifest");
+  await Bun.write(path.join(repo, "desktop", updateArchive), "built archive");
+  const assets = {
+    core: "pan-darwin-arm64",
+    tui: "pan-tui-darwin-arm64",
+    desktop: desktopZip,
+    "v1.0.0": "pan-tui-darwin-arm64",
+    "v0.9.0-desktop": desktopZip,
+    "v0.8.0": desktopZip,
+  };
+  for (const [dir, asset] of Object.entries(assets)) {
+    await Bun.write(path.join(repo, dir, asset), dir);
+    const digest = new Bun.CryptoHasher("sha256").update(dir).digest("hex");
+    await Bun.write(path.join(repo, dir, asset + ".sha256"), `${digest}  ${asset}\n`);
+  }
+  await Bun.write(
+    path.join(repo, "gh"),
+    `#!/bin/bash
+set -eu
+source="$3"
+shift 3
+while (( $# )); do
+  case "$1" in
+    --dir) dest="$2"; shift ;;
+    --pattern) if [[ -f "$source/$2" ]]; then cp "$source/$2" "$dest/"; fi; shift ;;
+  esac
+  shift
+done
+`,
+  );
+  chmodSync(path.join(repo, "gh"), 0o755);
+  return repo;
+}
+
+async function stageRelease(repo: string, core: string, desktop: string) {
+  await Bun.write(
+    path.join(repo, "versions.json"),
+    JSON.stringify({ core, tui: "v1.0.0", desktop }),
+  );
+  const script = path.resolve(import.meta.dir, "../scripts/stage-release.sh");
+  const result = Bun.spawnSync(["bash", script, core], {
+    cwd: repo,
+    env: { ...process.env, PATH: `${repo}:${process.env["PATH"]}` },
+    stderr: "pipe",
+  });
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  return result.stderr.toString();
+}
+
+test.skipIf(process.platform !== "darwin")(
+  "latest release carries the pinned desktop update pair and clears stale assets",
+  async () => {
+    const repo = await stagingRepo();
+    const publish = path.join(repo, "dist/publish");
+    const manifest = Bun.file(path.join(publish, updateManifest));
+    const archive = Bun.file(path.join(publish, updateArchive));
+    await stageRelease(repo, "v1.0.0", "v1.0.0");
+    expect(await manifest.text()).toBe("built manifest");
+    expect(await archive.text()).toBe("built archive");
+    expect(await Bun.file(path.join(publish, desktopZip)).exists()).toBe(true);
+
+    await Bun.write(path.join(repo, "v0.9.0-desktop", updateManifest), "pinned manifest");
+    await Bun.write(path.join(repo, "v0.9.0-desktop", updateArchive), "pinned archive");
+    await stageRelease(repo, "v1.0.0-core", "v0.9.0-desktop");
+    expect(await manifest.text()).toBe("pinned manifest");
+    expect(await archive.text()).toBe("pinned archive");
+    expect(await Bun.file(path.join(publish, desktopZip)).exists()).toBe(false);
+
+    const warnings = await stageRelease(repo, "v1.0.0-core", "v0.8.0");
+    expect(warnings).toContain("v0.8.0");
+    expect(await manifest.exists()).toBe(false);
+    expect(await archive.exists()).toBe(false);
+  },
+);

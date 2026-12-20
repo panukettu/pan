@@ -5,7 +5,12 @@ import { DESKTOP_VERSION } from "../src/shared/version.ts";
 export default {
   app: { name: "pan", identifier: "dev.pk.pan", version: DESKTOP_VERSION },
   runtime: { rpcTransport: "native" },
-  release: { updateAuthority: "external" },
+  release: {
+    updateAuthority: "direct",
+    baseUrl: "https://github.com/panukettu/pan/releases/latest/download",
+    generatePatch: false,
+  },
+  scripts: { postWrap: "write-protocol.ts" },
   build: {
     mainProcess: "bun",
     bun: { entrypoint: "main.ts" },
@@ -25,6 +30,6 @@ export default {
       "index.html": "views/desk/index.html",
       "style.css": "views/desk/style.css",
     },
-    mac: { bundleCEF: false, bundleMode: "expanded", createDmg: false },
+    mac: { bundleCEF: false, bundleMode: "expanded", createDmg: false, codesign: true },
   },
 } satisfies ElectrobunConfig;
