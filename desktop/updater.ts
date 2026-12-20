@@ -20,8 +20,8 @@ export interface UpdateSnapshot {
 }
 export type NativeUpdater = Pick<
   typeof Updater,
-  "getLocalInfo" | "checkForUpdate" | "updateInfo" | "downloadUpdate" | "applyUpdate"
->;
+  "getLocalInfo" | "checkForUpdate" | "updateInfo" | "downloadUpdate"
+> & { applyUpdate: () => Promise<boolean> };
 export interface Exec {
   code: number;
   stdout: string;
@@ -170,11 +170,19 @@ async function updateDesktop(native: NativeUpdater, snapshot: UpdateSnapshot) {
   if (!snapshot.desktop.ready) {
     await native.downloadUpdate();
   }
+  throwUpdateError(native);
+  const draining = await native.applyUpdate();
+  if (!draining) {
+    throwUpdateError(native);
+  }
+  return draining;
+}
+
+function throwUpdateError(native: NativeUpdater) {
   const { error } = native.updateInfo();
   if (error) {
     throw new Error(error);
   }
-  await native.applyUpdate();
 }
 
 function targets(target: UpdateTarget, snapshot: UpdateSnapshot): Component[] {
@@ -206,10 +214,15 @@ function relaunching(snapshot: UpdateSnapshot, names: Component[]): UpdateSnapsh
 async function apply(deps: UpdaterDeps, target: UpdateTarget) {
   const snapshot = await check(deps);
   const names = targets(target, snapshot);
+  let draining = false;
   for (const name of names) {
-    await (name === "desktop" ? updateDesktop(deps.native, snapshot) : updateComponent(deps, name));
+    if (name === "desktop") {
+      draining = await updateDesktop(deps.native, snapshot);
+    } else {
+      await updateComponent(deps, name);
+    }
   }
-  return names.includes("desktop") ? relaunching(snapshot, names) : check(deps);
+  return draining ? relaunching(snapshot, names) : check(deps);
 }
 
 export function createUpdater(deps: UpdaterDeps) {
@@ -217,6 +230,11 @@ export function createUpdater(deps: UpdaterDeps) {
     check: async () => check(deps),
     apply: async (target: UpdateTarget) => apply(deps, target),
   };
+}
+
+export async function applyThenQuit(apply: () => Promise<unknown>, quit: () => unknown) {
+  await Promise.allSettled([apply()]);
+  quit();
 }
 
 async function exec(command: string[]): Promise<Exec> {

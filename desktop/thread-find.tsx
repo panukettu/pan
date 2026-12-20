@@ -77,9 +77,29 @@ function highlightAll(hits: Range[]) {
   CSS.highlights.set("thread-matches", highlight);
 }
 
+interface Found {
+  query: string;
+  hits: Range[];
+}
+
+function observe(root: Element, refresh: () => void) {
+  let frame = 0;
+  const observer = new MutationObserver(() => {
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      refresh();
+    });
+  });
+  observer.observe(root, { childList: true, subtree: true, characterData: true });
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+  };
+}
+
 function useMatches(input: React.RefObject<HTMLInputElement | null>, query: string) {
   useLayoutEffect(() => input.current?.focus(), [input]);
-  const [results, setResults] = useState<Range[]>([]);
+  const [found, setFound] = useState<Found>({ query, hits: [] });
   const [index, setIndex] = useState(-1);
   useLayoutEffect(() => {
     const root = input.current?.closest(".thread")?.querySelector(".thread-history");
@@ -88,21 +108,20 @@ function useMatches(input: React.RefObject<HTMLInputElement | null>, query: stri
     }
     const refresh = (reset: boolean) => {
       const hits = matches(root, query);
-      setResults(hits);
+      setFound({ query, hits });
       setIndex((previous) =>
         reset || previous === -1 ? hits.length - 1 : Math.min(previous, hits.length - 1),
       );
       highlightAll(hits);
     };
     refresh(true);
-    const observer = new MutationObserver(() => refresh(false));
-    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    const stop = observe(root, () => refresh(false));
     return () => {
-      observer.disconnect();
+      stop();
       CSS.highlights.delete("thread-matches");
     };
   }, [input, query]);
-  return { results, index, setIndex };
+  return { found, index, setIndex };
 }
 
 function direction({ key, shiftKey }: React.KeyboardEvent) {
@@ -115,25 +134,32 @@ function direction({ key, shiftKey }: React.KeyboardEvent) {
   return key === "ArrowDown" ? 1 : 0;
 }
 
-function useHighlight(hit?: Range) {
+function useHighlight({ query, hits }: Found, index: number) {
+  const hit = hits[index];
+  const target = `${index}:${query}`;
+  const centered = useRef("");
   useLayoutEffect(() => {
-    if (hit) {
-      CSS.highlights.set("thread-current", new Highlight(hit));
+    if (!hit) {
+      return undefined;
+    }
+    CSS.highlights.set("thread-current", new Highlight(hit));
+    if (centered.current !== target) {
+      centered.current = target;
       center(hit);
     }
     return () => {
       CSS.highlights.delete("thread-current");
     };
-  }, [hit]);
+  }, [hit, target]);
 }
 
 function useFind() {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const { results, index, setIndex } = useMatches(input, query);
-  const count = results.length;
+  const { found, index, setIndex } = useMatches(input, query);
+  const count = found.hits.length;
 
-  useHighlight(results[index]);
+  useHighlight(found, index);
   const step = (delta: number) => setIndex((index + delta + count) % count);
   const change = (event: React.ChangeEvent<HTMLInputElement>) => {
     setQuery(event.target.value);

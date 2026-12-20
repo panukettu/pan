@@ -208,7 +208,8 @@ function menuKeys(event: React.KeyboardEvent<HTMLDivElement>, onClose: () => voi
   const step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[event.key];
   if (step) {
     event.preventDefault();
-    items.at((at + step) % items.length)?.focus();
+    const next = at === -1 ? Math.min(step, 0) : (at + step) % items.length;
+    items.at(next)?.focus();
   } else if (event.key === "Escape" || event.key === "Tab") {
     event.preventDefault();
     onClose();

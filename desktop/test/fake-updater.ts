@@ -8,6 +8,7 @@ export interface UpdateWorld {
   native: "stable" | "dev" | "missing";
   ready: boolean;
   fail: string;
+  apply: "relaunch" | "drain" | "failed";
   log: string[];
 }
 
@@ -21,6 +22,7 @@ export function updateWorld(changes: Partial<UpdateWorld> = {}): UpdateWorld {
     native: "stable",
     ready: false,
     fail: "",
+    apply: "relaunch",
     log: [],
     ...changes,
   };
@@ -32,7 +34,7 @@ function nativeInfo(world: UpdateWorld) {
     hash: "",
     updateAvailable: world.latest.desktop !== world.installed.desktop,
     updateReady: world.ready,
-    error: "",
+    error: world.apply === "failed" && world.log.includes("apply") ? "apply failed" : "",
   };
 }
 
@@ -60,7 +62,10 @@ function fakeNative(world: UpdateWorld): NativeUpdater {
     },
     applyUpdate: async () => {
       world.log.push("apply");
-      world.installed.desktop = world.latest.desktop;
+      if (world.apply !== "failed") {
+        world.installed.desktop = world.latest.desktop;
+      }
+      return world.apply === "drain";
     },
   };
 }

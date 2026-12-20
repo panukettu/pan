@@ -218,6 +218,17 @@ test("a late handoff can be opened without replacing a newer selection", async (
   });
 }, 15000);
 
+test("opening a kept answer from the archived view reveals it in the session list", async () => {
+  await withDesk(async (page) => {
+    await page.getByRole("button", { name: "archived", exact: true }).click();
+    await enter(page, "/ask codex mint");
+    const results = page.getByRole("region", { name: "workflow results" });
+    await results.getByText("open", { exact: true }).click();
+    await page.getByText("codex heard: mint", { exact: true }).waitFor();
+    await page.locator('aside .row[aria-current="true"]').waitFor();
+  });
+}, 15000);
+
 test("keyboard chooser preserves the draft and keeps a failed discard available", async () => {
   await withDesk(async (page, pan) => {
     const input = page.getByRole("textbox", { name: "message", exact: true });

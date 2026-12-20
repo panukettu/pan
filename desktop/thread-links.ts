@@ -1,5 +1,6 @@
 import { createContext, useContext, useSyncExternalStore, type MouseEvent } from "react";
 
+import type { SessionInfo } from "../src/client/client.ts";
 import { resolveSessionRef } from "../src/shared/format.ts";
 import { sourceLocation, webLink } from "./bridge.ts";
 import type { Workspace } from "./desk.ts";
@@ -35,6 +36,21 @@ function openSession(desk: Workspace, id: string, event: MouseEvent) {
   }
 }
 
+const resolved = new WeakMap<SessionInfo[], Map<string, SessionInfo | null>>();
+
+/** One scan per sessions list and ref: streamed snapshots keep the same list. */
+function lookup(target: string, sessions: SessionInfo[]) {
+  let refs = resolved.get(sessions);
+  if (!refs) {
+    refs = new Map();
+    resolved.set(sessions, refs);
+  }
+  if (!refs.has(target)) {
+    refs.set(target, resolveSessionRef(target, sessions));
+  }
+  return refs.get(target) ?? null;
+}
+
 function noSubscribe() {
   return () => undefined;
 }
@@ -43,7 +59,7 @@ function noSubscribe() {
 export function useSessionLink(target: string) {
   const desk = useContext(LinkHost);
   const session = useSyncExternalStore(desk?.subscribe ?? noSubscribe, () =>
-    desk ? resolveSessionRef(target, desk.snapshot().sessions) : null,
+    desk ? lookup(target, desk.snapshot().sessions) : null,
   );
   if (!desk || !session) {
     return null;

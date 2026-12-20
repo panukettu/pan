@@ -1,4 +1,12 @@
-import { useState, useEffect, useEffectEvent, useMemo, useSyncExternalStore } from "react";
+import {
+  memo,
+  useCallback,
+  useState,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 
 import type { SessionState } from "../src/client/client.ts";
 import { dispatch } from "./actions.ts";
@@ -33,9 +41,34 @@ const moods: Record<SessionState, Mood> = {
   idle: "happy",
 };
 
-interface BarProps {
+interface ChromeProps {
   desk: Workspace;
+  state: ReturnType<Workspace["snapshot"]>;
+}
+
+interface BarProps extends ChromeProps {
   onToggle: () => void;
+}
+
+function sameEntries(before: object, after: object) {
+  const keys = Object.keys(before);
+  return (
+    keys.length === Object.keys(after).length &&
+    keys.every((key) => Object.is(Reflect.get(before, key), Reflect.get(after, key)))
+  );
+}
+
+/** Chrome renders from everything but the streamed transcript items. */
+function sameChrome<P extends ChromeProps>(before: P, after: P) {
+  const { state: last, ...props } = before;
+  const { state: next, ...nextProps } = after;
+  const { detail, ...rest } = last;
+  const { detail: nextDetail, ...nextRest } = next;
+  return (
+    detail?.session === nextDetail?.session &&
+    sameEntries(rest, nextRest) &&
+    sameEntries(props, nextProps)
+  );
 }
 
 interface SessionIdProps {
@@ -71,8 +104,8 @@ function SessionId({ desk, id }: SessionIdProps) {
   );
 }
 
-function Bar({ desk, onToggle }: BarProps) {
-  const { selected, detail, connection } = desk.snapshot();
+function BarView({ desk, state, onToggle }: BarProps) {
+  const { selected, detail, connection } = state;
   const pending = selected ? "loading…" : "new session";
   const heading = detail ? title(detail.session) : pending;
   return (
@@ -93,6 +126,13 @@ function Bar({ desk, onToggle }: BarProps) {
     </header>
   );
 }
+
+const Bar = memo(BarView, sameChrome);
+
+function FlowsView({ desk }: ChromeProps) {
+  return <Workflows desk={desk} />;
+}
+const Flows = memo(FlowsView, sameChrome);
 
 interface ContentProps {
   desk: Workspace;
@@ -172,7 +212,7 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
   const { visible, overlay, run } = controls;
   const sidebar = sidebarProps({ desk, controls });
   const panels = { desk, controls, sessions, theme, onTheme: setTheme };
-  const toggle = () => run("view.toggleSidebar");
+  const toggle = useCallback(() => run("view.toggleSidebar"), [run]);
   return (
     <LinkHost value={desk}>
       <div className={visible ? "workspace" : "workspace wide"}>
@@ -181,8 +221,8 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
           <button className="backdrop" aria-label="close sidebar" type="button" onClick={toggle} />
         )}
         <main inert={overlay}>
-          <Bar desk={desk} onToggle={toggle} />
-          <Workflows desk={desk} />
+          <Bar desk={desk} state={state} onToggle={toggle} />
+          <Flows desk={desk} state={state} />
           <SessionPane desk={desk} {...project}>
             <Content desk={desk} theme={theme} controls={controls} />
           </SessionPane>

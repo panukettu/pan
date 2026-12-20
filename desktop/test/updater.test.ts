@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import { applyThenQuit } from "../updater.ts";
 import { fakeUpdater, updateWorld } from "./fake-updater.ts";
 
 const current = { core: "0.23.0", tui: "0.23.0", desktop: "0.23.0" };
@@ -59,6 +60,25 @@ test("updating desktop downloads before applying the native update", async () =>
   const world = updateWorld();
   await fakeUpdater(world).apply("desktop");
   expect(world.log).toEqual(["download", "apply"]);
+});
+
+test("a failed native desktop apply surfaces its error", async () => {
+  const world = updateWorld({ apply: "failed" });
+  await expect(fakeUpdater(world).apply("desktop")).rejects.toThrow("apply failed");
+});
+
+test("a desktop apply waiting on drain reports the relaunch", async () => {
+  const world = updateWorld({ apply: "drain" });
+  const snapshot = await fakeUpdater(world).apply("desktop");
+  expect(snapshot.desktop.ready).toBe(true);
+});
+
+test("a drained update quits even when the retried apply fails", async () => {
+  let quits = 0;
+  const quit = () => quits++;
+  await applyThenQuit(async () => {}, quit);
+  await applyThenQuit(async () => Promise.reject(new Error("apply failed")), quit);
+  expect(quits).toBe(2);
 });
 
 test("updating all finishes core and tui before restarting desktop", async () => {

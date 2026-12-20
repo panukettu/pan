@@ -286,8 +286,9 @@ function Jump({ onClick, updated }: JumpProps) {
 interface LogProps extends StatusProps {
   hidden: boolean;
   sending: boolean;
+  finding: boolean;
 }
-function Log({ detail, notice, mood, expanded, hidden, sending }: LogProps) {
+function Log({ detail, notice, mood, expanded, hidden, sending, finding }: LogProps) {
   const { items, session } = detail;
   const { pane, paused, jump, check, pinnedRef } = useFollow(items, sending);
   return (
@@ -304,7 +305,13 @@ function Log({ detail, notice, mood, expanded, hidden, sending }: LogProps) {
       }}
     >
       <div className="messages" data-provider={session.provider}>
-        <History profile={session.profile} items={items} expanded={expanded} />
+        <History
+          profile={session.profile}
+          items={items}
+          expanded={expanded}
+          finding={finding}
+          live={session.state === "running"}
+        />
         <footer>
           <Status detail={detail} mood={mood} />
           {paused && <Jump onClick={jump} updated={paused !== items} />}
@@ -340,6 +347,7 @@ export function Thread({ detail, mood, desk }: ThreadProps) {
         notice={notice}
         expanded={expanded}
         hidden={timeline}
+        finding={mode === "find"}
         sending={mode === "transcript" && desk.snapshot().sending.has(detail.session.id)}
       />
       {detail.prompts.length > 0 && (

@@ -26,7 +26,7 @@ import { isCommand } from "./keys.ts";
 import { installMouseNavigation } from "./mouse-nav.ts";
 import { openSource, openTarget, saveImage } from "./native.ts";
 import { Notifications } from "./notifications.ts";
-import { createUpdater, systemDeps, type UpdateTarget } from "./updater.ts";
+import { applyThenQuit, createUpdater, systemDeps, type UpdateTarget } from "./updater.ts";
 import { rememberFrame, windowFrame } from "./window-frame.ts";
 
 const home = process.env["PAN_HOME"] ?? path.join(homedir(), ".pan");
@@ -102,6 +102,7 @@ async function nativeApply() {
   } finally {
     pendingApply = false;
   }
+  return drainingForApply;
 }
 
 const updater = createUpdater({
@@ -309,7 +310,7 @@ Electrobun.events.on(
     stopMouseNavigation();
     stopNotifications();
     const retry = pendingApply;
-    const next = retry ? () => void Updater.applyUpdate() : Utils.quit;
+    const next = retry ? () => void applyThenQuit(Updater.applyUpdate, Utils.quit) : Utils.quit;
     if (!desktop.beforeQuit(next)) {
       drainingForApply = retry;
       event.response = { allow: false };

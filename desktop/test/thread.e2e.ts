@@ -87,6 +87,26 @@ test("find in rendered text, leave at the match and jump back to streamed output
   });
 }, 15000);
 
+test("streamed output leaves my scroll position alone while find is open", async () => {
+  await withDesk(async (page, pan) => {
+    const message = await openThread(page, pan);
+    await page.getByRole("heading", { name: "report" }).waitFor();
+    await message.press("Meta+f");
+    await page.getByRole("searchbox", { name: "find in transcript" }).fill("MINT here");
+    await page.getByText("1/2", { exact: true }).waitFor();
+    const log = page.locator(".thread-scroll");
+    await log.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    const [session] = await pan.sessions();
+    await pan.send({ ids: [session!.id], text: "FAST more" });
+    await log.getByText("codex heard: FAST more").waitFor();
+    await page.evaluate(async () => new Promise(requestAnimationFrame));
+    expect(await log.evaluate((node) => node.scrollTop)).toBe(0);
+    await page.getByText("1/2", { exact: true }).waitFor();
+  });
+}, 15000);
+
 test("folded work, hidden failures, timeline navigation and details", async () => {
   await withDesk(async (page, pan) => {
     const message = await openThread(page, pan);
@@ -662,6 +682,26 @@ test("a long message in view waits for scrolling up before the one above it load
     expect((await shownHistory(page)).rows).toBe(1);
     await scrollToTop(page);
     await page.getByText("chapter 0", { exact: true }).waitFor();
+  });
+}, 15000);
+
+test("closing find at the latest reply unmounts the older history again", async () => {
+  await withDesk(async (page, pan) => {
+    const items = chapters(80, 20);
+    await openChapters(page, pan, items);
+    const tail = (await shownHistory(page)).rows;
+    expect(tail).toBeLessThan(items.length);
+    await page.keyboard.press("Meta+f");
+    await page.waitForFunction(
+      (count) => document.querySelectorAll(".thread-history article").length === count,
+      items.length,
+    );
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(
+      (count) => document.querySelectorAll(".thread-history article").length === count,
+      tail,
+    );
+    await waitForLatest(page);
   });
 }, 15000);
 

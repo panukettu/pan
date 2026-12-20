@@ -332,11 +332,11 @@ export class WorkflowRuns {
     const before = this.desk.snapshot();
     await (action === "discard" ? api.discard(answer) : api.keep(answer));
     this.remove(id);
-    if (action === "open" && stillSelected(this.desk, before)) {
-      await this.open(answer);
-    }
     if (action !== "discard") {
       await this.desk.refresh();
+    }
+    if (action === "open" && stillSelected(this.desk, before)) {
+      await this.open(answer);
     }
   }
 

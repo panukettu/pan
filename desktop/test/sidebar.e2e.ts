@@ -88,6 +88,18 @@ test("children collapse, navigation, marks and archive with descendants", async 
   });
 }, 20_000);
 
+test("ArrowUp in a context menu with nothing focused lands on the last item", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    await row(page, "solo work").click({ button: "right" });
+    const menu = page.getByRole("menu");
+    await menu.focus();
+    await menu.press("ArrowUp");
+    const items = menu.getByRole("menuitem");
+    expect(await items.last().evaluate((item) => item === document.activeElement)).toBe(true);
+  });
+}, 15000);
+
 test("rename, categories per host and curate filing", async () => {
   await withDesk(async (page, pan) => {
     const { solo } = await seed(pan);

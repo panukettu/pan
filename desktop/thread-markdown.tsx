@@ -258,6 +258,7 @@ function parts(tokens: Token[]): ReactNode {
 
 interface MarkdownProps {
   text: string;
+  streaming?: boolean;
 }
 
 const LEXED_ENTRIES = 256;
@@ -276,8 +277,8 @@ function evictLexed() {
   }
 }
 
-/** marked.lexer through a bounded LRU: remounted transcripts reuse parsed messages. */
-function lex(text: string) {
+/** marked.lexer through a bounded LRU: remounted transcripts reuse parsed messages. Streamed prefixes stay out. */
+function lex(text: string, streaming: boolean) {
   const cached = lexed.get(text);
   if (cached) {
     lexed.delete(text);
@@ -285,7 +286,7 @@ function lex(text: string) {
     return cached;
   }
   const tokens = marked.lexer(text);
-  if (text.length <= LEXED_OUTLIER) {
+  if (!streaming && text.length <= LEXED_OUTLIER) {
     lexed.set(text, tokens);
     lexedChars += text.length;
     evictLexed();
@@ -293,8 +294,8 @@ function lex(text: string) {
   return tokens;
 }
 
-function DocumentBody({ text }: MarkdownProps) {
-  const tokens = lex(text);
+function DocumentBody({ text, streaming = false }: MarkdownProps) {
+  const tokens = lex(text, streaming);
   const definitionsOnly = tokens.every((token) => token.type === "def" || token.type === "space");
   return (
     <div className="thread-md">{definitionsOnly ? <p data-find>{text}</p> : parts(tokens)}</div>

@@ -69,6 +69,13 @@ function recent(sessions: SessionInfo[]) {
   return sessions.toSorted((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/** Places one session into the already recent-sorted list without re-sorting it. */
+function placeRecent(sessions: SessionInfo[], session: SessionInfo) {
+  const rest = sessions.filter((s) => s.id !== session.id);
+  const at = rest.findIndex((s) => s.updatedAt <= session.updatedAt);
+  return rest.toSpliced(at === -1 ? rest.length : at, 0, session);
+}
+
 export function title(session: SessionInfo) {
   return session.name || session.title || session.lastMessage || session.profile;
 }
@@ -91,7 +98,7 @@ function apply(state: State, event: PanEvent): Partial<State> {
   const { sessions, groups } = state;
   if (event.type === "session" && !event.session.ephemeral) {
     return {
-      sessions: recent([event.session, ...sessions.filter((s) => s.id !== event.session.id)]),
+      sessions: placeRecent(sessions, event.session),
     };
   }
   if (event.type === "group") {

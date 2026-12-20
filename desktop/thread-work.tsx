@@ -80,7 +80,7 @@ function counts(run: ToolItem[]) {
 interface CallProps {
   item: ToolItem;
 }
-export function Call({ item }: CallProps) {
+function CallView({ item }: CallProps) {
   const text = stripTerminalEscapes(item.output).trimEnd();
   return (
     <div className={`thread-call ${item.status}`}>
@@ -93,6 +93,12 @@ export function Call({ item }: CallProps) {
       {text && <pre data-find>{text}</pre>}
     </div>
   );
+}
+
+export const Call = memo(CallView);
+
+function sameItems<T>(before: T[], after: T[]) {
+  return before.length === after.length && before.every((item, index) => item === after[index]);
 }
 
 const FAILURE_LINES = 7;
@@ -116,7 +122,7 @@ interface RunProps {
   run: ToolItem[];
   expanded: boolean;
 }
-function Run({ run, expanded }: RunProps) {
+function RunView({ run, expanded }: RunProps) {
   const [open, setOpen] = useState(expanded);
   const state = runStatus(run);
   const verb =
@@ -144,11 +150,16 @@ function Run({ run, expanded }: RunProps) {
   );
 }
 
+const Run = memo(
+  RunView,
+  (before, after) => before.expanded === after.expanded && sameItems(before.run, after.run),
+);
+
 interface ThoughtsProps {
   thoughts: TextItem[];
   expanded: boolean;
 }
-function Thoughts({ thoughts, expanded }: ThoughtsProps) {
+function ThoughtsView({ thoughts, expanded }: ThoughtsProps) {
   const [open, setOpen] = useState(expanded);
   const latest = thoughts.at(-1);
   if (!latest) {
@@ -169,6 +180,12 @@ function Thoughts({ thoughts, expanded }: ThoughtsProps) {
   );
 }
 
+const Thoughts = memo(
+  ThoughtsView,
+  (before, after) =>
+    before.expanded === after.expanded && sameItems(before.thoughts, after.thoughts),
+);
+
 const fullTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "medium" });
 
 export function Timestamp({ at }: Pick<Item, "at">) {
@@ -186,8 +203,9 @@ export function Timestamp({ at }: Pick<Item, "at">) {
 interface MessageProps {
   item: Item;
   profile: string;
+  streaming: boolean;
 }
-function Entry({ item, profile }: MessageProps) {
+function Entry({ item, profile, streaming }: MessageProps) {
   if (item.kind === "notice") {
     return (
       <p data-find className={item.level}>
@@ -212,7 +230,7 @@ function Entry({ item, profile }: MessageProps) {
           <Copy label="copy reply" text={item.text} />
           <Timestamp at={item.at} />
         </div>
-        <Markdown text={item.text} />
+        <Markdown text={item.text} streaming={streaming} />
       </article>
     );
   }
@@ -283,16 +301,21 @@ function anchorAt(row: Element): Anchor {
   return { row, top: row.getBoundingClientRect().top };
 }
 
-function useEarlier(entries: (Item | Work)[], expanded: boolean) {
-  const sizes = useMemo(() => entries.map((entry) => size(entry, expanded)), [entries, expanded]);
-  const history = useRef<HTMLDivElement>(null);
-  const sentinel = useRef<HTMLDivElement>(null);
+function nearBottom(pane: Element) {
+  return pane.scrollHeight - pane.clientHeight - pane.scrollTop < pane.clientHeight;
+}
+
+interface FindWindow {
+  history: React.RefObject<HTMLDivElement | null>;
+  sentinel: React.RefObject<HTMLDivElement | null>;
+  tail: number;
+  setOffset: (offset: number) => void;
+}
+
+/** Find mounts the whole transcript; closing it at the latest reply returns to the tail page. */
+function useFindWindow(finding: boolean, { history, sentinel, tail, setOffset }: FindWindow) {
   const anchor = useRef<Anchor | null>(null);
-  const tail = pageStart(sizes, sizes.length);
-  const [offset, setOffset] = useState(tail);
-  const start = Math.min(offset, tail);
-  const first = entries[start]?.id;
-  const earlier = pageStart(sizes, start);
+  const wasFinding = useRef(finding);
   useAction((id) => {
     const row = sentinel.current?.nextElementSibling;
     if (id === "thread.find" && row) {
@@ -301,22 +324,45 @@ function useEarlier(entries: (Item | Work)[], expanded: boolean) {
     }
   });
   useLayoutEffect(() => {
+    const closed = wasFinding.current && !finding;
+    wasFinding.current = finding;
+    const pane = history.current?.closest(".thread-scroll");
+    const row = history.current?.lastElementChild;
+    if (closed && pane && row && nearBottom(pane)) {
+      anchor.current = anchorAt(row);
+      setOffset(tail);
+    }
+  }, [finding, history, tail, setOffset]);
+  return anchor;
+}
+
+function useEarlier(entries: (Item | Work)[], expanded: boolean, finding: boolean) {
+  const sizes = useMemo(() => entries.map((entry) => size(entry, expanded)), [entries, expanded]);
+  const history = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const tail = pageStart(sizes, sizes.length);
+  const [offset, setOffset] = useState(tail);
+  const anchorRef = useFindWindow(finding, { history, sentinel, tail, setOffset });
+  const start = Math.min(offset, tail);
+  const first = entries[start]?.id;
+  const earlier = pageStart(sizes, start);
+  useLayoutEffect(() => {
     const pane = history.current?.closest(".thread-scroll");
     const top = sentinel.current;
     const row = top?.nextElementSibling;
     if (!pane) {
       return undefined;
     }
-    restoreAnchor(pane, anchor.current);
-    anchor.current = null;
+    restoreAnchor(pane, anchorRef.current);
+    anchorRef.current = null;
     if (!top || !row) {
       return undefined;
     }
     return observeTop(top, pane, () => {
-      anchor.current = anchorAt(row);
+      anchorRef.current = anchorAt(row);
       setOffset((before) => Math.min(before, earlier));
     });
-  }, [start, first, earlier]);
+  }, [anchorRef, start, first, earlier]);
   return { history, sentinel, start };
 }
 
@@ -324,10 +370,12 @@ interface HistoryProps {
   items: Item[];
   profile: string;
   expanded: boolean;
+  finding: boolean;
+  live: boolean;
 }
-function Transcript({ items, profile, expanded }: HistoryProps) {
+function Transcript({ items, profile, expanded, finding, live }: HistoryProps) {
   const entries = useMemo(() => collect(items), [items]);
-  const { history, sentinel, start } = useEarlier(entries, expanded);
+  const { history, sentinel, start } = useEarlier(entries, expanded, finding);
   return (
     <div className="thread-history" ref={history}>
       {start > 0 && <div className="thread-sentinel" ref={sentinel} aria-hidden="true" />}
@@ -342,7 +390,12 @@ function Transcript({ items, profile, expanded }: HistoryProps) {
             </Fragment>
           </div>
         ) : (
-          <Message item={entry} key={entry.id} profile={profile} />
+          <Message
+            item={entry}
+            key={entry.id}
+            profile={profile}
+            streaming={live && entry === entries.at(-1)}
+          />
         ),
       )}
     </div>
