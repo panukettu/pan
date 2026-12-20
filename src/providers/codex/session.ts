@@ -112,7 +112,7 @@ function threadParams(opts: OpenOptions) {
     model: opts.model ?? opts.profile.model ?? null,
     ...(opts.readOnly ? READ_ONLY : POLICIES[opts.permissions]),
     config,
-    ...(opts.bridge?.instructions ? { developerInstructions: opts.bridge.instructions } : {}),
+    ...(opts.systemPrompt ? { developerInstructions: opts.systemPrompt } : {}),
   };
 }
 

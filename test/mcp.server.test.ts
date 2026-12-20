@@ -324,7 +324,7 @@ describe("MCP Streamable HTTP server", () => {
   });
 
   // its own core: the peer message above starts a turn on the source whose end would cancel the consult
-  test("ask_agents without context sends the question with only instructions.ask", async () => {
+  test("ask_agents without context sends only the question as the user turn", async () => {
     const { token, handle, world } = await rig();
     const { replies } = await send(
       handle,
@@ -337,7 +337,10 @@ describe("MCP Streamable HTTP server", () => {
       );
     }
     const asked = world.sent.slice(-3).map((s) => s.text);
-    expect(asked).toEqual(Array(3).fill(`opinions?\n\n${INSTRUCTIONS_DEFAULTS.ask}`));
+    expect(asked).toEqual(Array(3).fill("opinions?"));
+    expect(world.opened.slice(-3).map((o) => o.systemPrompt)).toEqual(
+      Array(3).fill(INSTRUCTIONS_DEFAULTS.ask),
+    );
   });
 
   test("initialize negotiates to the supported protocol version instead of echoing unsupported ones", async () => {

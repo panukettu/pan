@@ -454,7 +454,7 @@ describe("pan core over the websocket API", () => {
     }
   });
 
-  test("consult asks peers with up to consultChars of transcript, full permissions and a no-edit prompt, and delivers the answers back", async () => {
+  test("consult asks peers with up to consultChars of transcript, full permissions and system instructions, and delivers the answers back", async () => {
     const source = await startOne(`pick a database ${"for the archive ".repeat(1000)}`);
     const results = await client.consult({
       id: source,
@@ -474,7 +474,13 @@ describe("pan core over the websocket API", () => {
       ),
     ).toBe(true);
     const asked = world.sent.findLast((s) => s.provider === "agy")?.text ?? "";
-    expect(asked).toContain("Answer only: do not create");
+    expect(asks.map((o) => o.systemPrompt)).toEqual([
+      config.instructions.ask,
+      config.instructions.ask,
+    ]);
+    expect(asked).toStartWith(config.instructions.consult);
+    expect(asked).toEndWith("Question: sqlite ok?");
+    expect(asked).not.toContain(config.instructions.ask);
     expect(asked).toContain("### User\npick a database");
     expect(asked).not.toContain("earlier conversation omitted");
     const delivered = world.sent.findLast((s) => s.provider === "claude")?.text ?? "";
@@ -922,6 +928,48 @@ describe("pan core over the websocket API", () => {
     other.close();
     await client.send({ ids: [id], text: "not blocked" });
     expect(world.opened.at(-1)?.resume).toBe(id.split(":")[1]);
+  });
+
+  test("ask keeps files in the user turn and applies system instructions only to the initial answer", async () => {
+    const file = path.join(home, "notes.txt");
+    await Bun.write(file, "one change");
+    const { id = "" } = await client.ask({
+      cwd: home,
+      text: "FAST review",
+      files: [file],
+      keep: true,
+    });
+    expect(world.sent.at(-1)?.text).toBe(
+      `FAST review\n\n<file path="${file}">\none change\n</file>`,
+    );
+    expect(world.opened.at(-1)).toMatchObject({
+      bridge: null,
+      systemPrompt: config.instructions.ask,
+    });
+
+    await client.keep(id);
+    await client.send({ ids: [id], text: "FAST implement" });
+    expect(world.opened.at(-1)).toMatchObject({
+      resume: id.split(":")[1],
+      systemPrompt: "use pan",
+    });
+    expect(world.sent.at(-1)?.text).toBe("FAST implement");
+  });
+
+  test("empty ask instructions leave the question alone and omit the system prompt", async () => {
+    const fakes = fakeDrivers();
+    const instructions = { ...INSTRUCTIONS_DEFAULTS, ask: "" };
+    const core = new Pan({
+      config: testConfig(tempHome(), { instructions }),
+      drivers: fakes.drivers,
+    });
+    try {
+      await core.ask({ cwd: home, text: "FAST plain" });
+      expect(fakes.world.sent.at(-1)?.text).toBe("FAST plain");
+      expect(fakes.world.opened.at(-1)?.systemPrompt).toBeUndefined();
+    } finally {
+      await core.dispose();
+    }
   });
 
   test("a kept ask is saved unlisted: keep lists it, discard deletes it, and neither touches other sessions", async () => {
@@ -1639,6 +1687,8 @@ describe("pan core over the websocket API", () => {
 
       const rewritten = await core.enhance({ draft: "fix auth", cwd: "/repo/app" });
       expect(rewritten).toBe("Fix the OAuth token refresh bug in src/auth.ts");
+      expect(fakes.world.sent.at(-1)?.text).toStartWith(INSTRUCTIONS_DEFAULTS.enhance);
+      expect(fakes.world.opened.every((o) => !o.systemPrompt)).toBe(true);
     } finally {
       await core.dispose();
     }

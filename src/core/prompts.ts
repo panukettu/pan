@@ -74,11 +74,6 @@ export function handoffPrompt(
   ].join("\n\n");
 }
 
-/** Asks and consults run with full permissions, so `instructions.ask` is all that keeps them from editing. */
-export function askPrompt(inst: InstructionsConfig, text: string) {
-  return `${text}\n\n${inst.ask}`;
-}
-
 export function consultPrompt(inst: InstructionsConfig, source: ContextSource, question: string) {
   return [
     inst.consult,
@@ -98,16 +93,12 @@ export function deliveryMessage(question: string, results: AskResult[]) {
 }
 
 export interface OrchestratePromptSpec {
-  task: string;
   maxAgents: number;
   profiles: string[];
   worktree: WorktreeMode;
 }
 
-export function orchestratorInstructions(
-  inst: InstructionsConfig,
-  spec: Omit<OrchestratePromptSpec, "task">,
-) {
+export function orchestratorInstructions(inst: InstructionsConfig, spec: OrchestratePromptSpec) {
   return [
     inst.orchestrator,
     `Limits: at most ${spec.maxAgents} live worker(s) at once; allowed profiles: ${spec.profiles.join(", ")}.`,

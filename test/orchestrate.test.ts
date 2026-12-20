@@ -133,7 +133,7 @@ describe("panchestrator core and MCP", () => {
     expect(session.profile).toBe("claude");
     expect(session.model).toBe("claude-opus-4-6");
     expect(session.effort).toBe("high");
-    const instructions = world.opened[0]?.bridge?.instructions;
+    const instructions = world.opened[0]?.systemPrompt;
     expect(instructions).toStartWith(`use pan\n\n${config.instructions.orchestrator}\n\n`);
     expect(instructions).toContain(
       "at most 1 live worker(s) at once; allowed profiles: codex, agy.",
@@ -489,7 +489,7 @@ describe("panchestrator core and MCP", () => {
       }),
     });
     await pan2.send({ ids: [orch.id], text: "FAST resumed" });
-    const instructions = world.opened.at(-1)?.bridge?.instructions;
+    const instructions = world.opened.at(-1)?.systemPrompt;
     expect(instructions).toStartWith(config.instructions.orchestrator);
     expect(instructions).toContain("at most 1 live worker(s) at once; allowed profiles: codex.");
     expect(instructions).toEndWith(config.instructions.orchestratorShared);
@@ -816,9 +816,7 @@ describe("panchestrator core and MCP", () => {
     });
     await pan.orchestrate({ cwd: repo, text: "FAST boss" });
     const orchToken = tokenOf(world);
-    expect(world.opened[0]?.bridge?.instructions).toEndWith(
-      config.instructions.orchestratorWorktree,
-    );
+    expect(world.opened[0]?.systemPrompt).toEndWith(config.instructions.orchestratorWorktree);
 
     // read_only: true defaults worktree to "none" and opens driver readOnly
     const ro = await callTool(handle, orchToken, "start_sessions", {
@@ -839,7 +837,7 @@ describe("panchestrator core and MCP", () => {
     expect(direct.isError).toBe(false);
     expect(direct.text).toContain(`(${repo})`);
     expect(world.opened.at(-1)?.readOnly).toBe(false);
-    expect(world.opened.at(-1)?.bridge?.instructions).toBe("use pan");
+    expect(world.opened.at(-1)?.systemPrompt).toBe("use pan");
 
     // Invalid worktree mode is rejected
     const badWt = await callTool(handle, orchToken, "start_sessions", {
@@ -1191,8 +1189,8 @@ describe("panchestrator core and MCP", () => {
 
     const orch2Prompt =
       world.sent.find((m) => `${m.provider}:${m.nativeId}` === orch2.id)?.text ?? "";
-    const instructions = world.opened.at(-1)?.bridge?.instructions;
-    expect(instructions).toBe(world.opened[0]?.bridge?.instructions);
+    const instructions = world.opened.at(-1)?.systemPrompt;
+    expect(instructions).toBe(world.opened[0]?.systemPrompt);
     expect(instructions).toContain(
       "at most 2 live worker(s) at once; allowed profiles: codex, claude.",
     );

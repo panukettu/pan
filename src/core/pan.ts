@@ -44,6 +44,7 @@ import type {
   McpServerStatus,
   McpServersPatch,
   NativeSession,
+  OpenOptions,
   OrchestrateRequest,
   OrchestratorPolicy,
   PanClient,
@@ -110,7 +111,6 @@ import {
 import { mapConcurrent, raceTimeout } from "./proc.ts";
 import {
   type ContextSource,
-  askPrompt,
   consultPrompt,
   categoryQuestion,
   curatePrompt,
@@ -187,14 +187,7 @@ export interface PanOptions {
   mcpRelays?: McpRelayService;
 }
 
-interface OpenSpec {
-  profile: Profile;
-  cwd: string;
-  resume: string | null;
-  permissions: PermissionMode;
-  model: string | null;
-  ephemeral: boolean;
-  readOnly: boolean;
+interface OpenSpec extends Omit<OpenOptions, "bridge"> {
   groupId: string | null;
   parentId: string | null;
   orchestrator?: boolean;
@@ -298,6 +291,7 @@ interface AskSpec {
   profileId: string;
   cwd: string;
   keep: boolean;
+  systemPrompt?: string;
   /** handyman runs need no tools, so they stay read-only */
   readOnly?: boolean;
   model?: string;
@@ -1355,13 +1349,14 @@ export class Pan implements PanClient {
     const profiles = this.consulted(req.profiles);
     const source = await this.contextOf(req.id, this.config.consultChars);
     const { id, cwd } = source.session;
-    const text = this.consultText(req, source);
+    const text =
+      req.context === false
+        ? req.question
+        : consultPrompt(this.config.instructions, source, req.question);
     const turn = req.withTurn ? this.joinTurn(id) : null;
     try {
       const results = await Promise.all(
-        profiles.map(async (p) =>
-          this.askOne({ profileId: p, cwd, keep: false }, { text }, turn?.signal),
-        ),
+        profiles.map(async (p) => this.askOne(this.askSpec(p, cwd), { text }, turn?.signal)),
       );
       if (req.deliver) {
         await this.send({ ids: [id], text: deliveryMessage(req.question, results) });
@@ -1374,19 +1369,9 @@ export class Pan implements PanClient {
     }
   }
 
-  private consultText(req: ConsultRequest, source: ContextSource) {
-    const inst = this.config.instructions;
-    const body = req.context === false ? req.question : consultPrompt(inst, source, req.question);
-    return askPrompt(inst, body);
-  }
-
   async ask(req: AskRequest) {
-    const text = askPrompt(this.config.instructions, await withFiles(req.text, req.files ?? []));
-    const spec = {
-      profileId: req.profile ?? this.config.askProfile,
-      cwd: req.cwd,
-      keep: req.keep ?? false,
-    };
+    const text = await withFiles(req.text, req.files ?? []);
+    const spec = this.askSpec(req.profile ?? this.config.askProfile, req.cwd, req.keep);
     return this.askOne(spec, { text, ...(req.images ? { images: req.images } : {}) });
   }
 
@@ -1947,29 +1932,41 @@ export class Pan implements PanClient {
     return live;
   }
 
-  private sessionBridge(token: string, spec: OpenSpec) {
-    if (!this.bridge || spec.ephemeral || spec.readOnly) {
-      return null;
-    }
-    const bridge = this.bridge(token);
+  private providerOptions(token: string, spec: OpenSpec): OpenOptions {
+    const { cwd, profile, resume, permissions, readOnly, model } = spec;
+    const mcp = spec.ephemeral || readOnly ? null : this.bridge?.(token);
+    const systemPrompt = mcp ? this.bridgeInstructions(mcp.instructions, spec) : spec.systemPrompt;
+    return {
+      cwd,
+      profile,
+      resume,
+      permissions,
+      readOnly,
+      model,
+      ephemeral: spec.ephemeral && !spec.kept,
+      bridge: mcp ? { url: mcp.url, headers: mcp.headers } : null,
+      ...(systemPrompt ? { systemPrompt } : {}),
+    };
+  }
+
+  private bridgeInstructions(instructions: string, spec: OpenSpec) {
     if (!spec.orchestrator) {
-      return bridge;
+      return instructions;
     }
     const policy = spec.policy ?? defaultOrchestratorPolicy(this.config);
-    const orch = orchestratorInstructions(this.config.instructions, {
+    const coordinator = orchestratorInstructions(this.config.instructions, {
       maxAgents: policy.maxAgents,
       profiles: policy.allowedProfiles ?? this.config.profiles.map((p) => p.id),
       worktree: policy.worktree,
     });
-    return { ...bridge, instructions: [bridge.instructions, orch].filter(Boolean).join("\n\n") };
+    return [instructions, coordinator].filter(Boolean).join("\n\n");
   }
 
   private async attach(live: LiveSession, spec: OpenSpec) {
     const driver = this.drivers[spec.profile.provider];
-    const bridge = this.sessionBridge(live.token, spec);
+    const opts = this.providerOptions(live.token, spec);
     const seed = spec.resume ? await orEmpty(async () => this.historyOf(live.info)) : [];
-    const ephemeral = spec.ephemeral && !spec.kept;
-    const handle = await driver.open({ ...spec, ephemeral, bridge }, (event) => {
+    const handle = await driver.open(opts, (event) => {
       if (event.type === "models") {
         this.modelCatalog.update(spec.profile.id, event.models);
       }
@@ -2198,11 +2195,17 @@ export class Pan implements PanClient {
     }
   }
 
-  private async openAsk({ profileId, cwd, keep, model, readOnly = false }: AskSpec) {
+  /** Ask and consult have full permissions. Only the initial answer gets the no-edit guidance. */
+  private askSpec(profileId: string, cwd: string, keep = false): AskSpec {
+    return { profileId, cwd, keep, systemPrompt: this.config.instructions.ask };
+  }
+
+  private async openAsk({ profileId, cwd, keep, model, readOnly = false, systemPrompt }: AskSpec) {
     return this.open({
       profile: this.profile(profileId),
       cwd,
       kept: keep,
+      ...(systemPrompt ? { systemPrompt } : {}),
       resume: null,
       permissions: "full",
       model: model ?? null,
@@ -2213,7 +2216,7 @@ export class Pan implements PanClient {
     });
   }
 
-  /** Asks and consults run with full permissions; `instructions.ask` alone keeps them from editing. An abort releases the ephemeral session at once: the race keeps a send or turn wait in flight from holding it. */
+  /** An abort releases the session even if the provider is still sending or waiting for the turn. */
   private async askOne(spec: AskSpec, input: Input, signal?: AbortSignal): Promise<AskResult> {
     let live: LiveSession | null = null;
     try {

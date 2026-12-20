@@ -386,7 +386,7 @@ test("CodexSession.close bounds hung turn/interrupt and thread/unsubscribe RPCs"
   expect(methods).toContain("thread/unsubscribe");
 });
 
-test("CodexSession passes developerInstructions only when the MCP bridge is attached", async () => {
+test("CodexSession sends developerInstructions independently of MCP on start and resume", async () => {
   const calls: [string, Record<string, unknown>][] = [];
   const host = {
     isRunning: () => true,
@@ -406,29 +406,25 @@ test("CodexSession passes developerInstructions only when the MCP bridge is atta
   const bridge = {
     url: "http://127.0.0.1:7433/mcp",
     headers: { "x-pan-session": "s1" },
-    instructions: "use pan's tools, never agent CLIs",
   };
   const profile = { id: "codex", provider: "codex" as const };
-
-  const started = new CodexSession(host, () => undefined);
-  await started.open({ ...openOptions(profile), bridge });
-  expect(calls.find(([m]) => m === "thread/start")?.[1]["developerInstructions"]).toBe(
-    bridge.instructions,
-  );
+  for (const connection of [null, bridge]) {
+    const systemPrompt = connection ? "Use pan" : "Give advice only";
+    for (const resume of [null, "t-bridge"]) {
+      calls.length = 0;
+      const opts = openOptions(profile, { bridge: connection, systemPrompt, resume });
+      await new CodexSession(host, () => undefined).open(opts);
+      const method = resume ? "thread/resume" : "thread/start";
+      const params = calls.find(([m]) => m === method)?.[1];
+      expect(params?.["developerInstructions"]).toBe(systemPrompt);
+      const mcp = expect.objectContaining({ "mcp_servers.pan.url": bridge.url });
+      expect(params?.["config"]).toEqual(connection ? mcp : {});
+    }
+  }
 
   calls.length = 0;
-  const resumed = new CodexSession(host, () => undefined);
-  await resumed.open({ ...openOptions(profile), bridge, resume: "t-bridge" });
-  expect(calls.find(([m]) => m === "thread/resume")?.[1]["developerInstructions"]).toBe(
-    bridge.instructions,
+  await new CodexSession(host, () => undefined).open(openOptions(profile, { bridge }));
+  expect(calls.find(([m]) => m === "thread/start")?.[1]).not.toHaveProperty(
+    "developerInstructions",
   );
-
-  for (const opts of [
-    openOptions(profile),
-    { ...openOptions(profile), bridge: { ...bridge, instructions: "" } },
-  ]) {
-    calls.length = 0;
-    await new CodexSession(host, () => undefined).open(opts);
-    expect(calls.find(([m]) => m === "thread/start")?.[1]["developerInstructions"]).toBeUndefined();
-  }
 });

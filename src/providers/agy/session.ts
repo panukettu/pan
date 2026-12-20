@@ -161,7 +161,7 @@ export class AgySession implements Handle {
 
   private sessionRequest(opts: OpenOptions): NewSessionRequest {
     const base = { cwd: opts.cwd, mcpServers: mcpServers(opts) };
-    const append = opts.bridge?.instructions;
+    const append = opts.systemPrompt;
     if (append && this.host.supportsSystemPromptAppend?.()) {
       return { ...base, _meta: { antigravity: { systemPrompt: { append } } } };
     }

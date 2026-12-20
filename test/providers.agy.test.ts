@@ -645,18 +645,20 @@ test("agy uses advertised system prompt append on new and resume without changin
   const profile: Profile = { id: "agy", provider: "agy" };
   const bridge = { url: "http://127.0.0.1:7433/mcp", headers: {} };
   try {
-    for (const resume of [null, "s1"]) {
-      const rec = new Recorder();
-      const instructions = resume ? "coordinate again" : "coordinate";
-      const opts = openOptions(profile, { bridge: { ...bridge, instructions }, resume });
-      const handle = await driver.open(opts, rec.sink);
-      await handle.send({ text: "Ship it" });
-      expect(await rec.reply(1)).toBe("heard: Ship it");
-      await handle.send({ text: "OPEN_META" });
-      expect(JSON.parse(await rec.reply(2))).toEqual({
-        antigravity: { systemPrompt: { append: instructions } },
-      });
-      await handle.close();
+    for (const connection of [null, bridge]) {
+      for (const resume of [null, "s1"]) {
+        const rec = new Recorder();
+        const systemPrompt = resume ? "coordinate again" : "coordinate";
+        const opts = openOptions(profile, { bridge: connection, systemPrompt, resume });
+        const handle = await driver.open(opts, rec.sink);
+        await handle.send({ text: "Ship it" });
+        expect(await rec.reply(1)).toBe("heard: Ship it");
+        await handle.send({ text: "OPEN_META" });
+        expect(JSON.parse(await rec.reply(2))).toEqual({
+          antigravity: { systemPrompt: { append: systemPrompt } },
+        });
+        await handle.close();
+      }
     }
   } finally {
     await driver.dispose();
@@ -664,107 +666,98 @@ test("agy uses advertised system prompt append on new and resume without changin
   }
 });
 
-test("without advertised append, agy puts a pan-bridge note on the first non-slash turn per open and hides it from live, history, and summaries", async () => {
+function replayingHost() {
   const sent: string[] = [];
-  let replayListener: AcpListener | null = null;
-  const { host, calls } = fakeHost((method, params) => {
+  const { host, calls, listeners } = fakeHost((method, params) => {
     if (method === "session/prompt") {
       sent.push(promptText(params));
       return { stopReason: "end_turn" };
     }
     if (method === "session/load") {
+      const listener = listeners.get("s1");
       for (const text of sent) {
-        replayListener?.update({
+        listener?.update({
           sessionId: "s1",
           update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } },
-        } as SessionNotification);
-        replayListener?.update({
-          sessionId: "s1",
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } },
-        } as SessionNotification);
+        });
+        listener?.update(chunkNotification("s1", "ok"));
       }
       return {};
     }
     return { sessionId: "s1" };
   });
-  const baseListen = host.listen.bind(host);
-  host.listen = (id: string, listener: AcpListener) => {
-    replayListener = listener;
-    return baseListen(id, listener);
-  };
+  return { host, calls, sent };
+}
 
-  const dbPath = path.join(tempHome(), "summaries.db");
+function savePreview(dbPath: string, preview: string) {
   const db = new Database(dbPath);
   db.exec(`CREATE TABLE conversation_summaries (
     conversation_id TEXT, title TEXT, preview TEXT, agent_name TEXT,
     parent_conversation_id TEXT, workspace_uris TEXT, last_modified_time TEXT,
     status TEXT, not_fully_idle INTEGER, step_count INTEGER
   )`);
+  db.query(
+    `INSERT INTO conversation_summaries VALUES ('s1', '', ?, NULL, NULL, '["file:///w"]', '2026-01-01T00:00:00Z', 'IDLE', 0, 1)`,
+  ).run(preview);
+  db.close();
+}
 
+test("agy without append hides the unbridged fallback from live turns, history and summaries", async () => {
+  const { host, sent, calls } = replayingHost();
+  const dbPath = path.join(tempHome(), "summaries.db");
   const driver = agyDriver({ host: () => host, summaries: dbPath });
   const events: DriverEvent[] = [];
-  const bridge = {
-    url: "http://127.0.0.1:7433/mcp",
-    headers: { "x-pan-session": "s1" },
-    instructions: "use pan's tools, never agent CLIs",
-  };
-  const handle = await driver.open(
-    { ...openOptions({ id: "agy", provider: "agy" }), bridge },
-    (e) => events.push(e),
+  const profile: Profile = { id: "agy", provider: "agy" };
+  const systemPrompt = "Give advice only";
+  const handle = await driver.open(openOptions(profile, { bridge: null, systemPrompt }), (e) =>
+    events.push(e),
   );
 
-  await handle.send({ text: "/compact" });
-  await waitForTurnEnd(events, 1);
-  await handle.send({ text: "Use codex to review" });
-  await waitForTurnEnd(events, 2);
-  await handle.send({ text: "Follow up" });
-  await waitForTurnEnd(events, 3);
+  const turns = ["/compact", "Use codex to review", "Follow up"];
+  for (const [index, text] of turns.entries()) {
+    await handle.send({ text });
+    await waitForTurnEnd(events, index + 1);
+  }
   await handle.close();
 
-  expect(sent[0]).toBe("/compact");
-  expect(sent[1]).toContain("Use codex to review");
-  expect(sent[1]).toContain(`<pan-bridge>\n${bridge.instructions}\n</pan-bridge>`);
-  expect(sent[2]).toBe("Follow up");
+  expect(calls.find((c) => c.method === "session/new")?.params).not.toHaveProperty("_meta");
+  expect(sent).toEqual(
+    turns.with(1, `Use codex to review\n\n<pan-bridge>\n${systemPrompt}\n</pan-bridge>`),
+  );
 
   const liveUsers = events.flatMap((e) =>
     e.type === "item" && e.item.kind === "user" ? [e.item.text] : [],
   );
-  expect(liveUsers).toEqual(["/compact", "Use codex to review", "Follow up"]);
-
+  expect(liveUsers).toEqual(turns);
   const history = await driver.history("s1", "/w");
   const replayedUsers = history.flatMap((i) => (i.kind === "user" ? [i.text] : []));
-  expect(replayedUsers).toEqual(["/compact", "Use codex to review", "Follow up"]);
+  expect(replayedUsers).toEqual(turns);
 
-  db.query(
-    `INSERT INTO conversation_summaries VALUES ('s1', '', ?, NULL, NULL, '["file:///w"]', '2026-01-01T00:00:00Z', 'IDLE', 0, 1)`,
-  ).run(`${sent[1]?.slice(0, 45)}`);
-  db.close();
+  savePreview(dbPath, sent[1]?.slice(0, 45) ?? "");
   const listed = await driver.list();
   expect(listed[0]?.title).toBe("Use codex to review");
+});
 
+test("agy without append sends the current instructions once on resume and skips absent guidance", async () => {
+  const { host, sent, calls } = replayingHost();
+  const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
+  const profile: Profile = { id: "agy", provider: "agy" };
+  const events: DriverEvent[] = [];
+  const bridge = { url: "http://127.0.0.1:7433/mcp", headers: {} };
   const resumed = await driver.open(
-    { ...openOptions({ id: "agy", provider: "agy" }), bridge, resume: "s1" },
+    openOptions(profile, { bridge, resume: "s1", systemPrompt: "Use pan" }),
     (e) => events.push(e),
   );
   await resumed.send({ text: "Again" });
-  await waitForTurnEnd(events, 4);
+  await waitForTurnEnd(events, 1);
   await resumed.send({ text: "And again" });
-  await waitForTurnEnd(events, 5);
+  await waitForTurnEnd(events, 2);
   await resumed.close();
-  expect(sent[3]).toContain(`Again\n\n<pan-bridge>`);
-  expect(sent[4]).toBe("And again");
-  for (const call of calls.filter(
-    (c) => c.method === "session/new" || c.method === "session/resume",
-  )) {
-    expect(call.params).not.toHaveProperty("_meta");
-  }
+  expect(calls.find((c) => c.method === "session/resume")?.params).not.toHaveProperty("_meta");
 
-  const silent = await driver.open(
-    { ...openOptions({ id: "agy", provider: "agy" }), bridge: { ...bridge, instructions: "" } },
-    (e) => events.push(e),
-  );
+  const silent = await driver.open(openOptions(profile, { bridge }), (e) => events.push(e));
   await silent.send({ text: "Quiet" });
-  await waitForTurnEnd(events, 6);
+  await waitForTurnEnd(events, 3);
   await silent.close();
-  expect(sent[5]).toBe("Quiet");
+  expect(sent).toEqual(["Again\n\n<pan-bridge>\nUse pan\n</pan-bridge>", "And again", "Quiet"]);
 });

@@ -147,6 +147,12 @@ function claudeEnv(opts: OpenOptions) {
   return env;
 }
 
+function permissionArgs(opts: OpenOptions) {
+  return opts.readOnly
+    ? READ_ONLY_FLAGS
+    : [...PERMISSION_FLAGS[opts.permissions], "--allow-dangerously-skip-permissions"];
+}
+
 export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: string | null) {
   const args = [
     "claude",
@@ -159,9 +165,7 @@ export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: 
     "--include-partial-messages",
     "--permission-prompt-tool",
     "stdio",
-    ...(opts.readOnly
-      ? READ_ONLY_FLAGS
-      : [...PERMISSION_FLAGS[opts.permissions], "--allow-dangerously-skip-permissions"]),
+    ...permissionArgs(opts),
     ...(opts.resume ? ["--resume", opts.resume] : ["--session-id", nativeId]),
   ];
   const model = opts.model ?? opts.profile.model;
@@ -171,16 +175,13 @@ export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: 
   if (opts.ephemeral) {
     args.push("--no-session-persistence");
   }
-  return [...args, ...bridgeArgs(opts, mcpConfigPath), ...(opts.profile.args ?? [])];
-}
-
-/** pan's MCP tools, and what the session is told about them. */
-function bridgeArgs({ bridge }: OpenOptions, mcpConfigPath?: string | null) {
-  if (!bridge || !mcpConfigPath) {
-    return [];
+  if (mcpConfigPath) {
+    args.push("--mcp-config", mcpConfigPath);
   }
-  const told = bridge.instructions ? ["--append-system-prompt", bridge.instructions] : [];
-  return ["--mcp-config", mcpConfigPath, ...told];
+  if (opts.systemPrompt) {
+    args.push("--append-system-prompt", opts.systemPrompt);
+  }
+  return [...args, ...(opts.profile.args ?? [])];
 }
 
 function bridgeConfig(bridge: NonNullable<OpenOptions["bridge"]>) {

@@ -752,7 +752,7 @@ export interface Question {
 export interface McpBridge {
   url: string;
   headers: Record<string, string>;
-  /** MCP tool guidance plus any coordinator instructions for this session */
+  /** MCP tool guidance for bridged sessions */
   instructions: string;
 }
 
@@ -761,7 +761,9 @@ export interface OpenOptions {
   profile: Profile;
   resume: string | null;
   permissions: PermissionMode;
-  bridge: McpBridge | null;
+  bridge: Pick<McpBridge, "url" | "headers"> | null;
+  /** Instructions for this open, independent of the MCP connection. */
+  systemPrompt?: string;
   ephemeral: boolean;
   readOnly: boolean;
   model: string | null;
@@ -949,7 +951,7 @@ export interface HandymanConfig {
 export interface InstructionsConfig {
   /** how `curate` names a session: its reply's first line (bar a `category:` line) is the name */
   curator: string;
-  /** appended to every `ask` and `consult` prompt; those run with full permissions, so this is all that keeps them from editing */
+  /** system instructions for the initial `ask` or `consult` answer, empty to omit */
   ask: string;
   /** opens a `consult` prompt, before the source session's transcript */
   consult: string;
@@ -959,7 +961,7 @@ export interface InstructionsConfig {
   handoff: string;
   /** the `handoff` task when none is given */
   handoffTask: string;
-  /** coordinator instructions added to the bridge on start, handoff, and resume */
+  /** coordinator instructions added to the system prompt on start, handoff, and resume */
   orchestrator: string;
   /** added to `orchestrator` when workers run in worktrees */
   orchestratorWorktree: string;

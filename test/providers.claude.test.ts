@@ -249,6 +249,23 @@ test("findSessionFile reuses cached paths from listClaude, isolates config dirs,
   }
 });
 
+test("claude appends system instructions without an MCP bridge", async () => {
+  const cli = fakeCli("claude");
+  const rec = new Recorder();
+  const systemPrompt = "Give advice only";
+  const opts = openOptions({ id: "claude", provider: "claude" }, { bridge: null, systemPrompt });
+  const session = new ClaudeSession(opts, rec.sink);
+  try {
+    await session.send({ text: "ARGS" });
+    const argv = await rec.reply(1);
+    expect(argv).toContain(`--append-system-prompt ${systemPrompt}`);
+    expect(argv).not.toContain("--mcp-config");
+  } finally {
+    await session.close();
+    cli.remove();
+  }
+});
+
 test("a timed-out permission change ends Claude before another turn can run", async () => {
   const cli = fakeCli("claude");
   const recorder = new Recorder();

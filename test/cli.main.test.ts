@@ -454,6 +454,15 @@ describe("pan CLI", () => {
     });
   });
 
+  test("`config` and the schema allow disabling ask instructions", async () => {
+    const home = tempHome();
+    await Bun.write(path.join(home, "config.json"), JSON.stringify({ instructions: { ask: "" } }));
+    const shown = await cli(["config"], home);
+    expect(JSON.parse(shown.stdout).instructions.ask).toBe("");
+    const schema = await Bun.file(SCHEMA).json();
+    expect(schema.properties.instructions.properties.ask).not.toHaveProperty("minLength");
+  });
+
   test("`config` includes handyman defaults and matches the schema's coordinator instructions", async () => {
     const shown = await cli(["config"]);
     expect(shown.code).toBe(0);

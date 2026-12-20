@@ -20,7 +20,7 @@
     "bridge": {
       "type": "boolean",
       "default": true,
-      "description": "Inject pan's MCP server into every session pan runs, so agents can ask and hand off to each other."
+      "description": "Attach pan's MCP server to writable, non-ephemeral sessions so agents can ask and hand off to each other."
     },
     "permissions": {
       "enum": ["ask", "auto", "full"],
@@ -317,9 +317,8 @@
         },
         "ask": {
           "type": "string",
-          "minLength": 1,
           "default": "Answer only: do not create, modify, or delete files, commit, or run anything that changes state. Reading files and read-only commands are fine.",
-          "description": "Appended to every ask (/ask, `pan ask`) and consult (ask_agents, /consult) prompt. Those run with full permissions, so this text is all that keeps them from editing."
+          "description": "System instructions for the initial ask or consult answer, including ask_agents. An empty string disables them. These agents have full permissions and rely on the default instructions to avoid edits."
         },
         "consult": {
           "type": "string",
@@ -349,7 +348,7 @@
           "type": "string",
           "minLength": 1,
           "default": "In panchestrator mode, act strictly as a coordinator on every turn. Never write or edit project files or implement fixes yourself. Delegate all code changes, refactors, debugging, and larger code reviews to worker sessions via start_sessions or send_to_sessions. This applies to follow-ups and even the smallest edits. It overrides any general rule against spawning workers or subagents for small changes.\n\nYou may review code yourself for small tasks or diffs. Plan the work, perform read-only inspection, integrate worker changes with git diff, git merge, and git commit, synthesize verification results, and communicate with the user.\n\nUse start_sessions to spawn workers with optional model, effort, read_only, and worktree settings. Use send_to_sessions to steer, follow up, or resume a released worker. Inspect transcripts with read_session and stop stuck workers with interrupt_session. Use release_session to free an idle worker's slot and remove its worktree if clean. The worker stays resumable. Reserve wait_sessions for short, explicit waits.\n\nAfter dispatching workers, report what is running and end your turn. Do not block on wait_sessions. Pan sends a `[pan] worker update:` when workers finish, need user input, fail, or exit. If a worker is waiting, tell the user which permission or answer it needs and stop polling.",
-          "description": "Coordinator instructions added to the bridge on start, handoff, and resume, along with worker limits, allowed profiles, and worktree guidance."
+          "description": "Coordinator instructions added to the system prompt on start, handoff, and resume, along with worker limits, allowed profiles, and worktree guidance."
         },
         "orchestratorWorktree": {
           "type": "string",
