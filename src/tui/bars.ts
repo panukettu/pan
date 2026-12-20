@@ -180,11 +180,16 @@ interface AnswerRowsCache {
   rows: Row[];
 }
 
+/** A run's rows `width` cells wide: its finished lines' grow as chunks land, the rest is wrapped again. */
 interface ShellRowsCache {
+  width: number;
+  /** the output through its last line break */
+  done: string;
+  doneRows: string[];
   output: string;
   error: string | undefined;
-  width: number;
-  rows: string[];
+  /** the unfinished line's and the error's */
+  restRows: string[];
 }
 
 let answerRowsCache: AnswerRowsCache | null = null;
@@ -279,10 +284,7 @@ function shellHead(state: TuiState, run: ShellRun, aside: string, width: number)
   ];
 }
 
-function outputRows(text: string, width: number) {
-  if (!text) {
-    return [];
-  }
+function lineRows(text: string, width: number) {
   return text
     .replaceAll("\t", GAP)
     .split(NL)
@@ -295,17 +297,48 @@ function shellKeys(run: ShellRun, hasBody: boolean, inner: number): Row {
   return [chunk(INDENT), TONE.subtle.fg(clipCells(keys, Math.max(0, inner - INDENT.length)))];
 }
 
-function shellOutputRows(run: ShellRun, width: number): string[] {
-  if (
-    shellRowsCache?.output === run.output &&
-    shellRowsCache.error === run.error &&
-    shellRowsCache.width === width
-  ) {
-    return shellRowsCache.rows;
+/** The finished lines' rows: those of the lines added since `cache` appended to its own. */
+function grownRows(cache: ShellRowsCache | null, done: string, width: number) {
+  if (!cache?.done || cache.width !== width || !done.startsWith(cache.done)) {
+    return done ? lineRows(done.slice(0, -1), width) : [];
   }
-  const rows = outputRows(shellBody(run), width);
-  shellRowsCache = { output: run.output, error: run.error, width, rows };
-  return rows;
+  if (done.length > cache.done.length) {
+    for (const row of lineRows(done.slice(cache.done.length, -1), width)) {
+      cache.doneRows.push(row);
+    }
+  }
+  return cache.doneRows;
+}
+
+function shellRows(run: ShellRun, width: number): ShellRowsCache {
+  const cache = shellRowsCache;
+  if (cache?.width === width && cache.output === run.output && cache.error === run.error) {
+    return cache;
+  }
+  const end = run.output.lastIndexOf(NL) + 1;
+  const done = run.output.slice(0, end);
+  const tail = run.output.slice(end);
+  shellRowsCache = {
+    width,
+    done,
+    doneRows: grownRows(cache, done, width),
+    output: run.output,
+    error: run.error,
+    restRows: [tail, run.error].flatMap((text) => (text ? lineRows(text, width) : [])),
+  };
+  return shellRowsCache;
+}
+
+/** How many rows `shellBody` wraps to, and the last `shown` of them. */
+function shellTail(run: ShellRun, width: number, shown: number) {
+  const { doneRows, restRows } = shellRows(run, width);
+  const head = run.output === NL ? [] : doneRows;
+  const rest = restRows.slice(Math.max(0, restRows.length - shown));
+  const fromHead = Math.min(head.length, shown - rest.length);
+  return {
+    total: head.length + restRows.length,
+    body: [...head.slice(head.length - fromHead), ...rest],
+  };
 }
 
 /**
@@ -318,16 +351,15 @@ function shellBlock(state: TuiState, width: number, rows: number): Row[] {
     return [];
   }
   const inner = Math.max(0, width - cells(RAIL));
-  const all = shellOutputRows(run, inner - INDENT.length);
   // the head and the keys take a row each
   const shown = Math.max(0, Math.min(SHELL_ROWS, rows - 2));
-  const body = all.slice(all.length - shown);
-  const earlier = all.length > body.length ? `  (+${all.length - body.length} earlier)` : "";
+  const { total, body } = shellTail(run, inner - INDENT.length, shown);
+  const earlier = total > body.length ? `  (+${total - body.length} earlier)` : "";
   const aside = earlier + (run.truncated ? "  truncated" : "");
   return [
     shellHead(state, run, aside, inner),
     ...body.map((line) => [chunk(INDENT + line)]),
-    shellKeys(run, all.length > 0, inner),
+    shellKeys(run, total > 0, inner),
   ].map((row) => [shellTone(run).fg(RAIL), ...tinted(clipRow(row, inner), inner)]);
 }
 

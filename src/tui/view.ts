@@ -15,7 +15,7 @@ import {
   twoDigits,
   until,
 } from "../shared/format.ts";
-import { parseMarkdown } from "../shared/markdown.ts";
+import { markdownSource, parseMarkdown } from "../shared/markdown.ts";
 import { isProvider } from "../shared/modes.ts";
 import type {
   Group,
@@ -127,9 +127,23 @@ function folderCell(
   return room > 0 ? `${" ".repeat(Math.max(0, room - 1 - cells(folder)))}${folder} ` : "";
 }
 
+const shortIds = new WeakMap<readonly SessionInfo[], Map<string, string>>();
+
+/** `shortId`, kept until `state.sessions` is replaced. */
+function cachedShortId(state: TuiState, session: SessionInfo) {
+  let ids = shortIds.get(state.sessions);
+  if (!ids) {
+    ids = new Map();
+    shortIds.set(state.sessions, ids);
+  }
+  const id = ids.get(session.id) ?? shortId(session, state.sessions);
+  ids.set(session.id, id);
+  return id;
+}
+
 /** The id `pan` commands take: its shortest unique prefix. */
 function idCell(state: TuiState, session: SessionInfo, width: number) {
-  return width > 0 ? cell(shortId(session, state.sessions), width) : "";
+  return width > 0 ? cell(cachedShortId(state, session), width) : "";
 }
 
 /** Listed sessions that wait for an answer, tree connectors, and parent descendant summaries. */
@@ -413,9 +427,64 @@ function assistantChunks(item: TextItem, view: TranscriptView): TextChunk[] {
     TONE.faint.fg("─".repeat(Math.max(0, rule))),
     TONE.subtle.fg(tail),
     chunk(NL),
-    ...markdownChunks(parseMarkdown(item.text), view),
+    ...replyChunks(item.text, view),
     chunk(NL),
   ];
+}
+
+/** A reply's rendered head: its text through a blank line outside any fence, which no later text changes. */
+interface ReplyHead {
+  width: number;
+  sessionIds: string;
+  text: string;
+  chunks: TextChunk[];
+}
+
+/** The head of the reply drawn last: a streaming reply parses only what came after it. */
+let replyHead: ReplyHead | null = null;
+
+/** Where `text` cuts so the rest parses alone: after its last blank line outside a fence; 0 without one. */
+function stableEnd(text: string) {
+  let at = 0;
+  let end = 0;
+  for (const { line, fenced } of markdownSource(text)) {
+    at += line.length + 1;
+    if (!fenced && !line.trim()) {
+      end = at;
+    }
+  }
+  return end;
+}
+
+function replyHeadFor(text: string, view: TranscriptView): ReplyHead {
+  const head = replyHead;
+  const fits =
+    head?.width === view.width &&
+    head.sessionIds === view.sessionIds &&
+    text.startsWith(head.text) &&
+    text.slice(head.text.length).trim() !== "";
+  return fits ? head : { width: view.width, sessionIds: view.sessionIds, text: "", chunks: [] };
+}
+
+/** A blank line between the head's blocks and the next ones draws as one empty row. */
+function grownHead(head: ReplyHead, rest: string, view: TranscriptView): ReplyHead {
+  const end = stableEnd(rest);
+  if (end === 0) {
+    return head;
+  }
+  const blocks = parseMarkdown(rest.slice(0, end));
+  const chunks =
+    blocks.length === 0
+      ? head.chunks
+      : [...head.chunks, ...markdownChunks(blocks, view), chunk(NL)];
+  return { ...head, text: head.text + rest.slice(0, end), chunks };
+}
+
+function replyChunks(text: string, view: TranscriptView) {
+  const head = replyHeadFor(text, view);
+  replyHead = grownHead(head, text.slice(head.text.length), view);
+  const tail = text.slice(replyHead.text.length);
+  return [...replyHead.chunks, ...markdownChunks(parseMarkdown(tail), view)];
 }
 
 /** the bar, a space either side of the text */
@@ -673,18 +742,31 @@ function trimEnd(chunks: TextChunk[]) {
     (c) => c.text.trim() !== "" || (c.bg && c.text.replaceAll("\n", "") !== ""),
   );
   const last = chunks[end];
-  return last ? [...chunks.slice(0, end), { ...last, text: last.text.replace(/\n+$/u, "") }] : [];
+  chunks.length = Math.max(0, end);
+  if (last) {
+    chunks.push({ ...last, text: last.text.replace(/\n+$/u, "") });
+  }
+  return chunks;
 }
 
 function selectedSession(state: TuiState) {
   return state.sessions.find((s) => s.id === state.selected);
 }
 
+const sessionIdKeys = new WeakMap<readonly SessionInfo[], string>();
+
+/** The listed ids as one string, kept until `state.sessions` is replaced. */
 function sessionIds(state: TuiState) {
-  return state.sessions
+  const kept = sessionIdKeys.get(state.sessions);
+  if (kept !== undefined) {
+    return kept;
+  }
+  const ids = state.sessions
     .map((s) => s.id)
     .toSorted()
     .join(NL);
+  sessionIdKeys.set(state.sessions, ids);
+  return ids;
 }
 
 /** Everything the transcript is drawn from: equal keys draw the same transcript. */

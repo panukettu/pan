@@ -109,6 +109,7 @@ import {
   hostReady,
   type Focus,
   initialState,
+  listPass,
   type ListView,
   loadingTimeline,
   moveGroupCursor,
@@ -132,6 +133,7 @@ import {
   stepMaxAgents,
   stepOrchestrateProfile,
   swapOrchestrateDraft,
+  takeUnownedDraft,
   targets,
   expandAncestors,
   toggleAllowedProfile,
@@ -841,8 +843,9 @@ export class TuiApp {
   private async reload() {
     this.reloads += 1;
     const run = this.reloads;
+    let loaded = false;
     try {
-      const loaded = await this.reloadHost(run);
+      loaded = await this.reloadHost(run);
       if (run === this.reloads && loaded && this.state.connection === "open") {
         this.state.notice = "reconnected";
       }
@@ -851,11 +854,20 @@ export class TuiApp {
         throw error;
       }
     } finally {
-      if (run === this.reloads) {
-        this.state.syncing = false;
-        this.scheduleRedraw();
-      }
+      this.endReload(run, loaded);
     }
+  }
+
+  /** The latest reload unblocks actions; a session picked while it fetched another transcript loads now. */
+  private endReload(run: number, loaded: boolean) {
+    if (run !== this.reloads) {
+      return;
+    }
+    this.state.syncing = false;
+    if (loaded && this.state.connection === "open") {
+      this.guard(this.reloadTranscript());
+    }
+    this.scheduleRedraw();
   }
 
   private async reloadHost(run: number) {
@@ -2336,7 +2348,7 @@ export class TuiApp {
     }
     await this.reveal(session.id);
     this.state.focus = "composer";
-    this.setDraft("");
+    this.setDraft(takeUnownedDraft(this.state));
     if (!this.state.search && !this.state.timelinePanel) {
       this.w.composer.focus();
     }
@@ -2486,7 +2498,7 @@ export class TuiApp {
     }
     const edited = await this.editMcpTempFile(mcpEditTemplate(picked));
     if (edited !== null) {
-      await this.applyMcpPatch(panel, parseMcpEdit(edited));
+      await this.applyMcpPatch(panel, parseMcpEdit(edited, picked?.name ?? null));
     }
   }
 
@@ -2713,7 +2725,7 @@ export class TuiApp {
 
   private redraw() {
     if (!this.suspended && !this.renderer.isDestroyed) {
-      this.renderLayout(this.renderer.width, this.renderer.height);
+      listPass(this.state, () => this.renderLayout(this.renderer.width, this.renderer.height));
     }
   }
 

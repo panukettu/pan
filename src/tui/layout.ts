@@ -172,11 +172,16 @@ export function paneFit(rows: number, pane: number, bar: number, shape: FootShap
   return { top, log, lines };
 }
 
-/** Rows `text` takes in a composer `inner` cells wide that wraps by cell. */
+/** Rows `text` takes in a composer `inner` cells wide that wraps by cell, counted up to COMPOSER_LINES. */
 export function draftRows(text: string, inner: number) {
-  return text
-    .split("\n")
-    .reduce((sum, line) => sum + wrapCells(line, Math.max(1, inner)).length, 0);
+  let rows = 0;
+  for (const line of text.split("\n")) {
+    rows += wrapCells(line, Math.max(1, inner)).length;
+    if (rows >= COMPOSER_LINES) {
+      return COMPOSER_LINES;
+    }
+  }
+  return rows;
 }
 
 /**

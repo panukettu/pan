@@ -1442,6 +1442,49 @@ describe("keys", () => {
     expect(r.world.sent.at(-1)).toMatchObject({ text: "what is this", images: [shot] });
   });
 
+  test("a failed /ask keeps its images; an image attached while a send is in flight stays for the next one", async () => {
+    const dir = tempHome();
+    const [first, second] = [nodePath.join(dir, "first.png"), nodePath.join(dir, "second.png")];
+    await Bun.write(first, "png");
+    await Bun.write(second, "png");
+    const held = { release: () => {} };
+    const gate = new Promise<void>((resolve) => {
+      held.release = resolve;
+    });
+    const wrap = (client: PanClient): PanClient =>
+      new Proxy(client, {
+        get: (target, key, receiver) => {
+          if (key === "ask") return async () => Promise.reject(new Error("ask failed"));
+          if (key !== "send") return Reflect.get(target, key, receiver);
+          return async (req: Parameters<PanClient["send"]>[0]) => {
+            await gate;
+            return target.send(req);
+          };
+        },
+      });
+    const r = await rig(100, { wrap });
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.pasteBracketedText(first);
+    await r.until((f) => f.includes("▣ first.png"), "the first image");
+    await r.t.mockInput.typeText("/ask what");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("ask failed") && f.includes("▣ first.png"), "the kept image");
+    r.t.mockInput.pressKey("u", { ctrl: true });
+    await r.until(emptyComposer, "the cleared draft");
+    await r.t.mockInput.typeText("look");
+    r.t.mockInput.pressEnter();
+    await r.frame();
+    await r.t.mockInput.pasteBracketedText(second);
+    await r.until((f) => f.includes("▣ second.png"), "the second image");
+    held.release();
+    const sent = await r.until(
+      (f) => f.includes("codex heard: look") && !f.includes("first.png"),
+      "the sent message",
+    );
+    expect(sent).toContain("▣ second.png");
+    expect(r.world.sent.at(-1)).toMatchObject({ text: "look", images: [first] });
+  });
+
   test("sessions started outside pan join the list every listRefreshMs", async () => {
     const r = await rig(100, { listRefreshMs: 200 });
     const { session } = [...r.world.saved.values()][0]!;
@@ -1754,6 +1797,52 @@ describe("keys", () => {
     spy.down = false;
     spy.emit({ type: "connection", state: "open", resync: false });
     await r.until((f) => f.includes("claude heard: before the drop"), "the history");
+  });
+
+  test("a session picked while the reconnect fetches another transcript loads when it is done", async () => {
+    const listeners: Listener[] = [];
+    const held = { on: false, release: () => {} };
+    const gate = new Promise<void>((resolve) => {
+      held.release = resolve;
+    });
+    const detail = async (client: PanClient, id: string) => {
+      if (held.on) await gate;
+      return client.detail(id);
+    };
+    const wrap = (client: PanClient): PanClient =>
+      new Proxy(client, {
+        get: (target, key, receiver) => {
+          if (key === "subscribe") {
+            return (listener: Listener) => {
+              listeners.push(listener);
+              return target.subscribe(listener);
+            };
+          }
+          return key === "detail"
+            ? async (id: string) => detail(target, id)
+            : Reflect.get(target, key, receiver);
+        },
+      });
+    const r = await rig(100, {
+      wrap,
+      items: [assistant("first transcript")],
+      sessions: [
+        {
+          provider: "claude",
+          session: { nativeId: WORKER_ID, title: "Worker", updatedAt: 1 },
+          items: [assistant("worker transcript")],
+        },
+      ],
+      ready: (f) => f.includes("sessions (2)") && f.includes("first transcript"),
+    });
+    held.on = true;
+    for (const listener of listeners) listener({ type: "connection", state: "open", resync: true });
+    await r.until((f) => f.includes("loading…") && !f.includes("first transcript"), "the reload");
+    r.t.mockInput.pressKey("j");
+    await r.frame();
+    held.on = false;
+    held.release();
+    await r.until((f) => f.includes("worker transcript"), "the picked transcript");
   });
 
   test("the configured permission mode reaches sessions started from the TUI", async () => {
@@ -2640,6 +2729,22 @@ describe("transcript", () => {
     await r.until((f) => statusRow(f).includes("enter write"), "back to list");
     r.t.mockInput.pressKey("j");
     await r.until((f) => f.includes("session draft"), "original session draft preserved");
+  });
+
+  test("launching from opt+p returns the draft written to the marked sessions", async () => {
+    const r = await rig(120, { wrap: recordingOrchestrate([]) });
+    const input = r.t.mockInput;
+    input.pressKey(" ");
+    input.pressEnter();
+    await r.until((f) => statusRow(f).includes("enter send"), "composer focused");
+    await input.typeText("marked draft");
+    await r.until((f) => f.includes("marked draft"), "marked draft typed");
+    input.pressKey("π");
+    await r.until((f) => f.includes(" panchestrator ") && !f.includes("marked draft"), "stashed");
+    await input.typeText("orchestrate task");
+    input.pressEnter();
+    const launched = await r.until((f) => f.includes("panchestrator started"), "launched");
+    expect(composerRow(launched)).toContain("marked draft");
   });
 
   test("opt+p changes coordinator and workers independently and sends the displayed launch options", async () => {

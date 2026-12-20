@@ -21,16 +21,27 @@ const TARGET_CELLS = 32;
 /** The agent's work between two messages: its latest thought and the tool calls it made. */
 export interface Work {
   kind: "work";
+  /** the item that opened it: what its rows are cached by */
+  first: Item;
   thought: TextItem | null;
   tools: ToolItem[];
 }
+
+interface CachedWork {
+  width: number;
+  thought: TextItem | null;
+  tools: ToolItem[];
+  chunks: readonly TextChunk[];
+}
+
+const workCache = new WeakMap<Item, CachedWork>();
 
 /** Tool calls and thinking between messages fold into one `Work`; other items stay as they are. */
 export function foldWork(items: Item[]): (Item | Work)[] {
   const entries: (Item | Work)[] = [];
   for (const item of items) {
     if (item.kind === "tool" || (item.kind === "reasoning" && item.text.trim())) {
-      addToWork(workAtEnd(entries), item);
+      addToWork(workAtEnd(entries, item), item);
     } else if (item.kind !== "reasoning") {
       entries.push(item);
     }
@@ -38,12 +49,12 @@ export function foldWork(items: Item[]): (Item | Work)[] {
   return entries;
 }
 
-function workAtEnd(entries: (Item | Work)[]) {
+function workAtEnd(entries: (Item | Work)[], first: Item) {
   const last = entries.at(-1);
   if (last?.kind === "work") {
     return last;
   }
-  const work: Work = { kind: "work", thought: null, tools: [] };
+  const work: Work = { kind: "work", first, thought: null, tools: [] };
   entries.push(work);
   return work;
 }
@@ -131,10 +142,30 @@ function thoughtChunks(thought: TextItem, width: number): TextChunk[] {
   return [TONE.subtle.fg(italic(`${clipCells(`thinking · ${words}`, width)}${NL}`))];
 }
 
-/** Collapsed work: the latest thought, then a row for each run of similar calls. */
-export function workChunks(work: Work, width: number): TextChunk[] {
+function renderWork(work: Work, width: number): TextChunk[] {
   const thought = work.thought ? thoughtChunks(work.thought, width) : [];
   return [...thought, ...runsOf(work.tools).flatMap((run) => runChunks(run, width))];
+}
+
+function sameWork(cached: CachedWork, work: Work, width: number) {
+  const { tools } = work;
+  return (
+    cached.width === width &&
+    cached.thought === work.thought &&
+    cached.tools.length === tools.length &&
+    cached.tools.every((tool, i) => tool === tools[i])
+  );
+}
+
+/** Collapsed work: the latest thought, then a row for each run of similar calls; reused while neither changes. */
+export function workChunks(work: Work, width: number): readonly TextChunk[] {
+  const hit = workCache.get(work.first);
+  if (hit && sameWork(hit, work, width)) {
+    return hit.chunks;
+  }
+  const chunks = renderWork(work, width);
+  workCache.set(work.first, { width, thought: work.thought, tools: work.tools, chunks });
+  return chunks;
 }
 
 export function outputLines(item: ToolItem) {

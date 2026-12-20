@@ -6,6 +6,8 @@ import { SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { eachLine } from "../src/core/proc.ts";
 import * as cellsMod from "../src/native/cells.ts";
 import { cells, clipCells, clipStart, fit, wrapCells, wrapWords } from "../src/native/cells.ts";
+import * as filterMod from "../src/shared/filter.ts";
+import * as formatMod from "../src/shared/format.ts";
 import {
   PROVIDER_COLOR,
   bar,
@@ -15,12 +17,13 @@ import {
 } from "../src/shared/format.ts";
 import { parseStatus } from "../src/shared/git.ts";
 import * as markdown from "../src/shared/markdown.ts";
+import * as workMod from "../src/shared/work.ts";
 import { promptBar } from "../src/tui/bars.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
 import { FRAMES, footGeometry, frameTexts } from "../src/tui/frame.ts";
 import { keyName, optionLetter } from "../src/tui/keys.ts";
-import { fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
-import { infoBorder, statusLine } from "../src/tui/lines.ts";
+import { draftRows, fitUsage, type Layout, layoutFor } from "../src/tui/layout.ts";
+import { infoBorder, listHeadBorder, statusLine } from "../src/tui/lines.ts";
 import { MASCOT_ART } from "../src/tui/mascot-art.ts";
 import {
   ANGRY_FLASH_MS,
@@ -37,12 +40,14 @@ import {
   TURN_ANGRY_MS,
   TURN_CONFUSED_MS,
 } from "../src/tui/mascot.ts";
+import { mcpEditTemplate, parseMcpEdit } from "../src/tui/settings-mcp.ts";
 import { type SettingsPanel, steppedSetting } from "../src/tui/settings.ts";
 import { choiceMatches, completeSlash } from "../src/tui/slash.ts";
 import {
   applyCurated,
   applyEvent,
   initialState,
+  listPass,
   newShell,
   nextWaiting,
   renameCategory,
@@ -201,6 +206,19 @@ describe("session references", () => {
   });
 });
 
+test("an MCP edit that renames the server removes the old name", () => {
+  const server = {
+    name: "docs",
+    config: { type: "http" as const, url: "https://docs.example.com/mcp" },
+    builtin: false,
+    custom: true,
+    missingEnv: [],
+  };
+  const edited = mcpEditTemplate(server).replace('"docs"', '"renamed"');
+  expect(parseMcpEdit(edited, server.name)).toEqual({ renamed: server.config, docs: null });
+  expect(parseMcpEdit(mcpEditTemplate(server), server.name)).toEqual({ docs: server.config });
+});
+
 describe("/settings steps", () => {
   const values: SettingsPanel["values"] = {
     composerStyle: "classic",
@@ -291,6 +309,24 @@ describe("shell panel", () => {
       expect(bar.lines).toBe(2);
       expect(plain(bar.content)).not.toContain("earlier");
       expect(plain(bar.content)).not.toContain("expand");
+    }
+  });
+
+  test("a chunk of !command output wraps only its new lines", () => {
+    const state = stateWith("a", []);
+    const run = { ...newShell("seq 1000", state.cwd), output: "" };
+    for (let i = 1; i <= 1000; i += 1) run.output += `line ${i}\n`;
+    state.shell = run;
+    promptBar(state, { ...TALL, width: 60 });
+    const wrapSpy = spyOn(cellsMod, "wrapCells");
+    try {
+      run.output += "line 1001\nline 10";
+      const bar = plain(promptBar(state, { ...TALL, width: 60 }).content);
+      expect(bar).toContain("(+994 earlier)");
+      expect(bar).toMatch(/line 1001.*\n.*line 10 /u);
+      expect(wrapSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    } finally {
+      wrapSpy.mockRestore();
     }
   });
 
@@ -476,6 +512,39 @@ describe("answers apply only to the selected session", () => {
     applyEvent(state, { type: "prompt", prompt: prompt("a") });
     applyEvent(state, { type: "prompt", prompt: prompt("b", "p-a") });
     expect(state.prompts.map((p) => p.sessionId)).toEqual(["a", "b"]);
+  });
+
+  test("a render pass filters the sessions once and keeps short ids until the sessions change", () => {
+    const state = stateWith("a", []);
+    state.sessions = Array.from({ length: 40 }, (_, i) => session(`s${i}`, `title ${i}`, i));
+    const matchSpy = spyOn(filterMod, "sessionMatches");
+    const idSpy = spyOn(formatMod, "shortId");
+    try {
+      const draw = () => {
+        listHeadBorder(state, 80, null);
+        visibleSessions(state);
+        return plain(sessionList(state, layoutFor(140), 10));
+      };
+      const first = listPass(state, draw);
+      expect(first).toContain("title 9");
+      expect(matchSpy).toHaveBeenCalledTimes(40);
+      const ids = idSpy.mock.calls.length;
+      expect(listPass(state, draw)).toBe(first);
+      expect(idSpy.mock.calls.length).toBe(ids);
+    } finally {
+      matchSpy.mockRestore();
+      idSpy.mockRestore();
+    }
+  });
+
+  test("a long draft stops wrapping once it fills the composer", () => {
+    const wrapSpy = spyOn(cellsMod, "wrapCells");
+    try {
+      expect(draftRows("line\n".repeat(500), 40)).toBe(4);
+      expect(wrapSpy.mock.calls.length).toBeLessThanOrEqual(4);
+    } finally {
+      wrapSpy.mockRestore();
+    }
   });
 
   test("waiting sessions are marked in the list", () => {
@@ -1073,6 +1142,36 @@ describe("transcript", () => {
     ]);
     expect([...state.timelines.keys()]).toEqual(["s1"]);
     expect([...state.commands.keys()]).toEqual([]);
+  });
+
+  test("a streaming reply re-parses only the text after its last finished paragraph; folded work is reused", () => {
+    const tool: Item = {
+      id: "t1",
+      kind: "tool",
+      name: "Read",
+      action: "read",
+      summary: "read a.ts",
+      targets: ["a.ts"],
+      status: "done",
+      output: "",
+      at: 1,
+    };
+    const text = "first\n\n```\ncode\n\nmore\n```\n\n- item\n\n  next";
+    const reply: Item = { id: "a1", kind: "assistant", text, at: 0 };
+    const state = withItems([{ id: "u1", kind: "user", text: "go", at: 0 }, tool, reply]);
+    transcript(state, 60);
+    const mdSpy = spyOn(markdown, "parseMarkdown");
+    const targetSpy = spyOn(workMod, "shortTarget");
+    try {
+      applyEvent(state, { type: "delta", sessionId: "a", itemId: "a1", text: " more" });
+      const shown = plain(transcript(state, 60));
+      expect(shown).toContain("first\n\n│ code\n│ \n│ more\n\n• item\n\nnext more");
+      expect(mdSpy.mock.calls.map(([arg]) => arg)).toEqual(["  next more"]);
+      expect(targetSpy).not.toHaveBeenCalled();
+    } finally {
+      mdSpy.mockRestore();
+      targetSpy.mockRestore();
+    }
   });
 
   test("transcript caches immutable text items across streaming deltas and invalidates on width, provider, and midnight", () => {

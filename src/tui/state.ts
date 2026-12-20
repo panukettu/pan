@@ -103,6 +103,8 @@ export interface ShellRun {
   running: boolean;
   /** both pipes as they arrived */
   output: string;
+  /** the output's UTF-8 length while it streams */
+  bytes: number;
   exitCode: number | null;
   signal: string | null;
   truncated: boolean;
@@ -357,7 +359,29 @@ function inViewArchive(state: TuiState, session: SessionInfo) {
   return state.view === "archived" ? session.archived : !session.archived;
 }
 
+/** The list one render pass draws: filtered once, its tree built once. */
+interface ListPass {
+  sessions: SessionInfo[];
+  tree: TreeRow[] | null;
+}
+
+const passes = new WeakMap<TuiState, ListPass>();
+
+/** Runs `draw` with the session list computed once for it; the state must not change while it draws. */
+export function listPass<T>(state: TuiState, draw: () => T): T {
+  passes.set(state, { sessions: matchedSessions(state), tree: null });
+  try {
+    return draw();
+  } finally {
+    passes.delete(state);
+  }
+}
+
 function filteredSessions(state: TuiState) {
+  return passes.get(state)?.sessions ?? matchedSessions(state);
+}
+
+function matchedSessions(state: TuiState) {
   const filter = listFilter(state);
   const now = Date.now();
   const matched = state.sessions.filter(
@@ -606,7 +630,12 @@ function treeRows(sessions: SessionInfo[], expanded: Set<string>): TreeRow[] {
 
 /** Shown sessions newest first with tree depth and connector guides. */
 export function visibleTree(state: TuiState) {
-  return treeRows(filteredSessions(state), state.expandedParents);
+  const pass = passes.get(state);
+  if (!pass) {
+    return treeRows(filteredSessions(state), state.expandedParents);
+  }
+  pass.tree ??= treeRows(pass.sessions, state.expandedParents);
+  return pass.tree;
 }
 
 /** Shown sessions newest first, each followed by its expanded child / sub-agent sessions. */
@@ -840,13 +869,16 @@ function appendShell(run: ShellRun | null, id: string, chunk: string) {
   if (!run?.running || run.id !== id || run.truncated) {
     return;
   }
-  const room = SHELL_BYTES - Buffer.byteLength(run.output);
-  if (Buffer.byteLength(chunk) <= room) {
+  const room = SHELL_BYTES - run.bytes;
+  const bytes = Buffer.byteLength(chunk);
+  if (bytes <= room) {
     run.output += chunk;
+    run.bytes += bytes;
     return;
   }
-  const { read } = new TextEncoder().encodeInto(chunk, new Uint8Array(Math.max(0, room)));
+  const { read, written } = new TextEncoder().encodeInto(chunk, new Uint8Array(Math.max(0, room)));
   run.output += chunk.slice(0, read);
+  run.bytes += written;
   run.truncated = true;
 }
 
@@ -857,6 +889,7 @@ export function newShell(command: string, cwd: string): ShellRun {
     cwd,
     running: true,
     output: "",
+    bytes: 0,
     exitCode: null,
     signal: null,
     truncated: false,
@@ -1172,6 +1205,11 @@ function restoreNonOrchestrate(state: TuiState, owner: string | null) {
   if (owner) {
     return state.drafts.get(owner) ?? "";
   }
+  return takeUnownedDraft(state);
+}
+
+/** The text stashed from the composer when `orchestrate` was entered with sessions marked; cleared once taken. */
+export function takeUnownedDraft(state: TuiState) {
   const restored = state.unownedDraft;
   state.unownedDraft = "";
   return restored;

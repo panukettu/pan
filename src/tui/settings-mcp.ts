@@ -136,10 +136,12 @@ export function mcpEditTemplate(server: McpServerStatus | null) {
   return jsonText(server ? { [server.name]: server.config } : STARTER_SERVER);
 }
 
-export function parseMcpEdit(text: string): McpServersPatch {
+/** The patch an edited file asks for; the `edited` server's name left out of it is a rename, so the old one goes. */
+export function parseMcpEdit(text: string, edited: string | null): McpServersPatch {
   const parsed: unknown = JSON.parse(text);
   if (!isJson(parsed) || Object.keys(parsed).length === 0) {
     throw new Error("expected a JSON object mapping server name to config");
   }
-  return wire<McpServersPatch>(parsed);
+  const patch = wire<McpServersPatch>(parsed);
+  return edited === null || edited in patch ? patch : { ...patch, [edited]: null };
 }

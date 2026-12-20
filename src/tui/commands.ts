@@ -196,14 +196,15 @@ const startCmd: Handler = async (client, state, arg) => {
   if (!rest) {
     throw new Error(usage("new"));
   }
+  const images = attached(state);
   const result = await client.start({
     agents: head.split(",").map(parseAgent),
     cwd: state.cwd,
     text: rest,
     permissions: state.permissions,
-    ...attached(state),
+    ...images,
   });
-  state.images = [];
+  detach(state, images);
   state.marked = new Set(result.sessions.length > 1 ? result.sessions.map((s) => s.id) : []);
   return {
     notice: startNotice(result),
@@ -296,10 +297,10 @@ const askCmd: Handler = async (client, state, arg) => {
   const profiles = new Set(known.map((p) => p.id));
   const images = attached(state);
   const requests = askRequests(profiles, arg, state.cwd).map((req) => ({ ...req, ...images }));
-  state.images = [];
   const answers = await Promise.all(
     requests.map(async (req) => ({ question: req.text, result: await client.ask(req) })),
   );
+  detach(state, images);
   state.answers.push(...answers);
   return {};
 };
@@ -681,9 +682,15 @@ function nothingWaiting(state: TuiState) {
   return `nothing waiting here · ${others} other session${others > 1 ? "s" : ""} waiting (ctrl+g jumps)`;
 }
 
-/** The attached images, for a request; `state.images` empties once it succeeds. */
-function attached(state: TuiState) {
-  return state.images.length > 0 ? { images: state.images } : {};
+/** The attached images, for a request; `detach` drops them once it succeeds. */
+function attached(state: TuiState): { images?: string[] } {
+  return state.images.length > 0 ? { images: [...state.images] } : {};
+}
+
+/** Drops the images a request carried; one attached while it was in flight stays. */
+function detach(state: TuiState, sent: { images?: string[] }) {
+  const gone = new Set(sent.images);
+  state.images = state.images.filter((path) => !gone.has(path));
 }
 
 /** Commands that change nothing on the host: they run while it is lost. */
@@ -735,8 +742,9 @@ async function sendPlain(client: PanClient, state: TuiState, text: string): Prom
   if (ids.length === 0) {
     throw new Error("no session selected — use /new to start one");
   }
-  await client.send({ ids, text, ...attached(state) });
-  state.images = [];
+  const images = attached(state);
+  await client.send({ ids, text, ...images });
+  detach(state, images);
   return { notice: ids.length > 1 ? `sent to ${ids.length} sessions` : "" };
 }
 
