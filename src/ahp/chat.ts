@@ -105,15 +105,16 @@ export class Chat {
 
   apply(action: ChatAction, origin?: ActionOrigin) {
     this.state = chatReducer(this.state, action);
+    if (this.hydrating) {
+      return;
+    }
     if (action.type === A.ChatTurnStarted) {
       this.clientTools.preferred = origin?.clientId;
     }
     if (!this.state.activeTurn) {
       this.cleanup();
     }
-    if (!this.hydrating) {
-      this.channels.publish(this.state.resource, action, origin);
-    }
+    this.channels.publish(this.state.resource, action, origin);
   }
 
   cleanup() {
@@ -126,16 +127,18 @@ export class Chat {
 
   hydrate(detail: SessionDetail) {
     this.hydrating = true;
-    const { session, items } = detail;
-    const { activeTurn: _, ...rest } = this.state;
-    this.state = { ...rest, turns: [] };
-    this.history(items, session);
-    if (session.state !== "running" && session.state !== "waiting") {
-      this.finish(session.state === "error" ? "Session failed" : null, session.updatedAt);
+    try {
+      const { session, items } = detail;
+      const { activeTurn: _, ...rest } = this.state;
+      this.state = { ...rest, turns: [] };
+      this.history(items, session);
+      if (session.state !== "running" && session.state !== "waiting") {
+        this.finish(session.state === "error" ? "Session failed" : null, session.updatedAt);
+      }
+      return detail.prompts.map((p) => this.prompt(p));
+    } finally {
+      this.hydrating = false;
     }
-    const requests = detail.prompts.map((p) => this.prompt(p));
-    this.hydrating = false;
-    return requests;
   }
 
   private history(items: Item[], session: SessionInfo) {

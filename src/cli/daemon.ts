@@ -37,9 +37,34 @@ export function writeDaemonInfo(info: DaemonInfo) {
   renameSync(temp, infoPath(info.home));
 }
 
+function positiveInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function daemonInfo(value: unknown): DaemonInfo | null {
+  const { port, pid, token, home } = wire<Partial<DaemonInfo>>(value);
+  if (!positiveInt(port) || port > 65_535 || !positiveInt(pid)) {
+    return null;
+  }
+  if (typeof token !== "string" || !token.trim() || typeof home !== "string" || !home) {
+    return null;
+  }
+  return { port, pid, token, home };
+}
+
 export async function readDaemonInfo(home: string): Promise<DaemonInfo | null> {
-  const file = Bun.file(infoPath(home));
-  return (await file.exists()) ? wire<DaemonInfo>(await file.json()) : null;
+  try {
+    const value: unknown = await Bun.file(infoPath(home)).json();
+    return value && typeof value === "object" ? daemonInfo(value) : null;
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      (error instanceof Error && "code" in error && error.code === "ENOENT")
+    ) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 /** Only while it still names this process: a daemon started after this one stopped serving owns it then. */

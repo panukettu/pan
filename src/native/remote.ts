@@ -235,9 +235,12 @@ async function waitReady(
 }
 
 async function forward(target: Target, info: Discovery): Promise<Endpoint> {
+  target.signal.throwIfAborted();
   const port = localPort();
   const proc = Bun.spawn([target.ssh, ...forwardArgs(target.alias, port, info.port)], {
     stdio: ["ignore", "ignore", "pipe"],
+    signal: target.signal,
+    killSignal: "SIGKILL",
   });
   const close = ownForward(proc);
   try {
@@ -264,11 +267,16 @@ export async function connectRemote(
   ops: Partial<RemoteOps> = {},
 ): Promise<PanClient> {
   const shutdown = new AbortController();
-  const target = targetFor(alias, ops, shutdown.signal);
+  const remote = targetFor(alias, ops, shutdown.signal);
   try {
-    const client = await connect(async () => forward(target, await discover(target)), {
-      verify: async (api) => verifyHost(api, alias),
-    });
+    const client = await connect(
+      async (signal) => {
+        const stop = signal ? AbortSignal.any([shutdown.signal, signal]) : shutdown.signal;
+        const target = { ...remote, signal: stop };
+        return forward(target, await discover(target));
+      },
+      { verify: async (api) => verifyHost(api, alias) },
+    );
     client.subscribe((event) => {
       if (event.type === "connection" && event.state === "closed") {
         shutdown.abort();

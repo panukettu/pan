@@ -5,7 +5,6 @@ import type {
   ConnectOptions,
   ConnectionState,
   Endpoint,
-  EndpointResolver,
   Listener,
   PanApi,
   PanClient,
@@ -18,6 +17,8 @@ import type {
 
 export { DeliveryUnknownError, NotSentError, PermanentConnectError } from "../shared/errors.ts";
 export type * from "../types.ts";
+
+export type EndpointResolver = (signal?: AbortSignal) => Promise<Endpoint>;
 
 interface Pending {
   resolve: (value: unknown) => void;
@@ -208,7 +209,7 @@ async function dial(
   cursor: StreamCursor | null,
   shutdown: AbortSignal,
 ) {
-  const endpoint = typeof target === "function" ? await target() : target;
+  const endpoint = typeof target === "function" ? await target(shutdown) : target;
   const socket = openSocket(endpoint, options, cursor, shutdown);
   try {
     const dialed = await firstHello(socket, shutdown);

@@ -14,6 +14,7 @@ const codexCli = fakeCli("codex");
 afterAll(codexCli.remove);
 
 interface McpReply {
+  jsonrpc?: string;
   id?: number | null;
   method?: string;
   params?: { progressToken?: string | number; progress?: number };
@@ -28,7 +29,7 @@ interface McpReply {
     content?: { type?: string; text?: string }[];
     isError?: boolean;
   };
-  error?: { code: number };
+  error?: { code: number; message?: string };
 }
 
 const fakeClassifier = {
@@ -581,4 +582,57 @@ test("session client tools take precedence over relays and preserve built-ins ov
   } finally {
     await pan.dispose();
   }
+});
+
+test("tools/list failures return the request id and internal error over JSON and SSE", async () => {
+  const { pan, token, handle } = await rig();
+  pan.mcpTools = async () => {
+    throw new Error("host disposed");
+  };
+  for (const accept of ["application/json", "text/event-stream"]) {
+    const { response, replies } = await send(handle, token, rpc(8, "tools/list"), accept);
+    expect(response.status).toBe(200);
+    expect(replies).toEqual([
+      { jsonrpc: "2.0", id: 8, error: { code: -32603, message: "host disposed" } },
+    ]);
+  }
+});
+
+test("session tools reject invalid limits before looking up transcripts", async () => {
+  const { pan, token, handle, source } = await rig();
+  const detail = spyOn(pan, "detail");
+  const list = await send(handle, token, call(1, "list_sessions", { limit: -1 }));
+  const read = await send(
+    handle,
+    token,
+    call(2, "read_session", { session_id: source, max_chars: "bad" }),
+  );
+  expect(list.replies[0]?.result).toMatchObject({
+    isError: true,
+    content: [{ text: "limit must be an integer >= 1" }],
+  });
+  expect(read.replies[0]?.result).toMatchObject({
+    isError: true,
+    content: [{ text: "max_chars must be an integer >= 1" }],
+  });
+  expect(detail).not.toHaveBeenCalled();
+});
+
+test("starting and messaging a worker without images only reads the caller once for cwd", async () => {
+  const { pan, token, handle, self } = await rig();
+  const detail = spyOn(pan, "detail");
+  const started = await send(
+    handle,
+    token,
+    call(1, "start_sessions", { agents: [{ profile: "codex" }], prompt: "FAST worker" }),
+  );
+  const worker = (await pan.sessions()).find((session) => session.profile === "codex")!;
+  expect(started.replies[0]?.result?.content?.[0]?.text).toContain(worker.id);
+  const sent = await send(
+    handle,
+    token,
+    call(2, "send_to_sessions", { session_ids: [worker.id], text: "FAST again", images: [] }),
+  );
+  expect(sent.replies[0]?.result?.content?.[0]?.text).toContain("Sent to");
+  expect(detail.mock.calls.filter(([id]) => id === self)).toHaveLength(1);
 });

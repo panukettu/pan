@@ -96,20 +96,36 @@ function leadingSpaces(line: string, width: number) {
   return spaces < width ? " ".repeat(spaces) : "";
 }
 
+interface WordRow {
+  text: string;
+  used: number;
+  hasText: boolean;
+}
+
+function appendWord(row: WordRow, word: string, width: number) {
+  const separator = row.hasText ? " " : "";
+  const next = row.used + separator.length + cells(word);
+  if (next > width) {
+    return false;
+  }
+  row.text += separator + word;
+  row.used = next;
+  row.hasText ||= Boolean(word.trim());
+  return true;
+}
+
 /** `line` in rows of at most `width` cells, broken at spaces, its indentation kept; a longer word is cut by cell. */
 export function wrapWords(line: string, width: number) {
   const indent = leadingSpaces(line, width);
   const rows: string[] = [];
-  let row = indent;
+  let row: WordRow = { text: indent, used: indent.length, hasText: false };
   for (const word of line.slice(indent.length).split(" ")) {
-    const next = row.trim() ? `${row} ${word}` : row + word;
-    if (cells(next) <= width) {
-      row = next;
-    } else {
+    if (!appendWord(row, word, width)) {
       const parts = wrapCells(word, width);
-      rows.push(...(row.trim() ? [row] : []), ...parts.slice(0, -1));
-      row = parts.at(-1) ?? "";
+      const text = parts.pop() ?? "";
+      rows.push(...(row.hasText ? [row.text] : []), ...parts);
+      row = { text, used: cells(text), hasText: Boolean(text.trim()) };
     }
   }
-  return [...rows, row];
+  return [...rows, row.text];
 }

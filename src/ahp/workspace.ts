@@ -208,24 +208,42 @@ export class Workspace {
     }
   }
 
-  private async lookup(resource: string) {
-    const known = this.find(resource);
-    if (!known || known.info?.attached === false) {
-      await this.list();
+  private needsRefresh(uri: string) {
+    if (uri === ROOT) {
+      return false;
     }
-    return this.get(resource);
+    const session = this.find(uri);
+    return !session || session.info?.attached === false;
   }
 
-  async snapshot(resource: string): Promise<Snapshot> {
+  async restore(uris: string[]) {
+    if (uris.some((uri) => this.needsRefresh(uri))) {
+      await this.list();
+    }
+    return new Set(uris.filter((uri) => uri === ROOT || this.find(uri)));
+  }
+
+  async prepareSnapshots(uris: Set<string>) {
+    for (const uri of uris) {
+      const session = this.find(uri);
+      if (
+        session &&
+        (session.current.state.resource === uri || session.info?.state === "waiting")
+      ) {
+        await this.hydrate(session);
+      }
+    }
+  }
+
+  snapshot(resource: string): Snapshot {
+    const fromSeq = this.channels.seq;
     if (resource === ROOT) {
-      return { resource, state: this.root, fromSeq: this.channels.seq };
+      return { resource, state: this.root, fromSeq };
     }
-    const session = await this.lookup(resource);
-    const chat = session.current.state.resource === resource ? session.current : undefined;
-    if (chat || session.info?.state === "waiting") {
-      await this.hydrate(session);
-    }
-    return { resource, state: chat?.state ?? session.state, fromSeq: this.channels.seq };
+    const session = this.get(resource);
+    const chat = session.current.state;
+    const state = chat.resource === resource ? chat : session.state;
+    return { resource, state, fromSeq };
   }
 
   cancelClientTools(uri: string, turnId: string) {

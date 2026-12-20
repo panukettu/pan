@@ -124,8 +124,15 @@ export function sessionMatches(filter: ListFilter, session: SessionInfo, now: nu
   );
 }
 
-function groupUpdatedAt(group: Group, members: SessionInfo[]) {
-  return Math.max(group.createdAt, ...members.map((s) => s.updatedAt));
+const sessionIndexes = new WeakMap<SessionInfo[], Map<string, SessionInfo>>();
+
+function sessionsById(sessions: SessionInfo[]) {
+  let index = sessionIndexes.get(sessions);
+  if (!index) {
+    index = new Map(sessions.map((s) => [s.id, s]));
+    sessionIndexes.set(sessions, index);
+  }
+  return index;
 }
 
 /** A group matches by its title and latest activity; a source keeps it when one of its sessions is from there. */
@@ -135,11 +142,18 @@ export function groupMatches(
   sessions: SessionInfo[],
   now: number,
 ) {
-  const members = sessions.filter((s) => group.sessionIds.includes(s.id));
+  const index = sessionsById(sessions);
+  let latest = group.createdAt;
+  let source = filter.sources.size === 0;
+  for (const id of group.sessionIds) {
+    const member = index.get(id);
+    if (member) {
+      latest = Math.max(latest, member.updatedAt);
+      source ||= fromSource(filter, member);
+    }
+  }
   return (
-    recent(filter, groupUpdatedAt(group, members), now) &&
-    (filter.sources.size === 0 || members.some((s) => fromSource(filter, s))) &&
-    containsAll(group.title.toLowerCase(), filter.terms)
+    source && recent(filter, latest, now) && containsAll(group.title.toLowerCase(), filter.terms)
   );
 }
 

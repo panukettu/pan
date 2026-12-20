@@ -225,6 +225,7 @@ export function serve(pan: Pan, port: number, options: ServeOptions) {
     idleTimeout: 0,
     fetch: async (request, server) => onRequest(host, request, server),
     websocket: {
+      closeOnBackpressureLimit: true,
       idleTimeout: 0,
       open: (ws) => openSocket(host, ws),
       message: (ws, raw) => receive(host, ws, raw),

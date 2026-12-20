@@ -1,12 +1,4 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const TOKEN_BYTES = 32;
@@ -16,11 +8,14 @@ export function ahpTokenPath(home: string) {
 }
 
 export function readAhpToken(home: string) {
-  const file = ahpTokenPath(home);
-  if (!existsSync(file)) {
-    return null;
+  try {
+    return readFileSync(ahpTokenPath(home), "utf8").trim() || null;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return null;
+    }
+    throw error;
   }
-  return readFileSync(file, "utf8").trim() || null;
 }
 
 function randomHex() {
@@ -36,18 +31,34 @@ export function ownerOnly(file: string) {
   }
 }
 
-/** The token AHP clients connect with: kept across host restarts, readable by the owner only. */
-export function ensureAhpToken(home: string) {
-  const existing = readAhpToken(home);
-  if (existing) {
-    ownerOnly(ahpTokenPath(home));
-    return existing;
-  }
+function createToken(home: string) {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const token = randomHex();
-  const temp = `${ahpTokenPath(home)}.${process.pid}.tmp`;
-  writeFileSync(temp, `${token}\n`, { mode: 0o600 });
-  ownerOnly(temp);
-  renameSync(temp, ahpTokenPath(home));
+  try {
+    writeFileSync(ahpTokenPath(home), `${token}\n`, { flag: "wx", mode: 0o600 });
+    return token;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
+      throw error;
+    }
+  }
+  return readCreatedToken(home);
+}
+
+// Another creator can still be between open and write.
+function readCreatedToken(home: string) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const existing = readAhpToken(home);
+    if (existing) {
+      return existing;
+    }
+    Bun.sleepSync(5);
+  }
+  throw new Error(`Empty AHP token at ${ahpTokenPath(home)}`);
+}
+
+export function ensureAhpToken(home: string) {
+  const token = readAhpToken(home) ?? createToken(home);
+  ownerOnly(ahpTokenPath(home));
   return token;
 }

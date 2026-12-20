@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { readDaemonInfo, removeDaemonInfo, writeDaemonInfo } from "../src/cli/daemon.ts";
@@ -145,4 +145,31 @@ describe("daemon launcher", () => {
       await pan.dispose();
     }
   });
+});
+
+test("missing, truncated and malformed daemon records count as absent", async () => {
+  const dir = tempHome();
+  expect(await readDaemonInfo(dir)).toBeNull();
+  for (const record of ['{"port":', '{"pid":42,"port":"wrong"}']) {
+    await Bun.write(path.join(dir, "daemon.json"), record);
+    expect(await readDaemonInfo(dir)).toBeNull();
+  }
+});
+
+test("serve still terminates by signal if the shutdown lock fails", async () => {
+  const dir = tempHome();
+  mkdirSync(path.join(dir, "launch.db"));
+  const child = Bun.spawn([process.execPath, CLI, "serve"], {
+    env: { ...process.env, PAN_HOME: dir, PAN_PORT: "0" },
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 3000,
+    killSignal: "SIGKILL",
+  });
+  const { value } = await child.stdout.getReader().read();
+  expect(new TextDecoder().decode(value)).toContain("pan listening");
+  child.kill("SIGTERM");
+  await child.exited;
+  expect(child.signalCode).toBe("SIGTERM");
+  expect(await new Response(child.stderr).text()).toContain("shutdown");
 });

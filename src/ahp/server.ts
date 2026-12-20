@@ -4,11 +4,8 @@ import {
   PROTOCOL_VERSION,
   type AhpRequest,
   type AhpClientNotification,
-  type InitializeParams,
   type InitializeResult,
-  type ReconnectParams,
   type ReconnectResult,
-  type Snapshot,
 } from "@microsoft/agent-host-protocol";
 import { RpcError } from "@microsoft/agent-host-protocol/client";
 
@@ -23,43 +20,11 @@ import { ActionType as A, ReconnectResultType } from "./enums.ts";
 import { resource } from "./fs.ts";
 import { Workspace } from "./workspace.ts";
 
-async function subscribe(ws: Workspace, peer: Peer, uri: string) {
-  const snapshot = await ws.snapshot(uri);
-  peer.subscriptions.add(uri);
-  return snapshot;
+function respond(peer: Peer, id: number, result: unknown) {
+  send(peer.socket, JSON.stringify({ jsonrpc: "2.0", id, result }));
 }
 
-async function trySubscribe(ws: Workspace, peer: Peer, uri: string) {
-  try {
-    return await subscribe(ws, peer, uri);
-  } catch (error) {
-    if (error instanceof RpcError && error.code === AhpErrorCodes.NotFound) {
-      return undefined;
-    }
-    throw error;
-  }
-}
-
-async function restore(ws: Workspace, peer: Peer, uris: string[]) {
-  const snapshots: Snapshot[] = [];
-  const missing: string[] = [];
-  peer.subscriptions.clear();
-  for (const uri of uris) {
-    const snapshot = await trySubscribe(ws, peer, uri);
-    if (snapshot) {
-      snapshots.push(snapshot);
-    } else {
-      missing.push(uri);
-    }
-  }
-  return { snapshots, missing };
-}
-
-async function initialize(
-  ws: Workspace,
-  peer: Peer,
-  params: InitializeParams,
-): Promise<InitializeResult> {
+async function initialize(ws: Workspace, peer: Peer, { id, params }: AhpRequest<"initialize">) {
   if (
     !Array.isArray(params.protocolVersions) ||
     !params.protocolVersions.includes(PROTOCOL_VERSION)
@@ -70,29 +35,41 @@ async function initialize(
   }
   await ws.refresh();
   ws.channels.connect(peer, params.clientId);
-  const { snapshots } = await restore(ws, peer, params.initialSubscriptions ?? []);
-  return {
+  const restored = await ws.restore(params.initialSubscriptions ?? []);
+  await ws.prepareSnapshots(restored);
+  const result: InitializeResult = {
     protocolVersion: PROTOCOL_VERSION,
     serverSeq: ws.channels.seq,
     serverInfo: { name: "pan", version: VERSION },
     defaultDirectory: HOME,
-    snapshots,
+    snapshots: Array.from(restored, (uri) => ws.snapshot(uri)),
   };
+  peer.subscriptions = restored;
+  respond(peer, id, result);
 }
 
-async function reconnect(
-  ws: Workspace,
-  peer: Peer,
-  params: ReconnectParams,
-): Promise<ReconnectResult> {
+async function reconnect(ws: Workspace, peer: Peer, { id, params }: AhpRequest<"reconnect">) {
   if (!ws.channels.connect(peer, params.clientId, true)) {
     throw new RpcError(AhpErrorCodes.NotFound, "Unknown client");
   }
-  const { snapshots, missing } = await restore(ws, peer, params.subscriptions);
-  const actions = ws.channels.replay(params.lastSeenServerSeq, peer.subscriptions);
-  return actions
-    ? { type: ReconnectResultType.Replay, actions, missing }
-    : { type: ReconnectResultType.Snapshot, snapshots };
+  const restored = await ws.restore(params.subscriptions);
+  const actions = ws.channels.replay(params.lastSeenServerSeq, restored);
+  let result: ReconnectResult;
+  if (actions) {
+    result = {
+      type: ReconnectResultType.Replay,
+      actions,
+      missing: params.subscriptions.filter((uri) => !restored.has(uri)),
+    };
+  } else {
+    await ws.prepareSnapshots(restored);
+    result = {
+      type: ReconnectResultType.Snapshot,
+      snapshots: Array.from(restored, (uri) => ws.snapshot(uri)),
+    };
+  }
+  peer.subscriptions = restored;
+  respond(peer, id, result);
 }
 
 function fetchTurns(ws: Workspace, channel: string) {
@@ -145,26 +122,32 @@ async function sessionRequest(ws: Workspace, request: AhpRequest) {
 async function request(ws: Workspace, peer: Peer, frame: AhpRequest) {
   switch (frame.method) {
     case "initialize": {
-      return await initialize(ws, peer, frame.params);
+      return await initialize(ws, peer, frame);
     }
     case "reconnect": {
-      return await reconnect(ws, peer, frame.params);
+      return await reconnect(ws, peer, frame);
     }
     case "authenticate": {
-      return {};
+      return respond(peer, frame.id, {});
     }
     case "subscribe": {
-      return { snapshot: await subscribe(ws, peer, frame.params.channel) };
+      const uri = frame.params.channel;
+      const restored = await ws.restore([uri]);
+      await ws.prepareSnapshots(restored);
+      const snapshot = ws.snapshot(uri);
+      peer.subscriptions ??= new Set();
+      peer.subscriptions.add(uri);
+      return respond(peer, frame.id, { snapshot });
     }
     default: {
-      return await sessionRequest(ws, frame);
+      return respond(peer, frame.id, await sessionRequest(ws, frame));
     }
   }
 }
 
 async function notification(ws: Workspace, peer: Peer, frame: AhpClientNotification) {
   if (frame.method === "unsubscribe") {
-    peer.subscriptions.delete(frame.params.channel);
+    peer.subscriptions?.delete(frame.params.channel);
   } else if (frame.method === "dispatchAction" && peer.clientId && frame.params?.action) {
     await dispatch(ws, peer.clientId, frame.params);
   }
@@ -186,8 +169,7 @@ async function handle(ws: Workspace, peer: Peer, frame: AhpRequest | AhpClientNo
       await notification(ws, peer, frame);
       return;
     }
-    const result = await request(ws, peer, frame);
-    send(peer.socket, JSON.stringify({ jsonrpc: "2.0", id: frame.id, result }));
+    await request(ws, peer, frame);
   } catch (error) {
     if ("id" in frame) {
       send(peer.socket, JSON.stringify({ jsonrpc: "2.0", id: frame.id, error: failure(error) }));
@@ -203,7 +185,7 @@ const toolActions = new Set([
 
 class Connection implements Peer {
   readonly socket: AhpSocket;
-  readonly subscriptions = new Set<string>();
+  subscriptions: Set<string> | null = null;
   clientId = "";
   private readonly ws: Workspace;
   private readonly queue: (AhpRequest | AhpClientNotification)[] = [];

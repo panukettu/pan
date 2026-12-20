@@ -520,3 +520,24 @@ try {
   process.exitCode = 1;
 }
 `;
+
+test("disconnect cancels a pending SSH forward and allows a fresh reconnect", async () => {
+  await using host = daemon();
+  const ssh = await fakeSsh(host.reply);
+  const client = await connectRemote(ALIAS, { ssh });
+  const events = connections(client);
+  try {
+    client.disconnect?.();
+    await setReply(ssh, { ...host.reply, hang: true });
+    client.reconnect?.();
+    await until(() => calls(ssh).length === 4);
+    client.disconnect?.();
+    await stopped(ssh, 2);
+    await setReply(ssh, host.reply);
+    client.reconnect?.();
+    await until(() => events.at(-1)?.state === "open");
+    expect(await client.version()).toBe(VERSION);
+  } finally {
+    client.close();
+  }
+});

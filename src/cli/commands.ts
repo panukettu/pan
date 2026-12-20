@@ -161,8 +161,7 @@ function onlyMatch(id: string, matches: SessionInfo[]) {
 }
 
 /** A full session id, or a unique prefix of one (with or without the `provider:` part). */
-async function resolveId(client: PanClient, id: string) {
-  const sessions = await allSessions(client);
+function matchId(sessions: SessionInfo[], id: string) {
   if (sessions.some((s) => s.id === id)) {
     return id;
   }
@@ -170,6 +169,15 @@ async function resolveId(client: PanClient, id: string) {
     id,
     sessions.filter((s) => matchesPrefix(s, id)),
   );
+}
+
+async function resolveId(client: PanClient, id: string) {
+  return matchId(await allSessions(client), id);
+}
+
+async function resolveIds(client: PanClient, ids: string[]) {
+  const sessions = await allSessions(client);
+  return ids.map((id) => matchId(sessions, id));
 }
 
 /** The one group whose id starts with what follows `g:`. */
@@ -190,7 +198,7 @@ async function expandIds(client: PanClient, ids: string[]) {
     }
     return groupOf(groups, id).sessionIds;
   });
-  return Promise.all(expanded.map(async (id) => resolveId(client, id)));
+  return resolveIds(client, expanded);
 }
 
 const DEFAULT_WIDTH = 140;
@@ -521,9 +529,15 @@ const open: Command = {
 
 /** Stop the host, then let the signal terminate the process as it would have without a handler. */
 async function shutdown(host: Host, stop: (h: Host) => Promise<void>, signal: NodeJS.Signals) {
-  await stop(host);
-  process.removeAllListeners(signal);
-  process.kill(process.pid, signal);
+  try {
+    await stop(host);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`pan: shutdown failed: ${message}\n`);
+  } finally {
+    process.removeAllListeners(signal);
+    process.kill(process.pid, signal);
+  }
 }
 
 const serveCmd: Command = {
@@ -947,7 +961,7 @@ function archiveCommand(archived: boolean): Command {
         throw new UsageError("missing session ID");
       }
       await withAny(config, async (client) => {
-        const ids = await Promise.all(positionals.map(async (id) => resolveId(client, id)));
+        const ids = await resolveIds(client, positionals);
         const affected = await client.archive({ ids, archived });
         out(`${archived ? "archived" : "unarchived"} ${affected.length}`);
       });

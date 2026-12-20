@@ -154,12 +154,12 @@ export class Session {
     if (this.hydrated) {
       return;
     }
+    this.state.inputNeeded = this.current.hydrate(detail);
     this.hydrated = true;
     this.prompts.clear();
     for (const prompt of detail.prompts) {
       this.prompts.set(prompt.id, prompt);
     }
-    this.state.inputNeeded = this.current.hydrate(detail);
   }
 
   summary(): SessionSummary {

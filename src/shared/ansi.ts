@@ -153,6 +153,9 @@ export class EscapeFilter {
   private state: EscapeState = "plain";
 
   push(text: string) {
+    if (this.state === "plain" && !/[^\t\n -~\u00A0-\u{10FFFF}]/u.test(text)) {
+      return text;
+    }
     let out = "";
     for (let i = 0; i < text.length; i += 1) {
       if (this.step(text.charCodeAt(i))) {

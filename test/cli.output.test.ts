@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import path from "node:path";
 
 import { writeDaemonInfo } from "../src/cli/daemon.ts";
@@ -272,4 +272,18 @@ describe("pan chestrator", () => {
     expect(detached.stdout).toMatch(/^orchestrator\tclaude:/mu);
     expect(detached.stdout).not.toContain("turn ended");
   });
+});
+
+test("send and archive resolve a batch against one session listing each", async () => {
+  const sessions = spyOn(pan, "sessions");
+  try {
+    const ids = group.sessions.map((session) => session.id);
+    const sent = await cli(["send", `g:${group.group!.id}`, "FAST batch"]);
+    const archived = await cli(["archive", ...ids]);
+    expect(sent.code).toBe(0);
+    expect(archived.stdout).toContain("archived 2");
+    expect(sessions).toHaveBeenCalledTimes(2);
+  } finally {
+    sessions.mockRestore();
+  }
 });

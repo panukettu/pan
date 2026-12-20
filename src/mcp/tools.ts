@@ -100,7 +100,7 @@ async function handoff(ctx: ToolContext, args: Record<string, unknown>) {
 async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
   const search = typeof args["search"] === "string" ? args["search"] : undefined;
   const list = await ctx.api.sessions({
-    limit: Number(args["limit"] ?? 20),
+    limit: optionalInt(args["limit"], "limit", 1) ?? 20,
     ...(search ? { search } : {}),
   });
   return list
@@ -109,8 +109,14 @@ async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
 }
 
 async function read(ctx: ToolContext, args: Record<string, unknown>) {
+  const maxChars = optionalInt(args["max_chars"], "max_chars", 1) ?? 20_000;
   const detail = await ctx.api.detail(str(args["session_id"]));
-  return renderTranscript(detail.items, Number(args["max_chars"] ?? 20_000));
+  return renderTranscript(detail.items, maxChars);
+}
+
+async function callerCwd(ctx: ToolContext) {
+  const { session } = await ctx.api.detail(ctx.self);
+  return session.cwd;
 }
 
 async function send(ctx: ToolContext, args: Record<string, unknown>) {
@@ -139,9 +145,13 @@ async function configure(ctx: ToolContext, args: Record<string, unknown>) {
 }
 
 /** The `images` arg's paths, resolved from the calling session's folder. */
-async function imagesOf(ctx: ToolContext, args: Record<string, unknown>) {
-  const { session } = await ctx.api.detail(ctx.self);
-  return strings(args["images"]).map((p) => path.resolve(session.cwd, p));
+async function imagesOf(ctx: ToolContext, args: Record<string, unknown>, cwd?: string) {
+  const images = strings(args["images"]);
+  if (!images.length) {
+    return [];
+  }
+  const base = cwd ?? (await callerCwd(ctx));
+  return images.map((p) => path.resolve(base, p));
 }
 
 function worktreeModeOf(value: unknown): WorktreeMode | undefined {
@@ -175,16 +185,15 @@ function agentsOf(args: Record<string, unknown>): StartAgent[] {
 }
 
 async function start(ctx: ToolContext, args: Record<string, unknown>) {
-  const { session } = await ctx.api.detail(ctx.self);
-  const cwd =
-    typeof args["cwd"] === "string" ? path.resolve(session.cwd, args["cwd"]) : session.cwd;
+  const base = await callerCwd(ctx);
+  const cwd = typeof args["cwd"] === "string" ? path.resolve(base, args["cwd"]) : base;
   const worktree = worktreeModeOf(args["worktree"]);
   const readOnly = args["read_only"] === true;
   const result = await ctx.api.start({
     agents: agentsOf(args),
     cwd,
     text: str(args["prompt"]),
-    images: await imagesOf(ctx, args),
+    images: await imagesOf(ctx, args, base),
     parentId: ctx.self,
     ...(worktree ? { worktree } : {}),
     ...(readOnly ? { readOnly } : {}),
@@ -460,7 +469,7 @@ export const TOOLS: ToolDef[] = [
       "List recent agent sessions (id, state, folder, title), newest first. * marks sessions pan is running.",
     inputSchema: {
       type: "object",
-      properties: { limit: { type: "number" }, search: { type: "string" } },
+      properties: { limit: { type: "integer", minimum: 1 }, search: { type: "string" } },
     },
     run: sessions,
   },
@@ -469,7 +478,7 @@ export const TOOLS: ToolDef[] = [
     description: "Read the transcript of another session by id.",
     inputSchema: {
       type: "object",
-      properties: { session_id: { type: "string" }, max_chars: { type: "number" } },
+      properties: { session_id: { type: "string" }, max_chars: { type: "integer", minimum: 1 } },
       required: ["session_id"],
     },
     run: read,

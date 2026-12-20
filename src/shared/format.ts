@@ -196,12 +196,43 @@ export function sessionRefFromUrl(href: string): string | null {
 
 const MIN_ID = 6;
 
+// Index only the prefix lengths needed by this listing. Null means multiple owners.
+type PrefixOwners = Map<string, string | null>;
+const prefixes = new WeakMap<SessionInfo[], Map<number, PrefixOwners>>();
+
+function indexPrefixes(all: SessionInfo[], length: number) {
+  const owners: PrefixOwners = new Map();
+  for (const { id, nativeId } of all) {
+    for (const value of [id, nativeId]) {
+      const prefix = value.slice(0, length);
+      const owner = owners.get(prefix);
+      owners.set(prefix, owner === undefined || owner === id ? id : null);
+    }
+  }
+  return owners;
+}
+
+function prefixOwners(all: SessionInfo[], length: number) {
+  let index = prefixes.get(all);
+  if (!index) {
+    index = new Map();
+    prefixes.set(all, index);
+  }
+  const cached = index.get(length);
+  if (cached) {
+    return cached;
+  }
+  const owners = indexPrefixes(all, length);
+  index.set(length, owners);
+  return owners;
+}
+
 /** The shortest native-id prefix (6+ chars) that picks only `session` among `all`; the full id when none does. */
 export function shortId(session: SessionInfo, all: SessionInfo[]) {
-  const others = all.filter((s) => s.id !== session.id);
   for (let length = MIN_ID; length < session.nativeId.length; length += 1) {
     const prefix = session.nativeId.slice(0, length);
-    if (!others.some((s) => matchesPrefix(s, prefix))) {
+    const owner = prefixOwners(all, length).get(prefix);
+    if (owner === undefined || owner === session.id) {
       return prefix;
     }
   }

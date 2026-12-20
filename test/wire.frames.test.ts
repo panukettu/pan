@@ -3,6 +3,8 @@ import { afterAll, describe, expect, mock, test } from "bun:test";
 import { connect, DeliveryUnknownError, NotSentError } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
 import { serve } from "../src/server/server.ts";
+import { join, leave, streamOf } from "../src/server/stream.ts";
+import { wire } from "../src/shared/wire.ts";
 import type { PanEvent } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
@@ -180,4 +182,24 @@ describe("heartbeat", () => {
     await Bun.sleep(500);
     expect(dials).toBe(before);
   });
+});
+
+test("a dropped replay closes the stream before a later sequence can advance the cursor", () => {
+  const stream = streamOf(pan);
+  const resume = { epoch: stream.epoch, seq: stream.seq };
+  const history = {
+    ...stream,
+    seq: resume.seq + 2,
+    buffer: [1, 2].map((n) => ({ seq: resume.seq + n, event: GROUP })),
+  };
+  const close = mock();
+  const send = mock((raw: string) => (JSON.parse(raw).hello ? raw.length : 0));
+  const socket = wire<Parameters<typeof join>[1]>({ data: { filter: "all", resume }, send, close });
+  try {
+    join(history, socket, 1000);
+    expect(close).toHaveBeenCalledWith(4003, "backpressure");
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    leave(history, socket);
+  }
 });

@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
-import { chmodSync, statSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import { chmodSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { ensureAhpToken } from "../src/cli/ahp-token.ts";
 import { startHost, stopHost } from "../src/cli/host.ts";
 import { tempHome, testConfig } from "./fake-driver.ts";
 
@@ -210,4 +211,21 @@ describe("pan vscode", () => {
       await stopHost(host);
     }
   });
+});
+
+test("a concurrent token creator wins even while setup generates its own token", async () => {
+  const home = tempHome();
+  const file = path.join(home, "ahp-token");
+  const random = crypto.getRandomValues.bind(crypto);
+  const generate = spyOn(crypto, "getRandomValues").mockImplementationOnce((bytes) => {
+    writeFileSync(file, "other-process\n", { flag: "wx", mode: 0o644 });
+    return random(bytes);
+  });
+  try {
+    expect(ensureAhpToken(home)).toBe("other-process");
+    expect(await tokenOf(home)).toBe("other-process");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  } finally {
+    generate.mockRestore();
+  }
 });

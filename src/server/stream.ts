@@ -36,8 +36,16 @@ interface Replay {
 /** One stream per core, so a server restarted over the same core keeps its epoch and replays across the gap. */
 const streams = new WeakMap<Pan, Stream>();
 
+function send(ws: Socket, encoded: string) {
+  const sent = ws.send(encoded);
+  if (sent === 0) {
+    ws.close(4003, "backpressure");
+  }
+  return sent;
+}
+
 export function sendFrame(ws: Socket, frame: RpcResponse) {
-  return ws.send(JSON.stringify(frame));
+  return send(ws, JSON.stringify(frame));
 }
 
 function sessionOf(event: PanEvent) {
@@ -59,9 +67,10 @@ function passes(filter: EventFilter, event: PanEvent) {
 }
 
 function deliver(ws: Socket, entry: Sequenced) {
-  if (passes(ws.data.filter, entry.event)) {
-    sendFrame(ws, { event: entry.event, seq: entry.seq });
-  }
+  return (
+    !passes(ws.data.filter, entry.event) ||
+    sendFrame(ws, { event: entry.event, seq: entry.seq }) !== 0
+  );
 }
 
 function record(stream: Stream, event: PanEvent) {
@@ -80,7 +89,7 @@ function publish(stream: Stream, event: PanEvent) {
   for (const ws of stream.sockets) {
     if (passes(ws.data.filter, event)) {
       encoded ??= JSON.stringify({ event, seq: stream.seq });
-      ws.send(encoded);
+      send(ws, encoded);
     }
   }
 }
@@ -115,9 +124,9 @@ function replay(stream: Stream, resume: StreamCursor | null): Replay {
 /** Hello, then replayed events, then live ones: all sent from here on, so nothing interleaves. */
 export function join(stream: Stream, ws: Socket, heartbeatMs: number) {
   const { resync, from, missed } = replay(stream, ws.data.resume);
-  sendFrame(ws, { hello: { epoch: stream.epoch, seq: from, resync, heartbeatMs } });
-  for (const entry of missed) {
-    deliver(ws, entry);
+  const hello = { epoch: stream.epoch, seq: from, resync, heartbeatMs };
+  if (sendFrame(ws, { hello }) === 0 || !missed.every((entry) => deliver(ws, entry))) {
+    return;
   }
   stream.sockets.add(ws);
   ws.data.heartbeat = setInterval(() => sendFrame(ws, { heartbeat: stream.seq }), heartbeatMs);

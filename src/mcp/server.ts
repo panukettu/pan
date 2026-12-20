@@ -44,6 +44,7 @@ const KEEPALIVE_MS = 15_000;
 const PARSE_ERROR = -32_700;
 const INVALID_REQUEST = -32_600;
 const METHOD_NOT_FOUND = -32_601;
+const INTERNAL_ERROR = -32_603;
 
 const ENCODER = new TextEncoder();
 const KEEPALIVE = ENCODER.encode(": keepalive\n\n");
@@ -127,7 +128,11 @@ async function reply(ctx: ToolContext, name: string, params: Params): Promise<Re
   if (!method) {
     return failure(METHOD_NOT_FOUND, `method not found: ${name}`);
   }
-  return { result: await method(params, ctx) };
+  try {
+    return { result: await method(params, ctx) };
+  } catch (error) {
+    return failure(INTERNAL_ERROR, error instanceof Error ? error.message : String(error));
+  }
 }
 
 function envelopeOf(message: unknown): Envelope {

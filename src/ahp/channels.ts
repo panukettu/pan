@@ -20,7 +20,8 @@ export function send(socket: AhpSocket, raw: string) {
 export interface Peer {
   socket: AhpSocket;
   clientId: string;
-  subscriptions: Set<string>;
+  /** Null while restoring, before even origin echoes can be delivered. */
+  subscriptions: Set<string> | null;
   receive: (raw: string) => void;
 }
 
@@ -40,6 +41,7 @@ export class Channels {
     }
     this.disconnected.delete(clientId);
     peer.clientId = clientId;
+    peer.subscriptions = null;
     return true;
   }
 
@@ -64,7 +66,8 @@ export class Channels {
     const origin = notification.method === "action" ? notification.params.origin : undefined;
     const raw = JSON.stringify(notification);
     for (const peer of this.peers.values()) {
-      if (peer.subscriptions.has(channel) || peer.clientId === origin?.clientId) {
+      const { subscriptions, clientId } = peer;
+      if (subscriptions && (subscriptions.has(channel) || clientId === origin?.clientId)) {
         send(peer.socket, raw);
       }
     }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdir, symlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -23,6 +23,7 @@ import {
 } from "@microsoft/agent-host-protocol/client";
 import { WebSocketTransport } from "@microsoft/agent-host-protocol/ws";
 
+import { Channels } from "../src/ahp/channels.ts";
 import {
   ActionType as A,
   ChatMoveDestinationKind,
@@ -40,6 +41,7 @@ import {
   ResponsePartKind,
 } from "../src/ahp/enums.ts";
 import { ahpHandler } from "../src/ahp/server.ts";
+import { Session } from "../src/ahp/session.ts";
 import { toolItem } from "../src/core/items.ts";
 import { Pan } from "../src/core/pan.ts";
 import { mcpHttpHandler } from "../src/mcp/server.ts";
@@ -1493,3 +1495,94 @@ test.each(["cancel", "remove"])(
       expect((await seen(A.ChatTurnCancelled)).rejectionReason).toBeUndefined();
   },
 );
+
+test("reconnect replays a rename during restoration once without reading chat history", async () => {
+  const {
+    sessions: [info],
+  } = await pan.start({ agents: [{ profile: "codex" }], cwd: pan.config.home, text: "FAST" });
+  const { serverSeq } = await initialize();
+  const [entry] = (await client.request("listSessions", { channel: root })).items;
+  await client.shutdown();
+  client = await connect();
+  const detail = spyOn(pan, "detail");
+  const sessions = pan.sessions.bind(pan);
+  pan.sessions = async (query) => {
+    await pan.rename({ id: info!.id, name: "during restore" });
+    return sessions(query);
+  };
+  const reply = await client.reconnect({
+    clientId,
+    lastSeenServerSeq: serverSeq,
+    subscriptions: [entry!.resource, entry!.defaultChat!, "ahp-chat:/gone"],
+  });
+  if (reply.type !== "replay") throw new Error("expected replay");
+  expect(reply.actions.filter((e) => e.action.type === A.SessionTitleChanged)).toHaveLength(1);
+  expect(actions().filter((e) => e.action.type === A.SessionTitleChanged)).toHaveLength(0);
+  expect(detail).not.toHaveBeenCalled();
+});
+
+test("failed history hydration leaves client tools pending and live chat actions visible", async () => {
+  const {
+    sessions: [info],
+  } = await pan.start({ agents: [{ profile: "codex" }], cwd: pan.config.home, text: "FAST" });
+  const detail = await pan.detail(info!.id);
+  const channels = new Channels();
+  const session = new Session(channels, pan.config, {
+    channel,
+    workingDirectories: [cwd],
+    activeClient: vscode,
+  });
+  const chat = session.current;
+  const item = { id: "live", kind: "user" as const, text: "hello", at: Date.now() };
+  chat.item(item);
+  const result = Promise.allSettled([session.clientTools.call(errorsName, {})]);
+  const start = channels
+    .replay(0, new Set([chat.state.resource]))!
+    .find((e) => e.action.type === A.ChatToolCallStart)!.action;
+  if (start.type !== A.ChatToolCallStart) throw new Error("missing tool");
+  const seq = channels.seq;
+  detail.items.push({ ...item, at: NaN });
+  expect(() => chat.hydrate(detail)).toThrow();
+  chat.apply({ type: A.ChatIsReadChanged, isRead: true });
+  expect(channels.replay(seq, new Set([chat.state.resource]))).toMatchObject([
+    { action: { type: A.ChatIsReadChanged } },
+  ]);
+  session.clientTools.respond(
+    {
+      type: A.ChatToolCallComplete,
+      turnId: start.turnId,
+      toolCallId: start.toolCallId,
+      result: { success: true, pastTenseMessage: "done" },
+    },
+    { clientId, clientSeq: 1 },
+  );
+  expect(await result).toMatchObject([{ status: "fulfilled" }]);
+});
+
+test("a reconnecting socket receives a same-client action only in replay", async () => {
+  const { serverSeq } = await initialize();
+  const frames: Record<string, unknown>[] = [];
+  const socket = {
+    send(raw: string) {
+      frames.push(JSON.parse(raw));
+      return raw.length;
+    },
+    close() {},
+  };
+  ahp.open(socket);
+  pan.sessions = async () => {
+    client.dispatch(root, { type: A.RootConfigChanged, config: { counter: 1 } });
+    await seen(A.RootConfigChanged);
+    return [];
+  };
+  const params = {
+    clientId,
+    lastSeenServerSeq: serverSeq,
+    subscriptions: [root, "ahp-chat:/gone"],
+  };
+  ahp.message(socket, JSON.stringify({ jsonrpc: "2.0", method: "reconnect", id: 1, params }));
+  await until(() => frames.some((frame) => frame["id"] === 1));
+  expect(frames).toMatchObject([
+    { id: 1, result: { actions: [{ action: { type: A.RootConfigChanged } }] } },
+  ]);
+});

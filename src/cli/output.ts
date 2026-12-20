@@ -1,4 +1,4 @@
-import { cells, clipCells, fit } from "../native/cells.ts";
+import { cells, clipCells, clipStart, fit } from "../native/cells.ts";
 import { type Paint, painter, paintSegments, stripTerminalEscapes } from "../shared/ansi.ts";
 import {
   NOTICE_MARK,
@@ -32,25 +32,9 @@ import type {
 const GAP = "  ";
 const INDENT = "    ";
 const LABEL_WIDTH = 22;
-const graphemes = new Intl.Segmenter();
 
 function seg(text: string, ...styles: Style[]): Segment {
   return { text, styles };
-}
-
-/** Paths lose their start, where they are least specific. */
-function clipStart(text: string, width: number) {
-  if (cells(text) <= width) {
-    return text;
-  }
-  let kept = "";
-  for (const { segment } of [...graphemes.segment(text)].toReversed()) {
-    if (cells(segment + kept) >= width) {
-      break;
-    }
-    kept = segment + kept;
-  }
-  return `…${kept}`;
 }
 
 /** Each column's widest cell, in terminal cells. */
