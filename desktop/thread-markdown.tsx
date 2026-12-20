@@ -116,7 +116,7 @@ function Link({ href: destination, tokens, text, autolink }: Tokens.Link) {
 
 interface SessionLinkProps {
   target: string;
-  children: ReactNode;
+  children: string;
 }
 function SessionLink({ target, children }: SessionLinkProps) {
   const link = useSessionLink(target);
