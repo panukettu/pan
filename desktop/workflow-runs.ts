@@ -19,6 +19,7 @@ export interface Launch {
   images?: string[];
   permissions?: PermissionMode;
   maxAgents?: number;
+  allowedProfiles?: string[];
   provider?: ImgProvider;
   aspectRatio?: string;
 }
@@ -254,13 +255,21 @@ export class WorkflowRuns {
   }
 
   private async launchSession(launch: Launch, from: string) {
-    const { flow, profiles, text, cwd, images, permissions, maxAgents } = launch;
+    const { flow, profiles, text, cwd, images, permissions, maxAgents, allowedProfiles } = launch;
     const [profile] = profiles;
     const { api } = this.desk;
     if (flow === "handoff") {
       return api.handoff({ from, to: profile ?? "", instruction: text, permissions });
     }
-    return api.orchestrate({ profile, text, cwd, images, permissions, maxAgents });
+    return api.orchestrate({
+      profile,
+      text,
+      cwd,
+      images,
+      permissions,
+      maxAgents,
+      allowedProfiles,
+    });
   }
 
   private async runShell({ id, text, cwd }: Run): Promise<Result> {

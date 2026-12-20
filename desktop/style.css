@@ -1534,6 +1534,29 @@ dialog header {
 .host-defaults select:disabled {
   opacity: 0.65;
 }
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.stepper button {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--dim);
+}
+.stepper button:is(:hover, :focus-visible):enabled {
+  background: var(--hover);
+  color: var(--mint);
+}
+.stepper button:disabled {
+  opacity: 0.45;
+}
+.stepper output {
+  min-width: 3ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .host-defaults [role="alert"] {
   position: sticky;
   top: 0;

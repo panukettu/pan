@@ -201,6 +201,13 @@ test("host settings change how the daemon starts worktrees", async () => {
     expect(await page.getByLabel("delete clean worktrees").isChecked()).toBe(true);
     expect(await page.getByLabel("image aspect ratio").inputValue()).toBe("16:9");
     expect(await page.getByLabel("panchestrator permissions").inputValue()).toBe("full");
+    const agents = page.getByLabel("panchestrator max agents");
+    await page.getByRole("button", { name: "+", exact: true }).click();
+    await agents.getByText("5").waitFor();
+    expect((await pan.settings())["panchestrator.maxAgents"]).toBe(5);
+    await page.getByRole("button", { name: "-", exact: true }).click();
+    await agents.getByText("4").waitFor();
+    expect((await pan.settings())["panchestrator.maxAgents"]).toBe(4);
 
     await page.getByRole("button", { name: "mcp", exact: true }).click();
     await page.getByRole("button", { name: "+ add server" }).click();

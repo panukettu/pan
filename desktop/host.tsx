@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, useTransition } from "react";
+import { Fragment, useEffect, useId, useState, useTransition } from "react";
 
 import type { UsageReport, ModelCatalogMap, HostSettings } from "../src/client/client.ts";
 import {
@@ -113,29 +113,47 @@ function Switch({ name, checked, disabled, change }: SwitchProps) {
     </label>
   );
 }
-function Field({ panel, row, disabled, save }: FieldProps) {
-  const { key } = row;
-  const name = names[key];
+function Count({ panel, disabled, save }: Omit<FieldProps, "row">) {
+  const id = useId();
+  const key = "panchestrator.maxAgents";
   const value = panel.values[key];
-  const choices = [...new Set([...row.choices(panel), value])];
+  const change = (next: number) => void save({ [key]: next });
+  return (
+    <label htmlFor={id}>
+      {names[key]}
+      <span className="stepper">
+        <button type="button" disabled={disabled || value <= 1} onClick={() => change(value - 1)}>
+          -
+        </button>
+        <output id={id} aria-label={labelOf(key)}>
+          {value}
+        </output>
+        <button type="button" disabled={disabled} onClick={() => change(value + 1)}>
+          +
+        </button>
+      </span>
+    </label>
+  );
+}
+
+function labelOf(key: keyof HostSettings) {
   const [section] = key.split(".");
-  const label = section === "panchestrator" || section === "handyman" ? `${section} ${name}` : name;
-  const select = async (index: number) => save({ [key]: choices[index] });
-  if (key === "worktree" || key === "worktreeCleanup" || key === "panchestrator.worktree") {
-    return (
-      <Switch
-        name={name}
-        checked={value === choices[1]}
-        disabled={disabled}
-        change={(active) => void select(Number(active))}
-      />
-    );
-  }
+  const name = names[key];
+  return section === "panchestrator" || section === "handyman" ? `${section} ${name}` : name;
+}
+
+interface ChoiceProps extends FieldProps {
+  choices: (string | number | null)[];
+  select: (index: number) => Promise<void>;
+}
+
+function Choice({ panel, row: { key }, disabled, choices, select }: ChoiceProps) {
+  const value = panel.values[key];
   return (
     <label>
-      {name}
+      {names[key]}
       <select
-        aria-label={label}
+        aria-label={labelOf(key)}
         disabled={disabled || choices.length < 2}
         value={value ?? ""}
         onChange={(event) => void select(event.target.selectedIndex)}
@@ -148,6 +166,28 @@ function Field({ panel, row, disabled, save }: FieldProps) {
       </select>
     </label>
   );
+}
+
+function Field(props: FieldProps) {
+  const { panel, row, disabled, save } = props;
+  const { key } = row;
+  if (key === "panchestrator.maxAgents") {
+    return <Count panel={panel} disabled={disabled} save={save} />;
+  }
+  const value = panel.values[key];
+  const choices = [...new Set([...row.choices(panel), value])];
+  const select = async (index: number) => save({ [key]: choices[index] });
+  if (key === "worktree" || key === "worktreeCleanup" || key === "panchestrator.worktree") {
+    return (
+      <Switch
+        name={names[key]}
+        checked={value === choices[1]}
+        disabled={disabled}
+        change={(active) => void select(Number(active))}
+      />
+    );
+  }
+  return <Choice {...props} choices={choices} select={select} />;
 }
 
 async function loadCatalog(desk: Workspace) {

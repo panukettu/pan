@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { IMG_ASPECT_RATIOS, isImgProvider, isPermissionMode } from "../src/shared/modes.ts";
 import { useAction } from "./actions.ts";
@@ -44,6 +44,10 @@ const fields: Record<Flow, string> = {
   img: "prompt",
   shell: "command",
 };
+const legends: Partial<Record<Flow, string>> = {
+  ask: "profiles (optional)",
+  chestrator: "panchestrator",
+};
 const verbs: Record<Flow, string> = {
   ask: "ask",
   consult: "consult & send",
@@ -59,6 +63,17 @@ function profilesFor(flow: Flow, values: FormData) {
     throw new Error("select a peer");
   }
   return profiles;
+}
+
+function allowedFor(flow: Flow, values: FormData) {
+  if (flow !== "chestrator") {
+    return undefined;
+  }
+  const allowed = values.getAll("allowedProfile").map(String);
+  if (!allowed.length) {
+    throw new Error("select an allowed profile");
+  }
+  return allowed;
 }
 
 function field(data: FormData, key: string) {
@@ -77,6 +92,7 @@ function readForm({ desk, flow }: FormProps, form: HTMLFormElement): Launch {
     text: field(data, "text"),
     permissions: isPermissionMode(permissions) ? permissions : undefined,
     maxAgents: Number(data.get("maxAgents")) || undefined,
+    allowedProfiles: allowedFor(flow, data),
     provider: isImgProvider(provider) ? provider : undefined,
     aspectRatio: field(data, "ratio") || undefined,
   };
@@ -110,14 +126,19 @@ function Chooser({ desk, choose }: DialogProps) {
   );
 }
 
-function Agents({ desk, flow }: FormProps) {
+function initialProfile({ desk, flow }: FormProps) {
   const { profiles, host } = desk.snapshot();
-  const single = flow === "handoff" || flow === "chestrator";
   const first = profiles.find((p) => p.id !== source(desk)?.profile) ?? profiles[0];
-  const initial = flow === "chestrator" ? host?.panchestrator.profile : first?.id;
+  return (flow === "chestrator" && host?.panchestrator.profile) || first?.id;
+}
+
+function Agents({ desk, flow }: FormProps) {
+  const { profiles } = desk.snapshot();
+  const single = flow === "handoff" || flow === "chestrator";
+  const initial = initialProfile({ desk, flow });
   return (
     <fieldset className="wf-agents">
-      <legend>{flow === "ask" ? "profiles (optional)" : "profiles"}</legend>
+      <legend>{legends[flow] ?? "profiles"}</legend>
       {profiles.map(({ id, provider }) => (
         <label key={id}>
           <input
@@ -135,6 +156,74 @@ function Agents({ desk, flow }: FormProps) {
   );
 }
 
+function AllowedProfiles({ desk }: Props) {
+  const { profiles, host } = desk.snapshot();
+  const allowed = host?.panchestrator.allowedProfiles ?? ["all"];
+  const all = allowed.includes("all");
+  return (
+    <fieldset className="wf-agents">
+      <legend>allowed profiles</legend>
+      {profiles.map(({ id, provider }) => (
+        <label key={id}>
+          <input
+            type="checkbox"
+            value={id}
+            name="allowedProfile"
+            defaultChecked={all || allowed.includes(id)}
+          />
+          <Mark provider={provider} />
+          {id}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function step(input: HTMLInputElement | null, delta: number) {
+  if (!input) {
+    return;
+  }
+  if (delta > 0) {
+    input.stepUp();
+  } else {
+    input.stepDown();
+  }
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+interface MaxAgentsProps {
+  value?: number;
+}
+
+function MaxAgents({ value }: MaxAgentsProps) {
+  const id = useId();
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <label htmlFor={id}>
+      max agents
+      <span className="stepper">
+        <button type="button" onClick={() => step(ref.current, -1)}>
+          -
+        </button>
+        <input
+          id={id}
+          ref={ref}
+          type="number"
+          name="maxAgents"
+          aria-label="max agents"
+          min={1}
+          step={1}
+          required
+          defaultValue={value}
+        />
+        <button type="button" onClick={() => step(ref.current, 1)}>
+          +
+        </button>
+      </span>
+    </label>
+  );
+}
+
 function LaunchOptions({ desk, flow }: FormProps) {
   const { host } = desk.snapshot();
   const coordinator = flow === "chestrator";
@@ -149,18 +238,7 @@ function LaunchOptions({ desk, flow }: FormProps) {
           <option>full</option>
         </select>
       </label>
-      {coordinator && (
-        <label>
-          max agents
-          <input
-            type="number"
-            name="maxAgents"
-            min={1}
-            required
-            defaultValue={host?.panchestrator.maxAgents}
-          />
-        </label>
-      )}
+      {coordinator && <MaxAgents value={host?.panchestrator.maxAgents} />}
     </div>
   );
 }
@@ -213,6 +291,7 @@ function Editor({ desk, flow }: FormProps) {
     <>
       <Location desk={desk} flow={flow} />
       {flow !== "shell" && flow !== "img" && <Agents desk={desk} flow={flow} />}
+      {flow === "chestrator" && <AllowedProfiles desk={desk} />}
       <textarea
         name="text"
         rows={3}

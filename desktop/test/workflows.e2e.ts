@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import type { Page } from "playwright-core";
 
+import type { OrchestrateRequest } from "../../src/types.ts";
 import { tempHome } from "../../test/fake-driver.ts";
 import { withDesk } from "./harness.ts";
 
@@ -96,6 +97,70 @@ test("launch a coordinator from workflows and inspect mixed image results", asyn
     await results.getByText("/studio/apples.png").waitFor();
     await results.getByText(/out of credits/).waitFor();
     expect(await results.getByRole("button", { name: "reveal" }).isVisible()).toBe(true);
+  });
+}, 15000);
+
+test("panchestrator picks its coordinator, allowed profiles and agent count", async () => {
+  await withDesk(async (page, pan) => {
+    const requests: OrchestrateRequest[] = [];
+    const orchestrate = pan.orchestrate.bind(pan);
+    pan.orchestrate = async (request, onOpening) => {
+      requests.push(request);
+      return orchestrate(request, onOpening);
+    };
+    await page.getByRole("button", { name: "workflows", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "panchestrator" }).click();
+    const coordinator = dialog.getByRole("group", { name: "panchestrator" });
+    const allowed = dialog.getByRole("group", { name: "allowed profiles" });
+    expect(await coordinator.getByLabel("claude").isChecked()).toBe(true);
+    for (const id of ["claude", "codex", "agy", "work"]) {
+      expect(await allowed.getByLabel(id).isChecked()).toBe(true);
+    }
+    await coordinator.getByLabel("codex").check();
+    await allowed.getByLabel("agy").uncheck();
+    const count = dialog.getByLabel("max agents");
+    const more = dialog.getByRole("button", { name: "+", exact: true });
+    const fewer = dialog.getByRole("button", { name: "-", exact: true });
+    await more.click();
+    expect(await count.inputValue()).toBe("5");
+    await fewer.click();
+    expect(await count.inputValue()).toBe("4");
+    await count.fill("1");
+    await fewer.click();
+    expect(await count.inputValue()).toBe("1");
+    await more.click();
+    await dialog.getByLabel("permissions").selectOption("auto");
+    for (const id of ["claude", "codex", "work"]) {
+      await allowed.getByLabel(id).uncheck();
+    }
+    await dialog.getByRole("textbox", { name: "task" }).fill("prune the hedges");
+    await dialog.getByRole("button", { name: "launch" }).click();
+    await dialog.getByText("select an allowed profile").waitFor();
+    expect(requests).toHaveLength(0);
+    await allowed.getByLabel("claude").check();
+    await allowed.getByLabel("work").check();
+    await dialog.getByRole("button", { name: "launch" }).click();
+    await page.getByRole("heading", { level: 1, name: "prune the hedges" }).waitFor();
+    expect(requests).toMatchObject([
+      { profile: "codex", allowedProfiles: ["claude", "work"], maxAgents: 2, permissions: "auto" },
+    ]);
+  });
+}, 15000);
+
+test("panchestrator pre-checks the configured allowed profiles", async () => {
+  await withDesk(async (page, pan) => {
+    pan.config.panchestrator.allowedProfiles = ["codex", "work"];
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "workflows", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "panchestrator" }).click();
+    const allowed = dialog.getByRole("group", { name: "allowed profiles" });
+    const checked = await Promise.all(
+      ["claude", "codex", "agy", "work"].map(async (id) => allowed.getByLabel(id).isChecked()),
+    );
+    expect(checked).toEqual([false, true, false, true]);
   });
 }, 15000);
 

@@ -126,7 +126,12 @@
   color: var(--dim);
 }
 .wf-options input {
-  width: 7ch;
+  width: 6ch;
+  text-align: center;
+  appearance: textfield;
+}
+.wf-options input::-webkit-inner-spin-button {
+  appearance: none;
 }
 .wf-actions {
   justify-content: space-between;
