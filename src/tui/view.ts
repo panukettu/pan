@@ -522,7 +522,7 @@ function usageNote(report: UsageReport) {
 
 type ProviderMap = Map<string, ProviderId>;
 
-function sourceColor(source: string, providers?: ProviderMap) {
+export function sourceColor(source: string, providers?: ProviderMap) {
   const provider = providers?.get(source) ?? (isProvider(source) ? source : undefined);
   return provider ? PROVIDER_COLOR[provider] : null;
 }

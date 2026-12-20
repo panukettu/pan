@@ -25,7 +25,7 @@ export type HostRow = { [K in keyof HostSettings]: HostSetting<K> }[keyof HostSe
 const DEFAULT = "default";
 export const LIST_REFRESHES = [0, 5000, 10_000, 30_000, 60_000];
 const TRANSCRIPT_CHARS = [24_000, 48_000, 96_000, 192_000, 384_000];
-const MAX_AGENTS = [1, 2, 3, 4, 6, 8];
+const MAX_AGENTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 /** The counts, `value` among them. */
 export function counts(list: number[], value: number) {

@@ -124,13 +124,17 @@ import {
   sessionOffer,
   setSessions,
   setTimeline,
+  launchAllowedProfiles,
   launchMaxAgents,
+  launchProfile,
   shownPermissions,
   NEXT_USAGE_VIEW,
   stepMaxAgents,
+  stepOrchestrateProfile,
   swapOrchestrateDraft,
   targets,
   expandAncestors,
+  toggleAllowedProfile,
   toggleChildren,
   toggleGroupMarks,
   type TuiInit,
@@ -1455,9 +1459,9 @@ export class TuiApp {
   }
 
   private globalAction(key: KeyEvent, option: string) {
-    const step = this.maxAgentStep(key);
-    if (step) {
-      return step;
+    const launch = this.launchAction(key);
+    if (launch) {
+      return launch;
     }
     if (key.ctrl) {
       return this.ctrlActions[key.name];
@@ -1468,12 +1472,22 @@ export class TuiApp {
     return this.optionActions[option];
   }
 
-  /** In orchestrate mode only; a ctrl+opt+shift+cmd hyper key carries meta. */
-  private maxAgentStep(key: KeyEvent) {
+  private launchAction(key: KeyEvent) {
     if (this.state.focus !== "orchestrate" || !(key.meta || key.hyper)) {
       return undefined;
     }
-    return this.maxAgentActions[key.name];
+    if (key.meta && !key.ctrl && /^[1-9]$/u.test(key.name)) {
+      return () => this.toggleWorker(Number(key.name) - 1);
+    }
+    return this.launchSteps[key.name];
+  }
+
+  private toggleWorker(index: number) {
+    if (this.state.profiles[index]) {
+      this.state.notice = toggleAllowedProfile(this.state, index)
+        ? ""
+        : "at least one profile must stay allowed";
+    }
   }
 
   private readonly ctrlActions: Actions = {
@@ -1535,8 +1549,9 @@ export class TuiApp {
     }
   }
 
-  /** opt+↑↓ (hyper+↑↓ where opt+arrows are taken) step the launch's maxAgents. */
-  private readonly maxAgentActions: Actions = {
+  private readonly launchSteps: Actions = {
+    left: () => stepOrchestrateProfile(this.state, -1),
+    right: () => stepOrchestrateProfile(this.state, 1),
     up: () => stepMaxAgents(this.state, 1),
     down: () => stepMaxAgents(this.state, -1),
   };
@@ -1675,6 +1690,9 @@ export class TuiApp {
     if (this.state.settings) {
       return this.onSettingsKey(key, this.state.settings);
     }
+    if (this.state.orchestratePick !== null) {
+      return this.onWorkerKey(key, this.state.orchestratePick);
+    }
     if (key.name === "escape" && this.escape()) {
       key.preventDefault();
       return undefined;
@@ -1686,6 +1704,26 @@ export class TuiApp {
       return this.setFocus("composer");
     }
     return this.onListKey(key);
+  }
+
+  private onWorkerKey(key: KeyEvent, index: number) {
+    key.preventDefault();
+    const { profiles } = this.state;
+    const name = keyName(key);
+    if (["tab", "return", "kpenter", "linefeed", "escape"].includes(name)) {
+      return this.setFocus("orchestrate");
+    }
+    if (name === "space") {
+      this.toggleWorker(index);
+    } else if (name === "a") {
+      this.state.orchestrateAllowedProfiles = profiles;
+      this.state.notice = "";
+    } else if (name === "left" || name === "h") {
+      this.state.orchestratePick = (index + profiles.length - 1) % profiles.length;
+    } else if (name === "right" || name === "l") {
+      this.state.orchestratePick = (index + 1) % profiles.length;
+    }
+    this.scheduleRedraw();
   }
 
   /**
@@ -1716,13 +1754,22 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
+  private pickWorkers() {
+    if (!this.state.profiles.length || this.state.enhanced || selectedPrompt(this.state)) {
+      return;
+    }
+    this.state.orchestratePick = 0;
+    this.w.composer.blur();
+    this.scheduleRedraw();
+  }
+
   private complete() {
+    if (this.state.focus === "orchestrate") {
+      return this.pickWorkers();
+    }
     const draft = this.w.composer.plainText;
     if (!draft) {
       this.setFocus("list");
-      return;
-    }
-    if (this.state.focus === "orchestrate") {
       return;
     }
     const completed = completeSlash(draft, sessionOffer(this.state));
@@ -2258,6 +2305,8 @@ export class TuiApp {
     return this.client.orchestrate({
       cwd: this.state.cwd,
       text,
+      profile: launchProfile(this.state),
+      ...(this.state.profiles.length ? { allowedProfiles: launchAllowedProfiles(this.state) } : {}),
       permissions: shownPermissions(this.state),
       maxAgents: launchMaxAgents(this.state),
       ...images,
@@ -2267,6 +2316,11 @@ export class TuiApp {
   private recordOrchestrateLaunch(session: SessionInfo, text: string) {
     this.state.images = [];
     this.state.orchestrateDraft = "";
+    this.state.orchestratePick = null;
+    this.state.orchestrateAllowedProfiles = null;
+    this.state.orchestrateProfile = null;
+    this.state.orchestrateMaxAgents = null;
+    this.state.orchestratePermissions = null;
     this.state.marked.clear();
     remember(this.state.history, text);
     this.state.expandedParents.add(session.id);
@@ -2575,6 +2629,17 @@ export class TuiApp {
   private setFocus(focus: Focus) {
     this.closeSearch();
     this.state.timelinePanel = null;
+    this.state.orchestratePick = null;
+    this.switchDraftFocus(focus);
+    if (focus !== "list") {
+      this.w.composer.focus();
+    } else {
+      this.w.composer.blur();
+    }
+    this.scheduleRedraw();
+  }
+
+  private switchDraftFocus(focus: Focus) {
     const prev = this.state.focus;
     this.state.focus = focus;
     if (prev !== focus && (prev === "orchestrate" || focus === "orchestrate")) {
@@ -2585,12 +2650,6 @@ export class TuiApp {
         this.syncSessionGit();
       }
     }
-    if (focus === "composer" || focus === "orchestrate") {
-      this.w.composer.focus();
-    } else {
-      this.w.composer.blur();
-    }
-    this.scheduleRedraw();
   }
 
   private scheduleRedraw() {

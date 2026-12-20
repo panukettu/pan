@@ -11,12 +11,13 @@ import {
   twoDigits,
 } from "../shared/format.ts";
 import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.ts";
-import { type Row, widthOf } from "./bars.ts";
+import { coordinatorLabel, type Row, widthOf } from "./bars.ts";
 import type { Layout } from "./layout.ts";
 import {
   composerCwd,
   composerGit,
   type ListView,
+  launchAllowedProfiles,
   launchMaxAgents,
   shownPermissions,
   totalGroups,
@@ -161,10 +162,9 @@ export function targetSession(state: TuiState) {
 }
 
 function orchestrateSummary(state: TuiState) {
-  const config = state.panchestrator;
-  const who = config.model ? `${config.profile}/${modelName(config.model)}` : config.profile;
-  const effort = config.effort ? `@${config.effort}` : "";
-  return `panchestrator · ${who}${effort} · max ${launchMaxAgents(state)}`;
+  const allowed = launchAllowedProfiles(state);
+  const subset = allowed.length < state.profiles.length ? ` · allow ${allowed.join(", ")}` : "";
+  return `panchestrator · ${coordinatorLabel(state)} · max ${launchMaxAgents(state)}${subset}`;
 }
 
 /** The selected session's profile in its provider's color, leading the line. */
@@ -233,7 +233,7 @@ export function targetSegment(state: TuiState, width: number): Segment {
 
 function infoStatus(state: TuiState, now: number) {
   if (state.focus === "orchestrate") {
-    return "opt+p / esc cancel";
+    return state.orchestratePick === null ? "opt+p / esc cancel" : "tab / enter / esc done";
   }
   const session = targetSession(state);
   return session ? stateText(state, session, now) : "";
@@ -346,7 +346,7 @@ export function listHeadBorder(state: TuiState, width: number, active: Tone | nu
   return borderLine([title, ...launch], width, active ?? TONE.faint, TOP);
 }
 
-type Mode = ListView | "composer" | "orchestrate" | "history" | "find" | "timeline";
+type Mode = ListView | "composer" | "orchestrate" | "workers" | "history" | "find" | "timeline";
 
 /** Key hints, most useful first: a narrow line keeps the first ones; `?` lists every key. */
 const KEYS: Record<Mode, string[]> = {
@@ -377,7 +377,15 @@ const KEYS: Record<Mode, string[]> = {
   timeline: ["enter toggle", "esc close", "e tools", "↑↓ steps", "pgup/pgdn page", "end latest"],
   history: ["enter edit", "esc cancel", "↑↓ matches", "ctrl+r older"],
   find: ["enter older", "esc close", "↑↓ matches"],
-  orchestrate: ["enter launch", "shift+tab perm", "opt+↑↓ max", "opt+p / esc cancel"],
+  orchestrate: [
+    "enter launch",
+    "tab allow",
+    "opt+←→ coordinator",
+    "opt+↑↓ max",
+    "shift+tab perm",
+    "opt+p / esc cancel",
+  ],
+  workers: ["space toggle", "tab done", "←→ move", "a all", "opt+1…9 toggle"],
 };
 
 /** Lower ranks win the room on a narrow line: the session's group, the top hints, the permission mode, the other hints. */
@@ -455,7 +463,7 @@ function modeOf(state: TuiState): Mode {
     return "timeline";
   }
   if (state.focus === "orchestrate") {
-    return "orchestrate";
+    return state.orchestratePick === null ? "orchestrate" : "workers";
   }
   return state.focus === "composer" ? "composer" : state.view;
 }

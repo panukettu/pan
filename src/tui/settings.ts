@@ -100,9 +100,14 @@ function stepped<K extends keyof Settings>(
   return patch;
 }
 
-/** The change that steps the cursor row's value `delta` choices on, around, and what it leaves invalid. */
+/** The change to the selected value and any settings it leaves invalid. */
 export function steppedSetting(panel: SettingsPanel, delta: number): Partial<Settings> {
   const row = ROWS[panel.row];
+  if (row?.key === "panchestrator.maxAgents") {
+    const current = panel.values[row.key];
+    const next = Math.max(1, current + delta);
+    return next === current ? {} : { [row.key]: next };
+  }
   const patch = row ? stepped(row, panel, delta) : {};
   return { ...patch, ...dependentSettings(panel, patch) };
 }

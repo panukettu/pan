@@ -2642,6 +2642,86 @@ describe("transcript", () => {
     await r.until((f) => f.includes("session draft"), "original session draft preserved");
   });
 
+  test("opt+p changes coordinator and workers independently and sends the displayed launch options", async () => {
+    const calls: unknown[] = [];
+    const r = await rig(150, { wrap: recordingOrchestrate(calls) });
+    const input = r.t.mockInput;
+    input.pressKey("p", { meta: true });
+    const first = await r.until((f) => f.includes("◈ panchestrator"), "launch mode");
+    expect(first).toMatch(/panchestrator .*claude.*opt\+←→.*max 4.*opt\+↑↓.*perm ask.*shift\+tab/u);
+    expect(first).toMatch(/allow .*\[✓\] claude +\[✓\] codex +\[✓\] agy.*tab allow/u);
+    input.pressArrow("left", { meta: true });
+    await r.until((f) => infoRow(f).includes("· agy ·"), "previous coordinator");
+    input.pressArrow("right", { hyper: true });
+    await r.until((f) => infoRow(f).includes("· claude ·"), "hyper next");
+    input.pressArrow("right", { meta: true });
+    input.pressArrow("up", { meta: true });
+    input.pressTab({ shift: true });
+    input.pressKey("1", { meta: true });
+    const changed = await r.until((f) => f.includes("[ ] claude"), "direct toggle");
+    expect(infoRow(changed)).toContain("codex · max 5 · allow codex, agy");
+    expect(changed).toContain("perm auto");
+    await input.typeText("review @${[]");
+    input.pressTab();
+    input.pressArrow("right");
+    input.pressKey(" ");
+    const picked = await r.until((f) => f.includes("[ ] codex"), "worker deselected");
+    expect(picked).toContain("←→ move · space toggle · a all · tab done");
+    expect(statusRow(picked)).not.toContain("enter launch");
+    input.pressEnter();
+    await r.until((f) => statusRow(f).includes("enter launch"), "back to draft");
+    expect(calls).toHaveLength(0);
+    input.pressEnter();
+    await r.until((f) => f.includes("panchestrator started"), "launch");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      text: "review @${[]",
+      profile: "codex",
+      allowedProfiles: ["agy"],
+      maxAgents: 5,
+      permissions: "auto",
+    });
+    input.pressKey("π");
+    const next = await r.until((f) => f.includes("tab allow"), "next launch");
+    expect(next).toMatch(/panchestrator claude .*max 4 .*perm ask/u);
+    expect(next).toMatch(/\[✓\] claude +\[✓\] codex +\[✓\] agy/u);
+  });
+
+  test("the allow strip protects the last worker, restores all and returns to the composer", async () => {
+    const r = await rig(120);
+    const input = r.t.mockInput;
+    input.pressKey("π");
+    input.pressTab();
+    await r.until((f) => f.includes("space toggle"), "worker picker on an empty draft");
+    input.pressArrow("left");
+    input.pressKey(" ");
+    await r.until((f) => f.includes("[ ] agy"), "wrapped left");
+    input.pressKey("h");
+    input.pressKey(" ");
+    input.pressKey("l");
+    input.pressArrow("right");
+    input.pressKey(" ");
+    const guarded = await r.until(
+      (f) => f.includes("at least one profile must stay allowed"),
+      "last worker",
+    );
+    expect(guarded).toMatch(/\[✓\] claude +\[ \] codex +\[ \] agy/u);
+    input.pressKey("a");
+    const restored = await r.until((f) => f.includes("[✓] codex"), "all workers");
+    expect(restored).toContain("[✓] agy");
+    expect(restored).not.toContain("must stay allowed");
+    expect(infoRow(restored)).not.toContain("· allow");
+    input.pressTab();
+    await r.until((f) => statusRow(f).includes("enter launch"), "tab returns");
+    input.pressTab();
+    input.pressEscape();
+    await r.until((f) => statusRow(f).includes("enter launch"), "esc returns");
+    await input.typeText("draft");
+    await r.until((f) => f.includes("◈ draft"), "typing after esc");
+    input.pressEscape();
+    await r.until((f) => statusRow(f).includes("enter write"), "esc leaves");
+  });
+
   test("in panchestrator mode opt+↑↓ and hyper+↑↓ step the launch's max agents down to 1; opt+p still leaves", async () => {
     const calls: unknown[] = [];
     const r = await rig(120, { wrap: recordingOrchestrate(calls) });
@@ -2906,27 +2986,28 @@ test("/settings changes the composer's style live, the host's worktree mode, and
   await r.until((f) => f.includes("› after"), "the new composer takes typing");
 });
 
+async function pickSetting(r: Rig, downs: number, shown: string) {
+  for (let i = 0; i < downs; i += 1) r.t.mockInput.pressArrow("down");
+  r.t.mockInput.pressArrow("right");
+  await r.until((f) => f.includes(`‹ ${shown} ›`), shown);
+}
+
 test("/settings rows for the host's defaults take effect in the running host and the TUI", async () => {
   const r = await rig(120, { height: 38 });
-  const pick = async (downs: number, shown: string) => {
-    for (let i = 0; i < downs; i++) r.t.mockInput.pressArrow("down");
-    r.t.mockInput.pressArrow("right");
-    await r.until((f) => f.includes(`‹ ${shown} ›`), shown);
-  };
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
-  await pick(2, "0");
-  await pick(3, "auto");
-  await pick(1, "agy");
-  await pick(1, "24000");
-  await pick(1, "48000");
-  await pick(1, "agy");
-  await pick(1, "1:1");
-  await pick(1, "zai");
-  await pick(4, "ask");
-  await pick(1, "6");
+  await pickSetting(r, 2, "0");
+  await pickSetting(r, 3, "auto");
+  await pickSetting(r, 1, "agy");
+  await pickSetting(r, 1, "24000");
+  await pickSetting(r, 1, "48000");
+  await pickSetting(r, 1, "agy");
+  await pickSetting(r, 1, "1:1");
+  await pickSetting(r, 1, "zai");
+  await pickSetting(r, 4, "ask");
+  await pickSetting(r, 1, "5");
   expect(r.pan.config).toMatchObject({
     permissions: "auto",
     askProfile: "agy",
@@ -2934,7 +3015,7 @@ test("/settings rows for the host's defaults take effect in the running host and
     consultChars: 48_000,
     img: { provider: "agy", model: "x", aspectRatio: "1:1" },
     web: { provider: "zai" },
-    panchestrator: { profile: "claude", permissions: "ask", maxAgents: 6, worktree: "worktree" },
+    panchestrator: { profile: "claude", permissions: "ask", maxAgents: 5, worktree: "worktree" },
   });
   expect(r.patches).toEqual([
     { listRefreshMs: 0 },
@@ -2946,12 +3027,30 @@ test("/settings rows for the host's defaults take effect in the running host and
     { "img.aspectRatio": "1:1" },
     { "web.provider": "zai" },
     { "panchestrator.permissions": "ask" },
-    { "panchestrator.maxAgents": 6 },
+    { "panchestrator.maxAgents": 5 },
   ]);
   r.t.mockInput.pressEscape();
   await r.until((f) => !f.includes("panchestrator.worktree"), "the panel closed");
   r.t.mockInput.pressKey("p", { meta: true });
-  await r.until((f) => f.includes(" panchestrator ") && f.includes("max 6"), "the launch's max");
+  await r.until((f) => f.includes(" panchestrator ") && f.includes("max 5"), "the launch's max");
+});
+
+test("/settings max agents steps by one in both directions and stops at one", async () => {
+  const r = await rig(100, { height: 38 });
+  const input = r.t.mockInput;
+  input.pressKey("/");
+  await input.typeText("settings");
+  input.pressEnter();
+  await r.until((f) => f.includes("panchestrator.maxAgents"), "the panel");
+  await pickSetting(r, 16, "5");
+  await pickSetting(r, 0, "6");
+  for (const count of [5, 4, 3, 2, 1]) {
+    input.pressArrow("left");
+    await r.until((f) => f.includes(`‹ ${count} ›`), `max ${count}`);
+  }
+  input.pressArrow("left");
+  expect(await r.frame()).toMatch(/› panchestrator\.maxAgents +‹ 1 ›/u);
+  expect(r.patches).toHaveLength(7);
 });
 
 test("/settings in a small terminal: each row is one line and the picked one stays in view, the title at the top", async () => {

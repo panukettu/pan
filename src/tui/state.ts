@@ -7,6 +7,7 @@ import {
   rootsOf,
   sessionMatches,
 } from "../shared/filter.ts";
+import { expandAll } from "../shared/modes.ts";
 import type {
   AmphetamineState,
   AskResult,
@@ -190,6 +191,9 @@ export interface TuiState {
   orchestrateDraft: string;
   /** unsent text kept while opt+p is open when no single session owns the draft (marked / none) */
   unownedDraft: string;
+  orchestrateProfile: string | null;
+  orchestrateAllowedProfiles: string[] | null;
+  orchestratePick: number | null;
   /** per-run permission override in opt+p mode; null inherits panchestrator.permissions / permissions */
   orchestratePermissions: PermissionMode | null;
   /** per-run maxAgents override in opt+p mode; null inherits panchestrator.maxAgents */
@@ -245,6 +249,9 @@ function initialCollections() {
     unconfirmed: new Set<string>(),
     orchestrateDraft: "",
     unownedDraft: "",
+    orchestrateProfile: null,
+    orchestrateAllowedProfiles: null,
+    orchestratePick: null,
     orchestratePermissions: null,
     orchestrateMaxAgents: null,
     handymanBusy: 0,
@@ -1245,6 +1252,41 @@ export function shownPermissions(state: TuiState) {
   }
   const session = state.sessions.find((s) => s.id === state.selected);
   return session?.permissions ?? state.permissions;
+}
+
+export function launchProfile(state: TuiState) {
+  return state.orchestrateProfile ?? state.panchestrator.profile;
+}
+
+export function launchAllowedProfiles(state: TuiState) {
+  const { allowedProfiles } = state.panchestrator;
+  return (
+    state.orchestrateAllowedProfiles ??
+    (allowedProfiles ? expandAll(allowedProfiles) : state.profiles)
+  );
+}
+
+export function stepOrchestrateProfile(state: TuiState, delta: number) {
+  const { profiles } = state;
+  if (profiles.length === 0) {
+    return;
+  }
+  const at = profiles.indexOf(launchProfile(state));
+  const next = (at + delta + profiles.length) % profiles.length;
+  state.orchestrateProfile = profiles[next] ?? null;
+}
+
+export function toggleAllowedProfile(state: TuiState, index: number) {
+  const allowed = launchAllowedProfiles(state);
+  const next = state.profiles.filter((id, i) => {
+    const enabled = allowed.includes(id);
+    return i === index ? !enabled : enabled;
+  });
+  if (next.length === 0) {
+    return false;
+  }
+  state.orchestrateAllowedProfiles = next;
+  return true;
 }
 
 /** The maxAgents the next opt+p launch takes. */

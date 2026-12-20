@@ -131,10 +131,7 @@ const COMPOSER_HELP: HelpRow[] = [
   ["ctrl+r", "search sent lines, ctrl+r / ↑ older, ↓ newer, enter edit, esc cancel"],
   ["opt+a", "select the whole draft: opt+c copies it, backspace clears it"],
   ["shift+opt+e", "enhance drafted prompt with handyman (ctrl+y keep, ctrl+n undo)"],
-  [
-    "opt+p",
-    "toggle panchestrator launch mode (enter launches, shift+tab perm, opt+↑↓ / hyper+↑↓ max agents, esc cancels)",
-  ],
+  ["opt+p", "toggle panchestrator launch mode"],
   ["/", "pan's commands, then the session's own (//name: only its own); tab completes"],
   [
     "!command",
@@ -144,6 +141,16 @@ const COMPOSER_HELP: HelpRow[] = [
     "folders",
     "the composer bar: the selected session's; the list's top border: where new sessions start",
   ],
+];
+
+const ORCHESTRATE_HELP: HelpRow[] = [
+  ["enter  esc", "launch / cancel"],
+  ["opt+←→  hyper+←→", "choose the coordinator profile"],
+  ["opt+↑↓  hyper+↑↓", "raise / lower max agents by one"],
+  ["shift+tab", "cycle launch permissions"],
+  ["opt+1…9", "toggle a worker profile by position (when sent as meta)"],
+  ["tab", "pick allowed workers with ←→ or h/l, space toggles, a allows all"],
+  ["tab  enter  esc", "return from the worker list to the draft"],
 ];
 
 const PROMPT_HELP: HelpRow[] = [
@@ -160,6 +167,7 @@ const HELP = [
   "pan · keys and commands (esc or ? closes this)",
   helpSection("List", LIST_HELP),
   helpSection("Composer (the info line above it names where enter sends)", COMPOSER_HELP),
+  helpSection("Panchestrator (opt+p)", ORCHESTRATE_HELP),
   `Commands\n${commandHelp()}`,
   helpSection("Prompts (the selected session's, above the composer)", PROMPT_HELP),
 ].join("\n\n");

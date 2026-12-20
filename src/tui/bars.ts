@@ -3,12 +3,16 @@ import nodePath from "node:path";
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { cells, clipCells, wrapCells } from "../native/cells.ts";
-import { PROVIDER_COLOR } from "../shared/format.ts";
+import { PROVIDER_COLOR, modelName } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
 import type { PendingPrompt } from "../types.ts";
 import { wrappedMarkdownRows } from "./md.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
+  launchAllowedProfiles,
+  launchMaxAgents,
+  launchProfile,
+  shownPermissions,
   selectedPrompt,
   sessionLabel,
   type Answer,
@@ -21,7 +25,7 @@ import {
   waitingIds,
 } from "./state.ts";
 import { TONE, type Tone, chunk, clipRow, over, painted } from "./theme.ts";
-import { spinner } from "./view.ts";
+import { sourceColor, spinner } from "./view.ts";
 
 /** One terminal row of chunks, no newline. */
 export type Row = TextChunk[];
@@ -405,10 +409,74 @@ function enhanceBlock(state: TuiState, width: number): Row[] {
   return [head, ...options].map((row) => [TONE.cyan.fg(RAIL), ...tinted(row, inner)]);
 }
 
-/**
- * Above the composer: the enhanced-prompt panel, the selected session's prompt, the last `!command` or /ask answer,
- * slash command hints while composing, who else waits.
- */
+export function coordinatorLabel(state: TuiState) {
+  const profile = launchProfile(state);
+  const config = state.panchestrator;
+  if (profile !== config.profile) {
+    return profile;
+  }
+  const model = config.model ? `/${modelName(config.model)}` : "";
+  const effort = config.effort ? `@${config.effort}` : "";
+  return profile + model + effort;
+}
+
+function profileChunk(state: TuiState, profile: string, text: string) {
+  const color = sourceColor(profile, state.profileProviders);
+  return color ? painted(text, color) : TONE.cream.fg(text);
+}
+
+function launchRow(state: TuiState, width: number): Row {
+  const max = chunk(`  max ${launchMaxAgents(state)}`);
+  const perm = chunk(`  perm ${shownPermissions(state)}`);
+  const room = width - widthOf([max, perm]);
+  const coordinator = launchProfile(state);
+  const title = room >= cells(`panchestrator ${coordinator}`) ? "panchestrator " : "◈ ";
+  const label = TONE.orange.fg(bold(title));
+  const name = clipCells(coordinatorLabel(state), room - cells(title));
+  const profile = profileChunk(state, coordinator, name);
+  const row = [
+    label,
+    profile,
+    TONE.subtle.fg(" opt+←→"),
+    max,
+    TONE.subtle.fg(" opt+↑↓"),
+    perm,
+    TONE.subtle.fg(" shift+tab"),
+  ];
+  return widthOf(row) <= width ? row : clipRow([label, profile, max, perm], width);
+}
+
+function workerRow(state: TuiState, width: number): Row {
+  const allowed = launchAllowedProfiles(state);
+  const pick = state.orchestratePick;
+  const chips = state.profiles.map((profile, i) => {
+    const chip = allowed.includes(profile)
+      ? profileChunk(state, profile, `[✓] ${profile}`)
+      : TONE.subtle.fg(`[ ] ${profile}`);
+    return i === pick ? TONE.select.bg(bold(chip)) : chip;
+  });
+  const label = "allow  ";
+  const hint = pick === null ? "tab allow" : "←→ move · space toggle · a all · tab done";
+  const room = width - cells(label);
+  const pages = wrap(
+    chips.map((chip) => [chip]),
+    room,
+  );
+  const cursor = chips[pick ?? 0];
+  const page = pages.find((row) => cursor && row.includes(cursor)) ?? [];
+  const keys = widthOf(page) + cells(GAP + hint) <= room ? GAP + hint : "";
+  return clipRow([TONE.orange.fg(label), ...page, TONE.subtle.fg(keys)], width);
+}
+
+function composerHints(state: TuiState, width: number, spare: number, active: number) {
+  if (state.focus === "orchestrate" && !active) {
+    return [launchRow(state, width), workerRow(state, width)];
+  }
+  return state.focus === "composer"
+    ? slashRows(state, width).slice(0, Math.max(0, spare - active))
+    : [];
+}
+
 export function promptBar(state: TuiState, room: BarRoom) {
   // right above the composer: who else waits, then what the next message carries
   const foot = [...elsewhereRows(state, room.width), ...imageRows(state, room.width)];
@@ -416,8 +484,7 @@ export function promptBar(state: TuiState, room: BarRoom) {
   const enhance = enhanceBlock(state, room.width);
   const prompt = enhance.length > 0 ? [] : promptBlock(state, room.width, rows);
   const active = enhance.length > 0 ? enhance : prompt;
-  const slash = state.focus === "composer" ? slashRows(state, room.width) : [];
-  const hints = slash.slice(0, Math.max(0, room.spare - active.length - foot.length));
+  const hints = composerHints(state, room.width, room.spare - foot.length, active.length);
   // A shell run or an answer waits until dismissed, so it takes the rows the hints leave.
   const block = active.length > 0 ? active : heldBlock(state, room.width, rows - hints.length);
   const limit = Math.min(room.most, Math.max(room.rows, block.length + hints.length + foot.length));
@@ -426,15 +493,8 @@ export function promptBar(state: TuiState, room: BarRoom) {
   return { content: new StyledText(chunks), lines: shown.length };
 }
 
-/** Only with nothing to write to (or in orchestrate mode): the info line names the target, the status line the keys. */
 export function composerPlaceholder(state: TuiState, width: number) {
-  if (state.focus === "orchestrate") {
-    return clipCells(
-      "describe the task to orchestrate — enter launches, shift+tab perm, esc cancels",
-      width,
-    );
-  }
-  if (state.selected || state.marked.size > 0) {
+  if (state.focus === "orchestrate" || state.selected || state.marked.size > 0) {
     return "";
   }
   return clipCells("/new claude,codex,agy PROMPT starts sessions here — /help", width);

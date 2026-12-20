@@ -254,6 +254,15 @@ describe("/settings steps", () => {
     expect(steppedSetting(panel(11, {}), 1)).toEqual({ "web.provider": "zai" });
     expect(steppedSetting(panel(15, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
   });
+
+  test("max agents continues beyond the preset list without wrapping or skipping values", () => {
+    const key = "panchestrator.maxAgents";
+    const current = panel(16, {});
+    current.values = { ...values, [key]: 12 };
+    expect(steppedSetting(current, 1)).toEqual({ [key]: 13 });
+    current.values = { ...values, [key]: 20 };
+    expect(steppedSetting(current, -1)).toEqual({ [key]: 19 });
+  });
 });
 
 describe("shell panel", () => {
@@ -1387,6 +1396,49 @@ describe("panchestrator TUI and live session status", () => {
       );
       expect(header?.bg).toEqual(RGBA.fromHex("#392a1b"));
       expect(Boolean((header?.attributes ?? 0) & TextAttributes.BOLD)).toBe(phase !== "idle");
+    }
+  });
+
+  test("the launch bar expands all and only shows the configured model and effort for its coordinator", () => {
+    const state = stateWith("a", []);
+    state.focus = "orchestrate";
+    state.profiles = ["claude", "codex", "agy", "local"];
+    state.profileProviders.set("local", "codex");
+    state.panchestrator = {
+      ...PANCHESTRATOR,
+      allowedProfiles: ["all"],
+      model: "opus",
+      effort: "high",
+    };
+    const room = { width: 120, rows: 4, spare: 4, most: 4 };
+    const bar = promptBar(state, room);
+    expect(bar.lines).toBe(2);
+    expect(plain(bar.content)).toContain("claude/opus@high");
+    expect(plain(bar.content)).toMatch(/\[✓\] claude +\[✓\] codex +\[✓\] agy +\[ \] local/u);
+    state.orchestrateProfile = "local";
+    const changed = promptBar(state, room).content;
+    expect(plain(changed)).not.toMatch(/opus|high/u);
+    expect(changed.chunks.find((c) => c.text === "local")?.fg).toEqual(
+      RGBA.fromHex(PROVIDER_COLOR.codex),
+    );
+    const info = plain(infoBorder(state, layoutFor(140), TONE.orange));
+    expect(info).toContain("panchestrator · local · max 4 · allow claude, codex, agy");
+    state.prompts = [prompt("a")];
+    expect(plain(promptBar(state, room).content)).not.toContain("panchestrator");
+  });
+
+  test("a narrow allow strip keeps the focused worker visible in its provider color", () => {
+    const state = stateWith(null, []);
+    state.focus = "orchestrate";
+    state.profiles = ["claude", "codex", "agy"];
+    state.orchestratePick = 2;
+    const width = 28;
+    const { content } = promptBar(state, { ...TALL, width });
+    const selected = content.chunks.find((c) => c.text === "[✓] agy");
+    expect(selected?.bg).toEqual(TONE.select.color);
+    expect(selected?.fg).toEqual(RGBA.fromHex(PROVIDER_COLOR.agy));
+    for (const row of plain(content).split("\n")) {
+      expect(cells(row)).toBeLessThanOrEqual(width);
     }
   });
 
