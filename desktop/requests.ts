@@ -36,6 +36,7 @@ function actions(request: Requests) {
     webSearch: async (input) => request.webSearch(input, noDeadline),
     webReader: async (input) => request.webReader(input, noDeadline),
     pruneWorktrees: async () => request.pruneWorktrees(undefined, noDeadline),
+    applyUpdate: async (input) => request.applyUpdate(input, noDeadline),
     interrupt: async (...args) => request.interrupt(args, noDeadline),
   } satisfies Partial<DesktopApi>;
 }
@@ -64,5 +65,6 @@ export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"
     catalog: async () => request.catalog(),
     pending: async () => request.pending(),
     version: async () => request.version(),
+    checkUpdates: async () => request.checkUpdates(undefined, { maxRequestTime: 60_000 }),
   };
 }

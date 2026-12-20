@@ -2,6 +2,7 @@ import type { RPCSchema } from "electrobun";
 
 import type { PanApi, PanClient, PanEvent, PendingPrompt } from "../src/client/client.ts";
 import type { Command, KeyFile, SaveKeys } from "./keys.ts";
+import type { UpdateSnapshot, UpdateTarget } from "./updater.ts";
 
 export interface Attachment {
   name: string;
@@ -19,6 +20,8 @@ interface Native {
   openLink: (url: string) => Promise<void>;
   reveal: (path: string) => Promise<void>;
   openTarget: (target: OpenTarget) => Promise<void>;
+  checkUpdates: () => Promise<UpdateSnapshot>;
+  applyUpdate: (target: UpdateTarget) => Promise<UpdateSnapshot>;
 }
 type Actions = Omit<PanApi, "wait" | "terminal" | "mcpTools" | "mcpCall"> & Native;
 export type DesktopApi = Actions & Pick<PanClient, "subscribe">;

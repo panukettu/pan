@@ -6,6 +6,7 @@ import Electrobun, {
   BrowserView,
   BrowserWindow,
   Dock,
+  Updater,
   Utils,
 } from "electrobun/main";
 
@@ -24,6 +25,7 @@ import { keyStore } from "./keyfile.ts";
 import { isCommand } from "./keys.ts";
 import { openSource, openTarget, saveImage } from "./native.ts";
 import { Notifications } from "./notifications.ts";
+import { createUpdater, systemDeps, type UpdateTarget } from "./updater.ts";
 import { rememberFrame, windowFrame } from "./window-frame.ts";
 
 const home = process.env["PAN_HOME"] ?? path.join(homedir(), ".pan");
@@ -85,6 +87,29 @@ async function mcpServers(patch?: McpServersPatch) {
   return next;
 }
 
+let afterDrain: () => void = Utils.quit;
+const updater = createUpdater({
+  ...systemDeps(home),
+  native: {
+    ...Updater,
+    applyUpdate: async () => {
+      afterDrain = () => void Updater.applyUpdate();
+      await Updater.applyUpdate();
+    },
+  },
+  hostVersion: async () => current().version(),
+});
+
+async function checkUpdates() {
+  local();
+  return updater.check();
+}
+
+async function applyUpdate(target: UpdateTarget) {
+  local();
+  return updater.apply(target);
+}
+
 const notifications = new Notifications(
   {
     setBadge: Dock.setBadge,
@@ -139,6 +164,8 @@ const rpc = BrowserView.defineRPC<Bridge>({
       },
       settings,
       mcpServers,
+      checkUpdates,
+      applyUpdate,
       ask: desktop.ask,
       keep: desktop.keep,
       discard: desktop.discard,
@@ -269,7 +296,7 @@ Electrobun.events.on(
   "before-quit",
   (event: ReturnType<typeof Electrobun.events.events.app.beforeQuit>) => {
     stopNotifications();
-    if (!desktop.beforeQuit(Utils.quit)) {
+    if (!desktop.beforeQuit(afterDrain)) {
       event.response = { allow: false };
     }
   },

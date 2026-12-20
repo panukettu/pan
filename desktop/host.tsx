@@ -7,18 +7,19 @@ import {
   type HostPanel,
   type HostRow,
 } from "../src/shared/settings.ts";
-import { DESKTOP_VERSION } from "../src/shared/version.ts";
+import { type Component, DESKTOP_VERSION } from "../src/shared/version.ts";
 import type { Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
+import type { UpdateSnapshot, UpdateTarget } from "./updater.ts";
 
 interface Props {
   desk: Workspace;
 }
-interface AwakeProps extends Props {
+interface ReportProps extends Props {
   report: (error: string) => void;
 }
 
-function Awake({ desk, report }: AwakeProps) {
+function Awake({ desk, report }: ReportProps) {
   const { awake, connection } = desk.snapshot();
   const [busy, start] = useTransition();
   const change = (active: boolean) => {
@@ -255,7 +256,7 @@ export function Host({ desk }: Props) {
   const models = useHostDefaults(desk, setError);
   return (
     <section className="preferences host-defaults">
-      <Versions desk={desk} />
+      <Versions desk={desk} report={setError} />
       {error && <p role="alert">{error}</p>}
       <Awake desk={desk} report={setError} />
       {hostSettings && (
@@ -333,14 +334,94 @@ export function Usage({ desk }: Props) {
   );
 }
 
-function Versions({ desk }: Props) {
+function Versions({ desk, report }: ReportProps) {
   const { remote, version, connection } = desk.snapshot();
   return (
-    <p className="host-versions">
-      <span>desktop {DESKTOP_VERSION}</span>
+    <>
+      <p className="host-versions">
+        <span>desktop {DESKTOP_VERSION}</span>
+        <span>
+          {remote || "local"} · {version || connection}
+        </span>
+      </p>
+      {!remote && <Updates desk={desk} report={report} />}
+    </>
+  );
+}
+
+type UpdateAction = UpdateTarget | "check";
+const COMPONENTS: Component[] = ["desktop", "core", "tui"];
+
+interface UpdateRowProps {
+  name: Component;
+  snapshot: UpdateSnapshot;
+  disabled: boolean;
+  run: (action: UpdateAction) => void;
+}
+
+function UpdateRow({ name, snapshot, disabled, run }: UpdateRowProps) {
+  const update = snapshot[name];
+  const desktop = name === "desktop";
+  const label = desktop ? "restart to update" : `update ${name}`;
+  return (
+    <span className="update">
       <span>
-        {remote || "local"} · {version || connection}
+        {name} {update.installed ?? update.current} → {update.latest}
       </span>
-    </p>
+      {desktop && !snapshot.desktop.native ? (
+        <small>{update.note}</small>
+      ) : (
+        <button type="button" aria-label={label} disabled={disabled} onClick={() => run(name)}>
+          {desktop ? label : "update"}
+        </button>
+      )}
+    </span>
+  );
+}
+
+function UpdateStatus({ snapshot, disabled, run }: Omit<UpdateRowProps, "name">) {
+  const available = COMPONENTS.filter((name) => snapshot[name].available);
+  const applicable = available.filter((name) => name !== "desktop" || snapshot.desktop.native);
+  return (
+    <>
+      {available.map((name) => (
+        <UpdateRow key={name} name={name} snapshot={snapshot} disabled={disabled} run={run} />
+      ))}
+      {!available.length && !snapshot.error && <span>up to date</span>}
+      {applicable.length > 1 && (
+        <button type="button" disabled={disabled} onClick={() => run("all")}>
+          update all
+        </button>
+      )}
+      {snapshot.core.restartDaemon && <span>core updated · restart daemon</span>}
+      {snapshot.error && <span role="alert">{snapshot.error}</span>}
+    </>
+  );
+}
+
+function Updates({ desk, report }: ReportProps) {
+  const [snapshot, setSnapshot] = useState<UpdateSnapshot | null>(null);
+  const [action, setAction] = useState<UpdateAction>("check");
+  const [busy, start] = useTransition();
+  const run = (next: UpdateAction) => {
+    setAction(next);
+    start(async () => {
+      report("");
+      try {
+        setSnapshot(
+          next === "check" ? await desk.api.checkUpdates() : await desk.api.applyUpdate(next),
+        );
+      } catch (error) {
+        report(String(error));
+      }
+    });
+  };
+  return (
+    <div className="updates" role="group" aria-label="updates">
+      <button type="button" disabled={busy} onClick={() => run("check")}>
+        {busy && action === "check" ? "checking…" : "check for updates"}
+      </button>
+      {snapshot && <UpdateStatus snapshot={snapshot} disabled={busy} run={run} />}
+    </div>
   );
 }

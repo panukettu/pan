@@ -893,3 +893,33 @@ test("returning to a saved thread picks up external replies even with polling of
     await page.getByText(text).waitFor();
   });
 }, 15000);
+
+test("host settings update local components, remote hosts hide updates", async () => {
+  await withDesk(async (page) => {
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    await page.getByRole("button", { name: "check for updates" }).click();
+    const updates = page.getByRole("group", { name: "updates" });
+    await updates.getByText("desktop 0.23.0 → 0.24.0").waitFor();
+    await updates.getByText("core 0.23.0 → 0.24.0").waitFor();
+    await updates.getByText("tui 0.23.0 → 0.24.0").waitFor();
+    await updates.getByRole("button", { name: "restart to update" }).waitFor();
+    await updates.getByRole("button", { name: "update core" }).click();
+    await updates.getByText("core updated · restart daemon").waitFor();
+    await updates.getByText("core 0.23.0 → 0.24.0").waitFor({ state: "hidden" });
+    await updates.getByRole("button", { name: "update all" }).click();
+    await updates.getByText("up to date").waitFor();
+    expect(await page.evaluate(() => window.updates.log)).toEqual([
+      "update core",
+      "update tui",
+      "download",
+      "apply",
+    ]);
+    await page.goto(page.url() + "&remote=studio-box");
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "host", exact: true }).click();
+    await page.getByLabel("new worktrees").waitFor();
+    expect(await page.getByRole("button", { name: "check for updates" }).count()).toBe(0);
+  });
+}, 15000);

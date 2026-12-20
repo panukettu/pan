@@ -6,6 +6,7 @@ import { App } from "../app.tsx";
 import { openPending } from "../bridge.ts";
 import type { KeyStore } from "../keys.ts";
 import { Notifications } from "../notifications.ts";
+import { fakeUpdater, updateWorld, type UpdateWorld } from "./fake-updater.ts";
 
 interface Dock {
   badge: string;
@@ -18,6 +19,7 @@ declare global {
   interface Window {
     dock: Dock;
     openedLinks: string[];
+    updates: UpdateWorld;
   }
 }
 
@@ -57,6 +59,9 @@ const client = await connect({
   url: new URLSearchParams(location.search).get("url")!,
   token: "desktop-test",
 });
+window.updates = updateWorld();
+const updater = fakeUpdater(window.updates, async () => client.version());
+
 async function connectProfiles() {
   if (location.search.includes("offline") && !sessionStorage.getItem("testedOffline")) {
     sessionStorage.setItem("testedOffline", "yes");
@@ -93,6 +98,8 @@ createRoot(document.querySelector("#root")!).render(
       openLink: async (url) => {
         window.openedLinks.push(url);
       },
+      checkUpdates: updater.check,
+      applyUpdate: updater.apply,
     }}
     waiting={notifications.sync}
     remote={remote}
