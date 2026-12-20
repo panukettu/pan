@@ -97,7 +97,7 @@ Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command
 | ------------------------------- | ------------------------------------ |
 | `Cmd+P` / `Cmd+Shift+P`         | switch sessions / search actions     |
 | `Cmd+N` / `Cmd+B` / `Cmd+R`     | new session, toggle sidebar, refresh |
-| `Cmd+K` / `Opt+Cmd+P`           | workflows / panchestrator            |
+| `Cmd+K` / `Opt+P`               | workflows / panchestrator            |
 | `Cmd+Shift+J` / `Cmd+.`         | shell command / interrupt session    |
 | `Ctrl+G` / `Ctrl+Y` / `Ctrl+N`  | next waiting request, accept, deny   |
 | `Opt+J` / `Opt+K` / `Opt+-`     | next / prev session, fold category   |
