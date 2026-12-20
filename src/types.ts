@@ -652,7 +652,7 @@ export interface Endpoint {
   close?: () => void;
 }
 
-export type EndpointResolver = () => Promise<Endpoint>;
+export type EndpointResolver = (signal?: AbortSignal) => Promise<Endpoint>;
 
 export interface ConnectOptions {
   /** Defaults to all events. */

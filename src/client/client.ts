@@ -5,6 +5,7 @@ import type {
   ConnectOptions,
   ConnectionState,
   Endpoint,
+  EndpointResolver,
   Listener,
   PanApi,
   PanClient,
@@ -17,8 +18,6 @@ import type {
 
 export { DeliveryUnknownError, NotSentError, PermanentConnectError } from "../shared/errors.ts";
 export type * from "../types.ts";
-
-export type EndpointResolver = (signal?: AbortSignal) => Promise<Endpoint>;
 
 interface Pending {
   resolve: (value: unknown) => void;

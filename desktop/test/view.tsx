@@ -60,7 +60,7 @@ const client = await connect({
   token: "desktop-test",
 });
 window.updates = updateWorld();
-const updater = fakeUpdater(window.updates, async () => client.version());
+const updater = fakeUpdater(window.updates);
 
 async function connectProfiles() {
   if (location.search.includes("offline") && !sessionStorage.getItem("testedOffline")) {
