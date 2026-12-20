@@ -1,11 +1,12 @@
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
-import type { McpHandler, PanApi } from "../types.ts";
+import type { ClientToolBridge, McpHandler, PanApi } from "../types.ts";
 import { TOOLS, type ToolContext } from "./tools.ts";
 
 type Id = number | string;
 
 export interface McpHttpOptions {
+  clientTools?: ClientToolBridge;
   /** SSE keepalive / progress notification interval in ms (default 15_000) */
   keepaliveMs?: number;
 }
@@ -29,7 +30,6 @@ type Reply = { result: unknown } | { error: { code: number; message: string } };
 
 interface StreamSpec {
   ctx: ToolContext;
-  sessionToken: string;
   id: Id;
   method: string;
   params: Params;
@@ -57,7 +57,9 @@ async function toolList(_params: Params, ctx: ToolContext) {
     inputSchema,
   }));
   const upstream = await ctx.api.mcpTools(ctx.signal);
-  const relayed = upstream
+  const client = ctx.clientTools?.list(ctx.sessionToken) ?? [];
+  const names = new Set(client.map((tool) => tool.name));
+  const relayed = [...upstream.filter((tool) => !names.has(tool.name)), ...client]
     .filter((tool) => !BUILTIN_NAMES.has(tool.name))
     .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
   return { tools: [...builtin, ...relayed] };
@@ -86,6 +88,10 @@ async function runTool(name: string, args: Record<string, unknown>, ctx: ToolCon
   const tool = TOOLS.find((t) => t.name === name);
   if (tool) {
     return { content: [{ type: "text", text: await tool.run(ctx, args) }] };
+  }
+  const { clientTools, sessionToken } = ctx;
+  if (clientTools?.list(sessionToken).some((entry) => entry.name === name)) {
+    return clientTools.call(sessionToken, name, args, ctx.signal);
   }
   const relay = splitRelayTool(name);
   if (relay) {
@@ -237,7 +243,7 @@ function sseResponse(spec: StreamSpec) {
     },
     cancel: stop,
   });
-  return new Response(stream, { status: 200, headers: sseHeaders(spec.sessionToken) });
+  return new Response(stream, { status: 200, headers: sseHeaders(spec.ctx.sessionToken) });
 }
 
 async function parseBody(request: Request) {
@@ -249,12 +255,12 @@ async function parseBody(request: Request) {
 }
 
 async function dispatchPost(
-  api: PanApi,
+  ctx: ToolContext,
   request: Request,
-  sessionToken: string,
   parsed: unknown,
   keepaliveMs: number,
 ) {
+  const { sessionToken } = ctx;
   const { id, method, params } = envelopeOf(parsed);
   const replyId = isId(id) ? id : null;
   if (typeof method !== "string" || (id !== undefined && replyId === null)) {
@@ -263,30 +269,36 @@ async function dispatchPost(
   if (replyId === null) {
     return new Response(null, { status: 202, headers: { "mcp-session-id": sessionToken } });
   }
-  const ctx: ToolContext = { api, self: `bridge:${sessionToken}`, signal: request.signal };
   if (acceptsSse(request)) {
-    return sseResponse({ ctx, sessionToken, id: replyId, method, params, keepaliveMs });
+    return sseResponse({ ctx, id: replyId, method, params, keepaliveMs });
   }
   return jsonRpc(replyId, await reply(ctx, method, params), sessionToken);
 }
 
-async function onPost(api: PanApi, request: Request, sessionToken: string, keepaliveMs: number) {
+async function onPost(ctx: ToolContext, request: Request, keepaliveMs: number) {
   if (mediaType(request) !== JSON_TYPE) {
     return new Response(`expected ${JSON_TYPE}`, { status: 415 });
   }
   const body = await parseBody(request);
   if (!body.ok) {
-    return jsonRpc(null, failure(PARSE_ERROR, "parse error"), sessionToken, 400);
+    return jsonRpc(null, failure(PARSE_ERROR, "parse error"), ctx.sessionToken, 400);
   }
-  return dispatchPost(api, request, sessionToken, body.value, keepaliveMs);
+  return dispatchPost(ctx, request, body.value, keepaliveMs);
 }
 
 /** Streamable HTTP MCP handler (`POST` JSON/SSE, `DELETE` session end, `GET` 405) backed by `api`. */
 export function mcpHttpHandler(api: PanApi, options?: McpHttpOptions): McpHandler {
-  const keepaliveMs = options?.keepaliveMs ?? KEEPALIVE_MS;
+  const { keepaliveMs = KEEPALIVE_MS, ...bridge } = options ?? {};
   return async (request, sessionToken) => {
     if (request.method === "POST") {
-      return onPost(api, request, sessionToken, keepaliveMs);
+      const ctx = {
+        api,
+        sessionToken,
+        self: `bridge:${sessionToken}`,
+        signal: request.signal,
+        ...bridge,
+      };
+      return onPost(ctx, request, keepaliveMs);
     }
     if (request.method === "DELETE") {
       return new Response(null, { status: 204 });

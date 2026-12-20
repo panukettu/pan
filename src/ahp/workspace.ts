@@ -12,8 +12,8 @@ import {
 } from "@microsoft/agent-host-protocol";
 import { RpcError } from "@microsoft/agent-host-protocol/client";
 
-import type { Pan } from "../core/pan.ts";
-import type { PanEvent, SessionInfo } from "../types.ts";
+import type { OnOpening, Pan } from "../core/pan.ts";
+import type { ClientToolBridge, PanEvent, SessionInfo } from "../types.ts";
 import { agents, providers, COORDINATOR } from "./agents.ts";
 import { Channels, ROOT } from "./channels.ts";
 import { sendPending } from "./dispatch.ts";
@@ -30,11 +30,29 @@ function sessionId(event: PanEvent) {
   return event.type === "prompt" ? event.prompt.sessionId : undefined;
 }
 
+interface PendingLaunch {
+  token?: string;
+  session: Session;
+  profile: string;
+  cwd: string;
+  orchestrator: boolean;
+}
+
 export class Workspace {
   readonly pan: Pan;
   readonly channels = new Channels();
   readonly ids: Map<string, string>;
-  readonly dispose: () => void;
+  private readonly unsubscribe: () => void;
+  readonly clientTools: ClientToolBridge = {
+    list: (token) => this.forToken(token)?.clientTools.list() ?? [],
+    call: async (token, name, args, signal) => {
+      const session = this.forToken(token);
+      if (!session) {
+        throw new Error("Unknown VS Code session");
+      }
+      return session.clientTools.call(name, args, signal);
+    },
+  };
   private root: RootState = {
     agents: [],
     config: { schema: { type: "object", properties: {} }, values: {} },
@@ -42,13 +60,43 @@ export class Workspace {
   private readonly sessions = new Map<string, Session>();
   private readonly bound = new Map<string, Session>();
   private readonly waiting = new Map<string, PanEvent[]>();
-  private readonly launching = new Set<Session>();
+  private readonly pendingLaunches = new Map<Session, PendingLaunch>();
   private readonly disposed = new Set<string>();
 
   constructor(pan: Pan) {
     this.pan = pan;
     this.ids = providers(pan.config);
-    this.dispose = pan.subscribe((event) => this.onEvent(event));
+    this.unsubscribe = pan.subscribe((event) => this.onEvent(event));
+  }
+
+  dispose() {
+    this.unsubscribe();
+    for (const session of this.sessions.values()) {
+      session.current.cleanup();
+    }
+    this.sessions.clear();
+    this.bound.clear();
+    this.pendingLaunches.clear();
+  }
+
+  private forToken(token: string) {
+    const info = this.pan.tokenInfo(token);
+    if (!info) {
+      return undefined;
+    }
+    const { id, provider, nativeId, profile, cwd, orchestrator } = info;
+    const known = this.bound.get(id || (nativeId ? `${provider}:${nativeId}` : ""));
+    if (known) {
+      return known;
+    }
+    const pending = [...this.pendingLaunches.values()].find(
+      (launch) =>
+        launch.token === token &&
+        launch.profile === profile &&
+        launch.cwd === cwd &&
+        launch.orchestrator === orchestrator,
+    )?.session;
+    return pending && this.sessions.get(pending.resource) === pending ? pending : undefined;
   }
 
   async refresh() {
@@ -170,13 +218,22 @@ export class Workspace {
     return { resource, state: chat?.state ?? session.state, fromSeq: this.channels.seq };
   }
 
+  cancelClientTools(uri: string, turnId: string) {
+    const session = this.find(uri);
+    const chat = session?.current.state;
+    if (session && chat?.resource === uri && chat.activeTurn?.id === turnId) {
+      session.clientTools.endTurn();
+    }
+  }
+
   isLaunching(uri: string) {
     const session = this.sessions.get(uri);
-    return session && this.launching.has(session);
+    return session && this.pendingLaunches.has(session);
   }
 
   async remove(uri: string) {
     const session = this.get(uri);
+    session.clientTools.endTurn();
     if (session.info?.attached) {
       await this.pan.release(session.info.id);
     }
@@ -187,6 +244,7 @@ export class Workspace {
     if (!this.sessions.delete(session.resource)) {
       return;
     }
+    session.current.cleanup();
     if (session.info) {
       this.bound.delete(session.info.id);
     }
@@ -198,17 +256,21 @@ export class Workspace {
   }
 
   // A driver can finish its first turn before start returns its native id.
-  async bind(session: Session, launch: () => Promise<SessionInfo>) {
+  async bind(pending: PendingLaunch, launch: (onOpening: OnOpening) => Promise<SessionInfo>) {
+    const { session } = pending;
     if (this.sessions.get(session.resource) !== session) {
       session.current.cleanup();
       return;
     }
-    this.launching.add(session);
+    this.pendingLaunches.set(session, pending);
     try {
-      const info = await launch();
+      const info = await launch((token, cwd) => {
+        pending.token = token;
+        pending.cwd = cwd;
+      });
       await this.attach(session, info);
     } finally {
-      this.launching.delete(session);
+      this.pendingLaunches.delete(session);
       this.finishStart();
     }
   }
@@ -231,7 +293,7 @@ export class Workspace {
   }
 
   private finishStart() {
-    if (!this.launching.size) {
+    if (!this.pendingLaunches.size) {
       for (const id of this.waiting.keys()) {
         this.flush(id);
       }
@@ -254,7 +316,7 @@ export class Workspace {
     if (!id) {
       return;
     }
-    if (this.launching.size && !this.bound.has(id)) {
+    if (this.pendingLaunches.size && !this.bound.has(id)) {
       const buffer = this.waiting.get(id) ?? [];
       buffer.push(event);
       this.waiting.set(id, buffer);

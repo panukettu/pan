@@ -20,6 +20,7 @@ import type {
 import { COORDINATOR, HOME, defaultPermissions, sessionConfig, sessionMode } from "./agents.ts";
 import { ROOT, type Channels } from "./channels.ts";
 import { Chat, timestamp } from "./chat.ts";
+import { ClientTools } from "./client-tools.ts";
 import {
   ActionType as A,
   SessionStatus as S,
@@ -102,6 +103,7 @@ export class Session {
   modifiedAt: string;
   state: SessionState;
   readonly current: Chat;
+  readonly clientTools: ClientTools;
   info?: SessionInfo;
   hydrated: boolean;
   private running = false;
@@ -116,7 +118,8 @@ export class Session {
       ? params.channel.replace("ahp-session:", "ahp-chat:")
       : `ahp-chat:/${crypto.randomUUID()}`;
     const summary = chatSummary(chat, this.createdAt);
-    this.current = new Chat(summary, channels);
+    this.clientTools = new ClientTools(this, params.activeClient);
+    this.current = new Chat(summary, channels, this.clientTools);
     this.state = initialState(params, summary, config);
     this.hydrated = !info;
     if (info) {
@@ -204,6 +207,11 @@ export class Session {
   apply(action: SessionAction, origin?: ActionOrigin) {
     this.state = sessionReducer(this.state, action);
     this.channels.publish(this.resource, action, origin);
+    if (action.type === A.SessionActiveClientSet) {
+      this.clientTools.set(action.activeClient);
+    } else if (action.type === A.SessionActiveClientRemoved) {
+      this.clientTools.disconnect(action.clientId);
+    }
   }
 
   refresh(info: SessionInfo) {

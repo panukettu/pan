@@ -23,7 +23,12 @@ export function startHost(config: Config) {
   });
   const ahpToken = ensureAhpToken(config.home);
   const ahp = ahpHandler(pan);
-  const server = serve(pan, config.port, { token, ahpToken, mcp: mcpHttpHandler(pan), ahp });
+  const server = serve(pan, config.port, {
+    token,
+    ahpToken,
+    mcp: mcpHttpHandler(pan, { clientTools: ahp.clientTools }),
+    ahp,
+  });
   port = server.port ?? config.port;
   const info: DaemonInfo = {
     port,

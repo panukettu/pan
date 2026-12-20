@@ -6,6 +6,7 @@ import { renderTranscript } from "../shared/text.ts";
 import { wire } from "../shared/wire.ts";
 import type {
   AskResult,
+  ClientToolBridge,
   PanApi,
   SessionSettings,
   StartAgent,
@@ -20,6 +21,8 @@ import type {
 
 export interface ToolContext {
   api: PanApi;
+  sessionToken: string;
+  clientTools?: ClientToolBridge;
   /** `bridge:<token>`: the session that called the tool */
   self: string;
   /** aborted when the MCP stream disconnects */

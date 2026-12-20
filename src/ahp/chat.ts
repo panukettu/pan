@@ -8,6 +8,7 @@ import {
   type ChatTurnStartedAction,
   type ActiveTurn,
   type ToolCallState,
+  type ToolDefinition,
   type SessionInputRequest,
   type ChatInputRequest,
 } from "@microsoft/agent-host-protocol";
@@ -22,11 +23,13 @@ import type {
   TextItem,
 } from "../types.ts";
 import type { Channels } from "./channels.ts";
+import type { ClientTools } from "./client-tools.ts";
 import {
   ActionType as A,
   ResponsePartKind as Part,
   ToolCallConfirmationReason as Confirmation,
   ToolCallStatus,
+  ToolCallContributorKind,
   ToolCallCancellationReason as Cancellation,
   ToolResultContentType,
   ChatInputQuestionKind,
@@ -92,14 +95,19 @@ export class Chat {
   readonly temporary: Bun.BunFile[] = [];
   private readonly channels: Channels;
   private hydrating = false;
+  private readonly clientTools: ClientTools;
 
-  constructor(summary: ChatSummary, channels: Channels) {
+  constructor(summary: ChatSummary, channels: Channels, clientTools: ClientTools) {
+    this.clientTools = clientTools;
     this.state = { ...summary, turns: [] };
     this.channels = channels;
   }
 
   apply(action: ChatAction, origin?: ActionOrigin) {
     this.state = chatReducer(this.state, action);
+    if (action.type === A.ChatTurnStarted) {
+      this.clientTools.preferred = origin?.clientId;
+    }
     if (!this.state.activeTurn) {
       this.cleanup();
     }
@@ -109,6 +117,7 @@ export class Chat {
   }
 
   cleanup() {
+    this.clientTools.endTurn();
     this.expectedEcho = undefined;
     if (this.temporary.length) {
       void Promise.allSettled(this.temporary.splice(0).map(async (file) => file.delete()));
@@ -237,12 +246,41 @@ export class Chat {
     return part?.kind === Part.ToolCall ? part.toolCall : undefined;
   }
 
+  startClientTool(turnId: string, clientId: string, tool: ToolDefinition, toolInput: string) {
+    const toolCallId = crypto.randomUUID();
+    const displayName = tool.title || tool.name;
+    this.apply({
+      type: A.ChatToolCallStart,
+      turnId,
+      toolCallId,
+      toolName: tool.name,
+      displayName,
+      contributor: { kind: ToolCallContributorKind.Client, clientId },
+    });
+    this.apply({
+      type: A.ChatToolCallReady,
+      turnId,
+      toolCallId,
+      invocationMessage: displayName,
+      toolInput,
+      confirmed: Confirmation.NotNeeded,
+    });
+    const toolCall = this.call(toolCallId);
+    if (toolCall?.status !== ToolCallStatus.Running) {
+      throw new Error("Missing running client tool");
+    }
+    return toolCall;
+  }
+
   private beginTool(turnId: string, toolCallId: string, toolName: string) {
     this.apply({ type: A.ChatToolCallStart, turnId, toolCallId, toolName, displayName: toolName });
   }
 
   private tool(turnId: string, item: ToolItem) {
     const { id: toolCallId, name, summary, status, output } = item;
+    if (/^(?:mcp__pan__|pan(?:__|[./]))?vscode__/.test(name)) {
+      return;
+    }
     const call = this.call(toolCallId);
     if (!call) {
       this.beginTool(turnId, toolCallId, name);

@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import {
   type ActionType,
+  type SessionActiveClient,
+  type ToolCallResult,
   MessageKind,
   chatReducer,
   type ChatState,
@@ -31,13 +33,22 @@ import {
   ResourceWriteMode,
   SessionStatus,
   ToolCallConfirmationReason,
+  ToolResultContentType,
   ToolCallCancellationReason,
   ResponsePartKind,
 } from "../src/ahp/enums.ts";
 import { ahpHandler } from "../src/ahp/server.ts";
+import { toolItem } from "../src/core/items.ts";
 import { Pan } from "../src/core/pan.ts";
+import { mcpHttpHandler } from "../src/mcp/server.ts";
 import { serve } from "../src/server/server.ts";
-import type { Driver, DriverSink, DriverEvent } from "../src/types.ts";
+import type {
+  Driver,
+  DriverSink,
+  DriverEvent,
+  OpenOptions,
+  McpRelayCallResult,
+} from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig, type FakeWorld } from "./fake-driver.ts";
 
 const root = "ahp-root://";
@@ -69,10 +80,18 @@ beforeEach(async () => {
   pan = new Pan({
     config,
     drivers: fake.drivers,
-    bridge: () => ({ url: "http://localhost", headers: {}, instructions: "" }),
+    bridge: (token) => ({
+      url: `http://127.0.0.1:${server.port}/mcp`,
+      headers: { authorization: "Bearer secret", "x-pan-session": token },
+      instructions: "",
+    }),
   });
   ahp = ahpHandler(pan);
-  server = serve(pan, 0, { token: "secret", ahp });
+  server = serve(pan, 0, {
+    token: "secret",
+    ahp,
+    mcp: mcpHttpHandler(pan, { clientTools: ahp.clientTools }),
+  });
   url = `ws://127.0.0.1:${server.port}/ahp?tkn=secret`;
   mirror = new AhpStateMirror();
   events = [];
@@ -128,10 +147,15 @@ async function snapshot(uri: string) {
   return result.snapshot!.state;
 }
 
-async function draft(provider = "codex") {
+async function draft(provider = "codex", activeClient?: SessionActiveClient) {
   await initialize();
   expect(
-    await client.request("createSession", { channel, provider, workingDirectories: [cwd] }),
+    await client.request("createSession", {
+      channel,
+      provider,
+      workingDirectories: [cwd],
+      ...(activeClient ? { activeClient } : {}),
+    }),
   ).toBeNull();
   await snapshot(channel);
   const chat = mirror.getSession(channel)!.defaultChat!;
@@ -1058,3 +1082,338 @@ test("transcript-only sessions and chats advertise read-only interactivity", asy
   });
   expect(await snapshot(entry!.defaultChat!)).toMatchObject({ interactivity: "read-only" });
 });
+
+const errorsTool = { name: "get.errors", title: "Get errors" };
+const vscode = { clientId, tools: [errorsTool] };
+const errorsName = "vscode__get_errors";
+const errorsArgs = { uri: "file:///app.ts" };
+type Bridge = NonNullable<OpenOptions["bridge"]>;
+
+async function postMcp<T>(bridge: Bridge, method: string, params: object, signal?: AbortSignal) {
+  const response = await fetch(bridge.url, {
+    method: "POST",
+    headers: { ...bridge.headers, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    ...(signal ? { signal } : {}),
+  });
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { result: T }).result;
+}
+
+async function nativeTools(bridge: Bridge) {
+  const { tools } = await postMcp<{ tools: { name: string }[] }>(bridge, "tools/list", {});
+  return tools.filter((t) => t.name.startsWith("vscode__"));
+}
+
+function invoke(signal?: AbortSignal): Promise<McpRelayCallResult> {
+  return postMcp(
+    world.opened[0]!.bridge!,
+    "tools/call",
+    { name: errorsName, arguments: errorsArgs },
+    signal,
+  );
+}
+
+test("driver discovers only its own VS Code tools inside open, before a native id exists", async () => {
+  const chat = await draft("codex", { clientId, tools: [errorsTool, { name: "get/errors" }] });
+  const open = codex.open;
+  const catalogs: unknown[] = [];
+  codex.open = async (options, sink) => {
+    catalogs.push(await nativeTools(options.bridge!));
+    return open(options, sink);
+  };
+  start(chat, "FAST");
+  await seen(A.ChatTurnComplete);
+  const inputSchema = { type: "object", properties: {} };
+  expect(catalogs).toEqual([
+    [
+      { name: errorsName, description: errorsTool.title, inputSchema },
+      { name: errorsName + "_2", description: "get/errors", inputSchema },
+    ],
+  ]);
+  await pan.start({ agents: [{ profile: "codex" }], cwd: pan.config.home, text: "FAST" });
+  expect(catalogs[1]).toEqual([]);
+});
+
+async function nativeTurn(provider = "codex") {
+  const chat = await draft(provider, vscode);
+  const turnId = start(chat, "SLOW");
+  await until(() => world.sent.length === 1);
+  return { chat, turnId };
+}
+
+async function execution(chat: ChatState, turnId: string) {
+  const { action } = await seen(A.ChatToolCallStart);
+  if (action.type !== A.ChatToolCallStart) throw new Error("Missing tool start");
+  const { toolCallId } = action;
+  const call = { turnId, toolCallId };
+  expect(action).toMatchObject({
+    ...call,
+    toolName: errorsTool.name,
+    displayName: errorsTool.title,
+    contributor: { kind: "client", clientId },
+  });
+  expect(await seen(A.ChatToolCallReady)).toMatchObject({
+    channel: chat.resource,
+    action: { ...call, confirmed: "not-needed", toolInput: JSON.stringify(errorsArgs) },
+  });
+  const { request } = (await seen(A.SessionInputNeededSet)).action as { request: unknown };
+  const parts = ((await snapshot(chat.resource)) as ChatState).activeTurn!.responseParts;
+  const part = parts.find((p) => p.kind === ResponsePartKind.ToolCall);
+  expect(request).toEqual({
+    id: "client-tool:" + toolCallId,
+    kind: "toolClientExecution",
+    clientId,
+    chat: chat.resource,
+    turnId,
+    toolCall: part!.toolCall,
+  });
+  expect(await snapshot(channel)).toMatchObject({
+    status: SessionStatus.InProgress,
+    inputNeeded: [request],
+  });
+  return call;
+}
+
+function projectWrappers() {
+  const sink = [...world.sinks.values()][0]!;
+  for (const prefix of ["mcp__pan__", "pan.", "pan/", "pan__", ""]) {
+    sink({
+      type: "item",
+      item: toolItem({
+        id: crypto.randomUUID(),
+        name: prefix + errorsName,
+        action: "other",
+        input: errorsArgs,
+        status: "done",
+      }),
+    });
+  }
+}
+
+test("VS Code progress and completion resolve MCP and show only the native card", async () => {
+  const { chat, turnId } = await nativeTurn();
+  const reply = invoke();
+  const call = await execution(chat, turnId);
+  projectWrappers();
+  const progress: ChatAction = {
+    type: A.ChatToolCallContentChanged,
+    ...call,
+    content: [{ type: ToolResultContentType.Text, text: "checking" }],
+  };
+  const { clientSeq } = client.dispatch(chat.resource, progress);
+  expect(await seen(A.ChatToolCallContentChanged)).toMatchObject({
+    origin: { clientId, clientSeq },
+    action: progress,
+  });
+  const content = [{ type: ToolResultContentType.Text, text: "app.ts(1,1)" } as const];
+  const result = { success: true, pastTenseMessage: "Found errors", content };
+  const complete = client.dispatch(chat.resource, {
+    type: A.ChatToolCallComplete,
+    ...call,
+    result,
+  });
+  expect(await reply).toEqual({ content });
+  expect(await seen(A.ChatToolCallComplete)).toMatchObject({
+    origin: { clientId, clientSeq: complete.clientSeq },
+    action: { ...call, result },
+  });
+  expect(await seen(A.SessionInputNeededRemoved)).toMatchObject({
+    channel,
+    action: { id: "client-tool:" + call.toolCallId },
+  });
+  expect(((await snapshot(chat.resource)) as ChatState).activeTurn?.responseParts).toHaveLength(1);
+});
+
+const results: [string, ToolCallResult, McpRelayCallResult][] = [
+  [
+    "failure",
+    { success: false, pastTenseMessage: "Failed", error: { message: "No editor" } },
+    { isError: true, content: [{ type: "text", text: "No editor" }] },
+  ],
+  [
+    "structured output",
+    { success: true, pastTenseMessage: "Done", structuredContent: { count: 2 } },
+    { content: [{ type: "text", text: '{"count":2}' }] },
+  ],
+];
+
+test.each(results)("Panchestrator receives VS Code %s", async (_, result, expected) => {
+  const { chat, turnId } = await nativeTurn("panchestrator");
+  const reply = invoke();
+  const call = await execution(chat, turnId);
+  client.dispatch(chat.resource, { type: A.ChatToolCallComplete, ...call, result });
+  expect(await reply).toEqual(expected);
+  await seen(A.SessionInputNeededRemoved);
+});
+
+test.each(["cancel", "disconnect", "abort", "dispose", "end", "error", "shutdown"])(
+  "clears native execution on %s",
+  async (reason) => {
+    const { chat, turnId } = await nativeTurn("agy");
+    const controller = new AbortController();
+    const reply = invoke(controller.signal);
+    const { toolCallId } = await execution(chat, turnId);
+    if (reason === "cancel")
+      client.dispatch(chat.resource, { type: A.ChatTurnCancelled, turnId, duration: 0 });
+    if (reason === "disconnect") {
+      await client.shutdown();
+      client = await connect();
+      await client.initialize({ ...handshake, clientId: "observer" });
+      expect(((await snapshot(channel)) as { inputNeeded?: unknown[] }).inputNeeded ?? []).toEqual(
+        [],
+      );
+    }
+    if (reason === "dispose") await client.request("disposeSession", { channel });
+    if (reason === "shutdown") ahp.dispose();
+    if (reason === "end" || reason === "error") {
+      const error = reason === "end" ? null : "Driver failed";
+      [...world.sinks.values()][0]!({ type: "turn", phase: "ended", error });
+    }
+    if (reason === "abort") {
+      controller.abort();
+      await expect(reply).rejects.toThrow();
+    } else {
+      expect(await reply).toMatchObject({ isError: true });
+    }
+    if (reason !== "disconnect") {
+      expect(await seen(A.SessionInputNeededRemoved)).toMatchObject({
+        action: { id: "client-tool:" + toolCallId },
+      });
+    }
+  },
+);
+
+test("an unrelated driver opening in the same folder cannot see a pending draft's tools", async () => {
+  const chat = await draft("codex", vscode);
+  const { open } = codex;
+  let opening = false;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  codex.open = async (options, sink) => {
+    opening = true;
+    await gate;
+    return open(options, sink);
+  };
+  start(chat, "FAST");
+  await until(() => opening);
+  codex.open = open;
+  try {
+    await pan.start({ agents: [{ profile: "codex" }], cwd: pan.config.home, text: "FAST" });
+    expect(await nativeTools(world.opened[0]!.bridge!)).toEqual([]);
+  } finally {
+    release();
+  }
+  await seen(A.ChatTurnComplete);
+});
+
+function invokeWhileOpening() {
+  const { open } = codex;
+  const replies: McpRelayCallResult[] = [];
+  codex.open = async (options, sink) => {
+    replies.push(await postMcp(options.bridge!, "tools/call", { name: errorsName }));
+    return open(options, sink);
+  };
+  return replies;
+}
+
+test("a driver can await a VS Code reply before open returns", async () => {
+  const chat = await draft("codex", vscode);
+  const replies = invokeWhileOpening();
+  const turnId = start(chat, "FAST");
+  const { action } = await seen(A.ChatToolCallStart);
+  if (action.type !== A.ChatToolCallStart) throw new Error("Missing tool start");
+  client.dispatch(chat.resource, {
+    type: A.ChatToolCallComplete,
+    turnId,
+    toolCallId: action.toolCallId,
+    result: { success: true, pastTenseMessage: { markdown: "Done" } },
+  });
+  await seen(A.ChatTurnComplete);
+  expect(replies).toEqual([{ content: [{ type: "text", text: "Done" }] }]);
+});
+
+test("the turn owner wins duplicate names and only the owner can finish a tool", async () => {
+  const chat = await draft("codex", vscode);
+  const peer = await connect();
+  try {
+    await peer.initialize({ ...handshake, clientId: "another" });
+    const activeClient = {
+      clientId: "another",
+      tools: [{ name: errorsTool.name, description: "another" }],
+    };
+    peer.dispatch(channel, { type: A.SessionActiveClientSet, activeClient });
+    await seen(A.SessionActiveClientSet);
+    const turnId = start(chat, "SLOW");
+    await until(() => world.sent.length === 1);
+    const bridge = world.opened[0]!.bridge!;
+    expect(await nativeTools(bridge)).toMatchObject([
+      { name: errorsName, description: errorsTool.title },
+    ]);
+    const reply = invoke();
+    const call = await execution(chat, turnId);
+    peer.dispatch(chat.resource, {
+      type: A.ChatToolCallComplete,
+      ...call,
+      result: { success: true, pastTenseMessage: "wrong owner" },
+    });
+    expect((await seen(A.ChatToolCallComplete)).rejectionReason).toBeTruthy();
+    client.dispatch(channel, { type: A.SessionActiveClientRemoved, clientId });
+    expect(await reply).toMatchObject({ isError: true });
+    await seen(A.SessionInputNeededRemoved);
+    expect(await nativeTools(bridge)).toMatchObject([{ name: errorsName, description: "another" }]);
+  } finally {
+    await peer.shutdown();
+  }
+});
+
+test("a resumed driver's startup catalog uses the saved session and current client schema", async () => {
+  const {
+    sessions: [info],
+  } = await pan.start({ agents: [{ profile: "codex" }], cwd: pan.config.home, text: "FAST old" });
+  await pan.release(info!.id);
+  await initialize();
+  const [entry] = (await client.request("listSessions", { channel: root })).items;
+  await snapshot(entry!.resource);
+  const chat = (await snapshot(entry!.defaultChat!)) as ChatState;
+  const inputSchema = {
+    type: "object" as const,
+    properties: { uri: { type: "string" } },
+    required: ["uri"],
+  };
+  client.dispatch(entry!.resource, {
+    type: A.SessionActiveClientSet,
+    activeClient: { clientId, tools: [{ ...errorsTool, inputSchema }] },
+  });
+  const { open } = codex;
+  let catalog: unknown;
+  codex.open = async (options, sink) => {
+    catalog = await nativeTools(options.bridge!);
+    return open(options, sink);
+  };
+  start(chat, "FAST resume");
+  await seen(A.ChatTurnComplete);
+  expect(catalog).toEqual([{ name: errorsName, description: errorsTool.title, inputSchema }]);
+});
+
+test.each(["cancel", "remove"])(
+  "%s unblocks a tool awaited by the opening driver",
+  async (reason) => {
+    const chat = await draft("codex", vscode);
+    const replies = invokeWhileOpening();
+    const turnId = start(chat, "SLOW");
+    await seen(A.SessionInputNeededSet);
+    if (reason === "cancel") {
+      client.dispatch(chat.resource, { type: A.ChatTurnCancelled, turnId, duration: 0 });
+    } else {
+      client.dispatch(channel, { type: A.SessionActiveClientRemoved, clientId });
+    }
+    await seen(A.SessionInputNeededRemoved);
+    await until(() => replies.length === 1);
+    expect(replies[0]).toMatchObject({ isError: true });
+    if (reason === "cancel")
+      expect((await seen(A.ChatTurnCancelled)).rejectionReason).toBeUndefined();
+  },
+);

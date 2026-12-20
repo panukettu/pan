@@ -187,7 +187,10 @@ export interface PanOptions {
   mcpRelays?: McpRelayService;
 }
 
+export type OnOpening = (token: string, cwd: string) => void;
+
 interface OpenSpec extends Omit<OpenOptions, "bridge"> {
+  onOpening?: OnOpening | undefined;
   groupId: string | null;
   parentId: string | null;
   orchestrator?: boolean;
@@ -812,7 +815,7 @@ export class Pan implements PanClient {
     };
   }
 
-  async start(request: StartRequest): Promise<StartResult> {
+  async start(request: StartRequest, onOpening?: OnOpening): Promise<StartResult> {
     const req = { ...request, agents: expandAgents(request.agents) };
     const profiles = req.agents.map((a) => this.profile(a.profile));
     const { parentId } = this.lineage(req);
@@ -826,6 +829,7 @@ export class Pan implements PanClient {
       group?.id ?? null,
       worktreeMode,
       rootId,
+      onOpening,
     );
     return this.finishStart(req, group, lives, errors);
   }
@@ -848,12 +852,13 @@ export class Pan implements PanClient {
     };
   }
 
-  async orchestrate(req: OrchestrateRequest): Promise<SessionInfo> {
+  async orchestrate(req: OrchestrateRequest, onOpening?: OnOpening): Promise<SessionInfo> {
     if (!this.bridge) {
       throw new Error("panchestrator requires bridge: true");
     }
     const spec = resolveOrchestrate(this.config, req, (id) => this.profile(id));
     const live = await this.open({
+      onOpening,
       profile: spec.profile,
       cwd: req.cwd,
       resume: null,
@@ -1669,6 +1674,10 @@ export class Pan implements PanClient {
     return { parentId, permissions: req.permissions ?? inherited ?? this.config.permissions };
   }
 
+  tokenInfo(token: string): SessionInfo | null {
+    return this.byToken.get(token)?.info ?? null;
+  }
+
   private resolveId(id: string) {
     if (!id.startsWith(BRIDGE_PREFIX)) {
       return id;
@@ -1792,8 +1801,9 @@ export class Pan implements PanClient {
     groupId: string | null,
     worktreeMode: WorktreeMode,
     rootId: string | null,
+    onOpening?: OnOpening,
   ) {
-    const spec = { cwd: req.cwd, resume: null, model: null, ...this.lineage(req) };
+    const spec = { onOpening, cwd: req.cwd, resume: null, model: null, ...this.lineage(req) };
     const trees = await this.openWorktrees(req.cwd, profiles, worktreeMode, rootId);
     const readOnly = Boolean(req.readOnly);
     const opened = await Promise.allSettled(
@@ -1913,16 +1923,24 @@ export class Pan implements PanClient {
     return live;
   }
 
+  private leaseResume({ resume, profile }: OpenSpec) {
+    if (!resume) {
+      return null;
+    }
+    const id = `${profile.provider}:${resume}`;
+    this.lease(id);
+    return id;
+  }
+
   private async open(spec: OpenSpec) {
     this.refuseDisposed();
     const live = this.newLive(spec);
-    const leaseId = spec.resume ? `${spec.profile.provider}:${spec.resume}` : null;
-    if (leaseId) {
-      this.lease(leaseId);
-    }
+    const leaseId = this.leaseResume(spec);
+    this.byToken.set(live.token, live);
     try {
       await this.attach(live, spec);
     } catch (error) {
+      this.byToken.delete(live.token);
       if (leaseId) {
         this.store.unclaim(leaseId);
       }
@@ -1963,6 +1981,7 @@ export class Pan implements PanClient {
   }
 
   private async attach(live: LiveSession, spec: OpenSpec) {
+    spec.onOpening?.(live.token, spec.cwd);
     const driver = this.drivers[spec.profile.provider];
     const opts = this.providerOptions(live.token, spec);
     const seed = spec.resume ? await orEmpty(async () => this.historyOf(live.info)) : [];
@@ -2011,7 +2030,6 @@ export class Pan implements PanClient {
 
   private adopt(live: LiveSession, spec: OpenSpec) {
     this.live.set(live.info.id, live);
-    this.byToken.set(live.token, live);
     this.exited.delete(live.info.id);
     this.invalidateListCache();
     this.store.putMeta({

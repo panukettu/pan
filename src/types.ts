@@ -668,7 +668,18 @@ export interface AhpSocket {
   close: (code?: number, reason?: string) => void;
 }
 
+export interface ClientToolBridge {
+  list: (sessionToken: string) => McpRelayTool[];
+  call: (
+    sessionToken: string,
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<McpRelayCallResult>;
+}
+
 export interface AhpHandler {
+  clientTools?: ClientToolBridge;
   open: (socket: AhpSocket) => void;
   message: (socket: AhpSocket, raw: string) => void;
   close: (socket: AhpSocket) => void;

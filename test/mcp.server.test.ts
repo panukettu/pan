@@ -20,7 +20,11 @@ interface McpReply {
   result?: {
     protocolVersion?: string;
     instructions?: string;
-    tools?: { name: string; inputSchema?: { properties?: Record<string, unknown> } }[];
+    tools?: {
+      name: string;
+      description?: string;
+      inputSchema?: { properties?: Record<string, unknown> };
+    }[];
     content?: { type?: string; text?: string }[];
     isError?: boolean;
   };
@@ -541,4 +545,40 @@ describe("MCP Streamable HTTP server", () => {
     expect(badUrls.replies[0]?.result?.isError).toBe(true);
     await pan.dispose();
   });
+});
+
+test("session client tools take precedence over relays and preserve built-ins over SSE", async () => {
+  const { pan, token } = await rig();
+  const name = "vscode__symbols";
+  const tool = {
+    name,
+    server: "vscode",
+    tool: "symbols",
+    description: "native",
+    inputSchema: { type: "object", properties: {} },
+  };
+  spyOn(pan, "mcpTools").mockResolvedValue([{ ...tool, description: "relay" }]);
+  const handle = mcpHttpHandler(pan, {
+    clientTools: {
+      list: (session) => (session === token ? [tool, { ...tool, name: "list_sessions" }] : []),
+      call: async (session, toolName, args) => ({
+        content: [{ type: "text", text: JSON.stringify([session, toolName, args]) }],
+      }),
+    },
+  });
+  try {
+    const { replies } = await send(handle, token, rpc(1, "tools/list"));
+    const tools = replies[0]!.result!.tools!;
+    expect(tools.filter((t) => t.name === name)).toEqual([
+      { name, description: "native", inputSchema: tool.inputSchema },
+    ]);
+    expect(tools.filter((t) => t.name === "list_sessions")).toHaveLength(1);
+    const args = { query: "hello" };
+    const run = await send(handle, token, call(2, name, args));
+    expect(run.replies[0]?.result).toEqual({
+      content: [{ type: "text", text: JSON.stringify([token, name, args]) }],
+    });
+  } finally {
+    await pan.dispose();
+  }
 });

@@ -11,6 +11,7 @@ import {
   type DispatchActionParams,
 } from "@microsoft/agent-host-protocol";
 
+import type { OnOpening } from "../core/pan.ts";
 import type { Input, SessionInfo, StartRequest } from "../types.ts";
 import { COORDINATOR, HOME, defaultPermissions, selection, permissions } from "./agents.ts";
 import { ROOT } from "./channels.ts";
@@ -40,24 +41,25 @@ async function launch(target: Target, message: Message, prompt: Input) {
   const fallback = defaultPermissions(ws.pan.config, provider);
   const base = { cwd: directory(target), ...prompt, permissions: permissions(mode, fallback) };
   const settings = selection(message.model);
-  if (provider === COORDINATOR) {
-    if (mode === "plan") {
-      throw new Error("Panchestrator does not support read-only sessions");
-    }
-    return ws.pan.orchestrate({ ...base, ...settings });
+  const orchestrator = provider === COORDINATOR;
+  if (orchestrator && mode === "plan") {
+    throw new Error("Panchestrator does not support read-only sessions");
   }
-  return startProfile(ws, {
-    ...base,
-    agents: [{ profile: ws.profile(provider), ...settings }],
-    readOnly: mode === "plan",
+  const profile = orchestrator ? ws.pan.config.panchestrator.profile : ws.profile(provider);
+  return ws.bind({ session, cwd: base.cwd, profile, orchestrator }, async (onOpening) => {
+    if (orchestrator) {
+      return ws.pan.orchestrate({ ...base, ...settings }, onOpening);
+    }
+    const agents = [{ profile, ...settings }];
+    return startProfile(ws, { ...base, agents, readOnly: mode === "plan" }, onOpening);
   });
 }
 
-async function startProfile(ws: Workspace, request: StartRequest) {
+async function startProfile(ws: Workspace, request: StartRequest, onOpening: OnOpening) {
   const {
     sessions: [info],
     errors,
-  } = await ws.pan.start(request);
+  } = await ws.pan.start(request, onOpening);
   if (!info) {
     throw new Error(errors.join("\n") || "Session failed to start");
   }
@@ -70,7 +72,7 @@ async function send(target: Target, message: Message) {
   target.chat.expectedEcho = prompt.text;
   const { info } = session;
   if (!info) {
-    return ws.bind(session, async () => launch(target, message, prompt));
+    return launch(target, message, prompt);
   }
   const settings = modelSettings(info, message);
   if (settings.model || settings.effort) {
@@ -146,6 +148,10 @@ async function archive(ws: Workspace, id: string | undefined, archived: boolean)
 
 async function chatAction(target: Target, action: ClientChatAction, origin: ActionOrigin) {
   const { ws, session, chat } = target;
+  if (action.type === A.ChatToolCallComplete || action.type === A.ChatToolCallContentChanged) {
+    activeTurn(chat, action);
+    return session.clientTools.respond(action, origin);
+  }
   if (localActions.has(action.type)) {
     chat.apply(action, origin);
     return;

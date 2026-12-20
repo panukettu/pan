@@ -15,6 +15,7 @@ export const {
   ResourceWriteMode,
   SessionStatus,
   ToolCallConfirmationReason,
+  ToolCallContributorKind,
   ToolCallCancellationReason,
   ResponsePartKind,
   ResourceType,

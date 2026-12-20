@@ -195,6 +195,12 @@ async function handle(ws: Workspace, peer: Peer, frame: AhpRequest | AhpClientNo
   }
 }
 
+const toolActions = new Set([
+  A.ChatToolCallComplete,
+  A.ChatToolCallContentChanged,
+  A.SessionActiveClientRemoved,
+]);
+
 class Connection implements Peer {
   readonly socket: AhpSocket;
   readonly subscriptions = new Set<string>();
@@ -218,13 +224,36 @@ class Connection implements Peer {
       }
       return;
     }
-    if (frame.method === "disposeSession" && this.ws.isLaunching(frame.params.channel)) {
+    if (this.queue.length && this.unblockTurn(frame)) {
       void handle(this.ws, this, frame);
       return;
     }
     if (this.queue.push(frame) === 1) {
       void this.drain();
     }
+  }
+
+  private startingTurn() {
+    const [current] = this.queue;
+    return (
+      current?.method === "dispatchAction" && current.params?.action?.type === A.ChatTurnStarted
+    );
+  }
+
+  // A driver can be waiting for a client tool inside the queued turn start.
+  private unblockTurn(frame: AhpRequest | AhpClientNotification) {
+    if (frame.method === "disposeSession") {
+      return this.ws.isLaunching(frame.params.channel);
+    }
+    if (!this.startingTurn() || frame.method !== "dispatchAction" || !frame.params?.action) {
+      return false;
+    }
+    const { channel, action } = frame.params;
+    if (action.type === A.ChatTurnCancelled) {
+      // Keep the interrupt queued until the driver has returned a handle.
+      this.ws.cancelClientTools(channel, action.turnId);
+    }
+    return toolActions.has(action.type);
   }
 
   private async drain() {
@@ -235,10 +264,11 @@ class Connection implements Peer {
   }
 }
 
-export function ahpHandler(pan: Pan): AhpHandler {
+export function ahpHandler(pan: Pan): Required<AhpHandler> {
   const ws = new Workspace(pan);
   const { peers } = ws.channels;
   return {
+    clientTools: ws.clientTools,
     open(socket) {
       peers.set(socket, new Connection(ws, socket));
     },
