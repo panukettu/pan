@@ -1197,6 +1197,105 @@ dialog[open] {
   font-size: max(11px, 0.875rem);
   overflow-wrap: anywhere;
 }
+.mcp-panel {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mcp-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(360px, 52vh);
+  overflow: auto;
+}
+.mcp-row {
+  padding: 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mcp-row + .mcp-row {
+  border-top: 1px solid var(--line);
+}
+.mcp-head,
+.mcp-sub,
+.mcp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mcp-sub {
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: max(11px, 0.875rem);
+}
+.mcp-tag {
+  font-size: max(10px, 0.75rem);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--dim);
+}
+.mcp-state {
+  margin-left: auto;
+  font-size: max(10px, 0.75rem);
+}
+.mcp-state.ready {
+  color: var(--mint);
+}
+.mcp-state.missing {
+  color: var(--amber, var(--dim));
+}
+.mcp-actions button,
+.mcp-panel footer button {
+  height: 28px;
+  padding: 0 10px;
+  font-size: max(11px, 0.875rem);
+  color: var(--dim);
+}
+.mcp-panel footer {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.mcp-panel footer button:last-child {
+  color: var(--mint);
+  background: var(--tint);
+}
+.mcp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mcp-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  font-size: max(11px, 0.875rem);
+  color: var(--dim);
+}
+.mcp-field input,
+.mcp-field select,
+.mcp-field textarea {
+  background: var(--side);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-size: max(11px, 0.875rem);
+  resize: none;
+}
+.mcp-field input:focus,
+.mcp-field textarea:focus {
+  border-color: color-mix(in srgb, var(--mint) 45%, transparent);
+}
+.mcp-empty {
+  color: var(--dim);
+  font-size: max(11px, 0.875rem);
+}
 dialog::backdrop {
   background: #0009;
 }

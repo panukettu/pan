@@ -12,6 +12,7 @@ import type {
   AskRequest,
   CurateRequest,
   HostSettings,
+  McpServerStatus,
   ModelCatalogMap,
   PanClient,
   PermissionMode,
@@ -19,6 +20,7 @@ import type {
   SessionSettings,
   StartResult,
 } from "../types.ts";
+import type { SettingsTab } from "./settings.ts";
 import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slash.ts";
 import {
   type Output,
@@ -41,10 +43,12 @@ import {
 } from "./state.ts";
 import { CATEGORY_COLORS, type CategoryColor, isCategoryColor } from "./theme.ts";
 
-/** What `/settings` opens with: the host's values and the models each profile last offered. */
+/** What `/settings` opens with: the host's values, model catalog, and MCP servers. */
 export interface SettingsOpen {
+  tab: SettingsTab;
   values: HostSettings;
   models: ModelCatalogMap;
+  mcpServers: McpServerStatus[];
 }
 
 export interface CommandResult {
@@ -490,9 +494,17 @@ function copyReply(state: TuiState, arg: string): CommandResult {
   return clipboard ? { clipboard } : { notice: "no such reply" };
 }
 
-const settingsCmd: Handler = async (client) => {
-  const [values, models] = await Promise.all([client.settings(), catalogOf(client)]);
-  return { settings: { values, models } };
+const settingsCmd: Handler = async (client, _state, arg) => {
+  const trimmed = arg.trim().toLowerCase();
+  if (trimmed && trimmed !== "mcp") {
+    return { notice: usage("settings") };
+  }
+  const [values, models, mcpServers] = await Promise.all([
+    client.settings(),
+    catalogOf(client),
+    mcpServersOf(client),
+  ]);
+  return { settings: { tab: trimmed === "mcp" ? "mcp" : "general", values, models, mcpServers } };
 };
 
 /** The host's model catalog; an older host without one offers no models. */
@@ -501,6 +513,14 @@ async function catalogOf(client: PanClient) {
     return await client.catalog();
   } catch {
     return {};
+  }
+}
+
+async function mcpServersOf(client: PanClient) {
+  try {
+    return await client.mcpServers();
+  } catch {
+    return [];
   }
 }
 

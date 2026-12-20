@@ -201,6 +201,19 @@ test("host settings change how the daemon starts worktrees", async () => {
     expect(await page.getByLabel("delete clean worktrees").isChecked()).toBe(true);
     expect(await page.getByLabel("image aspect ratio").inputValue()).toBe("16:9");
     expect(await page.getByLabel("panchestrator permissions").inputValue()).toBe("full");
+
+    await page.getByRole("button", { name: "mcp", exact: true }).click();
+    await page.getByRole("button", { name: "+ add server" }).click();
+    await page.getByLabel("name").fill("context7");
+    await page.getByLabel("url").fill("https://mcp.context7.com/mcp");
+    await page.getByLabel(/headers/i).fill("CONTEXT7_API_KEY: $CONTEXT7_MISSING_KEY");
+    await page.getByRole("button", { name: "save", exact: true }).click();
+    await page.getByText("context7", { exact: true }).waitFor();
+    await page.getByText("missing CONTEXT7_MISSING_KEY").waitFor();
+    expect((await pan.mcpServers()).map((s) => s.name)).toContain("context7");
+    await page.getByRole("button", { name: "remove", exact: true }).click();
+    await page.getByText("context7", { exact: true }).waitFor({ state: "hidden" });
+    expect((await pan.mcpServers()).map((s) => s.name)).not.toContain("context7");
   });
 }, 15000);
 

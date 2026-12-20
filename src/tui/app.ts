@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import {
   BoxRenderable,
   type CliRenderer,
@@ -28,6 +32,8 @@ import { wire } from "../shared/wire.ts";
 import type {
   HostSettings,
   LocalSettings,
+  McpServerStatus,
+  McpServersPatch,
   PanClient,
   PanEvent,
   PanLocation,
@@ -77,12 +83,15 @@ import { infoBorder, listHeadBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { Search, type SearchMode, searchPane } from "./search.ts";
+import { mcpEditTemplate, parseMcpEdit } from "./settings-mcp.ts";
 import {
   type SettingsPanel,
   movedPanel,
   onHostRow,
   pickedLine,
+  selectedMcpServer,
   steppedSetting,
+  switchedTab,
 } from "./settings.ts";
 import { completeSlash } from "./slash.ts";
 import {
@@ -2296,39 +2305,150 @@ export class TuiApp {
   }
 
   /** The panel takes the list's keys; the TUI's own values join the host's, a remote host's shown read-only. */
-  private openSettings({ values, models }: SettingsOpen) {
+  private openSettings({ tab, values, models, mcpServers }: SettingsOpen) {
     const { remote, profileProviders } = this.state;
     const profiles = [...profileProviders.keys()];
     this.state.output = null;
     this.state.settings = {
+      tab,
       values: { ...this.local, ...values },
       row: 0,
       profiles,
       models,
+      mcpServers,
+      mcpRow: 0,
       host: remote?.alias ?? null,
     };
     this.setFocus("list");
   }
 
-  /** While `/settings` is open it takes every plain key: ↑↓ jk pick, ←→ hl enter space change, esc q close. */
+  /** While `/settings` is open it takes every plain key: ↑↓ jk pick, ←→ change, tab switch, esc q close. */
   private async onSettingsKey(key: KeyEvent, panel: SettingsPanel) {
     key.preventDefault();
-    const actions: Actions = {
+    const pressed = keyName(key);
+    const shared: Actions = {
+      tab: () => {
+        this.state.settings = switchedTab(panel);
+      },
       up: () => this.pickSetting(panel, -1),
       k: () => this.pickSetting(panel, -1),
       down: () => this.pickSetting(panel, 1),
       j: () => this.pickSetting(panel, 1),
+      escape: () => this.pickSetting(null, 0),
+      q: () => this.pickSetting(null, 0),
+    };
+    const action = shared[pressed] ?? this.tabSettingAction(panel, pressed);
+    await action?.();
+    this.scheduleRedraw();
+  }
+
+  private tabSettingAction(panel: SettingsPanel, pressed: string) {
+    if (panel.tab === "mcp") {
+      const mcpActions: Actions = {
+        a: async () => this.editMcpServer(panel, false),
+        e: async () => this.editMcpServer(panel, true),
+        return: async () => this.editMcpServer(panel, true),
+        d: async () => this.dropMcpServer(panel),
+        backspace: async () => this.dropMcpServer(panel),
+        r: async () => this.refreshMcpServers(panel),
+      };
+      return mcpActions[pressed];
+    }
+    const generalActions: Actions = {
       left: async () => this.changeSetting(panel, -1),
       h: async () => this.changeSetting(panel, -1),
       right: async () => this.changeSetting(panel, 1),
       l: async () => this.changeSetting(panel, 1),
       return: async () => this.changeSetting(panel, 1),
       space: async () => this.changeSetting(panel, 1),
-      escape: () => this.pickSetting(null, 0),
-      q: () => this.pickSetting(null, 0),
     };
-    await actions[keyName(key)]?.();
-    this.scheduleRedraw();
+    return generalActions[pressed];
+  }
+
+  private mcpBlocked(panel: SettingsPanel) {
+    if (panel.host) {
+      this.state.notice = `MCP servers are read-only on ${panel.host}`;
+      return true;
+    }
+    return this.settingBusy || this.blocked();
+  }
+
+  private updateMcpList(panel: SettingsPanel, mcpServers: McpServerStatus[]) {
+    const mcpRow = Math.min(panel.mcpRow ?? 0, Math.max(0, mcpServers.length - 1));
+    this.state.settings = { ...panel, mcpServers, mcpRow };
+  }
+
+  private async refreshMcpServers(panel: SettingsPanel) {
+    if (this.blocked()) {
+      return;
+    }
+    this.updateMcpList(panel, await this.client.mcpServers());
+  }
+
+  private async applyMcpPatch(panel: SettingsPanel, patch: McpServersPatch) {
+    this.settingBusy = true;
+    try {
+      const next = await this.client.mcpServers(patch);
+      await this.host.saveConfig({ mcpServers: patch });
+      this.updateMcpList(panel, next);
+    } finally {
+      this.settingBusy = false;
+    }
+  }
+
+  private async dropMcpServer(panel: SettingsPanel) {
+    const picked = selectedMcpServer(panel);
+    if (!picked || this.mcpBlocked(panel)) {
+      return;
+    }
+    if (picked.builtin && !picked.custom) {
+      this.state.notice = `${picked.name} is already at its default`;
+      return;
+    }
+    await this.applyMcpPatch(panel, { [picked.name]: null });
+  }
+
+  private async editMcpServer(panel: SettingsPanel, existing: boolean) {
+    const picked = existing ? selectedMcpServer(panel) : null;
+    if ((existing && !picked) || this.mcpBlocked(panel)) {
+      return;
+    }
+    const edited = await this.editMcpTempFile(mcpEditTemplate(picked));
+    if (edited !== null) {
+      await this.applyMcpPatch(panel, parseMcpEdit(edited));
+    }
+  }
+
+  private async editMcpTempFile(seed: string) {
+    const dir = await mkdtemp(path.join(tmpdir(), "pan-mcp-"));
+    const file = path.join(dir, "mcp-server.json");
+    try {
+      await Bun.write(file, seed);
+      const notice = await this.openEditorFile(file);
+      const text = await Bun.file(file).text();
+      if (notice || text === seed) {
+        this.state.notice = notice;
+        return null;
+      }
+      return text;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  private async openEditorFile(file: string) {
+    const argv = editorArgv(file, process.env);
+    try {
+      const code = await this.suspendFor({
+        argv,
+        cwd: path.dirname(file),
+        env: {},
+        clearPrefixes: [],
+      });
+      return code === 0 ? "" : `editor exited with code ${code}`;
+    } catch (error) {
+      return `could not start editor: ${error instanceof Error ? error.message : String(error)}`;
+    }
   }
 
   /** The cursor `delta` rows on; a null panel closes it. */

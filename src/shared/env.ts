@@ -119,6 +119,50 @@ function maskedRelay(server: McpRelayConfig): McpRelayConfig {
   };
 }
 
+function unmaskEntries(
+  next: Record<string, string>,
+  prev: Record<string, string> | undefined,
+): Record<string, string> {
+  if (!prev) {
+    return next;
+  }
+  return Object.fromEntries(
+    Object.entries(next).map(([key, value]) => [
+      key,
+      value === MASK ? (prev[key] ?? value) : value,
+    ]),
+  );
+}
+
+function unmaskHttp(
+  next: Extract<McpRelayConfig, { type: "http" }>,
+  prev: Extract<McpRelayConfig, { type: "http" }>,
+): McpRelayConfig {
+  const url = next.url === maskedUrl(prev.url) ? prev.url : next.url;
+  return {
+    ...next,
+    url,
+    ...(next.headers ? { headers: unmaskEntries(next.headers, prev.headers) } : {}),
+  };
+}
+
+/** Keeps prior literal secrets where an edited relay still holds the `"***"` mask sentinel. */
+export function unmaskRelay(
+  next: McpRelayConfig,
+  prev: McpRelayConfig | undefined,
+): McpRelayConfig {
+  if (!prev || prev.type !== next.type) {
+    return next;
+  }
+  if (next.type === "stdio" && prev.type === "stdio") {
+    return next.env ? { ...next, env: unmaskEntries(next.env, prev.env) } : next;
+  }
+  if (next.type === "http" && prev.type === "http") {
+    return unmaskHttp(next, prev);
+  }
+  return next;
+}
+
 export function maskedMcpServers(
   servers: Record<string, McpRelayConfig>,
 ): Record<string, McpRelayConfig> {

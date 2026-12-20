@@ -5,7 +5,7 @@ import nodePath from "node:path";
 import { agyDriver } from "../providers/agy/index.ts";
 import { claudeDriver } from "../providers/claude/index.ts";
 import { codexDriver } from "../providers/codex/index.ts";
-import { maskedProfile } from "../shared/env.ts";
+import { maskedMcpServers, maskedProfile, unmaskRelay } from "../shared/env.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
 import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
 import { questionsOf } from "../shared/questions.ts";
@@ -40,6 +40,9 @@ import type {
   Listener,
   McpBridge,
   McpRelayCallRequest,
+  McpRelayConfig,
+  McpServerStatus,
+  McpServersPatch,
   NativeSession,
   OrchestrateRequest,
   OrchestratorPolicy,
@@ -68,6 +71,7 @@ import type {
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
 import { type Classifier, envClassifier } from "./classify.ts";
 import {
+  DEFAULT_MCP_SERVERS,
   checkConfig,
   claudeDir,
   claudeDirs,
@@ -206,6 +210,61 @@ function classifierOf({ classifier, config }: PanOptions) {
 
 function asSignal(value: unknown) {
   return value instanceof AbortSignal ? value : undefined;
+}
+
+function removeMcpServer(next: Record<string, McpRelayConfig>, name: string) {
+  const builtin = DEFAULT_MCP_SERVERS[name];
+  if (builtin) {
+    next[name] = builtin;
+  } else {
+    Reflect.deleteProperty(next, name);
+  }
+}
+
+function patchedMcpServers(
+  current: Record<string, McpRelayConfig>,
+  patch: McpServersPatch,
+): Record<string, McpRelayConfig> {
+  const next: Record<string, McpRelayConfig> = { ...current };
+  for (const [name, entry] of Object.entries(patch)) {
+    if (entry === null) {
+      removeMcpServer(next, name);
+    } else {
+      next[name] = unmaskRelay(entry, current[name]);
+    }
+  }
+  return next;
+}
+
+const BUILTIN_ORDER = Object.keys(DEFAULT_MCP_SERVERS);
+
+function mcpServerStatuses(
+  servers: Record<string, McpRelayConfig>,
+  relays: McpRelayService,
+): McpServerStatus[] {
+  const masked = maskedMcpServers(servers);
+  const customNames = Object.keys(servers)
+    .filter((name) => !Object.hasOwn(DEFAULT_MCP_SERVERS, name))
+    .toSorted();
+  const names = [...BUILTIN_ORDER.filter((name) => Object.hasOwn(servers, name)), ...customNames];
+  return names.flatMap((name) => {
+    const config = masked[name];
+    const actual = servers[name];
+    if (!config || !actual) {
+      return [];
+    }
+    const builtin = DEFAULT_MCP_SERVERS[name];
+    const custom = !builtin || JSON.stringify(actual) !== JSON.stringify(builtin);
+    return [
+      {
+        name,
+        config,
+        builtin: Boolean(builtin),
+        custom,
+        missingEnv: relays.missingEnv(name) ?? [],
+      },
+    ];
+  });
 }
 
 function driversOf({ drivers, config }: PanOptions): Record<ProviderId, Driver> {
@@ -674,8 +733,8 @@ export class Pan implements PanClient {
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
   private readonly classifier: Classifier | null;
-  private readonly web: WebService;
-  private readonly relays: McpRelayService;
+  private web: WebService;
+  private relays: McpRelayService;
   private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
   private readonly providerLoads = new Map<ProviderId, Promise<SessionInfo[]>>();
   private disposed = false;
@@ -1024,6 +1083,21 @@ export class Pan implements PanClient {
   async mcpCall(req: McpRelayCallRequest, signal?: AbortSignal) {
     this.refuseDisposed();
     return this.relays.callTool(req, asSignal(signal));
+  }
+
+  async mcpServers(patch?: McpServersPatch) {
+    this.refuseDisposed();
+    if (patch && Object.keys(patch).length > 0) {
+      const next = patchedMcpServers(this.config.mcpServers, patch);
+      checkConfig({ mcpServers: next });
+      const prevWeb = this.web;
+      const prevRelays = this.relays;
+      this.config.mcpServers = next;
+      this.relays = createMcpRelays(next, { hidden: WEB_RELAY_SERVERS });
+      this.web = createWebService(this.relays);
+      await Promise.allSettled([prevWeb.dispose(), prevRelays.dispose()]);
+    }
+    return mcpServerStatuses(this.config.mcpServers, this.relays);
   }
 
   private async runHandyman(prompt: string, cwd: string) {

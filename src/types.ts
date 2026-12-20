@@ -579,6 +579,8 @@ export interface PanApi {
   mcpTools: (signal?: AbortSignal) => Promise<McpRelayTool[]>;
   /** invoke a tool on a configured `mcpServers` relay */
   mcpCall: (req: McpRelayCallRequest, signal?: AbortSignal) => Promise<McpRelayCallResult>;
+  /** configured MCP servers (secrets masked) with env readiness; optional patch updates them live */
+  mcpServers: (patch?: McpServersPatch) => Promise<McpServerStatus[]>;
   version: () => Promise<string>;
 }
 
@@ -876,6 +878,21 @@ export interface McpRelayCallResult {
   isError?: boolean;
 }
 
+/** Masked MCP server entry as shown in settings UIs, with live env readiness. */
+export interface McpServerStatus {
+  name: string;
+  config: McpRelayConfig;
+  /** true for built-in web backends (`exa`, `zai-search`, `zai-reader`) */
+  builtin: boolean;
+  /** true for custom servers or built-in servers overridden from their default */
+  custom: boolean;
+  /** `$VAR` / `${VAR}` names referenced by the config that are currently unset on the host */
+  missingEnv: string[];
+}
+
+/** Upsert or remove named entries in `mcpServers` (`null` deletes a custom entry or resets a default one). */
+export type McpServersPatch = Record<string, McpRelayConfig | null>;
+
 /** `none`: new sessions run in the folder they are started in; `worktree`: each in a git worktree of its own. */
 export type WorktreeMode = "none" | "worktree";
 
@@ -1026,4 +1043,7 @@ export type ModelCatalogMap = Record<string, SessionModel[]>;
 export type Settings = LocalSettings & HostSettings;
 
 /** Keys the TUI and desktop write to the config file. */
-export type ConfigPatch = Partial<Settings> & { filter?: string | null };
+export type ConfigPatch = Partial<Settings> & {
+  filter?: string | null;
+  mcpServers?: McpServersPatch;
+};

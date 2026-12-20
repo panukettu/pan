@@ -45,6 +45,7 @@ const METHOD_SET = {
   webReader: true,
   mcpTools: true,
   mcpCall: true,
+  mcpServers: true,
   version: true,
 } satisfies Record<PanMethod, true>;
 

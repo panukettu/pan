@@ -153,6 +153,46 @@ describe("host defaults and paths over the websocket API", () => {
     expect(await client.settings(before)).toEqual(before);
   });
 
+  test("mcpServers lists masked entries, hot-reloads updates, preserves literal secrets, and resets defaults", async () => {
+    const added = await client.mcpServers({
+      docs: {
+        type: "http",
+        url: "https://docs.example.com/mcp",
+        headers: { "x-api-key": "top-secret", Authorization: "Bearer $DOCS_MISSING_VAR" },
+      },
+    });
+    const docs = added.find((s) => s.name === "docs");
+    expect(docs).toEqual({
+      name: "docs",
+      config: {
+        type: "http",
+        url: "https://docs.example.com/mcp",
+        headers: { "x-api-key": "***", Authorization: "Bearer $DOCS_MISSING_VAR" },
+      },
+      builtin: false,
+      custom: true,
+      missingEnv: ["DOCS_MISSING_VAR"],
+    });
+    // Re-saving with masked "***" keeps the underlying literal secret intact
+    await client.mcpServers({
+      docs: {
+        type: "http",
+        url: "https://docs.example.com/v2",
+        headers: { "x-api-key": "***" },
+      },
+    });
+    expect(config.mcpServers["docs"]).toEqual({
+      type: "http",
+      url: "https://docs.example.com/v2",
+      headers: { "x-api-key": "top-secret" },
+    });
+    await expect(
+      client.mcpServers({ bad__: { type: "http", url: "https://x.test" } }),
+    ).rejects.toThrow('mcpServers name "bad__"');
+    const afterRemove = await client.mcpServers({ docs: null });
+    expect(afterRemove.find((s) => s.name === "docs")).toBeUndefined();
+  });
+
   test("settings reads and changes other keys while askProfile names a profile that isn't loaded", async () => {
     const asked = config.askProfile;
     config.askProfile = "zai";

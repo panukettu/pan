@@ -22,8 +22,8 @@ export const COMMANDS = {
       "the selected category's row tint (default, slate, none, purple, blue, cyan, green, yellow, orange, red); alone steps to the next",
   },
   settings: {
-    usage: "",
-    about: "inspect and change composerStyle, panLocation, worktree and worktreeCleanup",
+    usage: "[mcp]",
+    about: "inspect and change host, TUI and MCP server settings",
   },
   help: { usage: "", about: "all keys and commands" },
 } as const;

@@ -3,16 +3,23 @@ import { StyledText, type TextChunk, bold } from "@opentui/core";
 import { cells, clipCells } from "../native/cells.ts";
 import { COMPOSER_STYLES, PAN_LOCATIONS } from "../shared/modes.ts";
 import { counts, HOST_ROWS, LIST_REFRESHES, dependentSettings } from "../shared/settings.ts";
-import type { ModelCatalogMap, Settings } from "../types.ts";
+import type { McpServerStatus, ModelCatalogMap, Settings } from "../types.ts";
+import { mcpSettingsText } from "./settings-mcp.ts";
 import { TONE, chunk } from "./theme.ts";
+
+export type SettingsTab = "general" | "mcp";
 
 /** The `/settings` panel: the values it shows, the row its cursor is on, the profiles a profile row cycles through. */
 export interface SettingsPanel {
+  tab?: SettingsTab;
   values: Settings;
   row: number;
   profiles: string[];
   /** the models each profile last offered: the model and effort rows cycle through them */
   models: ModelCatalogMap;
+  /** configured MCP servers from the host */
+  mcpServers?: McpServerStatus[];
+  mcpRow?: number;
   /** a remote host's alias: its rows are shown, never changed or saved from the TUI */
   host: string | null;
 }
@@ -48,17 +55,31 @@ const NL = "\n";
 const CURSOR = "› ";
 const INDENT = "  ";
 const KEY_CELLS = Math.max(...ROWS.map((r) => r.key.length)) + INDENT.length;
-const TITLE = "settings · ↑↓ pick · ←→ change · esc closes · each change is saved to config.json";
+const TITLE =
+  "settings · ↑↓ pick · ←→ change · tab mcp · esc closes · each change is saved to config.json";
 const REMOTE_TITLE =
-  "settings · ↑↓ pick · ←→ change · esc closes · this laptop's rows are saved to its config.json";
+  "settings · ↑↓ pick · ←→ change · tab mcp · esc closes · this laptop's rows are saved to its config.json";
 
 /** The cursor is on one of the host's rows. */
 export function onHostRow(panel: SettingsPanel) {
   return panel.row >= LOCAL_ROWS.length;
 }
 
+export function switchedTab(panel: SettingsPanel): SettingsPanel {
+  return { ...panel, tab: panel.tab === "mcp" ? "general" : "mcp" };
+}
+
+export function selectedMcpServer(panel: SettingsPanel): McpServerStatus | null {
+  return (panel.mcpServers ?? [])[panel.mcpRow ?? 0] ?? null;
+}
+
 /** The panel with its cursor `delta` rows on, around. */
 export function movedPanel(panel: SettingsPanel, delta: number): SettingsPanel {
+  if (panel.tab === "mcp") {
+    const count = panel.mcpServers?.length ?? 0;
+    const row = count > 0 ? ((panel.mcpRow ?? 0) + delta + count) % count : 0;
+    return { ...panel, mcpRow: row };
+  }
   const count = ROWS.length;
   return { ...panel, row: (panel.row + delta + count) % count };
 }
@@ -201,6 +222,9 @@ const REMOTE_HEAD_LINES = 2;
  * read-only.
  */
 export function settingsText(panel: SettingsPanel, width: number) {
+  if (panel.tab === "mcp") {
+    return mcpSettingsText(panel.mcpServers ?? [], panel.mcpRow ?? 0, panel.host, width);
+  }
   const rows = LOCAL_ROWS.flatMap((r, i) => rowChunks(rowView(panel, width, r, i)));
   const title = { text: panel.host ? REMOTE_TITLE : TITLE, paint: strong(TONE.cream.fg) };
   return new StyledText([
@@ -212,7 +236,10 @@ export function settingsText(panel: SettingsPanel, width: number) {
 }
 
 /** The line the picked row is drawn on. */
-export function pickedLine({ row, host }: SettingsPanel) {
+export function pickedLine({ tab, row, mcpRow, host }: SettingsPanel) {
+  if (tab === "mcp") {
+    return TITLE_LINES + (mcpRow ?? 0);
+  }
   const below = host && row >= LOCAL_ROWS.length ? REMOTE_HEAD_LINES : 0;
   return TITLE_LINES + row + below;
 }

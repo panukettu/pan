@@ -1,21 +1,45 @@
 import nodePath from "node:path";
 
 import { isJson, type Json, jsonText, withSchema } from "../shared/config.ts";
-import type { ConfigPatch } from "../types.ts";
+import { unmaskRelay } from "../shared/env.ts";
+import { wire } from "../shared/wire.ts";
+import type { ConfigPatch, McpRelayConfig, McpServersPatch } from "../types.ts";
 
 /** An absent handyman model restores the built-in Claude model. Null uses the profile's default. */
 function removes(key: string, value: unknown) {
   return value === null && key !== "handyman.model";
 }
 
+function mcpServersPatched(own: Json, patch: McpServersPatch) {
+  const next: Json = { ...own };
+  for (const [name, entry] of Object.entries(patch)) {
+    if (entry === null) {
+      Reflect.deleteProperty(next, name);
+    } else {
+      const prev = isJson(own[name]) ? wire<McpRelayConfig>(own[name]) : undefined;
+      next[name] = unmaskRelay(entry, prev);
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function patchEntry(next: Json, key: string, value: unknown) {
+  if (key === "mcpServers" && isJson(value)) {
+    const own = next["mcpServers"];
+    next["mcpServers"] = mcpServersPatched(isJson(own) ? own : {}, wire<McpServersPatch>(value));
+    return;
+  }
+  const [parent = key, child] = key.split(".");
+  const own = next[parent];
+  const change = removes(key, value) ? undefined : value;
+  next[parent] = child ? childPatched(isJson(own) ? own : {}, child, change) : change;
+}
+
 /** The file with the patch's keys set, a `parent.key` one inside its parent beside the parent's other keys. */
 function patched(raw: Json, patch: ConfigPatch) {
   const next = { ...raw };
   for (const [key, value] of Object.entries(patch)) {
-    const [parent = key, child] = key.split(".");
-    const own = next[parent];
-    const change = removes(key, value) ? undefined : value;
-    next[parent] = child ? childPatched(isJson(own) ? own : {}, child, change) : change;
+    patchEntry(next, key, value);
   }
   return next;
 }

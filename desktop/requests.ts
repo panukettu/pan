@@ -57,6 +57,8 @@ export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"
       request.amphetamine(input, input === undefined ? undefined : noDeadline),
     settings: async (input) =>
       request.settings(input, input === undefined ? undefined : noDeadline),
+    mcpServers: async (input) =>
+      request.mcpServers(input, input === undefined ? undefined : noDeadline),
     hostInfo: async () => request.hostInfo(),
     groups: async () => request.groups(),
     catalog: async () => request.catalog(),

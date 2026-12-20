@@ -8,6 +8,7 @@ import type { Controls } from "./controls.ts";
 import type { Workspace } from "./desk.ts";
 import { Host } from "./host.tsx";
 import { defaultText, type KeyFile } from "./keys.ts";
+import { Mcp } from "./mcp.tsx";
 
 interface SettingsProps {
   desk: Workspace;
@@ -204,7 +205,7 @@ export function Settings(props: SettingsProps) {
   return (
     <div className="settings" data-draft={(text !== null && text !== original.text) || undefined}>
       <div className="tabs">
-        {["appearance", "host", "keybindings"].map((name) => (
+        {["appearance", "host", "mcp", "keybindings"].map((name) => (
           <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
             {name}
           </button>
@@ -237,6 +238,9 @@ function initialTab(props: SettingsProps) {
 function PreferencesTab(props: SettingsProps & { tab: string }) {
   if (props.tab === "host") {
     return <Host desk={props.desk} />;
+  }
+  if (props.tab === "mcp") {
+    return <Mcp desk={props.desk} />;
   }
   return <Appearance {...props} />;
 }

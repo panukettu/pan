@@ -9,7 +9,12 @@ import Electrobun, {
   Utils,
 } from "electrobun/main";
 
-import { wsUrl, type HostSettings, type DaemonInfo } from "../src/client/client.ts";
+import {
+  wsUrl,
+  type HostSettings,
+  type DaemonInfo,
+  type McpServersPatch,
+} from "../src/client/client.ts";
 import { saveConfig } from "../src/native/preferences.ts";
 import { connectRemote } from "../src/native/remote.ts";
 import { wire } from "../src/shared/wire.ts";
@@ -70,6 +75,16 @@ async function settings(patch?: Partial<HostSettings>) {
   return next;
 }
 
+async function mcpServers(patch?: McpServersPatch) {
+  if (!patch) {
+    return current().mcpServers();
+  }
+  local();
+  const next = await current().mcpServers(patch);
+  await saveConfig(home, { mcpServers: patch });
+  return next;
+}
+
 const notifications = new Notifications(
   {
     setBadge: Dock.setBadge,
@@ -123,6 +138,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
         await openTarget(target, home);
       },
       settings,
+      mcpServers,
       ask: desktop.ask,
       keep: desktop.keep,
       discard: desktop.discard,

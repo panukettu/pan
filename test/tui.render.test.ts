@@ -2901,6 +2901,35 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   );
 });
 
+test("/settings mcp lists servers, switches tabs, and removes custom entries live", async () => {
+  const r = await rig(120, { height: 34 });
+  await r.pan.mcpServers({
+    docs: {
+      type: "http",
+      url: "https://docs.example.com/mcp",
+      headers: { "x-key": "$DOCS_MISSING_KEY" },
+    },
+  });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings mcp");
+  r.t.mockInput.pressEnter();
+  const mcpFrame = await r.until(
+    (f) =>
+      f.includes("settings · mcp") && f.includes("docs") && f.includes("missing DOCS_MISSING_KEY"),
+    "mcp pane rendered",
+  );
+  expect(mcpFrame).toContain("https://docs.example.com/mcp");
+  r.t.mockInput.pressTab();
+  await r.until((f) => f.includes("composerStyle"), "switched to general tab");
+  r.t.mockInput.pressTab();
+  await r.until((f) => f.includes("settings · mcp"), "switched back to mcp tab");
+  r.t.mockInput.pressKey("d");
+  await r.until((f) => f.includes("(no MCP servers configured)"), "removed custom server");
+  expect(await r.pan.mcpServers()).toEqual([]);
+  expect(r.patches).toContainEqual({ mcpServers: { docs: null } });
+  r.t.mockInput.pressEscape();
+});
+
 test("panLocation right: the mascot sits right of the composer, and at the right end of a docked panel", async () => {
   for (const composerStyle of ["classic", "docked"] as const) {
     const r = await rig(120, { height: 34, composerStyle, panLocation: "right" });
