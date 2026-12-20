@@ -6,6 +6,7 @@ import { getLinkId, RGBA, TextAttributes, type CapturedFrame } from "@opentui/co
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
 import { cells } from "../src/native/cells.ts";
+import { PROVIDER_COLOR } from "../src/shared/format.ts";
 import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { TuiApp } from "../src/tui/app.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
@@ -27,7 +28,7 @@ import type {
   ToolAction,
   ToolItem,
 } from "../src/types.ts";
-import { fakePan, tempHome } from "./tui-harness.ts";
+import { fakePan, tempHome, type Seed } from "./tui-harness.ts";
 
 const WIDE = "日本語のレビュー 🚀 wide title";
 
@@ -57,6 +58,7 @@ interface RigOptions {
   permissions?: PermissionMode;
   /** the seeded codex session's saved transcript */
   items?: Item[];
+  sessions?: Seed[];
   /** the first frame the test starts from; default: the session list loaded */
   ready?: (frame: string) => boolean;
   listRefreshMs?: number;
@@ -174,6 +176,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const home = tempHome();
   const { pan, world } = fakePan(home, [
     { provider: "codex", session: { title: WIDE, updatedAt: Date.now() - 60_000 }, items },
+    ...(options.sessions ?? []),
   ]);
   // as runTui's renderer: ctrl+c is the app's to handle
   const t = await createTestRenderer({ width, height, exitOnCtrlC: false });
@@ -1072,6 +1075,150 @@ describe("model and context", () => {
 function rowOf(frame: string, text: string) {
   return linesOf(frame).findIndex((line) => line.includes(text));
 }
+
+const WORKER_REF = "claude:6758485a";
+const WORKER_ID = "6758485a-52a0-4b13-9494-2563ad993992";
+
+async function workerRig(text: string, width = 80, kind: "assistant" | "user" = "assistant") {
+  return rig(width, {
+    items: [{ id: "message", kind, text, at: 1 }],
+    sessions: [
+      {
+        provider: "claude",
+        session: { nativeId: WORKER_ID, title: "Worker", updatedAt: 1 },
+        items: [assistant("worker transcript")],
+      },
+    ],
+    ready: (f) => f.includes("sessions (2)") && f.includes(WORKER_REF),
+  });
+}
+
+function position(frame: string, text: string) {
+  const y = rowOf(frame, text);
+  const line = linesOf(frame)[y]!;
+  return { x: cells(line.slice(0, line.indexOf(text))), y };
+}
+
+describe("transcript session links", () => {
+  test("the continuation of a full ID after a soft wrap opens the worker", async () => {
+    const r = await workerRig(`claude:${WORKER_ID}`, 36);
+    const frame = await r.frame();
+    const { x, y } = position(frame, "3992");
+    expect(y).toBe(rowOf(frame, WORKER_REF) + 1);
+    await r.t.mockMouse.click(x + 3, y);
+    expect(await r.frame()).toContain("worker transcript");
+  });
+
+  test.each([`(${WORKER_REF})`, `[worker](pan://session/${WORKER_REF})`])(
+    "user text links %s and leaves fenced examples alone",
+    async (ref) => {
+      const r = await workerRig(`~~~\n${WORKER_REF}\n~~~\nask ${ref}`, 80, "user");
+      const frame = await r.frame();
+      const fence = position(frame, WORKER_REF);
+      await r.t.mockMouse.click(fence.x, fence.y);
+      expect(await r.frame()).toContain(`ask ${ref}`);
+      const { x, y } = position(frame, "ask ");
+      await r.t.mockMouse.click(x + 5, y);
+      expect(await r.frame()).toContain("worker transcript");
+    },
+  );
+
+  test.each(["(claude:6758485a)", "`(claude:6758485a)`"])(
+    "clicks %s after wrapping and scrolling",
+    async (ref) => {
+      const r = await workerRig(
+        `${numbered("earlier", 60)}\n${"word ".repeat(16)}日本 🚀 ${ref}\nend`,
+        60,
+      );
+      const frame = await r.frame();
+      expect(frame).not.toContain("earlier-1");
+      const span = rowSpan(r, WORKER_REF)!;
+      expect(span.attributes & TextAttributes.UNDERLINE).toBeTruthy();
+      expect(span.fg.equals(RGBA.fromHex(PROVIDER_COLOR.claude))).toBe(true);
+      const { x, y } = position(frame, WORKER_REF);
+      await r.t.mockMouse.click(x - 1, y);
+      await r.t.mockMouse.click(x + WORKER_REF.length, y);
+      expect(await r.frame()).toContain("earlier-60");
+      await r.t.mockMouse.click(x, y);
+      expect(await r.frame()).toContain("worker transcript");
+    },
+  );
+
+  test("a labeled session link opens archived history without an external hyperlink", async () => {
+    const r = await workerRig(`${WORKER_REF} [see worker](pan://session/claude:${WORKER_ID})`);
+    await r.pan.archive({ ids: [`claude:${WORKER_ID}`], archived: true });
+    await r.until((f) => f.includes("sessions (1)"), "worker archived");
+    r.t.mockInput.pressKey(" ");
+    const frame = await r.until((f) => f.includes("1 marked"), "source marked");
+    const { x, y } = position(frame, "see worker");
+    const attr = r.t.renderer.currentRenderBuffer.withBuffers((buf) => buf.attributes[y * 80 + x]!);
+    expect(getLinkId(attr)).toBe(0);
+    await r.t.mockMouse.click(x + 9, y);
+    const opened = await r.frame();
+    expect(opened).toContain("archived (1)");
+    expect(infoRow(opened)).toContain("claude");
+    expect(opened).toContain("worker transcript");
+  });
+
+  test("fences, unknown references, right clicks and drag selection leave the session open", async () => {
+    const r = await workerRig(
+      `\`\`\`\n${WORKER_REF}\n\`\`\`\nunknown claude:aaaaaa\ncopy ${WORKER_REF}`,
+    );
+    const frame = await r.frame();
+    const copy = spyOn(r.t.renderer, "copyToClipboardOSC52").mockReturnValue(true);
+    const fence = position(frame, WORKER_REF);
+    const unknown = position(frame, "claude:aaaaaa");
+    await r.t.mockMouse.click(fence.x, fence.y);
+    await r.t.mockMouse.click(unknown.x, unknown.y);
+    const { x, y } = position(frame, "copy ");
+    await r.t.mockMouse.click(x + 5, y, 2);
+    await r.t.mockMouse.drag(x + 5, y, x + 5 + WORKER_REF.length - 1, y);
+    expect(await r.frame()).toContain("copy claude:");
+    expect(copy).toHaveBeenCalledWith(WORKER_REF);
+  });
+
+  test("new children link existing references, disambiguate by full ID and expand the parent", async () => {
+    const spy = new Spy();
+    const text = `${WORKER_REF} or claude:${WORKER_ID}`;
+    const r = await rig(90, { wrap: spy.wrap, items: [assistant(text)] });
+    const frame = await r.until((f) => f.includes(WORKER_REF), "initial reference");
+    const { x, y } = position(frame, WORKER_REF);
+    await r.t.mockMouse.click(x, y);
+    expect(infoRow(await r.frame())).toContain("codex");
+    const [root] = await r.pan.sessions();
+    const child = {
+      ...root!,
+      id: `claude:${WORKER_ID}`,
+      nativeId: WORKER_ID,
+      provider: "claude" as const,
+      profile: "claude",
+      title: "New worker",
+      parentId: root!.id,
+    };
+    r.world.saved.set(child.id, { session: child, items: [assistant("child transcript")] });
+    spy.emit({ type: "session", session: child });
+    await r.until((f) => f.includes("▸1 "), "collapsed child");
+    expect(rowSpan(r, WORKER_REF)!.attributes & TextAttributes.UNDERLINE).toBeTruthy();
+    spy.emit({
+      type: "session",
+      session: {
+        ...child,
+        id: `${WORKER_REF}ff`,
+        nativeId: "6758485aff",
+        title: "Other worker",
+      },
+    });
+    const collapsed = await r.until((f) => f.includes("▸2 "), "ambiguous prefix");
+    const link = position(collapsed, WORKER_REF);
+    await r.t.mockMouse.click(link.x + 3, link.y);
+    expect(await r.frame()).toContain("▸2 ");
+    const full = position(collapsed, WORKER_ID);
+    await r.t.mockMouse.click(full.x, full.y);
+    const opened = await r.frame();
+    expect(opened).toMatch(/▌.*[└├]─ New worker/u);
+    expect(opened).toContain("child transcript");
+  });
+});
 
 describe("mouse", () => {
   test("dragging across the shifted draft copies just the selected text", async () => {

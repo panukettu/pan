@@ -155,6 +155,45 @@ export function matchesPrefix(session: SessionInfo, prefix: string) {
   return session.id.startsWith(prefix) || session.nativeId.startsWith(prefix);
 }
 
+export const SESSION_REF =
+  /(?<![A-Za-z0-9_:-])(?:claude|codex|agy):[0-9a-fA-F-]{6,}(?![A-Za-z0-9_-])(?<!:\/\/[^\s<>]*)/gu;
+
+export function resolveSessionRef(
+  ref: string,
+  sessions: readonly SessionInfo[],
+): SessionInfo | null {
+  const matches = sessions.filter((session) => matchesPrefix(session, ref));
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
+interface SessionRefPart {
+  text: string;
+  ref?: string;
+}
+
+export function splitSessionRefs(text: string): SessionRefPart[] {
+  const parts: SessionRefPart[] = [];
+  let at = 0;
+  for (const match of text.matchAll(SESSION_REF)) {
+    if (match.index > at) {
+      parts.push({ text: text.slice(at, match.index) });
+    }
+    const [ref] = match;
+    parts.push({ text: ref, ref });
+    at = match.index + ref.length;
+  }
+  if (at < text.length) {
+    parts.push({ text: text.slice(at) });
+  }
+  return parts;
+}
+
+const SESSION_URL = /^pan:\/\/session\/(?<ref>[^/?#\s]+)$/u;
+
+export function sessionRefFromUrl(href: string): string | null {
+  return SESSION_URL.exec(href)?.groups?.["ref"] ?? null;
+}
+
 const MIN_ID = 6;
 
 /** The shortest native-id prefix (6+ chars) that picks only `session` among `all`; the full id when none does. */

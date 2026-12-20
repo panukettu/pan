@@ -1,9 +1,38 @@
-import { cells, wrapCells } from "../native/cells.ts";
-import { CODE_GUTTER, markdownLines } from "../shared/markdown.ts";
-import type { CodeBlock, MdBlock, Segment } from "../types.ts";
-import { expandOversizeLinks, segmentChunk } from "./theme.ts";
+import type { TextChunk } from "@opentui/core";
+
+import { cells, wrapCells, wrapWords } from "../native/cells.ts";
+import { CODE_GUTTER, markdownLines, markdownSource } from "../shared/markdown.ts";
+import type { CodeBlock, MdBlock, Segment, SessionInfo } from "../types.ts";
+import { inlineChunks, sourceChunks } from "./session-links.ts";
+import { chunk, expandOversizeLinks, segmentChunk } from "./theme.ts";
 
 export const TAB = "    ";
+
+function sliceChunks(parts: TextChunk[], start: number, end: number) {
+  let at = 0;
+  return parts.flatMap((part) => {
+    const from = start - at;
+    const to = end - at;
+    at += part.text.length;
+    return from < part.text.length && to > 0
+      ? [{ ...part, text: part.text.slice(Math.max(0, from), to) }]
+      : [];
+  });
+}
+
+/** Match before word wrapping so a long id stays clickable on both sides of the break. */
+export function userRows(text: string, width: number, sessions: readonly SessionInfo[]) {
+  return markdownSource(text).flatMap(({ line, fenced }) => {
+    const source = line.replaceAll("\t", TAB);
+    const parts = fenced ? [chunk(source)] : sourceChunks(source, sessions);
+    let at = 0;
+    return wrapWords(source, width).map((row) => {
+      const start = source.indexOf(row, at);
+      at = start + row.length;
+      return sliceChunks(parts, start, at);
+    });
+  });
+}
 
 /** Code lines wrap to rows that fit behind the gutter; tabs become spaces. */
 function wrapCode(block: CodeBlock, width: number): CodeBlock {
@@ -19,8 +48,14 @@ function markdownSegments(blocks: MdBlock[], width: number) {
 }
 
 /** Markdown as rows of chunks: code rows fit `width`, other lines wrap where they're shown. */
-export function markdownRows(blocks: MdBlock[], width: number) {
-  return markdownSegments(blocks, width).map((line) => line.map(segmentChunk));
+export function markdownRows(blocks: MdBlock[], width: number, sessions: readonly SessionInfo[]) {
+  return blocks.flatMap((block) =>
+    markdownSegments([block], width).map((line) =>
+      block.kind === "code"
+        ? line.map(segmentChunk)
+        : line.flatMap((s) => inlineChunks(s, sessions)),
+    ),
+  );
 }
 
 /** A line's words, each with the spaces around it, cut where one is wider than `width`. */

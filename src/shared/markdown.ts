@@ -26,6 +26,7 @@ const SPACE: MdSpan = { text: " ", style: "plain" };
 
 const CODE_PART = String.raw`\x60(?<code>[^\x60]+)\x60`;
 const LINK_PART = String.raw`\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)\)`;
+export const MARKDOWN_LINK = new RegExp(LINK_PART, "gu");
 const AUTO_PART = String.raw`<(?<auto>[a-z][a-z0-9+.-]*:\/\/[^>\s]+)>`;
 const BARE_PART = String.raw`(?<bare>(?:https?|vscode|file):\/\/[^\s<>()]*[^\s<>().,;:!?'"])`;
 
@@ -186,10 +187,29 @@ function openFence(parse: Parse, line: string) {
   return true;
 }
 
-/** A closing fence is a run of the opening's character at least as long; code lines lose the fence's indentation. */
+function closesFence(line: string, marker: string) {
+  return FENCE_CLOSE.exec(line)?.groups?.["marker"]?.startsWith(marker) ?? false;
+}
+
+/** Source lines with fences preserved, for messages displayed verbatim. */
+export function markdownSource(text: string) {
+  let marker = "";
+  return text
+    .trimEnd()
+    .split("\n")
+    .map((line) => {
+      const inside = Boolean(marker);
+      if (!inside) {
+        marker = FENCE_OPEN.exec(line)?.groups?.["marker"] ?? "";
+      } else if (closesFence(line, marker)) {
+        marker = "";
+      }
+      return { line, fenced: inside || Boolean(marker) };
+    });
+}
+
 function fenceLine(parse: Parse, fence: Fence, line: string) {
-  const close = FENCE_CLOSE.exec(line)?.groups?.["marker"] ?? "";
-  if (close.startsWith(fence.marker.charAt(0)) && close.length >= fence.marker.length) {
+  if (closesFence(line, fence.marker)) {
     parse.fence = null;
     return;
   }

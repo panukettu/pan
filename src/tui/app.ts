@@ -11,6 +11,7 @@ import {
   type KeyBinding,
   decodePasteBytes,
   type KeyEvent,
+  MouseButton,
   type PasteEvent,
   type MouseEvent,
   type ProgramStatus,
@@ -83,6 +84,7 @@ import { infoBorder, listHeadBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { Search, type SearchMode, searchPane } from "./search.ts";
+import { sessionAt } from "./session-links.ts";
 import { mcpEditTemplate, parseMcpEdit } from "./settings-mcp.ts";
 import {
   type SettingsPanel,
@@ -162,6 +164,7 @@ import {
 
 type Action = () => unknown;
 type Actions = Record<string, Action>;
+const LEFT_BUTTON: number = MouseButton.LEFT;
 
 /** What the TUI tells the terminal besides the renderer's frames. */
 export interface Terminal {
@@ -562,6 +565,7 @@ function composerWidgets(input: ReturnType<typeof composerPane | typeof framedPa
 export class TuiApp {
   /** rows the list drew, which clicks map back to */
   private listRows = 0;
+  private logPress: MouseEvent | null = null;
   private readonly client: PanClient;
   private readonly renderer: CliRenderer;
   private w: Widgets;
@@ -620,7 +624,14 @@ export class TuiApp {
   }
 
   private wirePanes() {
-    const { scroll, listBox, timeline } = this.w;
+    const { scroll, listBox, timeline, log } = this.w;
+    log.onMouseDown = (event) => {
+      this.logPress = event.button === LEFT_BUTTON ? event : null;
+    };
+    log.onMouseDrag = () => {
+      this.logPress = null;
+    };
+    log.onMouseUp = (event) => this.onLogClick(event);
     scroll.verticalScrollBar.onChange = () => this.onScrolled();
     listBox.onMouseDown = (event) => this.onListClick(event);
     timeline.onMouseScroll = ({ scroll: wheel }) => {
@@ -1232,11 +1243,17 @@ export class TuiApp {
     this.state.notice = `marked group (${group.sessionIds.length})`;
   }
 
-  private setView(view: ListView) {
+  private switchView(view: ListView) {
     const switchedArchive = (this.state.view === "archived") !== (view === "archived");
     this.state.view = view;
     if (switchedArchive) {
       this.state.marked.clear();
+    }
+    return switchedArchive;
+  }
+
+  private setView(view: ListView) {
+    if (this.switchView(view)) {
       this.guard(this.select(visibleSessions(this.state)[0]?.id ?? null));
     }
     if (view === "groups" && !this.state.groupCursor) {
@@ -1294,7 +1311,7 @@ export class TuiApp {
   /** Selects `id` in the session list, expanding collapsed parents and dropping a filter only if needed. */
   private async reveal(id: string) {
     const archived = this.state.sessions.find((s) => s.id === id)?.archived ?? false;
-    this.state.view = archived ? "archived" : "sessions";
+    this.switchView(archived ? "archived" : "sessions");
     expandAncestors(this.state, id);
     if (!visibleSessions(this.state).some((s) => s.id === id)) {
       this.state.filter = "";
@@ -2889,6 +2906,22 @@ export class TuiApp {
     if (this.tick) {
       clearInterval(this.tick);
       this.tick = null;
+    }
+  }
+
+  private onLogClick(event: MouseEvent) {
+    const press = this.logPress;
+    this.logPress = null;
+    if (event.button !== LEFT_BUTTON || press?.x !== event.x || press.y !== event.y) {
+      return;
+    }
+    if (this.renderer.getSelection()?.getSelectedText()) {
+      return;
+    }
+    const id = sessionAt(this.w.log, event);
+    if (id) {
+      this.emit({ type: "interact" });
+      this.guard(this.reveal(id));
     }
   }
 

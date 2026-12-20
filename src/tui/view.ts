@@ -31,7 +31,7 @@ import type {
 } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
 import type { Columns, Layout } from "./layout.ts";
-import { TAB, markdownRows } from "./md.ts";
+import { markdownRows, userRows } from "./md.ts";
 import { settingsText } from "./settings.ts";
 import { HELP_KEYS } from "./slash.ts";
 import {
@@ -371,6 +371,8 @@ function noticeChunks(item: NoticeItem) {
 /** How the transcript renders: its width, whether tool calls and thinking show in full, the reply lead. */
 interface TranscriptView {
   width: number;
+  sessions: readonly SessionInfo[];
+  sessionIds: string;
   expanded: boolean;
   /** the session's provider color on a mark that starts each assistant reply */
   lead: TextChunk;
@@ -380,13 +382,14 @@ interface TranscriptView {
 
 interface CachedItemChunks {
   key: string;
+  sessionIds: string;
   chunks: readonly TextChunk[];
 }
 
 const textChunkCache = new WeakMap<Item, CachedItemChunks>();
 
-function markdownChunks(blocks: MdBlock[], width: number) {
-  return markdownRows(blocks, width).flatMap((row) => [...row, chunk(NL)]);
+function markdownChunks(blocks: MdBlock[], view: TranscriptView) {
+  return markdownRows(blocks, view.width, view.sessions).flatMap((row) => [...row, chunk(NL)]);
 }
 
 function timestamp(at: number, view: TranscriptView) {
@@ -410,7 +413,7 @@ function assistantChunks(item: TextItem, view: TranscriptView): TextChunk[] {
     TONE.faint.fg("─".repeat(Math.max(0, rule))),
     TONE.subtle.fg(tail),
     chunk(NL),
-    ...markdownChunks(parseMarkdown(item.text), view.width),
+    ...markdownChunks(parseMarkdown(item.text), view),
     chunk(NL),
   ];
 }
@@ -419,10 +422,12 @@ function assistantChunks(item: TextItem, view: TranscriptView): TextChunk[] {
 const USER_CHROME = 3;
 
 /** One row of a user message: the bar, the text on the block's tint, `tail` (the time, or its room) at the right. */
-function userRow(text: string, width: number, tail: string): TextChunk[] {
+function userRow(row: TextChunk[], width: number, tail: string): TextChunk[] {
+  const pad = " ".repeat(Math.max(0, width - widthOf(row)) + 1);
+  const body = [chunk(" "), ...row, chunk(pad)].map((c) => (c.fg ? c : TONE.cream.fg(c)));
   return [
     TONE.accent.fg(CURSOR),
-    TONE.surface.bg(TONE.cream.fg(` ${fit(text, width)} `)),
+    ...over(body, TONE.surface),
     TONE.surface.bg(TONE.subtle.fg(tail)),
     chunk(NL),
   ];
@@ -432,10 +437,7 @@ function userRow(text: string, width: number, tail: string): TextChunk[] {
 function userChunks(item: TextItem, view: TranscriptView): TextChunk[] {
   const time = timestamp(item.at, view);
   const room = Math.max(1, view.width - USER_CHROME - cells(time));
-  const rows = item.text
-    .trimEnd()
-    .split(NL)
-    .flatMap((line) => wrapWords(line.replaceAll("\t", TAB), room));
+  const rows = userRows(item.text, room, view.sessions);
   const blank = " ".repeat(cells(time));
   return [...rows.flatMap((row, i) => userRow(row, room, i === 0 ? time : blank)), chunk(NL)];
 }
@@ -443,7 +445,7 @@ function userChunks(item: TextItem, view: TranscriptView): TextChunk[] {
 /** Thinking in full (collapsed, it folds into the work around it). */
 function reasoningChunks(item: TextItem, view: TranscriptView): TextChunk[] {
   const blocks = parseMarkdown(item.text);
-  const body = markdownChunks(blocks, view.width).map((c) => TONE.subtle.fg(c));
+  const body = markdownChunks(blocks, view).map((c) => ("sessionId" in c ? c : TONE.subtle.fg(c)));
   return [TONE.subtle.fg(italic("thinking · ")), ...body];
 }
 
@@ -468,11 +470,11 @@ function renderTextChunks(item: TextItem, view: TranscriptView): TextChunk[] {
 function textChunks(item: TextItem, view: TranscriptView): readonly TextChunk[] {
   const key = textCacheKey(item, view);
   const hit = textChunkCache.get(item);
-  if (hit?.key === key) {
+  if (hit?.key === key && hit.sessionIds === view.sessionIds) {
     return hit.chunks;
   }
   const chunks = renderTextChunks(item, view);
-  textChunkCache.set(item, { key, chunks });
+  textChunkCache.set(item, { key, sessionIds: view.sessionIds, chunks });
   return chunks;
 }
 
@@ -678,6 +680,13 @@ function selectedSession(state: TuiState) {
   return state.sessions.find((s) => s.id === state.selected);
 }
 
+function sessionIds(state: TuiState) {
+  return state.sessions
+    .map((s) => s.id)
+    .toSorted()
+    .join(NL);
+}
+
 /** Everything the transcript is drawn from: equal keys draw the same transcript. */
 export function transcriptKey(state: TuiState, width: number): unknown[] {
   const id = state.selected ?? "";
@@ -692,6 +701,7 @@ export function transcriptKey(state: TuiState, width: number): unknown[] {
     width,
     id,
     provider,
+    sessionIds(state),
     new Date().toDateString(),
     state.expanded.has(id),
     timeline,
@@ -739,6 +749,8 @@ function transcriptView(state: TuiState, id: string, width: number): TranscriptV
   const lead = provider ? painted("● ", PROVIDER_COLOR[provider]) : chunk("● ");
   return {
     width,
+    sessions: state.sessions,
+    sessionIds: sessionIds(state),
     expanded: state.expanded.has(id),
     lead,
     leadColor,

@@ -6,7 +6,13 @@ import { SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { eachLine } from "../src/core/proc.ts";
 import * as cellsMod from "../src/native/cells.ts";
 import { cells, clipCells, clipStart, fit, wrapCells, wrapWords } from "../src/native/cells.ts";
-import { PROVIDER_COLOR, bar } from "../src/shared/format.ts";
+import {
+  PROVIDER_COLOR,
+  bar,
+  resolveSessionRef,
+  sessionRefFromUrl,
+  splitSessionRefs,
+} from "../src/shared/format.ts";
 import { parseStatus } from "../src/shared/git.ts";
 import * as markdown from "../src/shared/markdown.ts";
 import { promptBar } from "../src/tui/bars.ts";
@@ -154,6 +160,46 @@ const allow = (options: { id: string; kind: string }[]) =>
 function plain(text: StyledText) {
   return text.chunks.map((c) => c.text).join("");
 }
+
+describe("session references", () => {
+  const nativeId = "6758485a-52a0-4b13-9494-2563ad993992";
+  const worker = { ...session(`claude:${nativeId}`, "worker"), nativeId };
+
+  test("only a unique session or native id prefix resolves", () => {
+    const sessions = [worker, session("claude:6758485aff", "other")];
+    expect(resolveSessionRef("claude:6758485a", [worker])).toBe(worker);
+    expect(resolveSessionRef("6758485a", [worker])).toBe(worker);
+    expect(resolveSessionRef(worker.id, sessions)).toBe(worker);
+    expect(resolveSessionRef("claude:6758485a", sessions)).toBeNull();
+    expect(resolveSessionRef("codex:6758485a", sessions)).toBeNull();
+  });
+
+  test("splits delimited references while preserving punctuation, URLs and unrelated tokens", () => {
+    const plain =
+      "xclaude:6758485a _agy:abcdef -codex:abcdef x:claude:abcdef agy:12345 codex:abcdefg agy:abcdef_more https://host/claude:6758485a";
+    expect(splitSessionRefs(plain)).toEqual([{ text: plain }]);
+    expect(
+      splitSessionRefs(`(claude:6758485a) \`codex:01a293f3\` agy:AB12CD, ${worker.id}`),
+    ).toEqual([
+      { text: "(" },
+      { text: "claude:6758485a", ref: "claude:6758485a" },
+      { text: ") `" },
+      { text: "codex:01a293f3", ref: "codex:01a293f3" },
+      { text: "` " },
+      { text: "agy:AB12CD", ref: "agy:AB12CD" },
+      { text: ", " },
+      { text: worker.id, ref: worker.id },
+    ]);
+  });
+
+  test("only session URLs with a single reference supply a destination", () => {
+    expect(sessionRefFromUrl(`pan://session/${worker.id}`)).toBe(worker.id);
+    expect(sessionRefFromUrl("pan://session/6758485a")).toBe("6758485a");
+    for (const href of ["https://session/6758485a", "pan://session/", "pan://session/a/b"]) {
+      expect(sessionRefFromUrl(href)).toBeNull();
+    }
+  });
+});
 
 describe("/settings steps", () => {
   const values: SettingsPanel["values"] = {
