@@ -206,7 +206,7 @@ function Entry({ item, profile }: MessageProps) {
   }
   if (item.kind === "assistant") {
     return (
-      <article>
+      <article className="assistant">
         <div className="thread-author">
           <b>{profile}</b>
           <Copy label="copy reply" text={item.text} />

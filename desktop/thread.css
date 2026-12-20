@@ -20,6 +20,10 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 5%, var(--base));
 }
+:root.assistant-border .thread-history article.assistant {
+  border-left: 2px solid color-mix(in srgb, var(--provider) 65%, transparent);
+  padding-left: 12px;
+}
 .thread-history .user:first-child {
   margin-top: 4px;
 }

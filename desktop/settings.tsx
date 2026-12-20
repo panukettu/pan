@@ -23,17 +23,20 @@ interface Preferences {
   clock: boolean;
   motion: boolean;
   notify: boolean;
+  assistantBorder: boolean;
 }
 function apply(prefs: Preferences) {
   const root = document.documentElement;
   root.classList.toggle("still", !prefs.motion);
   root.classList.toggle("no-clock", !prefs.clock);
+  root.classList.toggle("assistant-border", prefs.assistantBorder);
 }
 function preferences() {
   return {
     clock: localStorage.getItem("clock") !== "false",
     notify: localStorage.getItem("notify") === "true",
     motion: localStorage.getItem("motion") !== "false",
+    assistantBorder: localStorage.getItem("assistantBorder") === "true",
   };
 }
 apply(preferences());
@@ -116,6 +119,7 @@ const toggles = [
   ["clock", "prompt clock"],
   ["motion", "animations"],
   ["notify", "notify when waiting"],
+  ["assistantBorder", "provider border on replies"],
 ] as const;
 
 interface EditorProps {

@@ -355,6 +355,27 @@ test("user and assistant Markdown render safe tables, tasks, nested styles and s
   });
 }, 15000);
 
+test("provider border on replies toggles from appearance and persists", async () => {
+  await withDesk(async (page, pan) => {
+    await openThread(page, pan);
+    const reply = page.locator(".thread-history article.assistant");
+    const user = page.locator(".thread-history article.user").first();
+    const border = (row: typeof reply) =>
+      row.evaluate((node) => getComputedStyle(node).borderLeftWidth);
+    expect(await border(reply)).toBe("0px");
+    const toggle = page.getByRole("checkbox", { name: "provider border on replies" });
+    await page.keyboard.press("Meta+,");
+    await toggle.check();
+    expect(await border(reply)).toBe("2px");
+    expect(await border(user)).toBe("0px");
+    expect(await page.evaluate(() => localStorage.getItem("assistantBorder"))).toBe("true");
+    const scroll = page.locator(".thread-scroll");
+    expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await toggle.uncheck();
+    expect(await border(reply)).toBe("0px");
+  });
+}, 15000);
+
 async function sendMarkdown(page: Page, text: string) {
   const input = page.getByRole("textbox", { name: "message", exact: true });
   await input.fill(text);
