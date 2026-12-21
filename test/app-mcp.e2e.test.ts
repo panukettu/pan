@@ -362,3 +362,189 @@ test("a disconnect during provider startup releases the handle without sending t
     await app.stop(true);
   }
 });
+
+test("events=none delivers private app turns to their owner and filters public traffic", async () => {
+  const app = endpoint();
+  const { target, pan, server } = daemon();
+  const client = await connect(target, { events: "none" });
+  const peer = await connect(target);
+  const own: PanEvent[] = [];
+  const other: PanEvent[] = [];
+  client.subscribe((event) => own.push(event));
+  peer.subscribe((event) => other.push(event));
+  try {
+    const { sessions } = await client.start(startRequest(app.port!));
+    const id = sessions[0]!.id;
+    const normal = await peer.start({
+      agents: [{ profile: "codex" }],
+      cwd: home,
+      text: "FAST public",
+      readOnly: true,
+      worktree: "none",
+    });
+    const normalId = normal.sessions[0]!.id;
+    await client.send({ ids: [id], text: "FAST private" });
+    expect(own.filter((e) => e.type === "turn" && e.phase === "ended")).toHaveLength(2);
+    expect(JSON.stringify(own)).toContain(id);
+    expect(JSON.stringify(own)).not.toContain(normalId);
+    expect(JSON.stringify(other)).toContain(normalId);
+    expect(JSON.stringify(other)).not.toContain(id);
+  } finally {
+    client.close();
+    peer.close();
+    await server.stop(true);
+    await pan.dispose();
+    await app.stop(true);
+  }
+});
+
+function codexApp(root: string, env: Record<string, string>) {
+  const profile = {
+    id: "codex",
+    provider: "codex",
+    env: { CODEX_HOME: root, FAKE_CODEX_HOME: root, ...env },
+  } as const;
+  const drivers = fakeDrivers().drivers;
+  drivers.codex = codexDriver();
+  return new Pan({ config: testConfig(tempHome(), { profiles: [profile] }), drivers });
+}
+
+test("Codex keeps native sign-in and starts no inherited, app connector or plugin servers", async () => {
+  const cli = fakeCli("codex");
+  const app = endpoint();
+  const pan = codexApp(cli.root, {});
+  const normal = codexApp(cli.root, {});
+  const events: PanEvent[] = [];
+  pan.subscribe((e) => events.push(e));
+  let contacts = 0;
+  const unrelated = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      contacts += 1;
+      return new Response(null, { status: 403 });
+    },
+  });
+  const config = `[mcp_servers.unrelated]\nurl="${unrelated.url}"\n[mcp_servers.pan]\ncommand="pan"`;
+  try {
+    await Bun.write(`${cli.root}/config.toml`, config);
+    const started = await pan.start(startRequest(app.port!));
+    expect(started.errors).toEqual([]);
+    await until(() => events.some((e) => e.type === "turn" && e.phase === "ended"));
+    expect(await replyTo(pan, started.sessions[0]!.id, "DRAW")).toBe(`${systemPrompt} called draw`);
+    expect(contacts).toBe(0);
+    expect(await Bun.file(`${cli.root}/started`).exists()).toBeFalse();
+    expect(await Bun.file(`${cli.root}/config.toml`).text()).toBe(config);
+    const control = await normal.start({
+      agents: [{ profile: "codex" }],
+      cwd: home,
+      text: "FAST",
+      readOnly: true,
+      worktree: "none",
+    });
+    expect(control.errors).toEqual([]);
+    expect(contacts).toBe(1);
+  } finally {
+    await pan.dispose();
+    await normal.dispose();
+    await unrelated.stop(true);
+    await app.stop(true);
+    cli.remove();
+  }
+});
+
+for (const conflict of ["same name", "extra page"]) {
+  test(`Codex rejects an unsafe app catalog before the first turn (${conflict})`, async () => {
+    const cli = fakeCli("codex");
+    const app = endpoint();
+    const pan = codexApp(cli.root, { FAKE_EXTRA_PAGE: conflict === "extra page" ? "yes" : "" });
+    try {
+      const config = conflict === "same name" ? '[mcp_servers.studio]\ncommand="other"' : "";
+      await Bun.write(`${cli.root}/config.toml`, config);
+      const result = await pan.start(startRequest(app.port!));
+      expect(result.sessions).toEqual([]);
+      expect(result.errors[0]).toContain("attachment failed");
+      expect(await Bun.file(`${cli.root}/started`).exists()).toBeFalse();
+      expect(await Bun.file(`${cli.root}/turn`).exists()).toBeFalse();
+    } finally {
+      await pan.dispose();
+      await app.stop(true);
+      cli.remove();
+    }
+  });
+}
+
+for (const provider of ["agy", "codex"] as const) {
+  test(`${provider} app turns resolve questions without a prompt or a user answer`, async () => {
+    const cli = fakeCli(provider);
+    const app = endpoint();
+    const drivers = fakeDrivers().drivers;
+    drivers[provider] = providers[provider]();
+    const pan = new Pan({ config: testConfig(tempHome()), drivers });
+    const events: PanEvent[] = [];
+    pan.subscribe((e) => events.push(e));
+    try {
+      const req = startRequest(app.port!, provider);
+      const { sessions } = await pan.start({ ...req, text: "ASK" });
+      const id = sessions[0]!.id;
+      await until(() =>
+        events.some((e) => e.type === "prompt" || (e.type === "turn" && e.phase === "ended")),
+      );
+      expect(events.some((e) => e.type === "prompt")).toBeFalse();
+      const last = (await pan.detail(id)).items.findLast((i) => i.kind === "assistant");
+      const expected = provider === "codex" ? { answers: {} } : { action: "decline" };
+      expect(last).toMatchObject({ text: JSON.stringify(expected) });
+      if (provider === "codex") {
+        expect(JSON.parse(await replyTo(pan, id, "ELICIT"))).toEqual({
+          action: "decline",
+          content: null,
+          _meta: null,
+        });
+        await pan.send({ ids: [id], text: "ASK-ASYNC" });
+        await until(() => events.some((e) => e.type === "item" && e.item.id.startsWith("async-")));
+        expect(await replyTo(pan, id, "go on")).toBe("steered: go on");
+      }
+      expect(events.some((e) => e.type === "prompt")).toBeFalse();
+      expect((await pan.detail(id)).prompts).toEqual([]);
+    } finally {
+      await pan.dispose();
+      await app.stop(true);
+      cli.remove();
+    }
+  });
+}
+
+for (const mode of ["stall", "unauthenticated"]) {
+  test(`Agy clears private conversation data on incomplete startup (${mode})`, async () => {
+    const cli = fakeCli("agy");
+    const app = endpoint();
+    const marker = `${cli.root}/private`;
+    const env = { FAKE_AGY_HOME: marker, FAKE_AGY_OPEN: mode };
+    const config = testConfig(tempHome(), { profiles: [{ id: "agy", provider: "agy", env }] });
+    const drivers = fakeDrivers().drivers;
+    drivers.agy = agyDriver();
+    const pan = new Pan({ config, drivers });
+    const token = "test";
+    const server = serve(pan, 0, { token });
+    const client = await connect({ url: `ws://127.0.0.1:${server.port}/ws`, token });
+    try {
+      const result = Promise.allSettled([client.start(startRequest(app.port!, "agy"))]);
+      await until(() => existsSync(marker));
+      const dir = await Bun.file(marker).text();
+      if (mode === "stall") {
+        client.close();
+        expect((await result)[0].status).toBe("rejected");
+      } else {
+        expect((await result)[0]).toMatchObject({ status: "fulfilled", value: { sessions: [] } });
+        expect(JSON.stringify(await result)).not.toContain(secret);
+      }
+      await until(() => !existsSync(dir), 800);
+    } finally {
+      client.close();
+      await server.stop(true);
+      await pan.dispose();
+      await app.stop(true);
+      cli.remove();
+    }
+  });
+}

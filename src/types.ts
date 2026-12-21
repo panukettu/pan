@@ -803,6 +803,7 @@ export interface McpBridge {
 
 export interface OpenOptions {
   appMcp?: AppMcp;
+  appSignal?: AbortSignal;
   cwd: string;
   profile: Profile;
   resume: string | null;

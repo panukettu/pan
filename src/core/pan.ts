@@ -2104,6 +2104,7 @@ export class Pan implements PanClient {
       model,
       ephemeral: spec.ephemeral && !spec.kept,
       ...(spec.app ? { appMcp: spec.app.endpoint } : {}),
+      ...(spec.app?.owner ? { appSignal: spec.app.owner.signal } : {}),
       bridge: mcp ? { url: mcp.url, headers: mcp.headers } : null,
       ...(systemPrompt ? { systemPrompt } : {}),
     };

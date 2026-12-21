@@ -66,7 +66,7 @@ function passes(filter: EventFilter, event: PanEvent) {
   return id === null || filter.includes(id);
 }
 
-export function deliver(ws: Socket, entry: Sequenced) {
+function deliver(ws: Socket, entry: Sequenced) {
   return (
     !passes(ws.data.filter, entry.event) ||
     sendFrame(ws, { event: entry.event, seq: entry.seq }) !== 0

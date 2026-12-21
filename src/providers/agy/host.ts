@@ -144,10 +144,13 @@ export class AgyHost {
     const { proc } = this;
     this.connection = null;
     this.proc = null;
-    if (proc) {
-      await stopProc(proc);
+    try {
+      if (proc) {
+        await stopProc(proc);
+      }
+    } finally {
+      this.removeAppDir();
     }
-    this.removeAppDir();
   }
 
   private removeAppDir() {

@@ -110,30 +110,28 @@ function pickOption(request: RequestPermissionRequest, kinds: PermissionOption["
   return request.options.find((o) => kinds.includes(o.kind));
 }
 
-async function newOrResumed(
-  agent: Agent,
-  base: NewSessionRequest,
-  resume: string | null,
-): Promise<NewSessionResponse> {
-  if (resume) {
-    return { sessionId: resume };
-  }
-  return agent.request("session/new", base);
+function openingOptions({ appSignal }: OpenOptions) {
+  appSignal?.throwIfAborted();
+  return appSignal ? { cancellationSignal: appSignal, stopWaitingOnCancel: true } : undefined;
 }
 
 /** Sets the mode, and the model when one is asked for; returns the config options that leaves. */
 async function initialConfig(agent: Agent, sessionId: string, opts: OpenOptions) {
   const modeId = opts.readOnly ? "plan" : MODES[opts.permissions];
-  await agent.request("session/set_mode", { sessionId, modeId });
+  await agent.request("session/set_mode", { sessionId, modeId }, openingOptions(opts));
   const model = opts.model ?? opts.profile.model;
   if (!model) {
     return null;
   }
-  const response = await agent.request("session/set_config_option", {
-    sessionId,
-    configId: "model",
-    value: model,
-  });
+  const response = await agent.request(
+    "session/set_config_option",
+    {
+      sessionId,
+      configId: "model",
+      value: model,
+    },
+    openingOptions(opts),
+  );
   return response.configOptions;
 }
 
@@ -170,7 +168,9 @@ export class AgySession implements Handle {
       const agent = await this.host.agent();
       this.agentRef = agent;
       const base = this.sessionRequest(opts);
-      const opened = await newOrResumed(agent, base, opts.resume);
+      const opened = opts.resume
+        ? { sessionId: opts.resume }
+        : await agent.request("session/new", base, openingOptions(opts));
       this.listen(opened);
       await this.resumeAndConfigure(agent, base, opts);
     } catch (error) {
@@ -187,7 +187,8 @@ export class AgySession implements Handle {
     this.unlisten = this.host.listen(this.nativeId, {
       update: (n) => this.onUpdate(n),
       permission: async (request, signal) => this.onPermission(request, signal),
-      elicitation: async (request, signal) => this.onElicitation(request, signal),
+      elicitation: async (request, signal) =>
+        this.opts?.appMcp ? { action: "decline" } : this.onElicitation(request, signal),
       exit: (error) => {
         this.stopTurn();
         this.sink({ type: "exit", error });

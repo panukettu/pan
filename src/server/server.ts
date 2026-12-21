@@ -17,7 +17,6 @@ import type {
 import { ahpAuthorized, authorized, upgradeHeaders } from "./auth.ts";
 import { ahpOriginAllowed, hostAllowed, originAllowed, preflight, withCors } from "./origin.ts";
 import {
-  deliver,
   join,
   leave,
   sendFrame,
@@ -93,7 +92,7 @@ async function onMessage(host: Host, ws: ServerWebSocket<PanData>, raw: string |
   try {
     const owner: AppOwner = {
       signal: ws.data.lifetime.signal,
-      emit: (event) => deliver(ws, { event, seq: host.stream.seq }),
+      emit: (event) => sendFrame(ws, { event, seq: host.stream.seq }),
     };
     const result = (await call(host.pan, request.method, request.params, owner)) ?? null;
     const sent = sendFrame(ws, { id: request.id, result });

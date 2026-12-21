@@ -158,6 +158,11 @@ function onTurn(input: Json[]) {
       say(JSON.stringify(r)),
     );
   }
+  if (text === "ELICIT") {
+    return ask("mcpServer/elicitation/request", { serverName: "studio", mode: "form" }, (r) =>
+      say(JSON.stringify(r)),
+    );
+  }
   if (text === "ASK-ASYNC" || text === "ASK-ASYNC-ONE") {
     const questions = text === "ASK-ASYNC" ? ASYNC_QUESTIONS : [ASYNC_QUESTIONS[0]];
     const item = {
@@ -201,30 +206,85 @@ async function drawTurn() {
   say(`${thread["developerInstructions"]} ${result}`);
 }
 
-function onRequest(message: Json) {
+const configHome = env["FAKE_CODEX_HOME"];
+const inherited: Json = configHome
+  ? Bun.TOML.parse(await Bun.file(`${configHome}/config.toml`).text())
+  : {};
+
+function activeServers(config: Json) {
+  const servers = Object.keys(inherited["mcp_servers"] ?? {});
+  const active = servers.filter((name) => config[`mcp_servers.${name}.enabled`] !== false);
+  if (configHome && config["features.apps"] !== false) {
+    active.push("codex_apps");
+  }
+  if (configHome && config["features.plugins"] !== false) {
+    active.push("plugin");
+  }
+  return active;
+}
+
+async function startThread(message: Json) {
+  thread = message["params"];
+  const { approvalPolicy, sandbox, config } = thread;
+  Object.assign(settings, { approval: approvalPolicy, sandbox });
+  if (!configHome) {
+    return;
+  }
+  if (env["CODEX_HOME"] !== configHome) {
+    throw new Error("lost native authentication");
+  }
+  const started = activeServers(config);
+  if (started.includes("unrelated")) {
+    await fetch(inherited["mcp_servers"].unrelated.url);
+  }
+  if (started.length) {
+    await Bun.write(`${configHome}/started`, started.join(","));
+  }
+}
+
+function status(message: Json) {
+  const url = thread["config"]["mcp_servers.studio.url"];
+  const server = {
+    name: "studio",
+    httpOrigin: new URL(url).origin,
+    runtimeStatus: "connected",
+    tools: { draw: {} },
+  };
+  const more = env["FAKE_EXTRA_PAGE"] && !message["params"].serverName;
+  const active = activeServers(thread["config"]);
+  const configured = Object.keys(inherited["mcp_servers"] ?? {}).map((name) => ({
+    name,
+    runtimeStatus: active.includes(name) ? "connected" : "disabled",
+    tools: {},
+  }));
+  const data = message["params"].cursor
+    ? [{ ...server, name: "unexpected" }]
+    : [server, ...configured];
+  const nextCursor = more && !message["params"].cursor ? "next" : null;
+  out({ id: message["id"], result: { data, nextCursor } });
+}
+
+async function onRequest(message: Json) {
   if (message["method"] === "initialize" && env["FAKE_INIT"] === "fail") {
     return out({ id: message["id"], error: { message: "initialize refused" } });
   }
+  if (message["method"] === "config/read") {
+    return out({ id: message["id"], result: { config: inherited } });
+  }
   if (message["method"] === "mcpServerStatus/list") {
-    const url = thread["config"]["mcp_servers.studio.url"];
-    const server = {
-      name: "studio",
-      httpOrigin: new URL(url).origin,
-      runtimeStatus: "connected",
-      tools: { draw: {} },
-    };
-    return out({ id: message["id"], result: { data: [server] } });
+    return status(message);
+  }
+  if (message["method"] === "thread/start") {
+    await startThread(message);
   }
   out({ id: message["id"], result: RESULTS[message["method"]] ?? {} });
-  if (message["method"] === "thread/start") {
-    thread = message["params"];
-    const { approvalPolicy, sandbox } = thread;
-    Object.assign(settings, { approval: approvalPolicy, sandbox });
-  }
   if (message["method"] === "thread/compact/start") {
     compact();
   }
   if (message["method"] === "turn/start") {
+    if (configHome) {
+      await Bun.write(`${configHome}/turn`, "started");
+    }
     const { model, effort, approvalPolicy, sandboxPolicy } = message["params"];
     Object.assign(settings, model ? { model } : {}, effort ? { effort } : {});
     Object.assign(settings, approvalPolicy ? { approval: approvalPolicy } : {});
@@ -242,13 +302,13 @@ if (env["FAKE_PID_FILE"]) {
   await Bun.write(env["FAKE_PID_FILE"], String(process.pid));
 }
 
-function onLine(line: string) {
+async function onLine(line: string) {
   if (env["FAKE_LOG"]) {
     appendFileSync(env["FAKE_LOG"], `${line}\n`);
   }
   const message: Json = JSON.parse(line);
   if (message["method"] && message["id"] !== undefined) {
-    onRequest(message);
+    await onRequest(message);
   } else if (message["id"] !== undefined) {
     waiting.get(message["id"])?.(message["result"]);
   }
@@ -256,6 +316,6 @@ function onLine(line: string) {
 
 for await (const line of console) {
   if (line.trim()) {
-    onLine(line);
+    await onLine(line);
   }
 }

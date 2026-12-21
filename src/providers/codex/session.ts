@@ -1,5 +1,6 @@
 import { notice, textItem } from "../../core/items.ts";
 import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
+import { isJson } from "../../shared/config.ts";
 import { clip } from "../../shared/text.ts";
 import type {
   AppMcp,
@@ -23,7 +24,9 @@ import type { ServerNotification } from "./protocol/ServerNotification.ts";
 import type { ServerRequest } from "./protocol/ServerRequest.ts";
 import type { AskForApproval } from "./protocol/v2/AskForApproval.ts";
 import type { AsyncUserInputQuestion } from "./protocol/v2/AsyncUserInputQuestion.ts";
+import type { ConfigReadResponse } from "./protocol/v2/ConfigReadResponse.ts";
 import type { ListMcpServerStatusResponse } from "./protocol/v2/ListMcpServerStatusResponse.ts";
+import type { McpServerStatus } from "./protocol/v2/McpServerStatus.ts";
 import type { Model } from "./protocol/v2/Model.ts";
 import type { ModelListResponse } from "./protocol/v2/ModelListResponse.ts";
 import type { SandboxMode } from "./protocol/v2/SandboxMode.ts";
@@ -115,7 +118,7 @@ interface PendingAsyncQuestion {
 
 type Waiting = PendingRequest | PendingAsyncQuestion;
 
-function mcpConfig(opts: OpenOptions) {
+function mcpConfig(opts: OpenOptions): Record<string, unknown> {
   const server = opts.appMcp ?? opts.bridge;
   if (!server) {
     return {};
@@ -131,6 +134,45 @@ function mcpConfig(opts: OpenOptions) {
     config[`${prefix}.default_tools_approval_mode`] = "approve";
   }
   return config;
+}
+
+async function isolateMcp(host: CodexHost, cwd: string, app: AppMcp) {
+  const { config } = await host.request<ConfigReadResponse>(
+    "config/read",
+    { cwd, includeLayers: false },
+    15_000,
+  );
+  const servers = config["mcp_servers"] ?? {};
+  if (!isJson(servers) || Object.hasOwn(servers, app.name)) {
+    throw new Error("cannot isolate app MCP configuration");
+  }
+  const overrides: Record<string, boolean> = {
+    "features.apps": false,
+    "features.plugins": false,
+    "features.skill_mcp_dependency_install": false,
+  };
+  for (const name of Object.keys(servers)) {
+    if (!name || name.includes(".")) {
+      throw new Error("cannot override inherited MCP server");
+    }
+    overrides[`mcp_servers.${name}.enabled`] = false;
+  }
+  return overrides;
+}
+
+function connectedApp(server: McpServerStatus | undefined, app: AppMcp) {
+  return (
+    server?.name === app.name &&
+    !server.pluginId &&
+    server.httpOrigin === new URL(app.url).origin &&
+    server.runtimeStatus === "connected" &&
+    !server.toolsError &&
+    Object.keys(server.tools).length > 0
+  );
+}
+
+function exposed(server: McpServerStatus) {
+  return server.runtimeStatus !== "disabled" || Object.keys(server.tools).length > 0;
 }
 
 function threadParams(opts: OpenOptions) {
@@ -240,6 +282,9 @@ export class CodexSession implements Handle {
 
   private async startThread(opts: OpenOptions) {
     const params = threadParams(opts);
+    if (opts.appMcp) {
+      Object.assign(params.config, await isolateMcp(this.host, opts.cwd, opts.appMcp));
+    }
     return opts.resume
       ? await this.host.request<ThreadStartResponse>("thread/resume", {
           threadId: opts.resume,
@@ -271,19 +316,18 @@ export class CodexSession implements Handle {
   }
 
   private async checkApp(app: AppMcp) {
-    const params = { threadId: this.nativeId, serverName: app.name };
-    const { data } = await this.host.request<ListMcpServerStatusResponse>(
-      "mcpServerStatus/list",
-      params,
-      15_000,
-    );
-    const server = data.find((entry) => entry.name === app.name);
-    if (
-      server?.httpOrigin !== new URL(app.url).origin ||
-      server.runtimeStatus !== "connected" ||
-      server.toolsError ||
-      !Object.keys(server.tools).length
-    ) {
+    let cursor: string | null = null;
+    const active: McpServerStatus[] = [];
+    do {
+      const page: ListMcpServerStatusResponse = await this.host.request(
+        "mcpServerStatus/list",
+        { threadId: this.nativeId, cursor },
+        15_000,
+      );
+      active.push(...page.data.filter(exposed));
+      cursor = page.nextCursor;
+    } while (cursor);
+    if (active.length !== 1 || !connectedApp(active[0], app)) {
       throw new Error("codex app MCP connection failed");
     }
   }
@@ -341,7 +385,7 @@ export class CodexSession implements Handle {
 
   /** A running turn keeps the policy it started with: in full mode pan grants what it still asks. */
   private onRequest(waiting: PendingRequest) {
-    if (this.appSession && APPROVALS.has(waiting.request.method)) {
+    if (this.appSession) {
       waiting.respond(reply(waiting.request, "decline"));
       return;
     }
@@ -631,7 +675,7 @@ export class CodexSession implements Handle {
   }
 
   private onCompletedItem(item: ThreadItem) {
-    if (item.type !== "agentMessage" || !item.questions?.length) {
+    if (this.appSession || item.type !== "agentMessage" || !item.questions?.length) {
       return;
     }
     const questions = item.questions.map(fromAsyncQuestion);

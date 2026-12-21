@@ -207,8 +207,14 @@ agent({ name: "fake-agy" })
       if (index < 0 || !dir) {
         throw new Error("Missing isolated agy directory");
       }
-      await Bun.write(env["FAKE_AGY_HOME"], dir);
       await Bun.write(`${dir}/conversation`, JSON.stringify(params.mcpServers));
+      await Bun.write(env["FAKE_AGY_HOME"], dir);
+      if (env["FAKE_AGY_OPEN"] === "stall") {
+        await Bun.sleep(2000);
+      }
+      if (env["FAKE_AGY_OPEN"] === "unauthenticated") {
+        throw new Error(`Authentication required ${JSON.stringify(params.mcpServers)}`);
+      }
     }
     studio = params.mcpServers.length === 1 ? params.mcpServers[0] : undefined;
     openMeta = JSON.stringify(params._meta ?? null);
