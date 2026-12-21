@@ -30,10 +30,7 @@ async function makeRepoWithOrigin(version = "0.13.0") {
     `${JSON.stringify({ name: "pan", version }, null, 2)}\n`,
   );
   const tag = "v" + version;
-  await Bun.write(
-    path.join(repo, "versions.json"),
-    JSON.stringify({ core: tag, tui: tag, desktop: tag }),
-  );
+  await Bun.write(path.join(repo, "versions.json"), JSON.stringify({ core: tag, desktop: tag }));
   git(repo, "add", "package.json", "versions.json");
   git(repo, "commit", "-q", "-m", `chore: ${version}`);
   git(repo, "tag", `v${version}`);
@@ -70,7 +67,7 @@ test("preflight fails on side branch, dirty tree, behind origin, or unmerged v* 
   git(repo, "checkout", "-q", "-b", "pan/main/codex/side");
   git(repo, "commit", "-q", "--allow-empty", "-m", "unmerged release");
   git(repo, "tag", "v0.13.1");
-  git(repo, "tag", "v0.13.2-tui");
+  git(repo, "tag", "v0.13.2-desktop");
   git(repo, "push", "-q", "origin", "v0.13.1");
 
   const onSide = await preflight(repo, "patch");
@@ -81,7 +78,7 @@ test("preflight fails on side branch, dirty tree, behind origin, or unmerged v* 
   const unmergedTag = await preflight(repo, "patch");
   expect(unmergedTag.ok).toBe(false);
   expect(unmergedTag.errors.join(" ")).toContain("v0.13.1");
-  expect(unmergedTag.errors.join(" ")).toContain("v0.13.2-tui");
+  expect(unmergedTag.errors.join(" ")).toContain("v0.13.2-desktop");
 
   // Merge side branch, then simulate origin/main advancing ahead of local main.
   git(repo, "merge", "-q", "--ff-only", "pan/main/codex/side");
@@ -103,17 +100,15 @@ test("preflight fails on side branch, dirty tree, behind origin, or unmerged v* 
 
 test("component tags put the version first and advance independently", async () => {
   const { repo } = await makeRepoWithOrigin("0.21.4");
-  const releases = { core: "v0.21.4", tui: "v0.22.0-tui", desktop: "desktop-v0.21.1" };
+  const releases = { core: "v0.21.4", desktop: "desktop-v0.21.1" };
   await Bun.write(path.join(repo, "versions.json"), JSON.stringify(releases));
   git(repo, "commit", "-qam", "components");
   git(repo, "tag", releases.desktop);
-  git(repo, "tag", releases.tui);
-  git(repo, "tag", "v0.22.1-tui");
+  git(repo, "tag", "v0.22.1-desktop");
   expect(await preflight(repo, "patch", "desktop")).toMatchObject({
     ok: true,
-    tag: "v0.21.2-desktop",
+    tag: "v0.22.2-desktop",
   });
-  expect((await preflight(repo, "patch", "tui")).tag).toBe("v0.22.2-tui");
   expect((await preflight(repo, "patch", "core")).tag).toBe("v0.21.5-core");
   expect((await preflight(repo, "patch")).tag).toBe("v0.22.2");
 
@@ -122,26 +117,25 @@ test("component tags put the version first and advance independently", async () 
   await Bun.write(path.join(repo, "package.json"), JSON.stringify({ version: "0.21.5" }));
   git(repo, "commit", "-qam", "core patch");
   git(repo, "tag", releases.core);
-  git(repo, "tag", "v0.21.2-desktop");
+  git(repo, "tag", "v0.22.2-desktop");
   expect(await preflight(repo, "patch", "desktop")).toMatchObject({
     ok: true,
-    tag: "v0.21.3-desktop",
+    tag: "v0.22.3-desktop",
   });
   expect((await preflight(repo, "patch", "core")).tag).toBe("v0.21.6-core");
 });
 
-test("the first split release must publish all three artifacts", async () => {
+test("the first split release must publish both artifacts", async () => {
   const { repo } = await makeRepoWithOrigin();
   await Bun.write(
     path.join(repo, "versions.json"),
     JSON.stringify({
       core: "v0.13.0",
-      tui: "v0.12.0",
       desktop: "v0.12.0",
     }),
   );
   git(repo, "commit", "-qam", "prepare first release");
-  const partial = await preflight(repo, "patch", "desktop");
+  const partial = await preflight(repo, "patch", "core");
   expect(partial.errors.join(" ")).toContain("release all");
   expect((await preflight(repo, "minor")).ok).toBe(true);
 });
@@ -169,9 +163,7 @@ async function stagingRepo() {
   await Bun.write(path.join(repo, "desktop", updateArchive), "built archive");
   const assets = {
     core: "pan-darwin-arm64",
-    tui: "pan-tui-darwin-arm64",
     desktop: desktopZip,
-    "v1.0.0": "pan-tui-darwin-arm64",
     "v0.9.0-desktop": desktopZip,
     "v0.8.0": desktopZip,
   };
@@ -200,10 +192,7 @@ done
 }
 
 async function stageRelease(repo: string, core: string, desktop: string) {
-  await Bun.write(
-    path.join(repo, "versions.json"),
-    JSON.stringify({ core, tui: "v1.0.0", desktop }),
-  );
+  await Bun.write(path.join(repo, "versions.json"), JSON.stringify({ core, desktop }));
   const script = path.resolve(import.meta.dir, "../scripts/stage-release.sh");
   const result = Bun.spawnSync(["bash", script, core], {
     cwd: repo,

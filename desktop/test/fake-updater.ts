@@ -3,7 +3,7 @@ import { createUpdater, type Exec, type NativeUpdater } from "../updater.ts";
 
 export interface UpdateWorld {
   latest: Record<Component, string>;
-  installed: { core: string; tui: string | null; desktop: string };
+  installed: { core: string; desktop: string };
   host: string;
   native: "stable" | "dev" | "missing";
   ready: boolean;
@@ -16,8 +16,8 @@ const BIN = "/opt/pan/bin";
 
 export function updateWorld(changes: Partial<UpdateWorld> = {}): UpdateWorld {
   return {
-    latest: { core: "0.24.0", tui: "0.24.0", desktop: "0.24.0" },
-    installed: { core: "0.23.0", tui: "0.23.0", desktop: "0.23.0" },
+    latest: { core: "0.24.0", desktop: "0.24.0" },
+    installed: { core: "0.23.0", desktop: "0.23.0" },
     host: "0.23.0",
     native: "stable",
     ready: false,
@@ -76,17 +76,15 @@ function exec(code: number, stdout: string, stderr = ""): Exec {
 
 function fakeRun(world: UpdateWorld) {
   return async ([file = "", arg, target]: string[]) => {
-    const component = file.endsWith("pan-tui") ? "tui" : "core";
     if (arg === "--version") {
-      const version = world.installed[component];
-      return version ? exec(0, `${file.slice(BIN.length + 1)} ${version}\n`) : exec(127, "");
+      return exec(0, `${file.slice(BIN.length + 1)} ${world.installed.core}\n`);
     }
-    if (arg === "update" && (target === "core" || target === "tui")) {
-      world.log.push(`update ${target}`);
-      if (world.fail === target) {
-        return exec(1, "", `${target} download failed\n`);
+    if (arg === "update" && target === "core") {
+      world.log.push("update core");
+      if (world.fail === "core") {
+        return exec(1, "", "core download failed\n");
       }
-      world.installed[target] = world.latest[target];
+      world.installed.core = world.latest.core;
       return exec(0, "");
     }
     return exec(2, "", "unexpected command");
@@ -99,7 +97,6 @@ export function fakeUpdater(world: UpdateWorld, hostVersion = async () => world.
     fetch: async () =>
       Response.json({
         core: `v${world.latest.core}`,
-        tui: `v${world.latest.tui}-tui`,
         desktop: `v${world.latest.desktop}-desktop`,
       }),
     manifestUrl: "https://updates.test/versions.json",

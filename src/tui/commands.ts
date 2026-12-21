@@ -5,7 +5,7 @@ import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { filterChange } from "../shared/filter.ts";
 import { amphetamineSetup } from "../shared/format.ts";
 import { isPermissionMode, parseAgent } from "../shared/modes.ts";
-import { TUI_VERSION } from "../shared/version.ts";
+import { VERSION } from "../shared/version.ts";
 import type {
   AmphetamineState,
   AnswerRequest,
@@ -543,7 +543,7 @@ const pruneCmd: Handler = async (client) => {
 };
 
 const versionCmd: Handler = async (client) => ({
-  notice: `tui ${TUI_VERSION} · host ${await client.version()}`,
+  notice: `tui ${VERSION} · host ${await client.version()}`,
 });
 
 /** Free-text answer to the selected session's question. */

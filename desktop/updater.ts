@@ -14,7 +14,6 @@ export interface ComponentUpdate {
 export interface UpdateSnapshot {
   desktop: ComponentUpdate & { native: boolean; ready: boolean };
   core: ComponentUpdate & { restartDaemon: boolean };
-  tui: ComponentUpdate;
   checkedAt: number | null;
   error?: string;
 }
@@ -37,7 +36,7 @@ export interface UpdaterDeps {
   bin: string;
 }
 type Manifest = Record<Component, string | null>;
-type Local = Pick<UpdateSnapshot, "core" | "tui">;
+type Local = Pick<UpdateSnapshot, "core">;
 
 const MANIFEST_URL = "https://github.com/panukettu/pan/releases/latest/download/versions.json";
 
@@ -69,7 +68,6 @@ async function manifest(deps: UpdaterDeps): Promise<Manifest> {
   const versions = wire<Partial<Record<Component, string>>>(await response.json());
   return {
     core: semver(versions.core),
-    tui: semver(versions.tui),
     desktop: semver(versions.desktop),
   };
 }
@@ -122,13 +120,8 @@ async function desktop(deps: UpdaterDeps, latest: string | null) {
 }
 
 async function local(deps: UpdaterDeps, versions: Manifest | null): Promise<Local> {
-  const [current, installed, tui] = await Promise.all([
-    hostVersion(deps),
-    binaryVersion(deps, "pan"),
-    binaryVersion(deps, "pan-tui"),
-  ]);
+  const [current, installed] = await Promise.all([hostVersion(deps), binaryVersion(deps, "pan")]);
   const core = versions?.core ?? null;
-  const latestTui = versions?.tui ?? null;
   return {
     core: {
       current,
@@ -137,7 +130,6 @@ async function local(deps: UpdaterDeps, versions: Manifest | null): Promise<Loca
       available: newer(core, installed ?? current),
       restartDaemon: newer(installed, current),
     },
-    tui: { current: tui, latest: latestTui, available: newer(latestTui, tui) },
   };
 }
 
@@ -156,10 +148,10 @@ async function check(deps: UpdaterDeps): Promise<UpdateSnapshot> {
   return { desktop: app, ...components, checkedAt: Date.now(), ...(error ? { error } : {}) };
 }
 
-async function updateComponent(deps: UpdaterDeps, target: "core" | "tui") {
-  const { code, stderr } = await deps.run([`${deps.bin}/pan`, "update", target]);
+async function updateCore(deps: UpdaterDeps) {
+  const { code, stderr } = await deps.run([`${deps.bin}/pan`, "update", "core"]);
   if (code !== 0) {
-    throw new Error(stderr.trim() || `pan update ${target} exited ${code}`);
+    throw new Error(stderr.trim() || `pan update core exited ${code}`);
   }
 }
 
@@ -189,17 +181,16 @@ function targets(target: UpdateTarget, snapshot: UpdateSnapshot): Component[] {
   if (target !== "all") {
     return [target];
   }
-  const { core, tui, desktop } = snapshot;
+  const { core, desktop } = snapshot;
   const order: [Component, boolean][] = [
     ["core", core.available],
-    ["tui", tui.available],
     ["desktop", desktop.available && desktop.native],
   ];
   return order.filter(([, available]) => available).map(([name]) => name);
 }
 
 function relaunching(snapshot: UpdateSnapshot, names: Component[]): UpdateSnapshot {
-  const { core, tui, desktop } = snapshot;
+  const { core, desktop } = snapshot;
   const coreDone = { installed: core.latest, available: false };
   return {
     ...snapshot,
@@ -207,7 +198,6 @@ function relaunching(snapshot: UpdateSnapshot, names: Component[]): UpdateSnapsh
     core: names.includes("core")
       ? { ...core, ...coreDone, restartDaemon: newer(core.latest, core.current) }
       : core,
-    tui: names.includes("tui") ? { ...tui, current: tui.latest, available: false } : tui,
   };
 }
 
@@ -219,7 +209,7 @@ async function apply(deps: UpdaterDeps, target: UpdateTarget) {
     if (name === "desktop") {
       draining = await updateDesktop(deps.native, snapshot);
     } else {
-      await updateComponent(deps, name);
+      await updateCore(deps);
     }
   }
   return draining ? relaunching(snapshot, names) : check(deps);

@@ -350,7 +350,7 @@ function Versions({ desk, report }: ReportProps) {
 }
 
 type UpdateAction = UpdateTarget | "check";
-const COMPONENTS: Component[] = ["desktop", "core", "tui"];
+const COMPONENTS: Component[] = ["desktop", "core"];
 
 interface UpdateRowProps {
   name: Component;

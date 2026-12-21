@@ -50,12 +50,10 @@ desktop() {
 
 case "${1:-all}" in
   core) compile cli pan-darwin-arm64 ;;
-  tui) compile terminal pan-tui-darwin-arm64 ;;
   desktop) desktop ;;
   all)
     compile cli pan-darwin-arm64
-    compile terminal pan-tui-darwin-arm64
     desktop
     ;;
-  *) echo "expected core, tui, desktop or all" >&2; exit 1 ;;
+  *) echo "expected core, desktop or all" >&2; exit 1 ;;
 esac

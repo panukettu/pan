@@ -3,33 +3,24 @@ import { expect, test } from "bun:test";
 import { applyThenQuit } from "../updater.ts";
 import { fakeUpdater, updateWorld } from "./fake-updater.ts";
 
-const current = { core: "0.23.0", tui: "0.23.0", desktop: "0.23.0" };
+const current = { core: "0.23.0", desktop: "0.23.0" };
 
 test("up to date components report nothing to update", async () => {
   const snapshot = await fakeUpdater(updateWorld({ latest: { ...current } })).check();
   expect(snapshot).toMatchObject({
     desktop: { current: "0.23.0", latest: "0.23.0", available: false, native: true },
     core: { current: "0.23.0", installed: "0.23.0", available: false, restartDaemon: false },
-    tui: { current: "0.23.0", latest: "0.23.0", available: false },
   });
   expect(snapshot.checkedAt).toBeNumber();
   expect(snapshot.error).toBeUndefined();
 });
 
-test("newer releases are available for desktop, core and tui", async () => {
+test("newer releases are available for desktop and core", async () => {
   const snapshot = await fakeUpdater(updateWorld()).check();
   expect(snapshot).toMatchObject({
     desktop: { current: "0.23.0", latest: "0.24.0", available: true, native: true, ready: false },
     core: { current: "0.23.0", installed: "0.23.0", latest: "0.24.0", available: true },
-    tui: { current: "0.23.0", latest: "0.24.0", available: true },
   });
-});
-
-test("a missing tui is not offered as an update", async () => {
-  const world = updateWorld();
-  world.installed.tui = null;
-  const snapshot = await fakeUpdater(world).check();
-  expect(snapshot.tui).toMatchObject({ current: null, latest: "0.24.0", available: false });
 });
 
 test("updating core asks for a daemon restart while the host runs the old version", async () => {
@@ -44,16 +35,9 @@ test("updating core asks for a daemon restart while the host runs the old versio
   });
 });
 
-test("updating tui installs the latest tui", async () => {
-  const world = updateWorld();
-  const snapshot = await fakeUpdater(world).apply("tui");
-  expect(world.log).toEqual(["update tui"]);
-  expect(snapshot.tui).toMatchObject({ current: "0.24.0", available: false });
-});
-
 test("a failed component update surfaces its stderr", async () => {
-  const world = updateWorld({ fail: "tui" });
-  await expect(fakeUpdater(world).apply("tui")).rejects.toThrow("tui download failed");
+  const world = updateWorld({ fail: "core" });
+  await expect(fakeUpdater(world).apply("core")).rejects.toThrow("core download failed");
 });
 
 test("updating desktop downloads before applying the native update", async () => {
@@ -81,10 +65,10 @@ test("a drained update quits even when the retried apply fails", async () => {
   expect(quits).toBe(2);
 });
 
-test("updating all finishes core and tui before restarting desktop", async () => {
+test("updating all finishes core before restarting desktop", async () => {
   const world = updateWorld();
   const snapshot = await fakeUpdater(world).apply("all");
-  expect(world.log).toEqual(["update core", "update tui", "download", "apply"]);
+  expect(world.log).toEqual(["update core", "download", "apply"]);
   expect(snapshot.core.restartDaemon).toBe(true);
 });
 
@@ -101,7 +85,7 @@ test("without the native updater desktop falls back to versions.json", async () 
     "native updater requires installed pan.app",
   );
   await updater.apply("all");
-  expect(world.log).toEqual(["update core", "update tui"]);
+  expect(world.log).toEqual(["update core"]);
 });
 
 test("a dev build is not updated natively", async () => {

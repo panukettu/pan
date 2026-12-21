@@ -141,9 +141,9 @@ function logPath(home: string) {
   return nodePath.join(home, "daemon.log");
 }
 
-function spawnDaemon(config: Config, launcher: string[]) {
+function spawnDaemon(config: Config) {
   const log = openSync(logPath(config.home), "a");
-  const proc = Bun.spawn([...launcher, "serve"], {
+  const proc = Bun.spawn([...SELF, "serve"], {
     stdio: ["ignore", log, log],
     env: headlessEnv(process.env, { PAN_HOME: config.home, PAN_PORT: String(config.port) }),
     detached: true,
@@ -184,11 +184,11 @@ export function lockLaunch(home: string, waitMs = LOCK_WAIT_MS) {
 }
 
 /** One launcher at a time: the others wait on the lock, then find the daemon it started. */
-async function launch(config: Config, launcher: string[]) {
+async function launch(config: Config) {
   const lock = lockLaunch(config.home);
   try {
     if (!(await liveDaemon(config.home))) {
-      await waitLive(config.home, spawnDaemon(config, launcher));
+      await waitLive(config.home, spawnDaemon(config));
     }
     lock.run("COMMIT");
   } finally {
@@ -206,20 +206,13 @@ async function currentEndpoint(home: string) {
   return { url: wsUrl(info.port), token: info.token };
 }
 
-export interface EnsureHostOptions {
-  launcher?: string[];
-}
-
 /**
  * Connect to this home's pan host, starting it in the background when it isn't running. Every redial re-reads
  * the port and token from `daemon.json`, so the client reconnects to a restarted host.
  */
-export async function ensureHost(
-  config: Config,
-  options: EnsureHostOptions = {},
-): Promise<PanClient> {
+export async function ensureHost(config: Config): Promise<PanClient> {
   if (!(await liveDaemon(config.home))) {
-    await launch(config, options.launcher ?? SELF);
+    await launch(config);
   }
   return connect(async () => currentEndpoint(config.home), { verify: verifyHost });
 }

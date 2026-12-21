@@ -2,13 +2,13 @@
 set -euo pipefail
 
 tag="${1:?expected a release tag}"
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-core|-desktop|-tui)?$ ]] || exit 1
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-core|-desktop)?$ ]] || exit 1
 [[ "$(bun -p 'require("./src/shared/version.ts").VERSION')" == "$(plutil -extract version raw -o - package.json)" ]]
 manifest=stable-macos-arm64-update.json
 archive=stable-macos-arm64-pan.app.tar.zst
 mkdir -p dist/publish
 rm -f "dist/publish/$manifest" "dist/publish/$archive" "dist/$manifest" "dist/$archive"
-for file in pan-darwin-arm64 pan-tui-darwin-arm64 pan-desktop-darwin-arm64.zip; do
+for file in pan-darwin-arm64 pan-desktop-darwin-arm64.zip; do
   rm -f "dist/publish/$file" "dist/publish/$file.sha256"
 done
 cp versions.json install.sh dist/publish/
@@ -36,7 +36,6 @@ stage() {
 }
 
 stage core pan-darwin-arm64
-stage tui pan-tui-darwin-arm64
 stage desktop pan-desktop-darwin-arm64.zip --pattern "$manifest" --pattern "$archive"
-chmod +x dist/pan-darwin-arm64 dist/pan-tui-darwin-arm64
+chmod +x dist/pan-darwin-arm64
 "$built" || { echo "Tag $tag is absent from versions.json" >&2; exit 1; }

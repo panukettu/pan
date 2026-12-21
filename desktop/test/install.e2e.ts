@@ -5,12 +5,11 @@ import { pathToFileURL } from "node:url";
 
 import { Pan } from "../../src/core/pan.ts";
 import { serve } from "../../src/server/server.ts";
-import { DESKTOP_VERSION, TUI_VERSION, VERSION } from "../../src/shared/version.ts";
+import { DESKTOP_VERSION, VERSION } from "../../src/shared/version.ts";
 import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
 
 const root = path.resolve(import.meta.dir, "../..");
 const manifest = pathToFileURL(path.join(root, "versions.json")).href;
-const tui = path.join(root, "dist/pan-tui-darwin-arm64");
 const cli = path.join(root, "dist/pan-darwin-arm64");
 const zip = path.join(root, "dist/pan-desktop-darwin-arm64.zip");
 
@@ -22,7 +21,6 @@ async function install(home: string, desktop?: string) {
       HOME: home,
       PAN_HOME: path.join(home, ".pan"),
       PAN_MANIFEST_URL: manifest,
-      PAN_TUI_URL: pathToFileURL(tui).href,
       PAN_BIN_URL: pathToFileURL(cli).href,
       PAN_DESKTOP_URL: pathToFileURL(desktop ?? zip).href,
     })
@@ -30,13 +28,14 @@ async function install(home: string, desktop?: string) {
     .nothrow();
 }
 
-test("the installer defaults to core and TUI and optionally installs desktop", async () => {
+test("the installer defaults to core and optionally installs desktop", async () => {
   const home = tempHome();
   const app = path.join(home, "Applications/pan.app");
   const metadata = path.join(app, "Contents/Resources/version.json");
+  await Bun.write(path.join(home, ".pan/bin/pan-tui"), "legacy TUI");
   expect((await install(home)).exitCode).toBe(0);
   expect(await Bun.file(metadata).exists()).toBe(false);
-  expect(await Bun.file(path.join(home, ".pan/bin/pan-tui")).exists()).toBe(true);
+  expect(await Bun.file(path.join(home, ".pan/bin/pan-tui")).exists()).toBe(false);
   const first = await install(home, zip);
   expect(first.stderr.toString()).toBe("");
   expect(first.exitCode).toBe(0);
@@ -72,17 +71,15 @@ test("a bad app checksum leaves the previous CLI and app untouched", async () =>
   expect(await Bun.file(app).text()).toBe(original);
 }, 15000);
 
-test("failed replacement of any component restores all three", async () => {
+test("failed replacement of any component restores both", async () => {
   const home = tempHome();
   const bin = path.join(home, ".pan/bin/pan");
   const marker = path.join(home, "Applications/pan.app/marker");
   const move = path.join(home, "bin/mv");
   expect((await install(home, zip)).exitCode).toBe(0);
-  const terminal = path.join(home, ".pan/bin/pan-tui");
-  await Bun.write(terminal, "original TUI");
   await Bun.write(bin, "original CLI");
   await Bun.write(marker, "original app");
-  for (const source of ["pan.app", "pan-tui-darwin-arm64", "pan-darwin-arm64"]) {
+  for (const source of ["pan.app", "pan-darwin-arm64"]) {
     await Bun.write(
       move,
       `#!/bin/bash
@@ -95,7 +92,6 @@ exec /bin/mv "$@"
     await Bun.$`chmod +x ${move}`;
     expect((await install(home, zip)).exitCode).not.toBe(0);
     expect(await Bun.file(bin).slice(0, 20).text()).toBe("original CLI");
-    expect(await Bun.file(terminal).slice(0, 20).text()).toBe("original TUI");
     expect(await Bun.file(marker).text()).toBe("original app");
   }
 }, 30000);
@@ -110,7 +106,6 @@ async function launcher(home: string) {
     PAN_HOME: path.join(home, ".pan"),
     PAN_PORT: "0",
     PAN_MANIFEST_URL: manifest,
-    PAN_TUI_URL: pathToFileURL(tui).href,
     PAN_VERSION: "v0.0.1",
     PAN_BIN_URL: "file:///missing-cli",
     PAN_DESKTOP_URL: pathToFileURL(zip).href,
@@ -249,7 +244,7 @@ test("Rex opens the default CLI against the custom Pan home with a minimal PATH"
   expect(await Bun.file(path.join(home, "call")).text()).toBe(`${custom}\nopen\nexample\n`);
 });
 
-test("core-only serves headlessly, updates installed components and adds TUI on demand", async () => {
+test("core serves headlessly and updates installed components without disturbing the daemon", async () => {
   const home = tempHome();
   const bin = path.join(home, "custom bin/pan");
   const env = {
@@ -268,20 +263,15 @@ test("core-only serves headlessly, updates installed components and adds TUI on 
     const before = await info.text();
     const unchanged = await Bun.$`${bin} update`.env(env).quiet();
     expect(unchanged.stdout.toString()).not.toContain("Downloading");
-    expect(await Bun.file(bin + "-tui").exists()).toBe(false);
     expect(await app.exists()).toBe(false);
     const original = statSync(bin).ino;
     await Bun.$`${bin} update core`.env(env).quiet();
     expect(statSync(bin).ino).not.toBe(original);
     const call = await Bun.$`${bin} --host=-bad`.env(env).nothrow().quiet();
     expect(call.stderr.toString()).toContain("invalid host alias");
-    expect((await Bun.$`${bin + "-tui"} --version`.env(env).text()).trim()).toBe(
-      "pan-tui " + TUI_VERSION,
-    );
     const clients = { ...env, PAN_BIN_URL: "file:///missing" };
     await Bun.$`${bin} update desktop`.env(clients).quiet();
     expect(await app.exists()).toBe(true);
-    await Bun.$`${bin} update tui`.env(clients).quiet();
     await Bun.$`${bin} ls`.env(env).quiet();
     expect(await info.text()).toBe(before);
   } finally {
@@ -290,7 +280,7 @@ test("core-only serves headlessly, updates installed components and adds TUI on 
   }
 }, 30000);
 
-test("the packaged TUI starts its sibling core and quitting leaves the daemon running", async () => {
+test("the packaged TUI starts the daemon and quitting leaves it running", async () => {
   const home = tempHome();
   const env = { ...(await launcher(home)), TERM: "xterm-256color" };
   expect((await install(home)).exitCode).toBe(0);
@@ -330,23 +320,6 @@ test("the packaged TUI starts its sibling core and quitting leaves the daemon ru
   }
 }, 20000);
 
-test("launching through a symlink repairs a non-executable TUI beside the real CLI", async () => {
-  const home = tempHome();
-  const env = await launcher(home);
-  expect((await install(home)).exitCode).toBe(0);
-  const bin = path.join(home, ".pan/bin/pan");
-  const linked = path.join(home, "bin/pan");
-  await Bun.$`ln -s ${bin} ${linked}`;
-  await Bun.$`chmod -x ${bin + "-tui"}`;
-  const result = await Bun.$`${linked} --host=-bad`.env(env).quiet().nothrow();
-  expect(result.stderr.toString()).toContain("invalid host alias");
-  expect(await Bun.file(linked + "-tui").exists()).toBe(false);
-  expect((await Bun.$`${bin + "-tui"} -v`.env(env).text()).trim()).toBe("pan-tui " + TUI_VERSION);
-  expect(await Bun.$`${bin + "-tui"} -h`.env(env).text()).toContain("--host");
-  const bad = await Bun.$`${bin + "-tui"} --host=-bad`.env(env).quiet().nothrow();
-  expect(bad.stderr.toString()).toContain("invalid host alias");
-}, 15000);
-
 test("a local launch repairs an incompatible signed desktop before opening", async () => {
   const home = tempHome();
   const env = await launcher(home);
@@ -379,42 +352,18 @@ test("updates skip foreign apps and respect explicit snapshot pins", async () =>
   await Bun.write(curl, '#!/bin/bash\necho "$2" > "$HOME/url"\nexit 22\n');
   await Bun.$`chmod +x ${curl}`;
   const { PAN_MANIFEST_URL: _manifest, ...pin } = env;
-  const failed = await Bun.$`${bin} update tui`.env(pin).quiet().nothrow();
+  const failed = await Bun.$`${bin} update core`.env(pin).quiet().nothrow();
   expect((await Bun.file(path.join(home, "url")).text()).trim()).toEndWith(
     "/download/v0.0.1/versions.json",
   );
   expect(failed.stderr.toString()).toContain("manifest");
 }, 15000);
 
-test("failed TUI rollback retains its backup and still restores desktop", async () => {
-  const home = tempHome();
-  const marker = Bun.file(path.join(home, "Applications/pan.app/marker"));
-  expect((await install(home, zip)).exitCode).toBe(0);
-  await Bun.write(marker, "original");
-  const mv = path.join(home, "bin/mv");
-  await Bun.write(
-    mv,
-    `#!/bin/bash
-for arg in "$@"; do
-  case "$arg" in
-    */.pan.*/pan-darwin-arm64|*/.pan.*/previous) exit 1 ;;
-  esac
-done
-exec /bin/mv "$@"`,
-  );
-  await Bun.$`chmod +x ${mv}`;
-  const result = await install(home, zip);
-  expect(result.exitCode).not.toBe(0);
-  expect(await marker.text()).toBe("original");
-  expect(result.stderr.toString()).toContain("backup");
-}, 20000);
-
 test("component suffixes stay in download URLs but not binary or app versions", async () => {
   const home = tempHome();
   const pins = path.join(home, "pins.json");
   const tags = {
     core: `v${VERSION}-core`,
-    tui: `v${TUI_VERSION}-tui`,
     desktop: `v${DESKTOP_VERSION}-desktop`,
   };
   await Bun.write(pins, JSON.stringify(tags));
@@ -424,7 +373,7 @@ test("component suffixes stay in download URLs but not binary or app versions", 
     `#!/bin/bash
 case "$2" in
   file://*) exec /usr/bin/curl "$@" ;;
-  */${tags.core}/pan-darwin-arm64*|*/${tags.tui}/pan-tui-darwin-arm64*|*/${tags.desktop}/pan-desktop-darwin-arm64.zip*)
+  */${tags.core}/pan-darwin-arm64*|*/${tags.desktop}/pan-desktop-darwin-arm64.zip*)
     cp "$DIST/\${2##*/}" "$4" ;;
   *) exit 22 ;;
 esac
@@ -441,7 +390,7 @@ esac
   await Bun.$`bash ${path.join(root, "install.sh")} --desktop`.env(env).quiet();
   const bin = path.join(home, ".pan/bin/pan");
   expect((await Bun.$`${bin} update`.env(env).text()).trim()).toBe("pan is up to date.");
-  await Bun.write(pins, JSON.stringify({ ...tags, tui: tags.desktop }));
-  const failed = await Bun.$`${bin} update tui`.env(env).quiet().nothrow();
-  expect(failed.stderr.toString()).toContain("Invalid tui release tag");
+  await Bun.write(pins, JSON.stringify({ ...tags, core: tags.desktop }));
+  const failed = await Bun.$`${bin} update core`.env(env).quiet().nothrow();
+  expect(failed.stderr.toString()).toContain("Invalid core release tag");
 }, 20000);

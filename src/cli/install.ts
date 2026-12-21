@@ -8,7 +8,7 @@ import { lockLaunch } from "./daemon.ts";
 const INSTALL_WAIT_MS = 300_000;
 const compiled = Bun.main.startsWith("/$bunfs/");
 const bin = path.dirname(process.execPath);
-type Mode = `--${Component}-only` | "--update" | "--ensure-desktop" | "--ensure-tui";
+type Mode = `--${Component}-only` | "--update" | "--ensure-desktop";
 
 export async function install(mode: Mode) {
   const lock = lockLaunch(path.join(homedir(), "Library/Caches/dev.pk.pan"), INSTALL_WAIT_MS);
@@ -44,16 +44,4 @@ export async function update(target?: Component) {
     throw new Error("run update from the installed pan executable");
   }
   await install(target ? `--${target}-only` : "--update");
-}
-
-export async function launchTui(host?: string) {
-  const executable = path.join(bin, "pan-tui");
-  if (!Bun.which(executable)) {
-    await install("--ensure-tui");
-  }
-  const args = host ? ["--host", host] : [];
-  if (!process.execve) {
-    throw new Error("pan-tui requires execve support");
-  }
-  process.execve(executable, [executable, ...args], process.env);
 }

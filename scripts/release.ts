@@ -197,7 +197,7 @@ export async function preflight(
     errors.push("working tree must be clean before releasing");
   }
   await checkRemoteSync(repo, errors);
-  const tagList = await git(repo, ["tag", "-l", "v*", "tui-v*", "desktop-v*"]);
+  const tagList = await git(repo, ["tag", "-l", "v*", "desktop-v*"]);
   const tags = tagList.ok && tagList.out ? tagList.out.split("\n").filter(Boolean) : [];
   const unmerged = await unmergedTags(repo, tags);
   if (unmerged.length > 0) {
@@ -270,7 +270,6 @@ async function cutAndPush(repo: string, target: Target, next: string, tag: strin
   if (target === "all" || target === "core") await writeVersion(repo, next);
   if (target === "all") {
     manifest.core = tag;
-    manifest.tui = tag;
     manifest.desktop = tag;
   } else {
     manifest[target] = tag;
@@ -302,11 +301,9 @@ function parseCli(argv: string[]) {
   if (
     positional.length > 2 ||
     (bump !== "patch" && bump !== "minor" && bump !== "major") ||
-    (target !== "core" && target !== "tui" && target !== "desktop" && target !== "all")
+    (target !== "core" && target !== "desktop" && target !== "all")
   ) {
-    throw new Error(
-      "usage: bun run release <patch|minor|major> [core|tui|desktop|all] [--dry-run]",
-    );
+    throw new Error("usage: bun run release <patch|minor|major> [core|desktop|all] [--dry-run]");
   }
   return { bump, target, dryRun: argv.includes("--dry-run") } as const;
 }

@@ -11,10 +11,8 @@ DEST="${PAN_INSTALL_DIR:-${PAN_HOME:-$HOME/.pan}/bin}"
 APP="$HOME/Applications/pan.app"
 BASE="https://github.com/$REPO/releases"
 CLI=pan-darwin-arm64
-TERM_BIN=pan-tui-darwin-arm64
 ZIP=pan-desktop-darwin-arm64.zip
 core=false
-tui=false
 desktop=false
 
 bundle_id() {
@@ -34,24 +32,19 @@ valid_desktop() {
 }
 
 case "$*" in
-  "") core=true; tui=true ;;
-  --desktop) core=true; tui=true; desktop=true ;;
+  "") core=true ;;
+  --desktop) core=true; desktop=true ;;
   --core-only) core=true ;;
-  --tui-only) tui=true ;;
   --desktop-only) desktop=true ;;
-  --ensure-tui)
-    [[ ! -x "$DEST/pan-tui" ]] || exit 0
-    tui=true ;;
   --ensure-desktop)
     if [[ ! -L "$APP" ]] && valid_desktop "$APP" 2>/dev/null; then exit 0; fi
     desktop=true ;;
   --update)
     core=true
-    if [[ -e "$DEST/pan-tui" ]]; then tui=true; fi
     if [[ -d "$APP" && ! -L "$APP" ]] && [[ "$(bundle_id "$APP" 2>/dev/null)" == dev.pk.pan ]]; then
       desktop=true
     fi ;;
-  *) fail "usage: install.sh [--core-only|--desktop|--tui-only|--desktop-only]" ;;
+  *) fail "usage: install.sh [--core-only|--desktop|--desktop-only]" ;;
 esac
 
 if "$desktop"; then
@@ -64,16 +57,7 @@ TMP="$(mktemp -d)"
 BIN_STAGE=""
 APP_STAGE=""
 committed=false
-restore_tui=false
 restore_app=false
-
-undo_tui() {
-  if [[ -f "$BIN_STAGE/previous" ]]; then
-    mv -f "$BIN_STAGE/previous" "$DEST/pan-tui"
-  else
-    rm -f "$DEST/pan-tui"
-  fi
-}
 
 undo_desktop() {
   if [[ -e "$APP" && ! -e "$APP_STAGE/pan.app" ]]; then
@@ -88,10 +72,6 @@ cleanup() {
   # Once the last rename succeeds the entire set is installed, even on a signal.
   if "$core" && [[ -n "$BIN_STAGE" && ! -e "$BIN_STAGE/$CLI" ]]; then committed=true; fi
   if ! "$committed"; then
-    if "$restore_tui" && ! undo_tui; then
-      echo "Could not restore pan-tui. Retained backup in $BIN_STAGE." >&2
-      BIN_STAGE=""
-    fi
     if "$restore_app" && ! undo_desktop; then
       echo "Could not restore pan.app. Retained backup in $APP_STAGE." >&2
       APP_STAGE=""
@@ -127,16 +107,11 @@ load_release() {
 if [[ "${1:-}" == --update ]]; then
   load_release core
   if [[ "${PAN_CURRENT_CORE:-}" == "$expected" ]]; then core=false; fi
-  if "$tui"; then
-    load_release tui
-    if [[ -x "$DEST/pan-tui" && ! -L "$DEST/pan-tui" ]] &&
-      [[ "$("$DEST/pan-tui" --version)" == "pan-tui $expected" ]]; then tui=false; fi
-  fi
   if "$desktop"; then
     load_release desktop
     if valid_desktop "$APP" "$expected" 2>/dev/null; then desktop=false; fi
   fi
-  if ! "$core" && ! "$tui" && ! "$desktop"; then echo "pan is up to date."; exit 0; fi
+  if ! "$core" && ! "$desktop"; then echo "pan is up to date."; exit 0; fi
 fi
 
 download() {
@@ -159,17 +134,11 @@ stage_binary() {
   [[ "$version" == "$binary $expected" ]] || fail "Expected $binary $expected."
 }
 
-if "$core" || "$tui"; then
+if "$core"; then
   mkdir -p "$DEST"
   BIN_STAGE="$(mktemp -d "$DEST/.pan.XXXXXXXX")"
-fi
-if "$core"; then
   download core "$CLI" "$BIN_STAGE" "${PAN_BIN_URL:-}"
   stage_binary pan "$CLI" version
-fi
-if "$tui"; then
-  download tui "$TERM_BIN" "$BIN_STAGE" "${PAN_TUI_URL:-}"
-  stage_binary pan-tui "$TERM_BIN" --version
 fi
 if "$desktop"; then
   mkdir -p "$HOME/Applications"
@@ -181,16 +150,13 @@ if "$desktop"; then
   if [[ -e "$APP" ]]; then mv "$APP" "$APP_STAGE/previous.app"; fi
   mv "$APP_STAGE/pan.app" "$APP"
 fi
-if "$tui"; then
-  if [[ -f "$DEST/pan-tui" ]]; then ln "$DEST/pan-tui" "$BIN_STAGE/previous"; fi
-  restore_tui=true
-  mv -f "$BIN_STAGE/$TERM_BIN" "$DEST/pan-tui"
+if "$core"; then
+  mv -f "$BIN_STAGE/$CLI" "$DEST/pan"
+  rm -f "$DEST/pan-tui"
 fi
-if "$core"; then mv -f "$BIN_STAGE/$CLI" "$DEST/pan"; fi
 committed=true
 
 if "$desktop"; then echo "Installed $APP."; fi
-if "$tui"; then echo "Installed $DEST/pan-tui."; fi
 if "$core"; then
   echo "Installed $DEST/pan. A running host keeps its version until restarted."
   case ":$PATH:" in

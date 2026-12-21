@@ -16,7 +16,6 @@
     "pan": "bun src/cli/cli.ts",
     "serve": "bun src/cli/cli.ts serve",
     "build": "bash scripts/build-release.sh core",
-    "build:tui": "bash scripts/build-release.sh tui",
     "build:release": "bash scripts/build-release.sh",
     "fmt": "oxfmt --disable-nested-config --write",
     "fmt:check": "oxfmt --disable-nested-config --check",

@@ -23,7 +23,7 @@ import type {
 import { daemonVersion, ensureHost, healthy, killHost, liveDaemon, NO_HOST } from "./daemon.ts";
 import { launchDesktop } from "./desktop.ts";
 import type { Host } from "./host.ts";
-import { launchTui, update } from "./install.ts";
+import { update } from "./install.ts";
 import {
   answerText,
   groupRef,
@@ -35,7 +35,6 @@ import {
   transcriptLines,
   usageLines,
 } from "./output.ts";
-import type * as Terminal from "./terminal.ts";
 import {
   defaultSettingsPath,
   type VscodeAction,
@@ -606,11 +605,7 @@ const tui: Command = {
     if (!host && argv.length) {
       throw new UsageError("unexpected TUI argument");
     }
-    if (Bun.main.startsWith("/$bunfs/")) {
-      return launchTui(host);
-    }
-    const source = nodePath.join(import.meta.dir, "terminal.ts");
-    const { runTerminal }: typeof Terminal = await import(source);
+    const { runTerminal } = await import("./terminal.ts");
     await runTerminal(host);
   },
 };
@@ -1144,16 +1139,13 @@ export const COMMANDS: Record<string, Command> = {
   version,
   update: {
     group: "info",
-    args: "[core|tui|desktop]",
+    args: "[core|desktop]",
     about: "update installed components or install a specific component",
     noConfig: true,
     run: async (args) => {
       const [target] = args;
-      if (
-        args.length > 1 ||
-        (target !== undefined && target !== "core" && target !== "tui" && target !== "desktop")
-      ) {
-        throw new UsageError("expected core, tui or desktop");
+      if (args.length > 1 || (target !== undefined && target !== "core" && target !== "desktop")) {
+        throw new UsageError("expected core or desktop");
       }
       await update(target);
     },

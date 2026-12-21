@@ -6,10 +6,9 @@ View, group and steer sessions, with cross-agent handoffs and usage, from a TUI,
 ## Install
 
 ```sh
-curl -fsSL https://2p.gs/pan.sh | bash                     # core + TUI → ~/.pan/bin
-curl -fsSL https://2p.gs/pan.sh | bash -s -- --core-only   # headless Mac, then `pan serve`
-curl -fsSL https://2p.gs/pan.sh | bash -s -- --desktop     # core + TUI + desktop
-pan update [desktop|tui|core]                              # refresh all or one component
+curl -fsSL https://2p.gs/pan.sh | bash                     # pan (core + TUI) → ~/.pan/bin
+curl -fsSL https://2p.gs/pan.sh | bash -s -- --desktop     # pan + desktop app
+pan update [core|desktop]                                  # refresh all or one component
 ```
 
 Needs [Bun](https://bun.sh) and signed-in `claude`, `codex`, `agy`. pan drives ToS-compliant vendor interfaces:
