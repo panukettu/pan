@@ -21,6 +21,7 @@ import { mapItem } from "./items.ts";
 import type { ServerNotification } from "./protocol/ServerNotification.ts";
 import type { ServerRequest } from "./protocol/ServerRequest.ts";
 import type { AskForApproval } from "./protocol/v2/AskForApproval.ts";
+import type { AsyncUserInputQuestion } from "./protocol/v2/AsyncUserInputQuestion.ts";
 import type { Model } from "./protocol/v2/Model.ts";
 import type { ModelListResponse } from "./protocol/v2/ModelListResponse.ts";
 import type { SandboxMode } from "./protocol/v2/SandboxMode.ts";
@@ -28,6 +29,7 @@ import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.ts";
 import type { SkillMetadata } from "./protocol/v2/SkillMetadata.ts";
 import type { SkillsListResponse } from "./protocol/v2/SkillsListResponse.ts";
 import type { ThreadCompactStartResponse } from "./protocol/v2/ThreadCompactStartResponse.ts";
+import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
 import type { ThreadStartResponse } from "./protocol/v2/ThreadStartResponse.ts";
 import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.ts";
 import type { ToolRequestUserInputAnswer } from "./protocol/v2/ToolRequestUserInputAnswer.ts";
@@ -94,13 +96,22 @@ const APPROVALS = new Set([
   "item/permissions/requestApproval",
 ]);
 
-interface Waiting {
+interface PendingRequest {
+  kind: "request";
   requestId: string;
   request: ServerRequest;
-  /** answers so far to a requestUserInput request's questions */
   answers: string[];
   respond: (result: unknown) => void;
 }
+
+interface PendingAsyncQuestion {
+  kind: "async_question";
+  requestId: string;
+  questions: Question[];
+  answers: string[];
+}
+
+type Waiting = PendingRequest | PendingAsyncQuestion;
 
 function threadParams(opts: OpenOptions) {
   const config: Record<string, unknown> = {};
@@ -206,7 +217,13 @@ export class CodexSession implements Handle {
     this.unlisten = this.host.listen(this.nativeId, {
       notify: (message) => this.onNotification(message),
       request: (message, respond) => {
-        this.onRequest({ requestId: String(message.id), request: message, answers: [], respond });
+        this.onRequest({
+          kind: "request",
+          requestId: String(message.id),
+          request: message,
+          answers: [],
+          respond,
+        });
       },
       exit: (error) => this.sink({ type: "exit", error }),
     });
@@ -215,6 +232,7 @@ export class CodexSession implements Handle {
   }
 
   async send(input: Input) {
+    this.clearAsyncQuestions();
     await this.turn(input.text, toUserInput(input));
   }
 
@@ -265,7 +283,7 @@ export class CodexSession implements Handle {
   }
 
   /** A running turn keeps the policy it started with: in full mode pan grants what it still asks. */
-  private onRequest(waiting: Waiting) {
+  private onRequest(waiting: PendingRequest) {
     if (this.mode === "full" && APPROVALS.has(waiting.request.method)) {
       waiting.respond(reply(waiting.request, "accept"));
       return;
@@ -275,7 +293,7 @@ export class CodexSession implements Handle {
 
   private grantWaiting() {
     for (const [promptId, waiting] of this.waiting) {
-      if (APPROVALS.has(waiting.request.method)) {
+      if (waiting.kind === "request" && APPROVALS.has(waiting.request.method)) {
         waiting.respond(reply(waiting.request, "accept"));
         this.waiting.delete(promptId);
         this.sink({ type: "prompt_resolved", promptId, outcome: "allowed" });
@@ -288,6 +306,19 @@ export class CodexSession implements Handle {
     if (!waiting) {
       throw new Error(`no pending request ${promptId}`);
     }
+    if (waiting.kind === "async_question") {
+      await this.answerAsync(promptId, waiting, optionId, text);
+      return;
+    }
+    this.answerRequest(promptId, waiting, optionId, text);
+  }
+
+  private answerRequest(
+    promptId: string,
+    waiting: PendingRequest,
+    optionId: string,
+    text?: string,
+  ) {
     const questions = questionsOf(waiting.request);
     if (questions.length > 0) {
       const answer = answerText(questions[waiting.answers.length], optionId, text);
@@ -298,17 +329,52 @@ export class CodexSession implements Handle {
     }
     this.waiting.delete(promptId);
     this.sink({ type: "prompt_resolved", promptId });
-    await Promise.resolve();
+  }
+
+  private async answerAsync(
+    promptId: string,
+    waiting: PendingAsyncQuestion,
+    optionId: string,
+    text?: string,
+  ) {
+    const { questions } = waiting;
+    const answer = answerText(questions[waiting.answers.length], optionId, text);
+    const answers = [...waiting.answers, answer];
+    if (answers.length < questions.length) {
+      this.ask({ ...waiting, answers });
+      this.waiting.delete(promptId);
+      this.sink({ type: "prompt_resolved", promptId });
+      return;
+    }
+    this.waiting.delete(promptId);
+    this.sink({ type: "prompt_resolved", promptId });
+    const replyText = formatAsyncAnswers(questions, answers);
+    await this.turn(replyText, toUserInput({ text: replyText }));
+  }
+
+  private clearAsyncQuestions() {
+    for (const [promptId, waiting] of this.waiting) {
+      if (waiting.kind === "async_question") {
+        this.waiting.delete(promptId);
+        this.sink({ type: "prompt_resolved", promptId, outcome: "cancelled" });
+      }
+    }
+  }
+
+  private declineWaiting() {
+    for (const waiting of this.waiting.values()) {
+      if (waiting.kind === "request") {
+        waiting.respond(reply(waiting.request, "decline"));
+      }
+    }
+    this.waiting.clear();
   }
 
   async close() {
     this.unlisten?.();
     this.pending?.resolve(null);
     this.pending = null;
-    for (const waiting of this.waiting.values()) {
-      waiting.respond(reply(waiting.request, "decline"));
-    }
-    this.waiting.clear();
+    this.declineWaiting();
     if (!this.host.isRunning()) {
       return;
     }
@@ -405,14 +471,21 @@ export class CodexSession implements Handle {
     }
   }
 
+  private onItemNotification(item: ThreadItem, completed: boolean) {
+    const mapped = mapItem(item);
+    if (mapped && mapped.kind !== "user") {
+      this.sink({ type: "item", item: mapped });
+    }
+    if (completed) {
+      this.onCompletedItem(item);
+    }
+  }
+
   private onNotification(message: ServerNotification) {
     switch (message.method) {
       case "item/started":
       case "item/completed": {
-        const item = mapItem(message.params.item);
-        if (item && item.kind !== "user") {
-          this.sink({ type: "item", item });
-        }
+        this.onItemNotification(message.params.item, message.method === "item/completed");
         break;
       }
       case "item/agentMessage/delta":
@@ -489,8 +562,17 @@ export class CodexSession implements Handle {
     }
   }
 
+  private onCompletedItem(item: ThreadItem) {
+    if (item.type !== "agentMessage" || !item.questions?.length) {
+      return;
+    }
+    const questions = item.questions.map(fromAsyncQuestion);
+    this.ask({ kind: "async_question", requestId: item.id, questions, answers: [] });
+  }
+
   private onTurnCompleted(error: string | null) {
     this.setTurn(null);
+    this.clearAsyncQuestions();
     if (error) {
       this.sink({ type: "item", item: notice(error, "error") });
     }
@@ -499,10 +581,11 @@ export class CodexSession implements Handle {
 
   /** Shows the request's prompt (its next question for requestUserInput); declines what has none. */
   private ask(waiting: Waiting) {
-    const { request, answers } = waiting;
-    const prompt = labelled(promptFor(request, answers.length), request, this.nativeId);
+    const prompt = waitingPrompt(waiting, this.nativeId);
     if (!prompt) {
-      waiting.respond(reply(request, "decline"));
+      if (waiting.kind === "request") {
+        waiting.respond(reply(waiting.request, "decline"));
+      }
       return;
     }
     this.waiting.set(prompt.id, waiting);
@@ -510,7 +593,7 @@ export class CodexSession implements Handle {
   }
 
   /** Asks the next question, or replies with every answer once the last one is in. */
-  private answerQuestion(waiting: Waiting, questions: Question[], answer: string) {
+  private answerQuestion(waiting: PendingRequest, questions: Question[], answer: string) {
     const answers = [...waiting.answers, answer];
     if (answers.length < questions.length) {
       this.ask({ ...waiting, answers });
@@ -521,6 +604,24 @@ export class CodexSession implements Handle {
 }
 
 type RequestOf<M extends ServerRequest["method"]> = Extract<ServerRequest, { method: M }>;
+
+function fromAsyncQuestion(q: AsyncUserInputQuestion): Question {
+  return { question: q.title, header: "", options: q.options ?? [] };
+}
+
+function formatAsyncAnswers(questions: Question[], answers: string[]) {
+  if (questions.length === 1) {
+    return answers[0] ?? "";
+  }
+  return questions.map((q, i) => `- ${q.question}: ${answers[i] ?? ""}`).join("\n");
+}
+
+function waitingPrompt(waiting: Waiting, nativeId: string): DriverPrompt | null {
+  if (waiting.kind === "async_question") {
+    return questionPrompt(waiting.requestId, waiting.questions, waiting.answers.length);
+  }
+  return labelled(promptFor(waiting.request, waiting.answers.length), waiting.request, nativeId);
+}
 
 function permissionPrompt(
   id: string,

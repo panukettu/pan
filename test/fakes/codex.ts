@@ -13,6 +13,7 @@ const env = process.env;
 const waiting = new Map<number, (result: Json) => void>();
 let seq = 100;
 let turn = 0;
+let onSteer: ((text: string) => void) | null = null;
 const settings = { model: "gpt-fake", effort: "high", approval: "", sandbox: "" };
 
 const SKILLS = [
@@ -44,6 +45,11 @@ const QUESTIONS = [
     question: "Ship it?",
     options: [{ label: "yes" }, { label: "no" }],
   },
+];
+
+const ASYNC_QUESTIONS = [
+  { title: "Which color?", options: ["red", "blue"] },
+  { title: "Extra note?", options: null },
 ];
 
 function catalogEntry(model: string) {
@@ -145,6 +151,22 @@ function onTurn(input: Json[]) {
       say(JSON.stringify(r)),
     );
   }
+  if (text === "ASK-ASYNC" || text === "ASK-ASYNC-ONE") {
+    const questions = text === "ASK-ASYNC" ? ASYNC_QUESTIONS : [ASYNC_QUESTIONS[0]];
+    const item = {
+      type: "agentMessage",
+      id: `async-${turn}`,
+      text: "Which color?\n- red\n- blue",
+      delivery: "async",
+      questions,
+    };
+    notify("item/completed", { item });
+    onSteer = (steered) => {
+      onSteer = null;
+      say(`steered: ${steered}`);
+    };
+    return undefined;
+  }
   if (text === "SETTINGS") {
     const { model, effort, approval, sandbox } = settings;
     return say(`${model} ${effort} ${approval} ${sandbox}`);
@@ -170,6 +192,10 @@ function onRequest(message: Json) {
     Object.assign(settings, approvalPolicy ? { approval: approvalPolicy } : {});
     Object.assign(settings, sandboxPolicy ? { sandbox: sandboxPolicy.type } : {});
     onTurn(message["params"].input);
+  }
+  if (message["method"] === "turn/steer") {
+    const text = message["params"].input?.[0]?.["text"] ?? "";
+    onSteer?.(text);
   }
   return undefined;
 }

@@ -108,6 +108,8 @@ Usage comes from the vendors' own commands and endpoints: `claude -p /usage` (pl
 
 Pan advertises `clientCapabilities.elicitation.form` to Agy. Its `ask_question` tool sends `elicitation/create` forms, which Pan presents as sequential questions in the TUI, Desktop and VS Code via AHP. A paired `_other` field holds a custom answer. For multiple selections, users can enter comma-separated option titles or values. Questions still require user input in `full` and read-only sessions. Pan cancels URL requests, forms without supported fields and requests outside a live session.
 
+Codex questions arrive either as blocking `item/tool/requestUserInput` server requests or as `item/completed` `agentMessage` items carrying `questions` (`request_user_input_async`). Both surface as sequential Pan question prompts even in `full` mode; async question answers steer back into the running turn via `turn/steer` (or start a turn if idle), and manual user messages or turn completion dismiss pending async prompts.
+
 ## Permission modes
 
 | mode | claude                                     | codex                                 | agy                                     |

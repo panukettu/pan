@@ -153,6 +153,49 @@ test("codex asks several questions one prompt at a time and replies with every a
   await driver.dispose();
 });
 
+test("codex async questions surface as Pan prompts even in full mode and steer the answer back", async () => {
+  const { driver, handle, rec } = await open();
+  await handle.configure({ permissions: "full" });
+  await handle.send({ text: "ASK-ASYNC-ONE" });
+  const single = await rec.prompt((p) => p.kind === "question");
+  expect(single).toMatchObject({
+    title: "Which color?",
+    detail: "",
+    options: [
+      { id: "0", label: "red", kind: "answer" },
+      { id: "1", label: "blue", kind: "answer" },
+    ],
+  });
+  await handle.answer(single.id, "1");
+  expect(await rec.reply(1)).toBe("steered: blue");
+
+  await handle.send({ text: "ASK-ASYNC" });
+  const first = await rec.prompt((p) => p.id.endsWith("#0") && p.id !== single.id);
+  expect(first).toMatchObject({ title: "Which color?", detail: "1/2" });
+  await handle.answer(first.id, "0");
+  const second = await rec.prompt((p) => p.id.endsWith("#1"));
+  expect(second).toMatchObject({ title: "Extra note?", detail: "2/2", options: [] });
+  await expect(handle.answer(second.id, "text", "")).rejects.toThrow();
+  await handle.answer(second.id, "text", "ship today");
+  expect(await rec.reply(2)).toBe("steered: - Which color?: red\n- Extra note?: ship today");
+  expect(rec.resolved()).toEqual([single.id, first.id, second.id]);
+  await driver.dispose();
+});
+
+test("manual send dismisses a pending codex async question", async () => {
+  const { driver, handle, rec } = await open();
+  await handle.send({ text: "ASK-ASYNC-ONE" });
+  const prompt = await rec.prompt((p) => p.kind === "question");
+  await handle.send({ text: "dock at rest" });
+  expect(await rec.reply(1)).toBe("steered: dock at rest");
+  expect(rec.events).toContainEqual({
+    type: "prompt_resolved",
+    promptId: prompt.id,
+    outcome: "cancelled",
+  });
+  await driver.dispose();
+});
+
 interface Logged {
   id?: number;
   method?: string;
