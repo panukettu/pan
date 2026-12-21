@@ -49,7 +49,6 @@ test("codex sessions show their model, effort and the last request's context use
       windowTokens: 258_000,
       cacheReadTokens: 28_000,
       inputTokens: 30_000,
-      outputTokens: 500,
     },
   });
   await pan.dispose();

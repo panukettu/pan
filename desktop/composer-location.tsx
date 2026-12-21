@@ -163,7 +163,11 @@ function FolderButton({ c, path }: { c: Composer; path: string }) {
   );
 }
 
-function Telemetry({ c }: { c: Composer }) {
+interface TelemetryProps {
+  c: Composer;
+}
+
+function Telemetry({ c }: TelemetryProps) {
   const { detail, connection, latencyMs } = c.desk.snapshot();
   const stats = footerStats(
     detail?.session.context ?? null,

@@ -504,6 +504,21 @@ test("code and tables respect the 11px transcript minimum", async () => {
   });
 }, 15000);
 
+test("code fences in a known language highlight and others stay plain", async () => {
+  await withDesk(async (page) => {
+    const user = await sendMarkdown(page, "```ts\nconst n = 8\n```\n\n```zz\nconst n = 8\n```");
+    const [known, other] = await user.locator("pre code").all();
+    expect(
+      await known!
+        .locator("span")
+        .evaluateAll((spans) => spans.map((s) => [s.className, s.textContent])),
+    ).toContainEqual(["tok-keyword", "const"]);
+    expect(await known!.locator(".tok-number").textContent()).toBe("8");
+    expect(await other!.locator("span").count()).toBe(0);
+    expect(await other!.textContent()).toBe("const n = 8");
+  });
+}, 15000);
+
 test("paragraph breaks have more space than wrapped or single lines", async () => {
   await withDesk(async (page) => {
     const user = await sendMarkdown(page, "first line\nnext line\n\nnew paragraph");

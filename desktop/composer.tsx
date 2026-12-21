@@ -20,6 +20,7 @@ import {
   pickSuggestion,
   running,
   submit,
+  typeText,
 } from "./composer-logic.ts";
 import { SUGGESTIONS_ID, useSuggestions } from "./composer-slash.ts";
 import { Agents, Mode, Recipients, SessionTune } from "./composer-tune.tsx";
@@ -203,7 +204,7 @@ function Input({ c }: { c: Composer }) {
       value={entry.text}
       readOnly={c.desk.sending()}
       onChange={(event) => {
-        c.setText(event.target.value, event.target.selectionStart);
+        typeText(c, event.target);
         c.setRecall(NO_RECALL);
         c.setReview(null);
       }}

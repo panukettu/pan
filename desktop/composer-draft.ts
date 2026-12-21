@@ -14,7 +14,11 @@ import type { Workspace } from "./desk.ts";
 export const MODES: PermissionMode[] = ["ask", "auto", "full"];
 const HISTORY_MAX = 200;
 const PATH = /^\/(?:[^/]+\/|[^/]+\.)/u;
-const UNESCAPED_SPACE = /(?<!\\)\s+/u;
+/** A pasted word: a backslash-escaped character, a quoted run, or anything but whitespace, quotes and backslashes. */
+const WORD = /(?:\\.|'[^']*'|"[^"]*"|[^\s\\'"])+/gu;
+const QUOTED = /'(?<single>[^']*)'|"(?<double>[^"]*)"|\\(?<escaped>.)/gu;
+/** What the host saves as an image; any other type is attached as a file. */
+const RASTER = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 /** `model@effort`, either part optional; empty when neither is set. */
 export function agentLabel({ model, effort }: Omit<StartAgent, "profile">) {
@@ -88,13 +92,18 @@ function decode(path: string) {
   }
 }
 
-/** Pasted text that is only absolute file paths, split on unescaped spaces; null otherwise. */
+function unquoted(word: string) {
+  return word.replaceAll(QUOTED, (_, single, double, escaped) =>
+    String(single ?? double ?? escaped),
+  );
+}
+
+/** Pasted text that is only absolute file paths, split on unquoted, unescaped spaces; null otherwise. */
 export function pastedPaths(text: string) {
-  const parts = text
-    .trim()
-    .split(UNESCAPED_SPACE)
-    .map((part) => decode(part.replace(/^file:\/\//u, "").replaceAll(String.raw`\ `, " ")));
-  if (!parts.every((part) => PATH.test(part))) {
+  const parts = (text.trim().match(WORD) ?? []).map((word) =>
+    decode(unquoted(word).replace(/^file:\/\//u, "")),
+  );
+  if (!parts.length || !parts.every((part) => PATH.test(part))) {
     return null;
   }
   return parts;
@@ -132,7 +141,7 @@ function imageName(file: File, index: number) {
 }
 
 function isImage(file: File) {
-  return file.type.startsWith("image/") || Boolean(imageType(file.name));
+  return RASTER.has(file.type) || Boolean(imageType(file.name));
 }
 
 /** The host path of a dropped file where the webview exposes one (WebKit doesn't). */

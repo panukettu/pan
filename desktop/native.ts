@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { editorArgv } from "../src/shared/env.ts";
+import { imageType } from "../src/shared/images.ts";
 import { sourceLocation, type Attachment, type OpenTarget } from "./bridge.ts";
 
 const formats = new Map([
@@ -11,10 +12,15 @@ const formats = new Map([
   ["image/gif", "gif"],
 ]);
 
-function attachmentData({ data, kind }: Attachment) {
-  const [header, body] = data.split(",");
-  const format = formats.get(header?.slice(5).split(";")[0] ?? "");
-  if (!header?.endsWith(";base64") || body === undefined || (kind === "image" && !format)) {
+/** An image's format by its data URL's type, or by its name where the webview gave no image type. */
+function imageFormat(header: string, name: string) {
+  return formats.get(header.slice(5).split(";")[0] ?? "") ?? formats.get(imageType(name) ?? "");
+}
+
+function attachmentData({ data, kind, name }: Attachment) {
+  const [header = "", body] = data.split(",");
+  const format = imageFormat(header, name);
+  if (!header.endsWith(";base64") || body === undefined || (kind === "image" && !format)) {
     throw new Error("unsupported attachment");
   }
   return { body, format };

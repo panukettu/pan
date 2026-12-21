@@ -65,7 +65,6 @@ test("claude listing shows the latest message and the main thread's last model, 
       windowTokens: null,
       inputTokens: 11_904,
       cacheReadTokens: 11_000,
-      outputTokens: 120,
     },
   });
 });

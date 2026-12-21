@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -110,6 +110,20 @@ test("file listing respects git ignores and returns sorted cwd-relative paths in
   }
 });
 
+test("file listing outside git skips folders it cannot read", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "pan-files-"));
+  try {
+    for (const name of ["locked/secret.ts", "open/a.ts", "top.ts"]) {
+      await Bun.write(path.join(cwd, name), "");
+    }
+    await chmod(path.join(cwd, "locked"), 0o000);
+    expect(await listFiles(cwd)).toEqual(["open/a.ts", "top.ts"]);
+  } finally {
+    await chmod(path.join(cwd, "locked"), 0o700);
+    await rm(cwd, { recursive: true });
+  }
+});
+
 test("footer shows reported telemetry only, with an inclusive cache denominator", () => {
   const usage = {
     usedTokens: 72_000,
@@ -142,6 +156,24 @@ test("concurrent completions share a listing within each cwd", async () => {
   const result = await Promise.all(["a", "a", "b", "a"].map(async (cwd) => files.load(api, cwd)));
   expect(result).toEqual([["a.ts"], ["a.ts"], ["b.ts"], ["a.ts"]]);
   expect(calls).toEqual(["a", "b"]);
+});
+
+test("completions retry a listing that failed instead of reusing the failure", async () => {
+  let calls = 0;
+  const api = {
+    listFiles: async (cwd: string) => {
+      calls += 1;
+      if (calls === 1) {
+        throw new Error("host unreachable");
+      }
+      return [cwd + ".ts"];
+    },
+  };
+  const files = new MentionFiles();
+  expect(await files.load(api, "a")).toEqual([]);
+  expect(await files.load(api, "a")).toEqual(["a.ts"]);
+  expect(await files.load(api, "a")).toEqual(["a.ts"]);
+  expect(calls).toBe(2);
 });
 
 test("saved drafts keep the latest 50 entries within the storage budget", () => {

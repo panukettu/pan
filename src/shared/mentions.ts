@@ -65,20 +65,23 @@ export class MentionFiles {
         this.folders.delete(key);
       }
     }
-    const cached = this.folders.get(cwd);
-    if (cached) {
-      return cached.files;
+    let listing = this.folders.get(cwd);
+    if (!listing) {
+      listing = { until: now + 10_000, files: api.listFiles(cwd) };
+      this.folders.set(cwd, listing);
     }
-    const files = readFiles(api, cwd);
-    this.folders.set(cwd, { until: now + 10_000, files });
-    return files;
+    return this.settle(cwd, listing);
   }
-}
 
-async function readFiles(api: Pick<PanApi, "listFiles">, cwd: string) {
-  try {
-    return await api.listFiles(cwd);
-  } catch {
-    return [];
+  /** A failed listing completes nothing and is forgotten, so the next completion asks again. */
+  private async settle(cwd: string, listing: Listing) {
+    try {
+      return await listing.files;
+    } catch {
+      if (this.folders.get(cwd) === listing) {
+        this.folders.delete(cwd);
+      }
+      return [];
+    }
   }
 }

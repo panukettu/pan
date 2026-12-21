@@ -20,10 +20,27 @@ export { DeliveryUnknownError, NotSentError, PermanentConnectError } from "../sh
 export type * from "../types.ts";
 
 interface Pending {
-  started: number;
+  /** set only for calls in TIMED */
+  started?: number;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 }
+
+/** Calls the host answers right away, so their round trip measures the connection. */
+const TIMED: ReadonlySet<PanMethod> = new Set([
+  "hostInfo",
+  "version",
+  "sessions",
+  "groups",
+  "pending",
+  "profiles",
+  "settings",
+  "detail",
+  "catalog",
+  "mcpServers",
+  "listFolder",
+  "fileChanges",
+]);
 
 type ConnectionEvent = Extract<PanEvent, { type: "connection" }>;
 type Reply = Extract<RpcResponse, { id: number }>;
@@ -109,7 +126,7 @@ function openSocket(
 function settle(socket: Socket, reply: Reply) {
   const waiter = socket.pending.get(reply.id);
   socket.pending.delete(reply.id);
-  if (waiter) {
+  if (waiter?.started !== undefined) {
     socket.latency = Math.round(performance.now() - waiter.started);
   }
   if ("error" in reply) {
@@ -373,7 +390,11 @@ async function call(conn: Caller, method: PanMethod, params: unknown[]) {
   socket.nextId += 1;
   const id = socket.nextId;
   return new Promise((resolve, reject) => {
-    socket.pending.set(id, { resolve, reject, started: performance.now() });
+    socket.pending.set(id, {
+      resolve,
+      reject,
+      ...(TIMED.has(method) && { started: performance.now() }),
+    });
     try {
       socket.ws.send(JSON.stringify({ id, method, params }));
     } catch (error) {

@@ -3,7 +3,8 @@
  * User texts: PERMIT asks to run Bash, ASK asks three questions, ARGS replies with argv, ENV NAME with that env var, COMPACT reports a
  * compaction first, SUBAGENT has a sub-agent reply and a synthetic one after the main one, SETTINGS replies with the model,
  * effort and permission mode the control requests left (bypassPermissions without
- * --allow-dangerously-skip-permissions, as the real CLI does), SKILLS reports one more command; anything else is echoed. Every turn reports
+ * --allow-dangerously-skip-permissions, as the real CLI does), SKILLS reports one more command, TOOL replies with a Bash
+ * call and its usage before asking to run it; anything else is echoed. Every turn reports
  * a rate limit, and every reply its usage.
  */
 import { argv as processArgv, env, stdout } from "node:process";
@@ -129,6 +130,22 @@ function ask(request: Json, then: (response: Json) => void) {
   });
 }
 
+function useTool() {
+  const input = { command: "ls" };
+  seq += 1;
+  out({
+    type: "assistant",
+    parent_tool_use_id: null,
+    message: {
+      id: `msg-${seq}`,
+      model: "fake-sonnet",
+      content: [{ type: "tool_use", id: `toolu_${seq}`, name: "Bash", input }],
+      usage: { ...MAIN_USAGE, cache_read_input_tokens: 30_000 },
+    },
+  });
+  ask({ tool_name: "Bash", input }, (r) => say(r["behavior"]));
+}
+
 function onUser(text: string) {
   const window = { utilization: 0.9, resetsAt: 1_900_000_000 };
   out({
@@ -139,6 +156,9 @@ function onUser(text: string) {
     return ask({ tool_name: "Bash", input: { command: "rm -rf build" } }, (r) =>
       say(r["behavior"]),
     );
+  }
+  if (text === "TOOL") {
+    return useTool();
   }
   if (text === "ASK") {
     const input = { questions: QUESTIONS };

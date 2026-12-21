@@ -90,12 +90,15 @@ async function raceAnswers(sessionId: string, promptId: string) {
 }
 
 describe("host defaults and paths over the websocket API", () => {
-  test("host file completion and round-trip timing work over WebSocket", async () => {
+  test("host file completion works over WebSocket and round-trip timing ignores long-running calls", async () => {
     const project = path.join(home, "mentions");
     await Bun.write(path.join(project, "source.ts"), "");
     expect(Bun.spawnSync(["git", "init", "-q"], { cwd: project }).exitCode).toBe(0);
     expect(await client.listFiles(project)).toEqual(["source.ts"]);
-    expect(client.latencyMs()).toBeGreaterThanOrEqual(0);
+    await client.hostInfo();
+    expect(client.latencyMs()).toBeLessThan(300);
+    await client.shell({ command: "sleep 0.4", cwd: project });
+    expect(client.latencyMs()).toBeLessThan(300);
     const response = await fetch(`http://127.0.0.1:${server.port}/rpc/listFiles`, {
       method: "POST",
       body: JSON.stringify([project]),

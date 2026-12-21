@@ -276,16 +276,21 @@ export class Desk {
     }
   };
 
+  /** The host's lists, then its round trip as those calls measured it. */
+  private async listing() {
+    const [sessions, groups, pending] = await Promise.all([
+      this.api.sessions({ limit: Number.MAX_SAFE_INTEGER }),
+      this.api.groups(),
+      this.api.pending(),
+    ]);
+    return { sessions, groups, pending, latencyMs: await this.api.hostLatency() };
+  }
+
   private async loadSessions() {
     const request: PanEvent[] = [];
     this.changes = request;
     try {
-      const [sessions, groups, pending, latencyMs] = await Promise.all([
-        this.api.sessions({ limit: Number.MAX_SAFE_INTEGER }),
-        this.api.groups(),
-        this.api.pending(),
-        this.api.hostLatency(),
-      ]);
+      const { sessions, groups, pending, latencyMs } = await this.listing();
       if (request !== this.changes) {
         return false;
       }

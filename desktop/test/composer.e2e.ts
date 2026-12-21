@@ -509,3 +509,78 @@ test("mentions use the selected folder and draft tokens survive a reload", async
       .waitFor();
   });
 }, 15000);
+
+async function pasteText(page: Page, text: string) {
+  await input(page).evaluate((node, value) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", value);
+    node.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  }, text);
+}
+
+test("vector images attach as files and quoted pasted paths attach whole", async () => {
+  await withDesk(async (page) => {
+    const box = input(page);
+    await page.getByLabel("attach image").setInputFiles({
+      name: "logo.svg",
+      mimeType: "image/svg+xml",
+      buffer: Buffer.from("<svg/>"),
+    });
+    await page.getByRole("list", { name: "attachments" }).getByText("logo.svg").waitFor();
+    await pasteText(page, "'/Users/me/My Shots/board one.png'");
+    await page.getByText("board one.png", { exact: true }).waitFor();
+    expect(await box.inputValue()).toBe("[File #1: logo.svg] [Image #1: board one.png]");
+  });
+}, 15000);
+
+test("deleting a token mid-draft leaves the caret where the token was", async () => {
+  await withDesk(async (page, pan) => {
+    const cwd = `${pan.config.home}/project`;
+    await Bun.write(`${cwd}/src/desk.ts`, "");
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd }).exitCode).toBe(0);
+    await enter(page, `/cd ${cwd}`);
+    const box = input(page);
+    await box.fill("see");
+    await pasteText(page, "/tmp/a.ts");
+    await page.getByText("a.ts", { exact: true }).waitFor();
+    await box.press("End");
+    await box.pressSequentially(" @des");
+    const suggestions = page.getByRole("listbox", { name: "suggestions" });
+    await suggestions.getByRole("option", { name: /desk.ts/ }).waitFor();
+    for (let i = 0; i < 5; i += 1) {
+      await box.press("ArrowLeft");
+    }
+    await box.press("Backspace");
+    expect(await box.inputValue()).toBe("see @des");
+    expect(await box.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe(3);
+    await Bun.sleep(200);
+    expect(await suggestions.count()).toBe(0);
+    await box.press("End");
+    await suggestions.getByRole("option", { name: /desk.ts/ }).waitFor();
+  });
+}, 15000);
+
+test("the footer shows the session's cache hit rate, cost and host round trip", async () => {
+  await withDesk(async (page, pan) => {
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      const data = await detail(id);
+      const context = {
+        usedTokens: 72_000,
+        windowTokens: 200_000,
+        inputTokens: 72_000,
+        cacheReadTokens: 63_360,
+        costUsd: 0.14,
+      };
+      return { ...data, session: { ...data.session, context } };
+    };
+    await enter(page, "FAST hello");
+    await page.getByText("codex heard: FAST hello").waitFor();
+    const footer = page.locator(".location .telemetry");
+    await footer.getByText("88% cache").waitFor();
+    await footer.getByText("$0.14").waitFor();
+    await footer.getByText(/^\d+ms$/u).waitFor();
+  });
+}, 15000);

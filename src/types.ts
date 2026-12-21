@@ -75,7 +75,6 @@ export interface ContextUse {
   /** Total prompt tokens including cache reads and writes. */
   inputTokens?: number;
   cacheReadTokens?: number;
-  outputTokens?: number;
   costUsd?: number;
   /** the model's window; null when the provider doesn't report it */
   windowTokens: number | null;

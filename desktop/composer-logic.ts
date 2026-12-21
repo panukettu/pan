@@ -250,6 +250,18 @@ function suggestionMove(c: Composer, event: Key) {
   return true;
 }
 
+/** The typed text, with a token the edit broke removed whole and the caret left where the token was. */
+export function typeText(c: Composer, node: HTMLTextAreaElement) {
+  const typed = node.value;
+  const { text } = syncAttachments(c.entry, typed);
+  const cursor = Math.max(0, node.selectionStart - (typed.length - text.length));
+  if (text !== typed) {
+    node.value = text;
+    node.setSelectionRange(cursor, cursor);
+  }
+  c.setText(text, cursor);
+}
+
 export function pickSuggestion(c: Composer, row: Suggestion) {
   const node = c.refs.input.current;
   if (node && row.cursor !== undefined) {

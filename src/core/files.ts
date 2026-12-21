@@ -47,8 +47,22 @@ interface FileWalk {
   paths: string[];
 }
 
+const UNREADABLE = new Set(["EACCES", "EPERM", "ENOENT"]);
+
+/** A subfolder that can't be read lists nothing; the cwd itself must be readable. */
+async function folderEntries(cwd: string, folder: string) {
+  try {
+    return await readdir(path.join(cwd, folder), { withFileTypes: true });
+  } catch (error) {
+    if (folder && error instanceof Error && UNREADABLE.has(Reflect.get(error, "code"))) {
+      return [];
+    }
+    throw error;
+  }
+}
+
 async function readFolder(cwd: string, folder: string, { folders, paths }: FileWalk) {
-  const entries = await readdir(path.join(cwd, folder), { withFileTypes: true });
+  const entries = await folderEntries(cwd, folder);
   for (const entry of entries) {
     if (paths.length === MAX_PATHS) {
       break;
@@ -87,6 +101,7 @@ async function gitFiles(cwd: string) {
   const child = Bun.spawn(
     [
       "git",
+      "--no-optional-locks",
       "-c",
       "core.fsmonitor=false",
       "ls-files",
@@ -110,6 +125,7 @@ async function gitFiles(cwd: string) {
     remainder = entries.pop() ?? "";
     if (collect(paths, entries)) {
       child.kill();
+      await child.exited;
       return [...paths];
     }
   }

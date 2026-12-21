@@ -624,8 +624,11 @@ export class ClaudeSession implements Handle {
       return;
     }
     this.replyModel = model;
-    const windowTokens = this.context?.windowTokens ?? null;
-    this.setContext(promptContext(usage, windowTokens));
+    const { windowTokens = null, costUsd } = this.context ?? {};
+    this.setContext({
+      ...promptContext(usage, windowTokens),
+      ...(costUsd !== undefined && { costUsd }),
+    });
   }
 
   private setContext(context: ContextUse) {
@@ -670,16 +673,21 @@ export class ClaudeSession implements Handle {
     if (error) {
       this.sink({ type: "item", item: notice(error, "error") });
     }
-    const windowTokens = message.modelUsage[this.replyModel]?.contextWindow;
     if (this.context) {
-      this.setContext({
-        ...this.context,
-        windowTokens: windowTokens ?? this.context.windowTokens,
-        ...(typeof message.total_cost_usd === "number" && { costUsd: message.total_cost_usd }),
-      });
+      this.setContext(this.resultContext(this.context, message));
     }
     this.sink({ type: "turn", phase: "ended", error });
     void this.reportEffort();
+  }
+
+  /** A result names the reply model's window (0 when unknown) and the session's total cost so far. */
+  private resultContext(context: ContextUse, message: Extract<SDKMessage, { type: "result" }>) {
+    const windowTokens = message.modelUsage[this.replyModel]?.contextWindow;
+    return {
+      ...context,
+      windowTokens: windowTokens && windowTokens > 0 ? windowTokens : context.windowTokens,
+      ...(typeof message.total_cost_usd === "number" && { costUsd: message.total_cost_usd }),
+    };
   }
 
   private onControl(message: SDKControlRequest) {

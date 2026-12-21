@@ -53,6 +53,25 @@ test("claude permission requests round-trip an allow and a deny, refusing unlist
   await handle.close();
 });
 
+test("claude keeps a session's reported cost and window while a later turn's request reports its usage", async () => {
+  const { handle, rec } = await open();
+  await handle.send({ text: "hello" });
+  await rec.reply(1);
+  await handle.send({ text: "TOOL" });
+  const prompt = await rec.prompt((p) => p.kind === "permission");
+  const contexts = rec.events.flatMap((e) => (e.type === "meta" && e.context ? [e.context] : []));
+  expect(contexts.at(-1)).toEqual({
+    usedTokens: 30_503,
+    inputTokens: 30_503,
+    cacheReadTokens: 30_000,
+    windowTokens: 200_000,
+    costUsd: 0.14,
+  });
+  await handle.answer(prompt.id, "allow");
+  await rec.reply(2);
+  await handle.close();
+});
+
 test("claude read-only sessions get only the Read, Grep and Glob tools", async () => {
   const { handle, rec } = await open({ readOnly: true });
   await handle.send({ text: "ARGS" });
@@ -132,7 +151,6 @@ test("claude sessions show their model, effort and the main thread's context use
       windowTokens: 200_000,
       cacheReadTokens: 20_000,
       inputTokens: 20_503,
-      outputTokens: 40,
       costUsd: 0.14,
     },
   });
