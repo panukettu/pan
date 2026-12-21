@@ -111,3 +111,17 @@ test("reconnecting to a core without files leaves the other tools available", as
     await page.getByRole("button", { name: "open folder in editor" }).waitFor();
   });
 }, 15000);
+
+test("files panel toggles via Ctrl+X and /files", async () => {
+  await withDesk(async (page) => {
+    const files = page.getByRole("region", { name: "working folder" });
+    const prompt = page.getByRole("textbox", { name: "message", exact: true });
+    await prompt.fill("/files");
+    await prompt.press("Enter");
+    await files.waitFor({ state: "visible" });
+    await page.keyboard.press("Control+x");
+    await files.waitFor({ state: "hidden" });
+    await page.keyboard.press("Control+x");
+    await files.waitFor({ state: "visible" });
+  });
+}, 15000);
