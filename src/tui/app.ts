@@ -984,6 +984,7 @@ export class TuiApp {
    * draft and joins the history, so it never lands in the session selected next.
    */
   private keepOrphanedDraft(sessions: SessionInfo[]) {
+    this.syncDraft();
     const id = this.orphanedSelection(sessions);
     const unsent = this.w.composer.plainText;
     if (!id || !unsent.trim() || this.state.marked.size > 0 || this.state.focus === "orchestrate") {
@@ -1089,6 +1090,7 @@ export class TuiApp {
   }
 
   private applySelection(id: string | null) {
+    this.syncDraft();
     this.cancelPendingMove();
     this.cancelRename();
     this.switchTranscript(id);
@@ -1385,6 +1387,7 @@ export class TuiApp {
 
   /** A jump never takes along text written for no session: it goes to the history, where ↑ recalls it. */
   private parkOwnerlessDraft() {
+    this.syncDraft();
     const unsent = this.w.composer.plainText;
     const kept = this.state.focus === "orchestrate" || this.state.marked.size > 0;
     if (!unsent.trim() || kept || draftOwner(this.state) !== null) {
@@ -1515,6 +1518,7 @@ export class TuiApp {
   }
 
   private async onKey(key: KeyEvent) {
+    this.syncDraft();
     this.emit({ type: "interact" });
     if (this.state.renaming) {
       return this.onRenameKey(key);
@@ -1613,6 +1617,7 @@ export class TuiApp {
 
   /** A drop of files on this machine attaches them; any other paste, and every paste over SSH, is text. */
   private onPaste(event: PasteEvent) {
+    this.syncDraft();
     this.emit({ type: "interact" });
     const paths = this.state.remote ? null : droppedFiles(decodePasteBytes(event.bytes));
     if (!paths) {
@@ -1973,6 +1978,10 @@ export class TuiApp {
     this.w.composer.setText(draft.text);
     this.w.composer.gotoBufferEnd();
     this.updateMentions();
+  }
+
+  private syncDraft() {
+    this.typedDraft(this.w.composer.plainText);
   }
 
   private typedDraft(text: string) {
@@ -2428,6 +2437,7 @@ export class TuiApp {
   }
 
   private async submit() {
+    this.syncDraft();
     const text = this.w.composer.plainText.trim();
     if (!text) {
       return;
