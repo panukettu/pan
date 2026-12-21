@@ -47,6 +47,11 @@ const LOCAL_ROWS: AnyRow[] = [
     choices: ({ values }) => counts(LIST_REFRESHES, values.listRefreshMs),
     about: "how often the session list is re-read",
   },
+  {
+    key: "assistantBorder",
+    choices: () => [true, false],
+    about: "a bar in the provider's color left of each reply",
+  },
 ];
 
 const ROWS: AnyRow[] = [...LOCAL_ROWS, ...HOST_ROWS];

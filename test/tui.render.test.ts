@@ -204,6 +204,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       composerStyle,
       panLocation,
       sessionBackgrounds: { ...pan.config.sessionBackgrounds, ...options.sessionBackgrounds },
+      assistantBorder: pan.config.assistantBorder,
       panchestrator: pan.config.panchestrator,
       saveConfig,
       store: { categorized: false, categories: {}, categoryColors: {} },
@@ -2361,7 +2362,7 @@ describe("rapid move coalescing", () => {
     holdId = null;
     releaseHold();
 
-    await r.until((f) => /● ─+.*\n *claude heard: FAST s4/u.test(f), "settled on s4 transcript");
+    await r.until((f) => /● ─+.*\n *▎ claude heard: FAST s4/u.test(f), "settled on s4 transcript");
     expect(detailCalls).toEqual([s1, s4]);
     expect(gitCalls).toContain(d1);
     expect(gitCalls).toContain(d4);
@@ -2424,7 +2425,7 @@ describe("transcript", () => {
     });
     const frame = await r.until((f) => f.includes("hi there"), "the reply");
     expect(frame).toMatch(/▌ hello +08:03:05 {2}\n/u);
-    expect(frame).toMatch(/● ─+ 08:03:06 {2}\n +hi there/u);
+    expect(frame).toMatch(/● ─+ 08:03:06 {2}\n +▎ hi there/u);
   });
 
   test("markdown without fences, a timed block per turn, thinking collapsed until e", async () => {
@@ -2445,11 +2446,11 @@ describe("transcript", () => {
     });
     const collapsed = await r.until((f) => f.includes("• lex chunks spec"), "the reply");
     expect(collapsed).toMatch(/▌ stream the parser +14:05:07 /u);
-    expect(collapsed).toMatch(/● ─+ 14:05:19 *\n *Plan/u);
+    expect(collapsed).toMatch(/● ─+ 14:05:19 *\n *▎ Plan/u);
     expect(collapsed).toContain("thinking · Planning step step");
     expect(collapsed).not.toContain("TAIL");
     expect(collapsed).toContain("╭ ts");
-    expect(collapsed).toContain("│ const x = 1;");
+    expect(collapsed).toContain("▎ │ const x = 1;");
     expect(collapsed).toContain("• lex chunks spec");
     expect(collapsed).not.toContain("vscode://file/a/spec.md");
     expect(collapsed).not.toMatch(/```|##|\*\*/u);
@@ -3079,7 +3080,7 @@ test("/settings changes the composer's style live, the host's worktree mode, and
   await r.until((f) => f.includes("› composerStyle") && f.includes("worktreeCleanup"), "the panel");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ docked ›") && f.includes("├"), "the docked composer");
-  for (let i = 0; i < 3; i++) r.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 4; i++) r.t.mockInput.pressArrow("down");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ worktree ›"), "worktree picked");
   expect(r.pan.config.worktree).toBe("worktree");
@@ -3097,6 +3098,20 @@ async function pickSetting(r: Rig, downs: number, shown: string) {
   await r.until((f) => f.includes(`‹ ${shown} ›`), shown);
 }
 
+test("/settings assistantBorder takes the bar off replies and saves the choice", async () => {
+  const items: Item[] = [{ id: "a", kind: "assistant", text: "hi there", at: 0 }];
+  const r = await rig(100, { height: 34, items });
+  await r.until((f) => f.includes("▎ hi there"), "the reply's bar");
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("› composerStyle"), "the panel");
+  await pickSetting(r, 3, "false");
+  expect(r.patches).toEqual([{ assistantBorder: false }]);
+  r.t.mockInput.pressEscape();
+  await r.until((f) => f.includes("hi there") && !f.includes("▎"), "the reply without its bar");
+});
+
 test("/settings rows for the host's defaults take effect in the running host and the TUI", async () => {
   const r = await rig(120, { height: 38 });
   r.t.mockInput.pressKey("/");
@@ -3104,7 +3119,7 @@ test("/settings rows for the host's defaults take effect in the running host and
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
   await pickSetting(r, 2, "0");
-  await pickSetting(r, 3, "auto");
+  await pickSetting(r, 4, "auto");
   await pickSetting(r, 1, "agy");
   await pickSetting(r, 1, "24000");
   await pickSetting(r, 1, "48000");
@@ -3147,7 +3162,7 @@ test("/settings max agents steps by one in both directions and stops at one", as
   await input.typeText("settings");
   input.pressEnter();
   await r.until((f) => f.includes("panchestrator.maxAgents"), "the panel");
-  await pickSetting(r, 16, "5");
+  await pickSetting(r, 17, "5");
   await pickSetting(r, 0, "6");
   for (const count of [5, 4, 3, 2, 1]) {
     input.pressArrow("left");
@@ -3164,7 +3179,7 @@ test("/settings in a small terminal: each row is one line and the picked one sta
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("settings · ↑↓"), "the panel at its top");
-  for (let i = 0; i < 17; i++) r.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 18; i++) r.t.mockInput.pressArrow("down");
   const last = await r.until(
     (f) => /› panchestrator\.worktree +‹ worktree ›/u.test(f),
     "the last row",
@@ -3172,7 +3187,7 @@ test("/settings in a small terminal: each row is one line and the picked one sta
   expect(last).not.toContain("settings · ↑↓");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ none ›"), "the last row changed in view");
-  for (let i = 0; i < 17; i++) r.t.mockInput.pressArrow("up");
+  for (let i = 0; i < 18; i++) r.t.mockInput.pressArrow("up");
   const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
   expect(first).toContain("settings · ↑↓");
 });
@@ -3222,7 +3237,7 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.effort"), "the panel");
-  await step(13, "right", "fake-opus");
+  await step(14, "right", "fake-opus");
   await step(1, "right", "low");
   r.t.mockInput.pressArrow("up");
   const haiku = await step(0, "right", "fake-haiku");

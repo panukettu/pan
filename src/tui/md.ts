@@ -47,15 +47,30 @@ function markdownSegments(blocks: MdBlock[], width: number) {
   return markdownLines(wrapped, width).map(expandOversizeLinks);
 }
 
-/** Markdown as rows of chunks: code rows fit `width`, other lines wrap where they're shown. */
+/** Markdown as rows of chunks that fit `width`; other lines than code break at spaces. */
 export function markdownRows(blocks: MdBlock[], width: number, sessions: readonly SessionInfo[]) {
   return blocks.flatMap((block) =>
-    markdownSegments([block], width).map((line) =>
+    markdownSegments([block], width).flatMap((line) =>
       block.kind === "code"
-        ? line.map(segmentChunk)
-        : line.flatMap((s) => inlineChunks(s, sessions)),
+        ? [line.map(segmentChunk)]
+        : wrapChunks(
+            line,
+            line.flatMap((s) => inlineChunks(s, sessions)),
+            width,
+          ),
     ),
   );
+}
+
+/** A line's chunks cut where its words wrap, so a link cut in two stays one on both rows; row-ending spaces go. */
+function wrapChunks(line: Segment[], parts: TextChunk[], width: number) {
+  let at = 0;
+  return wrapLine(line, width).map((row) => {
+    const text = row.map((s) => s.text).join("");
+    const start = at;
+    at += text.length;
+    return sliceChunks(parts, start, start + text.trimEnd().length);
+  });
 }
 
 /** A line's words, each with the spaces around it, cut where one is wider than `width`. */

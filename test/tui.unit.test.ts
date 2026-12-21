@@ -143,6 +143,7 @@ function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState 
     filter: "",
     panchestrator: PANCHESTRATOR,
     sessionBackgrounds: SESSION_BACKGROUNDS,
+    assistantBorder: true,
     store: EMPTY_STORE,
   });
   state.sessions = [session("a", "alpha", 3), session("b", "beta", 2), session("c", "gamma", 1)];
@@ -224,6 +225,7 @@ describe("/settings steps", () => {
     composerStyle: "classic",
     panLocation: "left",
     listRefreshMs: 0,
+    assistantBorder: true,
     worktree: "none",
     worktreeCleanup: "keep",
     permissions: "ask",
@@ -255,7 +257,7 @@ describe("/settings steps", () => {
     models,
     host: null,
   });
-  const MODEL_ROW = 13;
+  const MODEL_ROW = 14;
 
   test("a catalog model named default is left out: null already is the default", () => {
     const models = { claude: [model("default", ["high"]), model("opus", ["high", "max"])] };
@@ -268,14 +270,14 @@ describe("/settings steps", () => {
   });
 
   test("img.aspectRatio and panchestrator.permissions step cleanly from default", () => {
-    expect(steppedSetting(panel(10, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
-    expect(steppedSetting(panel(11, {}), 1)).toEqual({ "web.provider": "zai" });
-    expect(steppedSetting(panel(15, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
+    expect(steppedSetting(panel(11, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
+    expect(steppedSetting(panel(12, {}), 1)).toEqual({ "web.provider": "zai" });
+    expect(steppedSetting(panel(16, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
   });
 
   test("max agents continues beyond the preset list without wrapping or skipping values", () => {
     const key = "panchestrator.maxAgents";
-    const current = panel(16, {});
+    const current = panel(17, {});
     current.values = { ...values, [key]: 12 };
     expect(steppedSetting(current, 1)).toEqual({ [key]: 13 });
     current.values = { ...values, [key]: 20 };
@@ -1039,6 +1041,21 @@ describe("transcript", () => {
     expect(shown).not.toMatch(/19[67]\d/u);
   });
 
+  test("a reply's rows sit right of a bar in the session's provider color", () => {
+    const text = "a reply long enough to wrap onto a second row\n\n```\ncode\n```";
+    const state = withItems([{ id: "a1", kind: "assistant", text, at: 0 }]);
+    const shown = transcript(state, 30);
+    const rows = plain(shown).split("\n").slice(1).filter(Boolean);
+    expect(rows).toEqual([
+      "▎ a reply long enough to wrap",
+      "▎ onto a second row",
+      "▎ ",
+      "▎ │ code",
+    ]);
+    const bars = shown.chunks.filter((c) => c.text === "▎ ");
+    expect(bars.map((c) => c.fg)).toEqual(rows.map(() => RGBA.fromHex(PROVIDER_COLOR.claude)));
+  });
+
   test("an expanded failed tool keeps its output red", () => {
     const tool: Item = {
       id: "t1",
@@ -1165,7 +1182,9 @@ describe("transcript", () => {
     try {
       applyEvent(state, { type: "delta", sessionId: "a", itemId: "a1", text: " more" });
       const shown = plain(transcript(state, 60));
-      expect(shown).toContain("first\n\n│ code\n│ \n│ more\n\n• item\n\nnext more");
+      expect(shown).toContain(
+        "▎ first\n▎ \n▎ │ code\n▎ │ \n▎ │ more\n▎ \n▎ • item\n▎ \n▎ next more",
+      );
       expect(mdSpy.mock.calls.map(([arg]) => arg)).toEqual(["  next more"]);
       expect(targetSpy).not.toHaveBeenCalled();
     } finally {
@@ -1199,7 +1218,9 @@ describe("transcript", () => {
 
       state.timelines.get("a")!.items.push(thought, tail);
       const withTail = transcript(state, 60);
-      expect(plain(withTail)).toMatch(/first reply\n\nthinking · hmm\n● ─+ 23:59:00 \nstreaming/u);
+      expect(plain(withTail)).toMatch(
+        /▎ first reply\n\nthinking · hmm\n● ─+ 23:59:00 \n▎ streaming/u,
+      );
       expect(mdSpy).toHaveBeenCalledTimes(3);
 
       // Streaming delta only re-parses the changing tail item.
@@ -1252,6 +1273,7 @@ describe("/filter", () => {
       filter,
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
+      assistantBorder: true,
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1285,6 +1307,7 @@ describe("/filter", () => {
       filter: "1",
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
+      assistantBorder: true,
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1305,6 +1328,7 @@ describe("/filter", () => {
       filter: "",
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
+      assistantBorder: true,
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1332,6 +1356,7 @@ describe("/filter", () => {
       filter: "",
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
+      assistantBorder: true,
       store: EMPTY_STORE,
     });
     const now = Date.now();
@@ -1364,6 +1389,7 @@ describe("/filter", () => {
       filter: "",
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
+      assistantBorder: true,
       store: EMPTY_STORE,
     });
     expect(await runComposer(client, state, "/filter --set-default agy 12h")).toMatchObject({

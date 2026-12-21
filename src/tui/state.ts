@@ -209,6 +209,8 @@ export interface TuiState {
   /** the sessions view lists categories, their sessions under them */
   categorized: boolean;
   sessionTones: ReturnType<typeof sessionTones>;
+  /** a bar in the provider's color left of each reply */
+  assistantBorder: boolean;
   /** per-category overrides from /color */
   categoryColors: Map<string, CategoryColor>;
 }
@@ -220,7 +222,10 @@ export interface TuiStore {
   categoryColors: Record<string, string>;
 }
 
-type TuiStart = Pick<TuiState, "cwd" | "permissions" | "filter" | "panchestrator"> & {
+type TuiStart = Pick<
+  TuiState,
+  "cwd" | "permissions" | "filter" | "panchestrator" | "assistantBorder"
+> & {
   sessionBackgrounds: Config["sessionBackgrounds"];
   store: TuiStore;
   remote?: RemoteHost | null;

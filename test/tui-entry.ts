@@ -33,6 +33,7 @@ const init = {
   panLocation: pan.config.panLocation,
   filter: "",
   sessionBackgrounds: pan.config.sessionBackgrounds,
+  assistantBorder: pan.config.assistantBorder,
   panchestrator: pan.config.panchestrator,
   saveConfig: async (patch: ConfigPatch) => saveConfig(home, patch),
   store: { categorized: false, categories: {}, categoryColors: {} },

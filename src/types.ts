@@ -1037,10 +1037,15 @@ export interface Config {
   sessionBackgrounds: SessionBackgrounds;
   composerStyle: ComposerStyle;
   panLocation: PanLocation;
+  /** the TUI draws a bar in the provider's color left of each reply */
+  assistantBorder: boolean;
 }
 
 /** The config values `/settings` changes that only the TUI reads: they are this machine's. */
-export type LocalSettings = Pick<Config, "composerStyle" | "panLocation" | "listRefreshMs">;
+export type LocalSettings = Pick<
+  Config,
+  "composerStyle" | "panLocation" | "listRefreshMs" | "assistantBorder"
+>;
 
 /** Those the host applies as it runs; a nested key is written `parent.key`. */
 export type HostSettings = Pick<

@@ -23,6 +23,7 @@ export function testConfig(home: string): Config {
     listRefreshMs: 10_000,
     composerStyle: "classic",
     panLocation: "left",
+    assistantBorder: true,
     sessionBackgrounds: SESSION_BACKGROUNDS,
     profiles: [
       { id: "claude", provider: "claude" },

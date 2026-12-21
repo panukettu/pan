@@ -129,6 +129,11 @@
       "default": "left",
       "description": "The side of the TUI composer the pan mascot sits on; in the docked composer styles, the end of the panel it docks at."
     },
+    "assistantBorder": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether the TUI draws a bar in the session's provider color left of each assistant reply."
+    },
     "img": {
       "type": "object",
       "additionalProperties": false,

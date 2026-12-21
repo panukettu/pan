@@ -168,6 +168,7 @@ const DEFAULTS = {
   worktreeCleanup: "keep",
   composerStyle: "classic",
   panLocation: "left",
+  assistantBorder: true,
 } satisfies Omit<Config, Nested>;
 
 const IMG_PROVIDER: ImgProvider = "openrouter";
@@ -342,6 +343,7 @@ async function readConfigFile(home: string): Promise<ConfigFile> {
 const CHOICES: [keyof Settings, readonly unknown[]][] = [
   ["composerStyle", COMPOSER_STYLES],
   ["panLocation", PAN_LOCATIONS],
+  ["assistantBorder", [true, false]],
   ["worktree", WORKTREE_MODES],
   ["worktreeCleanup", WORKTREE_CLEANUPS],
   ["permissions", PERMISSION_MODES],

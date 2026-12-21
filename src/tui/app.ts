@@ -622,8 +622,8 @@ export class TuiApp {
     this.host = init;
     this.state = initialState(init);
     this.status = programStatus(this.state, "idle");
-    const { composerStyle, panLocation, listRefreshMs } = init;
-    this.local = { composerStyle, panLocation, listRefreshMs };
+    const { composerStyle, panLocation, listRefreshMs, assistantBorder } = init;
+    this.local = { composerStyle, panLocation, listRefreshMs, assistantBorder };
     this.w = layout(renderer, frameOf(composerStyle), panLocation);
     this.wirePanes();
     this.wireComposer();
@@ -2591,10 +2591,13 @@ export class TuiApp {
   }
 
   private useLocalSettings(patch: Partial<Settings>, values: Settings) {
-    if (patch.listRefreshMs === undefined) {
-      this.relayout(values);
-    } else {
+    if (patch.listRefreshMs !== undefined) {
       this.pollList(patch.listRefreshMs);
+    } else if (patch.assistantBorder !== undefined) {
+      this.state.assistantBorder = patch.assistantBorder;
+      this.local = { ...this.local, assistantBorder: patch.assistantBorder };
+    } else {
+      this.relayout(values);
     }
   }
 

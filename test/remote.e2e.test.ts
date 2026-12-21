@@ -135,7 +135,7 @@ mock.module("../src/native/remote.ts", () => ({
 mock.module("../src/tui/app.ts", () => ({
   TuiApp,
   runTui: async (client: PanClient, init: TuiInit) => {
-    const t = await createTestRenderer({ width: 140, height: 38, exitOnCtrlC: false });
+    const t = await createTestRenderer({ width: 140, height: 40, exitOnCtrlC: false });
     const run = new TuiApp(client, t.renderer, init, terminal).run();
     opening?.({ t, client, init });
     await run;
@@ -608,10 +608,18 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
   expect(panel).toMatch(/permissions +ask/u);
   expect(panel).toMatch(/panchestrator\.maxAgents +7/u);
   expect(panel).toMatch(/panchestrator\.worktree +none/u);
-  for (let i = 0; i < 3; i++) tui.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 4; i++) tui.t.mockInput.pressArrow("down");
   tui.t.mockInput.pressArrow("right");
   await tui.until((f) => f.includes(`host setting is read-only on ${ALIAS}`), "read-only");
-  const layout = { composerStyle: COMPOSER_STYLES[1]!, panLocation: "right", listRefreshMs: 0 };
+  const layout = {
+    composerStyle: COMPOSER_STYLES[1]!,
+    panLocation: "right",
+    listRefreshMs: 0,
+    assistantBorder: false,
+  };
+  tui.t.mockInput.pressArrow("up");
+  tui.t.mockInput.pressArrow("right");
+  await tui.until((f) => f.includes(`‹ ${layout.assistantBorder} ›`), "the reply bar off");
   tui.t.mockInput.pressArrow("up");
   tui.t.mockInput.pressArrow("right");
   await tui.until((f) => f.includes(`‹ ${layout.listRefreshMs} ›`), "the list's refresh");

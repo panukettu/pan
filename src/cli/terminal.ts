@@ -17,12 +17,14 @@ function laptopPatch({
   panLocation,
   listRefreshMs,
   filter,
+  assistantBorder,
 }: ConfigPatch): ConfigPatch {
   return {
     ...(composerStyle === undefined ? {} : { composerStyle }),
     ...(panLocation === undefined ? {} : { panLocation }),
     ...(listRefreshMs === undefined ? {} : { listRefreshMs }),
     ...(filter === undefined ? {} : { filter }),
+    ...(assistantBorder === undefined ? {} : { assistantBorder }),
   };
 }
 
@@ -36,7 +38,8 @@ async function remoteHostInfo(client: PanClient, alias: string) {
 
 function tuiPreferences(config: Config) {
   const { listRefreshMs, filter = "", composerStyle, panLocation, sessionBackgrounds } = config;
-  return { listRefreshMs, filter, composerStyle, panLocation, sessionBackgrounds };
+  const { assistantBorder } = config;
+  return { listRefreshMs, filter, composerStyle, panLocation, sessionBackgrounds, assistantBorder };
 }
 
 async function remoteTui(host: string, config: Config) {

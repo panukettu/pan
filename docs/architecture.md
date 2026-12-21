@@ -64,7 +64,7 @@ To remove the mascot, delete the `mountMascot` import and call in `app.ts`, then
  TUI ─ PanClient ─ ws://127.0.0.1:<free>/ws ═ ssh -N -L 127.0.0.1:<free>:127.0.0.1:<port> ═▶ pan serve (127.0.0.1)
 ```
 
-- `src/cli/terminal.ts` branches on `--host` before `ensureHost()`: no local daemon, `daemon.json` or process control. The TUI gets `remote: {alias, homeDir, username}` and the host's `permissions` and `panchestrator` from `hostInfo()`; `saveConfig` keeps only `composerStyle`, `panLocation`, `listRefreshMs` and `filter`, and `tui.json` is neither read nor written.
+- `src/cli/terminal.ts` branches on `--host` before `ensureHost()`: no local daemon, `daemon.json` or process control. The TUI gets `remote: {alias, homeDir, username}` and the host's `permissions` and `panchestrator` from `hostInfo()`; `saveConfig` keeps only `composerStyle`, `panLocation`, `listRefreshMs`, `assistantBorder` and `filter`, and `tui.json` is neither read nor written.
 - `src/native/remote.ts` (`connectRemote`) passes `connect` an `EndpointResolver` that runs on every dial:
   - Discovery runs `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o ControlPersist=no -- ALIAS "sh -c 'PATH=… exec pan discover'"` with a 15 s timeout. Discovery reports the host version for diagnostics.
   - The client owns an `ssh -N` forward with the same private-connection options plus `ExitOnForwardFailure=yes` and `ServerAliveInterval=10`. It listens on a free loopback port and is ready once `/health` answers through it. Closing the endpoint sends `SIGTERM`, then `SIGKILL` after 300 ms if needed. Process exit, `SIGTERM` and `SIGHUP` kill all active forwards immediately.

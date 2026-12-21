@@ -150,6 +150,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     composerStyle,
     panLocation: "left" as const,
     sessionBackgrounds: pan.config.sessionBackgrounds,
+    assistantBorder: pan.config.assistantBorder,
     panchestrator: pan.config.panchestrator,
     remote: host,
     store: { categorized: false, categories: {}, categoryColors: {} },
@@ -574,7 +575,7 @@ describe("remote mode", () => {
   });
 
   test("/settings shows the host's defaults read-only and saves only layout keys", async () => {
-    const r = await rig(140, { height: 38 });
+    const r = await rig(140, { height: 40 });
     r.t.mockInput.pressKey("/");
     await r.t.mockInput.typeText("settings");
     r.t.mockInput.pressEnter();
@@ -582,11 +583,11 @@ describe("remote mode", () => {
     expect(panel).toContain(`read-only on ${ALIAS}`);
     expect(panel).toMatch(/permissions +ask/u);
     expect(panel).toMatch(/panchestrator\.maxAgents +4/u);
-    for (let i = 0; i < 4; i++) r.t.mockInput.pressArrow("down");
+    for (let i = 0; i < 5; i++) r.t.mockInput.pressArrow("down");
     r.t.mockInput.pressArrow("right");
     await r.until((f) => f.includes(`host setting is read-only on ${ALIAS}`), "read-only");
     expect(r.patches).toEqual([]);
-    for (let i = 0; i < 4; i++) r.t.mockInput.pressArrow("up");
+    for (let i = 0; i < 5; i++) r.t.mockInput.pressArrow("up");
     r.t.mockInput.pressArrow("right");
     await r.until((f) => f.includes("‹ docked ›"), "the layout change");
     expect(r.patches).toEqual([{ composerStyle: "docked" }]);
