@@ -127,7 +127,14 @@ test("claude sessions show their model, effort and the main thread's context use
   expect(session).toMatchObject({
     model: "fake-sonnet",
     effort: "high",
-    context: { usedTokens: 20_503, windowTokens: 200_000 },
+    context: {
+      usedTokens: 20_503,
+      windowTokens: 200_000,
+      cacheReadTokens: 20_000,
+      inputTokens: 20_503,
+      outputTokens: 40,
+      costUsd: 0.14,
+    },
   });
   await pan.dispose();
 });

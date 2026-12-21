@@ -44,7 +44,7 @@ test("agy sessions show their model, thought level and context use", async () =>
   expect(session).toMatchObject({
     model: "gemini-fake",
     effort: "high",
-    context: { usedTokens: 42_000, windowTokens: 1_000_000 },
+    context: { usedTokens: 42_000, windowTokens: 1_000_000, costUsd: 0.23 },
   });
   await pan.dispose();
 });

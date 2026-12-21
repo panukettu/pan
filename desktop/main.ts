@@ -24,7 +24,7 @@ import { connectLocal, DesktopConnection } from "./connection.ts";
 import { keyStore } from "./keyfile.ts";
 import { isCommand } from "./keys.ts";
 import { installMouseNavigation } from "./mouse-nav.ts";
-import { openSource, openTarget, saveImage } from "./native.ts";
+import { openSource, openTarget, saveAttachment } from "./native.ts";
 import { Notifications } from "./notifications.ts";
 import { applyThenQuit, createUpdater, systemDeps, type UpdateTarget } from "./updater.ts";
 import { rememberFrame, windowFrame } from "./window-frame.ts";
@@ -150,9 +150,9 @@ const rpc = BrowserView.defineRPC<Bridge>({
       readKeys: keys.read,
       saveKeys: keys.save,
       folder,
-      saveImage: async (image) => {
+      saveAttachment: async (image) => {
         local();
-        return saveImage(home, image);
+        return saveAttachment(home, image);
       },
       copyText: (text) => Utils.clipboardWriteText(text),
       openLink: async (url) => {
@@ -187,6 +187,8 @@ const rpc = BrowserView.defineRPC<Bridge>({
       send: async (request) => current().send(request),
       answer: async (request) => current().answer(request),
       resolveDir: async (input) => current().resolveDir(input),
+      hostLatency: async () => current().latencyMs(),
+      listFiles: async (cwd) => current().listFiles(cwd),
       listFolder: async (input) => current().listFolder(input),
       fileChanges: async (input) => current().fileChanges(input),
       previewFile: async (input) => current().previewFile(input),

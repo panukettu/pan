@@ -44,7 +44,13 @@ test("codex sessions show their model, effort and the last request's context use
   expect(session).toMatchObject({
     model: "gpt-fake",
     effort: "high",
-    context: { usedTokens: 30_000, windowTokens: 258_000 },
+    context: {
+      usedTokens: 30_000,
+      windowTokens: 258_000,
+      cacheReadTokens: 28_000,
+      inputTokens: 30_000,
+      outputTokens: 500,
+    },
   });
   await pan.dispose();
 });

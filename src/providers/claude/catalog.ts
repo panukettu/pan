@@ -10,7 +10,7 @@ import {
   type Line,
   linesToItems,
   parseLines,
-  promptTokens,
+  promptContext,
   titleOf,
 } from "./transcript.ts";
 
@@ -237,7 +237,7 @@ function lastReply(lines: Line[]): ReplyMeta {
     return { model: null, effort: null, context: null };
   }
   const { model = null, usage } = reply.message;
-  const context = usage ? { usedTokens: promptTokens(usage), windowTokens: null } : null;
+  const context = usage ? promptContext(usage, null) : null;
   return { model, effort: reply.effort ?? null, context };
 }
 

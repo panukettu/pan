@@ -53,6 +53,8 @@ interface Rig {
 }
 
 interface RigOptions {
+  store?: TuiStore;
+  nativeId?: string;
   height?: number;
   wrap?: (client: PanClient) => PanClient;
   permissions?: PermissionMode;
@@ -175,7 +177,15 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const patches: ConfigPatch[] = [];
   const home = tempHome();
   const { pan, world } = fakePan(home, [
-    { provider: "codex", session: { title: WIDE, updatedAt: Date.now() - 60_000 }, items },
+    {
+      provider: "codex",
+      session: {
+        nativeId: options.nativeId ?? crypto.randomUUID(),
+        title: WIDE,
+        updatedAt: Date.now() - 60_000,
+      },
+      items,
+    },
     ...(options.sessions ?? []),
   ]);
   // as runTui's renderer: ctrl+c is the app's to handle
@@ -208,7 +218,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       assistantBorder: pan.config.assistantBorder,
       panchestrator: pan.config.panchestrator,
       saveConfig,
-      store: { categorized: false, categories: {}, categoryColors: {} },
+      store: options.store ?? { categorized: false, categories: {}, categoryColors: {} },
       saveStore,
     },
     terminal,
@@ -1062,7 +1072,7 @@ describe("model and context", () => {
     const session = { ...codex!, model: "claude-opus-5-5", effort: "high", context };
     spy.emit({ type: "session", session });
     const frame = await r.until((f) => f.includes("opus 5.5"), "the model");
-    expect(statusRow(frame)).toMatch(/^ask +\[ opus 5\.5@high \] +enter write/u);
+    expect(statusRow(frame)).toMatch(/^ask +\[ opus 5\.5@high \] +ctx 50% · 100k +enter write/u);
     expect(linesOf(frame).at(-1)).not.toContain("42%");
     const row = r.t.captureSpans().lines.find((l) => l.spans.some((s) => s.text.includes("日本")))!;
     const filled = row.spans.filter((s) => s.bg.equals(TONE.yellow.color));
@@ -1411,7 +1421,57 @@ describe("keys", () => {
     );
   });
 
-  test("ctrl+v attaches the clipboard's image, a pasted or dropped image path too; backspace on an empty composer drops the last; the next message carries them", async () => {
+  test("quit flushes the active draft and restarting restores the attachment for its session", async () => {
+    const nativeId = crypto.randomUUID();
+    const stores: TuiStore[] = [];
+    const r = await rig(115, {
+      nativeId,
+      saveStore: async (store) => {
+        stores.push(store);
+      },
+    });
+    const file = nodePath.join(r.home, "persist.png");
+    await Bun.write(file, "png");
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("review");
+    await r.t.mockInput.pasteBracketedText(file);
+    await r.until((f) => composerRow(f).includes("[Image #1: persist.png]"), "draft");
+    r.t.mockInput.pressKey("c", { ctrl: true });
+    await r.done;
+    const store = stores.at(-1)!;
+    const restored = await rig(115, { nativeId, store });
+    await restored.until(
+      (f) => composerRow(f).includes("review [Image #1: persist.png]"),
+      "restored draft",
+    );
+    restored.t.mockInput.pressTab();
+    restored.t.mockInput.pressEnter();
+    await restored.until((f) => f.includes("codex heard: review"), "restored message");
+    expect(restored.world.sent.at(-1)).toMatchObject({ text: "review", images: [file] });
+  });
+
+  test("file mentions complete and cycle, and dropped source files send their paths", async () => {
+    const r = await rig(115);
+    const input = r.t.mockInput;
+    Bun.spawnSync(["git", "init", "-q"], { cwd: r.home });
+    const file = nodePath.join(r.home, "alpha.ts");
+    await Bun.write(file, "");
+    await Bun.write(nodePath.join(r.home, "alpine.ts"), "");
+    input.pressTab();
+    await input.typeText("review @al");
+    await r.until((f) => f.includes("@alpha.ts") && f.includes("@alpine.ts"), "mention options");
+    input.pressTab();
+    await r.until((f) => composerRow(f).includes("review @alpha.ts "), "first path");
+    input.pressTab();
+    await r.until((f) => composerRow(f).includes("review @alpine.ts "), "second path");
+    await input.pasteBracketedText(file);
+    await r.until((f) => composerRow(f).includes("[File #1: alpha.ts]"), "file token");
+    input.pressEnter();
+    await r.until((f) => f.includes("codex heard: review @alpine.ts"), "sent");
+    expect(r.world.sent.at(-1)?.text).toBe("review @alpine.ts " + file);
+  });
+
+  test("ctrl+v and pasted images add tokens and backspace removes the last token", async () => {
     const dir = tempHome();
     const shot = nodePath.join(dir, "shot.png");
     const dropped = nodePath.join(dir, "Screen Shot 1.png");
@@ -1424,21 +1484,21 @@ describe("keys", () => {
     await r.until((f) => f.includes("no image in the clipboard"), "the empty clipboard's notice");
     clipboard = shot;
     r.t.mockInput.pressKey("v", { ctrl: true });
-    await r.until((f) => f.includes("▣ shot.png"), "the clipboard's image");
+    await r.until((f) => f.includes("[Image #1: shot.png]"), "the clipboard's image");
     await r.t.mockInput.pasteBracketedText(dropped.replaceAll(" ", "\\ "));
     await r.until(
-      (f) => f.includes("▣ Screen Shot 1.png") && emptyComposer(f),
+      (f) => composerRow(f).includes("[Image #2: Screen Shot 1.png]"),
       "the dropped image, not its path",
     );
     r.t.mockInput.pressBackspace();
     await r.until(
-      (f) => !f.includes("Screen Shot 1.png") && f.includes("▣ shot.png"),
+      (f) => !f.includes("Screen Shot 1.png") && f.includes("[Image #1: shot.png]"),
       "the last one dropped",
     );
     await r.t.mockInput.pasteBracketedText("what is this");
     r.t.mockInput.pressEnter();
     await r.until(
-      (f) => f.includes("codex heard: what is this") && !f.includes("▣"),
+      (f) => f.includes("codex heard: what is this") && !f.includes("[Image #"),
       "the message sent",
     );
     expect(r.world.sent.at(-1)).toMatchObject({ text: "what is this", images: [shot] });
@@ -1466,24 +1526,29 @@ describe("keys", () => {
       });
     const r = await rig(100, { wrap });
     r.t.mockInput.pressTab();
-    await r.t.mockInput.pasteBracketedText(first);
-    await r.until((f) => f.includes("▣ first.png"), "the first image");
     await r.t.mockInput.typeText("/ask what");
+    await r.t.mockInput.pasteBracketedText(first);
+    await r.until((f) => f.includes("[Image #1: first.png]"), "the first image");
     r.t.mockInput.pressEnter();
-    await r.until((f) => f.includes("ask failed") && f.includes("▣ first.png"), "the kept image");
+    await r.until(
+      (f) => f.includes("ask failed") && f.includes("[Image #1: first.png]"),
+      "the kept image",
+    );
     r.t.mockInput.pressKey("u", { ctrl: true });
     await r.until(emptyComposer, "the cleared draft");
     await r.t.mockInput.typeText("look");
+    await r.t.mockInput.pasteBracketedText(first);
+    await r.until((f) => f.includes("[Image #1: first.png]"), "the reattached image");
     r.t.mockInput.pressEnter();
     await r.frame();
     await r.t.mockInput.pasteBracketedText(second);
-    await r.until((f) => f.includes("▣ second.png"), "the second image");
+    await r.until((f) => f.includes("[Image #2: second.png]"), "the second image");
     held.release();
     const sent = await r.until(
       (f) => f.includes("codex heard: look") && !f.includes("first.png"),
       "the sent message",
     );
-    expect(sent).toContain("▣ second.png");
+    expect(sent).toContain("[Image #2: second.png]");
     expect(r.world.sent.at(-1)).toMatchObject({ text: "look", images: [first] });
   });
 

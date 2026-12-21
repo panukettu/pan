@@ -39,6 +39,7 @@ function pruneHistory(stack: string[], ids: Set<string>, selected: string) {
 }
 
 interface State {
+  latencyMs: number | null;
   refreshMs: number;
   settingsBusy: boolean;
   launchPermissions: PermissionMode;
@@ -115,6 +116,7 @@ function apply(state: State, event: PanEvent): Partial<State> {
 
 function initialState(cwd: string, remote: string, refreshMs: number): State {
   return {
+    latencyMs: null,
     sessions: [],
     host: null,
     hostSettings: null,
@@ -278,15 +280,16 @@ export class Desk {
     const request: PanEvent[] = [];
     this.changes = request;
     try {
-      const [sessions, groups, pending] = await Promise.all([
+      const [sessions, groups, pending, latencyMs] = await Promise.all([
         this.api.sessions({ limit: Number.MAX_SAFE_INTEGER }),
         this.api.groups(),
         this.api.pending(),
+        this.api.hostLatency(),
       ]);
       if (request !== this.changes) {
         return false;
       }
-      this.merge(sessions, groups, pending);
+      this.merge(sessions, groups, pending, latencyMs);
       return true;
     } catch (error) {
       if (request === this.changes) {
@@ -297,9 +300,15 @@ export class Desk {
     }
   }
 
-  private merge(sessions: SessionInfo[], groups: Group[], pending: PendingPrompt[]) {
+  private merge(
+    sessions: SessionInfo[],
+    groups: Group[],
+    pending: PendingPrompt[],
+    latencyMs: number | null,
+  ) {
     const snapshot = {
       ...this.state,
+      latencyMs,
       sessions: recent(sessions.filter((s) => !s.ephemeral)),
       groups,
       pending,

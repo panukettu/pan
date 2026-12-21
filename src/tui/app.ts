@@ -25,9 +25,17 @@ import {
   TextRenderable,
 } from "@opentui/core";
 
-import { clipCells } from "../native/cells.ts";
+import { cells, clipCells, splitCells } from "../native/cells.ts";
+import {
+  afterSend,
+  EMPTY_DRAFT,
+  prepareSend,
+  syncAttachments,
+  type SavedDraft,
+} from "../shared/drafts.ts";
 import { editorArgv, terminalEnv } from "../shared/env.ts";
 import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
+import { applyMention, fileMatches, mentionAt, MentionFiles } from "../shared/mentions.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
 import { panchestratorWith } from "../shared/panchestrator.ts";
 import { wire } from "../shared/wire.ts";
@@ -44,7 +52,7 @@ import type {
   Settings,
   TerminalCommand,
 } from "../types.ts";
-import { clipboardImage, pastedImages } from "./attach.ts";
+import { attachPaths, clipboardImage, pastedPaths } from "./attach.ts";
 import { composerPlaceholder, promptBar, shellBody, shellText, terminalTitle } from "./bars.ts";
 import {
   answerPrompt,
@@ -596,12 +604,21 @@ function composerWidgets(input: ReturnType<typeof composerPane | typeof framedPa
   return { composerRow, foot, composerBox: box, glyph, composer, info, frame, slot };
 }
 
+interface MentionCycle {
+  cursor: number;
+  start: number;
+  paths: string[];
+}
+
 /** The pan terminal UI: one PanClient, rendered with OpenTUI. */
 export class TuiApp {
   /** rows the list drew, which clicks map back to */
   private listRows = 0;
   private logPress: MouseEvent | null = null;
   private readonly client: PanClient;
+  private readonly files = new MentionFiles();
+  private cycle: MentionCycle | null = null;
+  private draftTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly renderer: CliRenderer;
   private w: Widgets;
   /** the composer's style, the mascot's side and the list's refresh, which `/settings` changes */
@@ -680,7 +697,8 @@ export class TuiApp {
   /** The composer's handlers; a click on it or a line of its frame writes there. */
   private wireComposer() {
     const { w } = this;
-    w.composer.onContentChange = () => this.onDraft(w.composer.plainText, true);
+    w.composer.onContentChange = () => this.typedDraft(w.composer.plainText);
+    w.composer.onCursorChange = () => this.updateMentions();
     w.composer.onSubmit = () => this.guard(this.submit());
     w.composer.onPaste = (event) => this.onPaste(event);
     for (const part of [w.composerBox, w.info, w.frame?.header, w.frame?.bottom]) {
@@ -950,7 +968,7 @@ export class TuiApp {
     if (!id || !unsent.trim() || this.state.marked.size > 0 || this.state.focus === "orchestrate") {
       return;
     }
-    this.state.drafts.set(id, unsent);
+    this.state.drafts.set(id, this.state.draft);
     remember(this.state.history, unsent);
     this.state.selected = null;
     this.setDraft("");
@@ -984,9 +1002,10 @@ export class TuiApp {
 
   /** A remote host's panchestrator defaults; the cwd stays the TUI's. */
   private async readHostInfo() {
+    const host = await this.client.hostInfo();
+    this.state.filesEnabled = host.capabilities.includes("files");
     if (this.state.remote) {
-      const { panchestrator } = await this.client.hostInfo();
-      this.state.panchestrator = panchestrator;
+      this.state.panchestrator = host.panchestrator;
     }
   }
 
@@ -1053,7 +1072,7 @@ export class TuiApp {
     this.cancelRename();
     this.switchTranscript(id);
     this.state.enhanced = null;
-    this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
+    this.setDraft(selectDraft(this.state, id));
     this.state.output = null;
     this.toBottom();
     if (id) {
@@ -1559,18 +1578,18 @@ export class TuiApp {
     if (this.unsupported("clipboard images are not supported in remote mode")) {
       return;
     }
+    const owner = this.state.selected;
     const path = await this.terminal.clipboardImage();
     if (path) {
-      this.state.images.push(path);
+      this.attachTo(owner, [path]);
     } else {
       this.state.notice = "no image in the clipboard";
     }
   }
 
-  /** Image files dropped on the terminal, or their paths pasted, go with the next message instead of into its text. */
   private onPaste(event: PasteEvent) {
     this.emit({ type: "interact" });
-    const paths = pastedImages(decodePasteBytes(event.bytes));
+    const paths = pastedPaths(decodePasteBytes(event.bytes));
     if (!paths) {
       return;
     }
@@ -1582,10 +1601,23 @@ export class TuiApp {
     this.guard(this.attach(paths));
   }
 
+  private attachTo(owner: string | null, paths: string[]) {
+    if (owner === this.state.selected) {
+      this.setDraft(attachPaths(this.state.draft, paths));
+    } else if (owner) {
+      this.state.drafts.set(owner, attachPaths(this.state.drafts.get(owner) ?? EMPTY_DRAFT, paths));
+      this.saveDraftsSoon();
+    }
+  }
+
   private async attach(paths: string[]) {
+    const owner = this.state.selected;
     const found = await Promise.all(paths.map(async (p) => Bun.file(p).exists()));
     const missing = paths.filter((_, i) => !found[i]);
-    this.state.images.push(...paths.filter((_, i) => found[i]));
+    this.attachTo(
+      owner,
+      paths.filter((_, i) => found[i]),
+    );
     this.state.notice = missing.length > 0 ? `no such file: ${missing.join(", ")}` : "";
     this.scheduleRedraw();
   }
@@ -1702,8 +1734,8 @@ export class TuiApp {
       this.state.notice = "draft changed while enhancing";
       return;
     }
+    this.state.enhanced = { original: this.state.draft };
     this.setDraft(enhanced);
-    this.state.enhanced = { original };
     this.state.notice = "";
   }
 
@@ -1793,7 +1825,6 @@ export class TuiApp {
       tab: () => this.complete(),
       escape: () => this.setFocus("list"),
       ...(empty ? { left: () => this.setFocus("list") } : {}),
-      ...(empty && this.state.images.length > 0 ? { backspace: () => this.dropImage() } : {}),
       ...(row === 0 ? { up: () => this.recallLine(-1) } : {}),
       ...(row === last ? { down: () => this.recallLine(1) } : {}),
     };
@@ -1802,11 +1833,6 @@ export class TuiApp {
       key.preventDefault();
       action();
     }
-  }
-
-  private dropImage() {
-    this.state.images.pop();
-    this.scheduleRedraw();
   }
 
   private pickWorkers() {
@@ -1827,6 +1853,10 @@ export class TuiApp {
       this.setFocus("list");
       return;
     }
+    if (this.cycle || mentionAt(draft, this.caret())) {
+      this.guard(this.completeMention());
+      return;
+    }
     const completed = completeSlash(draft, sessionOffer(this.state));
     if (completed !== null) {
       this.setDraft(completed);
@@ -1834,29 +1864,120 @@ export class TuiApp {
   }
 
   private recallLine(delta: number) {
-    const line = recall(this.state.history, this.w.composer.plainText, delta);
+    const line = recall(this.state.history, this.state.draft, delta);
     if (line !== null) {
       this.setDraft(line);
     }
   }
 
-  /** Replace the composer's text, the cursor at its end. */
-  private setDraft(text: string) {
-    this.onDraft(text, false);
-    this.w.composer.setText(text);
-    this.w.composer.gotoBufferEnd();
+  private caret() {
+    const { row, col } = this.w.composer.logicalCursor;
+    const lines = this.w.composer.plainText.split("\n");
+    const start = row ? lines.slice(0, row).join("\n").length + 1 : 0;
+    return start + splitCells(lines[row] ?? "", col)[0].length;
   }
 
-  private onDraft(text: string, typed: boolean) {
-    if (text === this.state.draft) {
+  private updateMentions() {
+    if (this.state.focus !== "composer") {
       return;
     }
-    this.state.draft = text;
-    if (typed && this.state.enhanced) {
+    const cursor = this.caret();
+    if (this.cycle?.cursor !== cursor) {
+      this.cycle = null;
+    }
+    this.state.mentions = [];
+    this.scheduleRedraw();
+    if (this.state.filesEnabled && mentionAt(this.state.draft.text, cursor)) {
+      this.guard(this.findMentions(cursor));
+    }
+  }
+
+  private async findMentions(cursor: number) {
+    const { draft } = this.state;
+    const cwd = composerCwd(this.state);
+    const paths = await this.files.load(this.client, cwd);
+    if (
+      this.renderer.isDestroyed ||
+      draft !== this.state.draft ||
+      cwd !== composerCwd(this.state) ||
+      this.caret() !== cursor
+    ) {
+      return;
+    }
+    const mention = mentionAt(draft.text, cursor);
+    this.state.mentions = mention ? fileMatches(paths, mention.prefix) : [];
+    this.scheduleRedraw();
+  }
+
+  private async completeMention() {
+    if (this.cycle) {
+      this.insertMention(this.cycle);
+      return;
+    }
+    const cursor = this.caret();
+    const { draft } = this.state;
+    const mention = mentionAt(draft.text, cursor);
+    if (!mention || !this.state.filesEnabled) {
+      return;
+    }
+    await this.findMentions(cursor);
+    if (draft === this.state.draft && !this.renderer.isDestroyed && cursor === this.caret()) {
+      this.insertMention({ cursor, start: mention.start, paths: this.state.mentions });
+    }
+  }
+
+  private insertMention({ cursor, start, paths }: MentionCycle) {
+    const [path, ...rest] = paths;
+    if (!path) {
+      return;
+    }
+    const next = applyMention(this.state.draft.text, { start, end: cursor }, path);
+    this.setDraft(next.text);
+    const lines = next.text.slice(0, next.cursor).split("\n");
+    this.w.composer.setCursor(lines.length - 1, cells(lines.at(-1) ?? ""));
+    this.cycle = { cursor: next.cursor, start, paths: [...rest, path] };
+  }
+
+  private setDraft(value: string | SavedDraft) {
+    const draft = typeof value === "string" ? syncAttachments(this.state.draft, value) : value;
+    this.onDraft(draft, false);
+    this.w.composer.setText(draft.text);
+    this.w.composer.gotoBufferEnd();
+    this.updateMentions();
+  }
+
+  private typedDraft(text: string) {
+    if (text === this.state.draft.text) {
+      return;
+    }
+    const next = syncAttachments(this.state.draft, text);
+    this.onDraft(next, true);
+    if (next.text !== text) {
+      this.setDraft(next);
+    }
+    this.updateMentions();
+  }
+
+  private onDraft(draft: SavedDraft, typed: boolean) {
+    this.cycle = null;
+    if (draft === this.state.draft) {
+      return;
+    }
+    this.state.draft = draft;
+    if (typed) {
       this.state.enhanced = null;
     }
+    this.saveDraftsSoon();
     this.emit({ type: "draft", typed });
     this.scheduleRedraw();
+  }
+
+  private saveDraftsSoon() {
+    clearTimeout(this.draftTimer);
+    this.draftTimer = setTimeout(() => {
+      this.draftTimer = undefined;
+      this.guard(this.host.saveStore(storeOf(this.state)));
+    }, 250);
   }
 
   /** Closing expanded shell output consumes esc. Closing help also lets the focused pane handle it. */
@@ -2165,7 +2286,7 @@ export class TuiApp {
     if (index !== undefined) {
       this.setFocus(this.state.focus === "list" ? "composer" : this.state.focus);
       this.state.enhanced = null;
-      this.setDraft(recallMatch(this.state.history, this.w.composer.plainText, index));
+      this.setDraft(recallMatch(this.state.history, this.state.draft, index));
     }
   }
 
@@ -2285,7 +2406,7 @@ export class TuiApp {
       return;
     }
     if (text.startsWith("!")) {
-      this.startShell(text);
+      this.startShell(prepareSend(this.state.draft).text.trim());
       return;
     }
     await this.submitComposer(text);
@@ -2369,6 +2490,7 @@ export class TuiApp {
   }
 
   private async sendComposer(text: string) {
+    const sent = this.state.draft;
     const ids = targets(this.state);
     const owner = this.state.marked.size === 0 ? this.state.selected : null;
     let result: CommandResult;
@@ -2378,21 +2500,24 @@ export class TuiApp {
       this.sendFailed(error, ids);
       return;
     }
-    this.clearSent(text, owner);
+    this.clearSent(sent, owner);
     await this.useResult(result);
     this.afterSubmit(text);
   }
 
   /** Before the result changes the selection, so the cleared draft is the one sent. */
-  private clearSent(text: string, owner: string | null) {
-    if (owner && this.state.drafts.get(owner)?.trim() === text) {
-      this.state.drafts.delete(owner);
-    }
-    if ((!owner || owner === this.state.selected) && this.w.composer.plainText.trim() === text) {
-      this.setDraft("");
+  private clearSent(sent: SavedDraft, owner: string | null) {
+    if (!owner || owner === this.state.selected) {
+      this.setDraft(afterSend(this.state.draft, sent));
+    } else {
+      const kept = this.state.drafts.get(owner);
+      if (kept) {
+        this.state.drafts.set(owner, afterSend(kept, sent));
+        this.saveDraftsSoon();
+      }
     }
     this.state.enhanced = null;
-    remember(this.state.history, text);
+    remember(this.state.history, prepareSend(sent).text.trim());
     this.closeOutput();
   }
 
@@ -2432,7 +2557,7 @@ export class TuiApp {
   private async runOrchestrate(text: string) {
     this.emit({ type: "submit", text, focus: "orchestrate" });
     try {
-      const session = await this.launchOrchestrate(text);
+      const session = await this.launchOrchestrate();
       await this.afterOrchestrate(session, text);
     } catch (error) {
       this.state.notice = failureNotice(error, DRAFT_FAILURE);
@@ -2441,8 +2566,8 @@ export class TuiApp {
     }
   }
 
-  private async launchOrchestrate(text: string) {
-    const images = this.state.images.length > 0 ? { images: this.state.images } : {};
+  private async launchOrchestrate() {
+    const { text, images } = prepareSend(this.state.draft);
     return this.client.orchestrate({
       cwd: this.state.cwd,
       text,
@@ -2450,13 +2575,12 @@ export class TuiApp {
       ...(this.state.profiles.length ? { allowedProfiles: launchAllowedProfiles(this.state) } : {}),
       permissions: shownPermissions(this.state),
       maxAgents: launchMaxAgents(this.state),
-      ...images,
+      ...(images.length && { images }),
     });
   }
 
   private recordOrchestrateLaunch(session: SessionInfo, text: string) {
-    this.state.images = [];
-    this.state.orchestrateDraft = "";
+    this.state.orchestrateDraft = EMPTY_DRAFT;
     this.state.orchestratePick = null;
     this.state.orchestrateAllowedProfiles = null;
     this.state.orchestrateProfile = null;
@@ -2763,7 +2887,7 @@ export class TuiApp {
     this.w = { ...w, ...composerWidgets(input), pan: panLocation };
     this.local = { ...this.local, composerStyle, panLocation };
     this.wireComposer();
-    this.w.composer.setText(this.state.draft);
+    this.w.composer.setText(this.state.draft.text);
   }
 
   private async apply(pending: Promise<CommandResult>) {
@@ -2802,6 +2926,7 @@ export class TuiApp {
     this.switchDraftFocus(focus);
     if (focus !== "list") {
       this.w.composer.focus();
+      this.updateMentions();
     } else {
       this.w.composer.blur();
     }
@@ -2812,9 +2937,7 @@ export class TuiApp {
     const prev = this.state.focus;
     this.state.focus = focus;
     if (prev !== focus && (prev === "orchestrate" || focus === "orchestrate")) {
-      this.setDraft(
-        swapOrchestrateDraft(this.state, this.w.composer.plainText, focus === "orchestrate"),
-      );
+      this.setDraft(swapOrchestrateDraft(this.state, focus === "orchestrate"));
       if (prev === "orchestrate") {
         this.syncSessionGit();
       }
@@ -2854,6 +2977,7 @@ export class TuiApp {
   }
 
   private drawFooter(layout: Layout, foot: FootGeometry, lines: number, side: SideSlot) {
+    this.state.latencyMs = this.client.latencyMs();
     this.drawComposer(foot, lines, side);
     this.drawChrome(layout, foot);
     this.syncTick();
@@ -3217,10 +3341,18 @@ export class TuiApp {
     await this.quitting;
   }
 
+  private async flushDrafts() {
+    if (this.draftTimer) {
+      clearTimeout(this.draftTimer);
+      await this.host.saveStore(storeOf(this.state));
+    }
+  }
+
   private async close() {
     if (this.state.shell?.running) {
       await Promise.allSettled([this.client.cancelShell(this.state.shell.id)]);
     }
+    await this.attempt(this.flushDrafts());
     await this.discardAnswers();
     this.unsubscribe?.();
     this.stopTick();

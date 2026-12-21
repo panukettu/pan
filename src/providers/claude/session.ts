@@ -39,7 +39,7 @@ import {
   claudeTool,
   compactNotice,
   type PromptUsage,
-  promptTokens,
+  promptContext,
   resultText,
 } from "./transcript.ts";
 import { rateLimitReport } from "./usage.ts";
@@ -625,7 +625,7 @@ export class ClaudeSession implements Handle {
     }
     this.replyModel = model;
     const windowTokens = this.context?.windowTokens ?? null;
-    this.setContext({ usedTokens: promptTokens(usage), windowTokens });
+    this.setContext(promptContext(usage, windowTokens));
   }
 
   private setContext(context: ContextUse) {
@@ -671,8 +671,12 @@ export class ClaudeSession implements Handle {
       this.sink({ type: "item", item: notice(error, "error") });
     }
     const windowTokens = message.modelUsage[this.replyModel]?.contextWindow;
-    if (this.context && windowTokens) {
-      this.setContext({ ...this.context, windowTokens });
+    if (this.context) {
+      this.setContext({
+        ...this.context,
+        windowTokens: windowTokens ?? this.context.windowTokens,
+        ...(typeof message.total_cost_usd === "number" && { costUsd: message.total_cost_usd }),
+      });
     }
     this.sink({ type: "turn", phase: "ended", error });
     void this.reportEffort();

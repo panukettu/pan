@@ -11,17 +11,36 @@ const formats = new Map([
   ["image/gif", "gif"],
 ]);
 
-export async function saveImage(home: string, { name, data }: Attachment) {
+function attachmentData({ data, kind }: Attachment) {
   const [header, body] = data.split(",");
-  const ext = formats.get(header?.slice(5).split(";")[0] ?? "");
-  if (!ext || !body || !header?.endsWith(";base64")) {
-    throw new Error("unsupported image");
+  const format = formats.get(header?.slice(5).split(";")[0] ?? "");
+  if (!header?.endsWith(";base64") || body === undefined || (kind === "image" && !format)) {
+    throw new Error("unsupported attachment");
   }
+  return { body, format };
+}
+
+export async function saveAttachment(home: string, input: Attachment) {
+  const { name, kind } = input;
+  const { body, format } = attachmentData(input);
   const base = path
     .parse(name)
     .name.replace(/[^\p{L}\d_-]/gu, "_")
     .slice(0, 70);
-  const target = path.join(home, "desktop", "attachments", crypto.randomUUID(), `${base}.${ext}`);
+  const ext =
+    kind === "image"
+      ? `.${format}`
+      : path
+          .extname(name)
+          .replaceAll(/[^.\w]/gu, "")
+          .slice(0, 20);
+  const target = path.join(
+    home,
+    "desktop",
+    "attachments",
+    crypto.randomUUID(),
+    `${base || "file"}${ext}`,
+  );
   await Bun.write(target, Buffer.from(body, "base64"), { createPath: true, mode: 0o600 });
   return target;
 }

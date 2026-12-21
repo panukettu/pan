@@ -90,8 +90,9 @@ createRoot(document.querySelector("#root")!).render(
   <App
     api={{
       ...client,
+      hostLatency: async () => client.latencyMs(),
       connect: connectProfiles,
-      saveImage: async ({ name }) => "/tmp/" + name,
+      saveAttachment: async ({ name }) => "/tmp/" + name,
       copyText: async (text) => navigator.clipboard.writeText(text),
       reveal: async () => {},
       openTarget: async () => {},

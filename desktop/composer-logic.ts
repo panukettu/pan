@@ -1,11 +1,19 @@
 import type { ClipboardEvent, KeyboardEvent } from "react";
 
 import type { PermissionMode, StartRequest } from "../src/client/client.ts";
-import { imageType } from "../src/shared/images.ts";
+import {
+  addAttachment,
+  afterSend,
+  EMPTY_DRAFT,
+  prepareSend,
+  syncAttachments,
+  type DraftAttachment,
+  type SavedDraft,
+} from "../src/shared/drafts.ts";
 import { nextPermissionMode } from "../src/shared/modes.ts";
-import { EMPTY, fromPath, imagePaths, otherFiles, saveImages } from "./composer-draft.ts";
+import { fromPath, pastedPaths, saveFiles } from "./composer-draft.ts";
 import { complete, partial, route } from "./composer-slash.ts";
-import type { Composer, DraftEntry, Picture, Suggestion } from "./composer-types.ts";
+import type { Composer, Suggestion } from "./composer-types.ts";
 import type { Command } from "./keys.ts";
 
 type Key = KeyboardEvent<HTMLTextAreaElement>;
@@ -40,7 +48,7 @@ function hasTarget(c: Composer) {
 
 export function canSend(c: Composer) {
   const { connection } = c.desk.snapshot();
-  const content = Boolean(c.entry.text.trim() || c.entry.images.length);
+  const content = Boolean(c.entry.text.trim());
   const ready = !c.desk.sending() && !c.sending && connection === "connected";
   return ready && content && hasTarget(c) && canWrite(c);
 }
@@ -59,13 +67,13 @@ export async function applyPermissions(c: Composer, mode: PermissionMode) {
 }
 
 function request(c: Composer): StartRequest {
-  const { text, images } = c.entry;
+  const { text, images } = prepareSend(c.entry);
   return {
-    text: isCommand(text) ? text.trim() : text,
+    text: isCommand(c.entry.text) ? text.trim() : text,
     cwd: c.cwd,
     permissions: c.permissions,
     agents: c.agents,
-    ...(images.length ? { images: images.map((image) => image.path) } : {}),
+    ...(images.length ? { images } : {}),
   };
 }
 
@@ -81,7 +89,7 @@ export function focusModel(c: Composer) {
 
 async function run(c: Composer) {
   const sent = request(c);
-  if (!isCommand(sent.text)) {
+  if (!isCommand(c.entry.text)) {
     return { done: await c.desk.submit(sent) };
   }
   return route({
@@ -89,15 +97,15 @@ async function run(c: Composer) {
     request: sent,
     cwd: c.cwd,
     pickModel: () => focusModel(c),
-    restore: () => c.edit((current) => (current === EMPTY ? c.entry : current), c.key),
+    restore: () => c.edit((current) => (current === EMPTY_DRAFT ? c.entry : current), c.key),
   });
 }
 
 /** A sent draft goes to history; its composer empties unless edited while the send was in flight. */
-function sent(c: Composer, entry: DraftEntry, key: string) {
-  c.store.remember(entry.text);
-  c.edit((current) => (current === entry ? EMPTY : current), key);
-  c.setRecall({ index: -1, stash: "" });
+function sent(c: Composer, entry: SavedDraft, key: string) {
+  c.store.remember(prepareSend(entry).text);
+  c.edit((current) => afterSend(current, entry), key);
+  c.setRecall({ index: -1, stash: EMPTY_DRAFT });
   c.setReview(null);
 }
 
@@ -127,34 +135,25 @@ export async function enhance(c: Composer) {
     return;
   }
   const cwd = c.desk.snapshot().detail?.session.cwd ?? c.cwd;
-  c.setReview({ original: text, pending: true });
+  c.setReview({ original: c.entry, pending: true });
   try {
     const next = await c.desk.api.enhance({ draft: text, cwd });
-    c.edit((current) => (current === c.entry ? { ...current, text: next } : current), c.key);
-    c.setReview((now) => (now?.original === text ? { ...now, pending: false } : now));
+    c.edit((current) => (current === c.entry ? syncAttachments(current, next) : current), c.key);
+    c.setReview((now) => (now?.original === c.entry ? { ...now, pending: false } : now));
   } catch (error) {
     c.setReview(null);
     c.desk.report(error);
   }
 }
 
-function attach(c: Composer, pictures: Picture[]) {
-  c.edit((current) => ({
-    ...current,
-    images: [
-      ...current.images,
-      ...pictures.filter((p) => !current.images.some((image) => image.path === p.path)),
-    ],
-  }));
-}
-
-function insertPaths(c: Composer, paths: string[]) {
-  if (paths.length) {
-    c.edit((current) => ({
-      ...current,
-      text: [current.text.trimEnd(), ...paths].filter(Boolean).join(" "),
-    }));
-  }
+function attach(c: Composer, attachments: DraftAttachment[]) {
+  c.edit((current) => {
+    let draft = current;
+    for (const item of attachments) {
+      draft = addAttachment(draft, item);
+    }
+    return draft;
+  });
 }
 
 /** A remote host can't read local files; says so and refuses. */
@@ -166,40 +165,26 @@ function refuseRemote(c: Composer) {
   return Boolean(remote);
 }
 
-/** Images attach; other files go in as paths, or are named in an error when the webview hides them. */
 export async function attachFiles(c: Composer, files: File[]) {
   if (refuseRemote(c)) {
     return;
   }
-  const { paths, missing } = otherFiles(files);
-  insertPaths(c, paths);
-  if (missing.length) {
-    c.desk.report(
-      `can't attach ${missing.join(", ")} · only images attach here; paste the file's path instead`,
-    );
-  }
   try {
-    attach(c, await saveImages(c.desk, files));
+    attach(c, await saveFiles(c.desk, files));
   } catch (error) {
     c.desk.report(error);
   }
 }
 
-/** Absolute paths: images attach, the rest is written into the draft. */
 function attachPaths(c: Composer, paths: string[]) {
-  if (refuseRemote(c)) {
-    return;
+  if (!refuseRemote(c)) {
+    attach(c, paths.map(fromPath));
   }
-  attach(c, paths.filter((path) => imageType(path)).map(fromPath));
-  insertPaths(
-    c,
-    paths.filter((path) => !imageType(path)),
-  );
 }
 
 export function paste(c: Composer, event: ClipboardEvent<HTMLTextAreaElement>) {
   const files = [...event.clipboardData.files];
-  const paths = imagePaths(event.clipboardData.getData("text/plain"));
+  const paths = pastedPaths(event.clipboardData.getData("text/plain"));
   if (files.length) {
     event.preventDefault();
     void attachFiles(c, files);
@@ -248,9 +233,9 @@ function recallStep(c: Composer, older: boolean) {
   if (next >= lines.length || next < -1) {
     return false;
   }
-  const saved = index === -1 ? c.entry.text : stash;
+  const saved = index === -1 ? c.entry : stash;
   c.setRecall({ index: next, stash: saved });
-  c.setText(next === -1 ? saved : (lines[next] ?? ""));
+  c.edit(() => (next === -1 ? saved : { text: lines[next] ?? "", attachments: [] }));
   return true;
 }
 
@@ -265,9 +250,22 @@ function suggestionMove(c: Composer, event: Key) {
   return true;
 }
 
+export function pickSuggestion(c: Composer, row: Suggestion) {
+  const node = c.refs.input.current;
+  if (node && row.cursor !== undefined) {
+    node.value = row.value;
+    node.setSelectionRange(row.cursor, row.cursor);
+  }
+  c.setText(row.value, row.cursor);
+}
+
 function suggestionPick(c: Composer, event: Key, row: Suggestion) {
   if (event.key === "Tab" && !event.shiftKey) {
-    c.setText(c.active > 0 ? row.value : complete(c.entry.text, c.rows));
+    if (row.cursor !== undefined || c.active > 0) {
+      pickSuggestion(c, row);
+    } else {
+      c.setText(complete(c.entry.text, c.rows));
+    }
     return true;
   }
   if (event.key === "Escape") {
@@ -286,8 +284,8 @@ function suggestionKey(c: Composer, event: Key) {
     return true;
   }
   const accept = event.key === "Enter" && !event.shiftKey && !event.altKey;
-  if (accept && partial(c.entry.text, row)) {
-    c.setText(row.value);
+  if (accept && (row.cursor !== undefined || partial(c.entry.text, row))) {
+    pickSuggestion(c, row);
     return true;
   }
   return suggestionMove(c, event);
@@ -303,13 +301,14 @@ function caretLine(node: HTMLTextAreaElement) {
 
 function escape(c: Composer) {
   if (c.review && !c.review.pending) {
-    c.setText(c.review.original);
+    const { original } = c.review;
+    c.edit(() => original);
     c.setReview(null);
     return true;
   }
   if (c.recall.index !== -1) {
-    c.setText(c.recall.stash);
-    c.setRecall({ index: -1, stash: "" });
+    c.edit(() => c.recall.stash);
+    c.setRecall({ index: -1, stash: EMPTY_DRAFT });
     return true;
   }
   return false;
@@ -349,10 +348,6 @@ function plainKey(c: Composer, event: Key) {
   if (event.key === "Escape") {
     return escape(c);
   }
-  if (event.key === "Backspace" && !c.entry.text && c.entry.images.length) {
-    c.edit((current) => ({ ...current, images: current.images.slice(0, -1) }));
-    return true;
-  }
   return enterKey(c, event) || arrowKey(c, event);
 }
 
@@ -372,7 +367,7 @@ function cyclePermissions(c: Composer) {
   c.notify(`permissions ${next}`);
 }
 
-function pickImage(c: Composer) {
+function pickAttachment(c: Composer) {
   if (!refuseRemote(c)) {
     c.refs.file.current?.click();
   }
@@ -388,7 +383,7 @@ export function action(c: Composer, id: Command) {
     },
     "prompt.history": () => c.setSearching(true),
     "prompt.enhance": () => void enhance(c),
-    "prompt.attach": () => pickImage(c),
+    "prompt.attach": () => pickAttachment(c),
     "prompt.model": () => focusModel(c),
     "prompt.permissions": () => cyclePermissions(c),
   };

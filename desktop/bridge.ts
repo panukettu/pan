@@ -5,6 +5,7 @@ import type { Command, KeyFile, SaveKeys } from "./keys.ts";
 import type { UpdateSnapshot, UpdateTarget } from "./updater.ts";
 
 export interface Attachment {
+  kind: "file" | "image";
   name: string;
   data: string;
 }
@@ -14,8 +15,9 @@ export interface OpenTarget {
   cwd: string;
 }
 interface Native {
+  hostLatency: () => Promise<number | null>;
   connect: PanApi["profiles"];
-  saveImage: (image: Attachment) => Promise<string>;
+  saveAttachment: (image: Attachment) => Promise<string>;
   copyText: (text: string) => Promise<void>;
   openLink: (url: string) => Promise<void>;
   reveal: (path: string) => Promise<void>;

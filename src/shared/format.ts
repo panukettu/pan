@@ -269,3 +269,46 @@ export function amphetamineLine(state: AmphetamineState, username: string) {
   }
   return `amphetamine on (idle only; for lid-closed: sudo visudo -f /etc/sudoers.d/pan-amphetamine -> ${amphetamineSudoersRule(username)})`;
 }
+
+interface FooterStat {
+  kind: "context" | "cache" | "cost" | "latency";
+  text: string;
+  title: string;
+}
+
+function contextStat(context: ContextUse): FooterStat {
+  const { usedTokens, windowTokens } = context;
+  const percent = contextPercent(context);
+  const fraction = percent === null ? "" : `${Math.round(percent)}% · `;
+  const count = usedTokens < 1000 ? String(usedTokens) : `${Math.round(usedTokens / 100) / 10}k`;
+  const window = windowTokens ? ` of ${windowTokens}` : "";
+  return {
+    kind: "context",
+    text: `ctx ${fraction}${count}`,
+    title: `Context · ${usedTokens}${window} tokens`,
+  };
+}
+
+export function footerStats(context: ContextUse | null, latencyMs: number | null) {
+  const stats: FooterStat[] = context ? [contextStat(context)] : [];
+  const { cacheReadTokens, inputTokens, costUsd } = context ?? {};
+  if (cacheReadTokens !== undefined && inputTokens) {
+    const percent = Math.round((100 * cacheReadTokens) / inputTokens);
+    stats.push({
+      kind: "cache",
+      text: `${percent}% cache`,
+      title: `${cacheReadTokens} of ${inputTokens} input tokens read from cache`,
+    });
+  }
+  if (costUsd !== undefined) {
+    stats.push({
+      kind: "cost",
+      text: `$${costUsd.toFixed(2)}`,
+      title: `Provider cost · USD ${costUsd}`,
+    });
+  }
+  if (latencyMs !== null) {
+    stats.push({ kind: "latency", text: `${latencyMs}ms`, title: "Host round-trip time" });
+  }
+  return stats;
+}

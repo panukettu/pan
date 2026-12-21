@@ -805,6 +805,7 @@ describe("layout", () => {
     ];
     const line = plain(statusLine(state, layoutFor(140)));
     expect(line).toContain("[ opus 5.5@high ]");
+    expect(line).toContain("ctx 25% · 50k");
     expect(line).not.toContain("31%");
     expect(line).toContain("⚑ 2 waiting");
     expect(line).toMatch(/^ask +⚑ 2 waiting +\[ opus/u);
@@ -1103,7 +1104,7 @@ describe("transcript", () => {
   test("the transcript's key changes with its items, not with the draft", () => {
     const state = withItems([{ id: "a1", kind: "assistant", text: "hello", at: 1 }]);
     const before = transcriptKey(state, 80);
-    state.draft = "typing";
+    state.draft = { text: "typing", attachments: [] };
     state.notice = "sent";
     expect(sameKey(before, transcriptKey(state, 80))).toBe(true);
     applyEvent(state, { type: "delta", sessionId: "a", itemId: "a1", text: " world" });
@@ -1659,7 +1660,7 @@ test("mascot keeps prompts visible over drafts, orchestration and a pending send
   const state = stateWith("a", [prompt("b")]);
   const mascot = initialMascot();
   state.focus = "orchestrate";
-  state.draft = "launch!!";
+  state.draft = { text: "launch!!", attachments: [] };
   expect(deriveMascotMood(state, mascot)).toBe("confused");
   handleMascotEvent(mascot, state, { type: "submit", text: "build", focus: state.focus });
   expect(deriveMascotMood(state, mascot)).toBe("confused");
@@ -1679,10 +1680,10 @@ test("mascot draft overrides pause the turn clock display", () => {
     ["/new claude", "happy"],
     ["/chestrator build", "orchestrating"],
   ] as const) {
-    state.draft = draft;
+    state.draft = { text: draft, attachments: [] };
     expect(timingAt(state, mascot, START)).toEqual([mood, null]);
   }
-  state.draft = "build";
+  state.draft = { text: "build", attachments: [] };
   state.focus = "orchestrate";
   expect(timingAt(state, mascot, START)).toEqual(["orchestrating", null]);
 });
@@ -1700,7 +1701,7 @@ test("mascot inspects the list after engagement until idle sleep, unless a targe
 });
 
 function typeDraft(state: TuiState, mascot: MascotState, text: string, now: number) {
-  state.draft = text;
+  state.draft = { text: text, attachments: [] };
   handleMascotEvent(mascot, state, { type: "draft", typed: true }, now);
 }
 

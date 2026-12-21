@@ -60,7 +60,13 @@ test("claude listing shows the latest message and the main thread's last model, 
     lastMessage: "Added test/foo.test.ts.",
     model: "claude-opus-4-5",
     effort: "high",
-    context: { usedTokens: 11_904, windowTokens: null },
+    context: {
+      usedTokens: 11_904,
+      windowTokens: null,
+      inputTokens: 11_904,
+      cacheReadTokens: 11_000,
+      outputTokens: 120,
+    },
   });
 });
 

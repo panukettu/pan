@@ -1,3 +1,4 @@
+import { EMPTY_DRAFT, savedDrafts, type SavedDraft } from "../shared/drafts.ts";
 import {
   descendantsOf,
   groupMatches,
@@ -62,7 +63,7 @@ export interface History {
   /** the recalled line; lines.length while editing a new one */
   at: number;
   /** the unsent text, kept while older lines are recalled */
-  draft: string;
+  draft: SavedDraft;
 }
 
 /** An /ask answer, shown until dismissed, kept as a session or opened. */
@@ -80,7 +81,7 @@ export interface Trail {
 
 /** Pending review of a handyman-enhanced composer draft. */
 export interface EnhancedDraft {
-  original: string;
+  original: SavedDraft;
 }
 
 /** One row in the visible session tree, with depth and ancestor continuation flags for connectors. */
@@ -168,13 +169,13 @@ export interface TuiState {
   settings: SettingsPanel | null;
   files: FilesPanel | null;
   /** the composer's text */
-  draft: string;
+  draft: SavedDraft;
   /** /ask answers above the composer, oldest first */
   answers: Answer[];
-  /** image files the next message, new session or ask carries */
-  images: string[];
-  /** what was left unsent in the composer, per session */
-  drafts: Map<string, string>;
+  drafts: Map<string, SavedDraft>;
+  mentions: string[];
+  filesEnabled: boolean;
+  latencyMs: number | null;
   /** the usage panel, else its summary in the status line */
   usageView: UsageView;
   history: History;
@@ -195,9 +196,9 @@ export interface TuiState {
   amphetamine: AmphetamineState;
   panchestrator: PanchestratorConfig;
   /** unsent text kept for opt+p panchestrator mode */
-  orchestrateDraft: string;
+  orchestrateDraft: SavedDraft;
   /** unsent text kept while opt+p is open when no single session owns the draft (marked / none) */
-  unownedDraft: string;
+  unownedDraft: SavedDraft;
   orchestrateProfile: string | null;
   orchestrateAllowedProfiles: string[] | null;
   orchestratePick: number | null;
@@ -222,6 +223,7 @@ export interface TuiState {
 
 /** What the TUI keeps between runs in `tui.json`. */
 export interface TuiStore {
+  drafts?: Record<string, SavedDraft>;
   categorized: boolean;
   categories: Record<string, string>;
   categoryColors: Record<string, string>;
@@ -259,10 +261,12 @@ function initialCollections() {
     expanded: new Set<string>(),
     expandedParents: new Set<string>(),
     turns: new Map<string, number>(),
-    drafts: new Map<string, string>(),
+    mentions: [],
+    filesEnabled: false,
+    latencyMs: null,
     unconfirmed: new Set<string>(),
-    orchestrateDraft: "",
-    unownedDraft: "",
+    orchestrateDraft: EMPTY_DRAFT,
+    unownedDraft: EMPTY_DRAFT,
     orchestrateProfile: null,
     orchestrateAllowedProfiles: null,
     orchestratePick: null,
@@ -293,11 +297,10 @@ export function initialState({
     notice: "",
     output: null,
     settings: null,
-    draft: "",
+    draft: EMPTY_DRAFT,
     answers: [],
-    images: [],
     usageView: "panel",
-    history: { lines: [], at: 0, draft: "" },
+    history: { lines: [], at: 0, draft: EMPTY_DRAFT },
     search: null,
     timelinePanel: null,
     trail: { ids: [], at: -1 },
@@ -319,6 +322,7 @@ function fromStore(store: TuiStore) {
     isCategoryColor(color) && names.has(name) ? [[name, color] as const] : [],
   );
   return {
+    drafts: new Map(Object.entries(store.drafts ?? {})),
     categories: new Map(Object.entries(store.categories)),
     categorized: store.categorized,
     categoryColors: new Map(colors),
@@ -326,7 +330,14 @@ function fromStore(store: TuiStore) {
 }
 
 export function storeOf(state: TuiState): TuiStore {
+  const snapshot = new Map(state.drafts);
+  const owner = draftOwner(state);
+  if (owner && state.focus !== "orchestrate") {
+    storeDraft(snapshot, owner, unsentDraft(state.history, state.draft));
+  }
+  const drafts = savedDrafts(Object.fromEntries(snapshot));
   return {
+    ...(Object.keys(drafts).length && { drafts }),
     categorized: state.categorized,
     categories: Object.fromEntries(state.categories),
     categoryColors: Object.fromEntries(state.categoryColors),
@@ -1177,18 +1188,18 @@ export function toggleGroupMarks(state: TuiState, group: Group) {
  * Selects `id`: keeps the composer's `text` for the session left and returns the draft kept for `id`. Text written
  * with no listed session selected, to the marked sessions, or to the session selected again stays in the composer.
  */
-export function selectDraft(state: TuiState, text: string, id: string | null) {
+export function selectDraft(state: TuiState, id: string | null) {
   if (id === state.selected || state.focus === "orchestrate") {
     state.selected = id;
-    return text;
+    return state.draft;
   }
-  const unsent = unsentText(state.history, text);
+  const unsent = unsentDraft(state.history, state.draft);
   const owner = draftOwner(state);
   state.selected = id;
   resetHistory(state.history);
-  const kept = (id && state.drafts.get(id)) ?? "";
+  const kept = (id && state.drafts.get(id)) ?? EMPTY_DRAFT;
   if (owner === null) {
-    return unsent || kept;
+    return unsent.text ? unsent : kept;
   }
   storeDraft(state.drafts, owner, unsent);
   return kept;
@@ -1196,14 +1207,13 @@ export function selectDraft(state: TuiState, text: string, id: string | null) {
 
 function resetHistory(history: History) {
   history.at = history.lines.length;
-  history.draft = "";
+  history.draft = EMPTY_DRAFT;
 }
 
-function storeDraft(drafts: Map<string, string>, id: string, text: string) {
-  if (text) {
-    drafts.set(id, text);
-  } else {
-    drafts.delete(id);
+function storeDraft(drafts: Map<string, SavedDraft>, id: string, draft: SavedDraft) {
+  drafts.delete(id);
+  if (draft.text) {
+    drafts.set(id, draft);
   }
 }
 
@@ -1216,7 +1226,7 @@ export function draftOwner(state: TuiState) {
 
 function restoreNonOrchestrate(state: TuiState, owner: string | null) {
   if (owner) {
-    return state.drafts.get(owner) ?? "";
+    return state.drafts.get(owner) ?? EMPTY_DRAFT;
   }
   return takeUnownedDraft(state);
 }
@@ -1224,13 +1234,13 @@ function restoreNonOrchestrate(state: TuiState, owner: string | null) {
 /** The text stashed from the composer when `orchestrate` was entered with sessions marked; cleared once taken. */
 export function takeUnownedDraft(state: TuiState) {
   const restored = state.unownedDraft;
-  state.unownedDraft = "";
+  state.unownedDraft = EMPTY_DRAFT;
   return restored;
 }
 
 /** Stash/restore composer text when entering or leaving `orchestrate` focus. */
-export function swapOrchestrateDraft(state: TuiState, text: string, entering: boolean): string {
-  const unsent = unsentText(state.history, text);
+export function swapOrchestrateDraft(state: TuiState, entering: boolean) {
+  const unsent = unsentDraft(state.history, state.draft);
   resetHistory(state.history);
   const owner = draftOwner(state);
   if (!entering) {
@@ -1246,9 +1256,9 @@ export function swapOrchestrateDraft(state: TuiState, text: string, entering: bo
 }
 
 /** The composer's text, or the text a recalled sent line stands in for. */
-function unsentText(history: History, text: string) {
-  const recalled = history.at < history.lines.length && text === history.lines[history.at];
-  return recalled ? history.draft : text;
+function unsentDraft(history: History, draft: SavedDraft) {
+  const recalled = history.at < history.lines.length && draft.text === history.lines[history.at];
+  return recalled ? history.draft : draft;
 }
 
 /** Keep a sent line for recall; a repeat of the last one is kept once. */
@@ -1257,18 +1267,19 @@ export function remember(history: History, line: string) {
     history.lines.push(line);
   }
   history.at = history.lines.length;
-  history.draft = "";
+  history.draft = EMPTY_DRAFT;
 }
 
 /** Accept a search result, keeping any edits as the draft after the newest entry. */
-export function recallMatch(history: History, current: string, index: number) {
-  history.draft = unsentText(history, current);
+export function recallMatch(history: History, current: SavedDraft, index: number) {
+  history.draft = unsentDraft(history, current);
   history.at = index;
-  return history.lines[index] ?? history.draft;
+  const text = history.lines[index];
+  return text === undefined ? history.draft : { text, attachments: [] };
 }
 
 /** The composer text `delta` lines away in the history (past the newest: the unsent draft); null at either end. */
-export function recall(history: History, current: string, delta: number) {
+export function recall(history: History, current: SavedDraft, delta: number) {
   const at = Math.max(0, Math.min(history.lines.length, history.at + delta));
   if (at === history.at) {
     return null;

@@ -6,6 +6,7 @@ import {
   PROVIDER_COLOR,
   STATE_MARK,
   contextPercent,
+  footerStats,
   homed,
   modelName,
   twoDigits,
@@ -195,7 +196,7 @@ function newOutput(state: TuiState) {
   const key = state.bindings.hint("thread.latest");
   return key ? `↓ new output · ${key}` : "↓ new output";
 }
-const INFO_RANK = { folder: 1, git: 2, upstream: 6 } as const;
+const INFO_RANK = { folder: 1, git: 3, upstream: 6 } as const;
 
 /** A folder and its branch, dropped from the branch's end on a narrow line. */
 function placeSegments(state: TuiState, cwd: string, git: GitInfo | null): Segment[] {
@@ -561,11 +562,22 @@ export function alertSegments(state: TuiState): Segment[] {
   ];
 }
 
+const STAT_RANK = { context: 4, cache: 7, cost: 8, latency: 6 };
+
+export function telemetrySegments(state: TuiState): Segment[] {
+  const session = state.focus === "orchestrate" ? undefined : targetSession(state);
+  return footerStats(session?.context ?? null, state.latencyMs).map(({ text, kind }) => ({
+    chunks: [TONE.subtle.fg(text)],
+    rank: STAT_RANK[kind],
+  }));
+}
+
 function statusSegments(state: TuiState): Segment[] {
   return [
     { chunks: permChunks(shownPermissions(state)), rank: RANK.perm },
     ...alertSegments(state),
     { chunks: sessionChunks(state), rank: RANK.session },
+    ...telemetrySegments(state),
   ];
 }
 

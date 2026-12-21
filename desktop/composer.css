@@ -556,3 +556,32 @@ main {
     margin-right: auto;
   }
 }
+.suggestions .name.trim {
+  max-width: 100%;
+}
+.compose .location {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.location .telemetry {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: max(11px, calc(var(--composer-size) - 4px));
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.telemetry [data-stat] {
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--tint);
+}
+.telemetry [data-stat="context"] {
+  color: var(--mint);
+}
+@container (max-width: 540px) {
+  .location .telemetry {
+    gap: 2px;
+  }
+}

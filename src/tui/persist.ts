@@ -23,7 +23,7 @@ let saving: Promise<void> = Promise.resolve();
 
 async function writeStore(home: string, text: string) {
   const aside = `${storePath(home)}.${process.pid}.tmp`;
-  await Bun.write(aside, text);
+  await Bun.write(aside, text, { createPath: true, mode: 0o600 });
   await rename(aside, storePath(home));
 }
 

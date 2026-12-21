@@ -209,6 +209,9 @@ test("recall and search history, attach images and review an enhanced prompt", a
     });
     const images = page.getByRole("list", { name: "attachments" });
     await images.getByText("shot.png").waitFor();
+    const saved = await page.evaluate(() => localStorage.getItem("pan.drafts.local"));
+    expect(saved).toContain("shot.png");
+    expect(saved).not.toContain("base64");
     await box.evaluate((node) => {
       const data = new DataTransfer();
       data.setData("text/plain", "/Users/me/Desktop/board.jpg");
@@ -217,7 +220,9 @@ test("recall and search history, attach images and review an enhanced prompt", a
       );
     });
     await images.getByText("board.jpg").waitFor();
-    expect(await box.inputValue()).toBe("");
+    expect(await box.inputValue()).toBe("[Image #1: shot.png] [Image #2: board.jpg]");
+    await images.getByRole("button", { name: "remove shot.png" }).click();
+    expect(await box.inputValue()).toBe("[Image #2: board.jpg]");
     await page.getByLabel("attach image").setInputFiles({
       name: "pick.webp",
       mimeType: "image/webp",
@@ -442,5 +447,65 @@ test("a slow catalog keeps the launch picker open and reconciles the stored choi
     expect(await tune.evaluate((node) => node.matches(":popover-open"))).toBe(true);
     expect(await tune.getAttribute("data-closed")).toBeNull();
     await trigger.getByText("fake-opus", { exact: true }).waitFor();
+  });
+}, 15000);
+
+async function completeMentions(page: Page) {
+  const box = input(page);
+  await box.fill("read @des next");
+  for (let i = 0; i < 5; i += 1) {
+    await box.press("ArrowLeft");
+  }
+  await page.getByRole("option", { name: /desk.ts/ }).click();
+  expect(await box.inputValue()).toBe("read @src/desk.ts next");
+  await box.press("X");
+  expect(await box.inputValue()).toBe("read @src/desk.ts Xnext");
+  await box.fill("read @des");
+  await page.getByRole("option", { name: /desk.ts/ }).waitFor();
+  await box.press("Enter");
+  expect(await box.inputValue()).toBe("read @src/desk.ts ");
+  await box.fill("read @des");
+  await page.getByRole("option", { name: /desk.ts/ }).waitFor();
+  await box.press("Tab");
+  expect(await box.inputValue()).toBe("read @src/desk.ts ");
+}
+
+test("mentions use the selected folder and draft tokens survive a reload", async () => {
+  await withDesk(async (page, pan) => {
+    const cwd = `${pan.config.home}/project`;
+    await Bun.write(`${cwd}/src/desk.ts`, "");
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd }).exitCode).toBe(0);
+    await enter(page, `/cd ${cwd}`);
+    await page
+      .locator(".compose .path")
+      .getByText(/project$/u)
+      .first()
+      .waitFor();
+    await enter(page, "FAST first");
+    await page.getByText("codex heard: FAST first").waitFor();
+    const box = input(page);
+    await completeMentions(page);
+    await box.evaluate((node) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "/tmp/script.ts");
+      node.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await page.getByText("script.ts", { exact: true }).waitFor();
+    await page.reload();
+    await page.locator("aside .row").first().click();
+    await page.getByText("script.ts", { exact: true }).waitFor();
+    expect(await box.inputValue()).toBe("read @src/desk.ts [File #1: script.ts]");
+    await box.press("Enter");
+    await page.getByText("codex heard: read @src/desk.ts /tmp/script.ts").waitFor();
+    await page
+      .locator(".location")
+      .getByText(/ctx .*900/)
+      .waitFor();
+    await page
+      .locator(".location")
+      .getByText(/^\d+ms$/)
+      .waitFor();
   });
 }, 15000);

@@ -8,6 +8,7 @@ import type {
   StartAgent,
   StartRequest,
 } from "../src/client/client.ts";
+import type { SavedDraft } from "../src/shared/drafts.ts";
 import type { Workspace } from "./desk.ts";
 
 /** What the host shell gives the composer: git status, the start folder and a native folder picker. */
@@ -17,19 +18,7 @@ export interface Project {
   folder: (path: string) => Promise<string>;
 }
 
-/** An attached image: the path the host reads, and a preview when the browser has its bytes. */
-export interface Picture {
-  path: string;
-  name: string;
-  preview: string;
-}
-
-export interface DraftEntry {
-  text: string;
-  images: Picture[];
-}
-
-export type Edit = (change: (entry: DraftEntry) => DraftEntry, key?: string) => void;
+export type Edit = (change: (entry: SavedDraft) => SavedDraft, key?: string) => void;
 
 /** One suggestion row; `value` is the draft after picking it. */
 export interface Suggestion {
@@ -39,6 +28,7 @@ export interface Suggestion {
   about: string;
   value: string;
   session: boolean;
+  cursor?: number;
 }
 
 /** What the target offers the composer. */
@@ -66,11 +56,11 @@ export interface Route {
 
 export interface Recall {
   index: number;
-  stash: string;
+  stash: SavedDraft;
 }
 
 export interface Enhance {
-  original: string;
+  original: SavedDraft;
   pending: boolean;
 }
 
@@ -81,8 +71,8 @@ export interface Highlight {
 
 /** What lives across sessions: drafts, history, launch choices. */
 export interface Store {
-  drafts: Record<string, DraftEntry>;
-  edit: (key: string, change: (entry: DraftEntry) => DraftEntry) => void;
+  drafts: Record<string, SavedDraft>;
+  edit: (key: string, change: (entry: SavedDraft) => SavedDraft) => void;
   lines: string[];
   remember: (text: string) => void;
   agents: StartAgent[] | null;
@@ -101,9 +91,10 @@ export interface Composer {
   project: Project;
   store: Store;
   key: string;
-  entry: DraftEntry;
+  entry: SavedDraft;
   edit: Edit;
-  setText: (text: string) => void;
+  setText: (text: string, cursor?: number) => void;
+  setCursor: (cursor: number) => void;
   permissions: PermissionMode;
   agents: StartAgent[];
   cwd: string;

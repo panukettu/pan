@@ -90,6 +90,20 @@ async function raceAnswers(sessionId: string, promptId: string) {
 }
 
 describe("host defaults and paths over the websocket API", () => {
+  test("host file completion and round-trip timing work over WebSocket", async () => {
+    const project = path.join(home, "mentions");
+    await Bun.write(path.join(project, "source.ts"), "");
+    expect(Bun.spawnSync(["git", "init", "-q"], { cwd: project }).exitCode).toBe(0);
+    expect(await client.listFiles(project)).toEqual(["source.ts"]);
+    expect(client.latencyMs()).toBeGreaterThanOrEqual(0);
+    const response = await fetch(`http://127.0.0.1:${server.port}/rpc/listFiles`, {
+      method: "POST",
+      body: JSON.stringify([project]),
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    });
+    expect(await response.json()).toMatchObject({ result: ["source.ts"] });
+  });
+
   test("reports the host account and session defaults", async () => {
     expect(await client.hostInfo()).toMatchObject({
       protocol: 1,

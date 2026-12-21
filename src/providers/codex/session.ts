@@ -466,7 +466,14 @@ export class CodexSession implements Handle {
 
   /** `last` is the latest request: its input is what the context holds now; `total` sums every request. */
   private onTokenUsage(usage: ThreadTokenUsage) {
-    const context = { usedTokens: usage.last.inputTokens, windowTokens: usage.modelContextWindow };
+    const { inputTokens, cachedInputTokens, outputTokens } = usage.last;
+    const context = {
+      usedTokens: inputTokens,
+      windowTokens: usage.modelContextWindow,
+      inputTokens,
+      ...(typeof cachedInputTokens === "number" && { cacheReadTokens: cachedInputTokens }),
+      ...(typeof outputTokens === "number" && { outputTokens }),
+    };
     this.sink({ type: "meta", context });
   }
 

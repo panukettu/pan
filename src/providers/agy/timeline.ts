@@ -153,7 +153,13 @@ export class AcpTimeline {
       }
     }
     if (update.sessionUpdate === "usage_update") {
-      this.sink({ type: "meta", context: { usedTokens: update.used, windowTokens: update.size } });
+      const { used, size, cost } = update;
+      const context = {
+        usedTokens: used,
+        windowTokens: size,
+        ...(cost?.currency === "USD" && { costUsd: cost.amount }),
+      };
+      this.sink({ type: "meta", context });
     }
   }
 

@@ -72,6 +72,11 @@ export interface SessionModel {
 /** How full a session's context window is, as its provider last reported it. */
 export interface ContextUse {
   usedTokens: number;
+  /** Total prompt tokens including cache reads and writes. */
+  inputTokens?: number;
+  cacheReadTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
   /** the model's window; null when the provider doesn't report it */
   windowTokens: number | null;
 }
@@ -530,6 +535,7 @@ export interface RemoteHost {
 export interface PanApi {
   hostInfo: () => Promise<HostInfo>;
   resolveDir: (req: ResolveDirRequest) => Promise<string>;
+  listFiles: (cwd: string) => Promise<string[]>;
   listFolder: (req: FolderRequest) => Promise<FolderEntry[]>;
   fileChanges: (cwd: string) => Promise<FileChange[] | null>;
   previewFile: (req: PreviewRequest) => Promise<string>;
@@ -631,6 +637,7 @@ export interface ClassifyResult {
 export type Listener = (event: PanEvent) => void;
 
 export interface PanClient extends PanApi {
+  latencyMs: () => number | null;
   disconnect?: (reason?: string) => void;
   reconnect?: () => void;
   subscribe: (listener: Listener) => () => void;

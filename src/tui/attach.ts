@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 
+import { addAttachment, type SavedDraft } from "../shared/drafts.ts";
 import { imageType } from "../shared/images.ts";
 
 /** A pasted word: a backslash-escaped character, a quoted run, or anything but whitespace, quotes and backslashes. */
@@ -14,14 +15,18 @@ function unquoted(word: string) {
   );
 }
 
-/**
- * The images a paste names, as a terminal types files dropped on it: absolute paths, spaces escaped or quoted;
- * null when the paste is anything else.
- */
-export function pastedImages(text: string): string[] | null {
+export function pastedPaths(text: string): string[] | null {
   const paths = (text.trim().match(WORD) ?? []).map(unquoted);
-  const images = paths.length > 0 && paths.every((p) => p.startsWith("/") && imageType(p));
-  return images ? paths : null;
+  return paths.length && paths.every((p) => /^\/(?:[^/]+\/|[^/]+\.)/u.test(p)) ? paths : null;
+}
+
+export function attachPaths(draft: SavedDraft, paths: string[]) {
+  let next = draft;
+  for (const path of paths) {
+    const kind = imageType(path) ? "image" : "file";
+    next = addAttachment(next, { kind, name: nodePath.basename(path), path });
+  }
+  return next;
 }
 
 /** As AppleScript: the clipboard's image as PNG into the file named by the first argument. */

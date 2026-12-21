@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { userInfo } from "node:os";
 
+import { prepareSend } from "../shared/drafts.ts";
 import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { filterChange } from "../shared/filter.ts";
 import { amphetamineSetup } from "../shared/format.ts";
@@ -115,7 +116,7 @@ const labels: Record<Command, string> = {
   "prompt.selectAll": "select the whole draft",
   "prompt.copy": "copy selected text again (drag copies on release)",
   "prompt.enhance": "enhance the draft with handyman",
-  "prompt.attach": "attach clipboard image (drop files to attach, backspace removes)",
+  "prompt.attach": "attach clipboard image (delete a token to remove its attachment)",
   "prompt.chestrator": "toggle panchestrator launch mode",
   "prompt.accept": "allow, keep the enhanced draft or dismiss the answer or shell output",
   "prompt.deny": "deny or undo draft enhancement",
@@ -168,6 +169,7 @@ function help({ bindings }: TuiState) {
     helpRow("enter  alt+enter", "send to selection or marks, insert a new line"),
     helpRow("esc  ←  tab", "back to the list (← and tab in an empty composer)"),
     helpRow("↑ ↓", "recall sent lines on the first or last line"),
+    helpRow("@  tab", "mention a file in the composer folder (tab completes and cycles)"),
     helpRow("/  //  tab", "commands, session commands only, complete"),
     helpRow("!command", "run a shell command on the host (esc cancels)"),
     helpRow("/1 /2 …", "pick a prompt option"),
@@ -215,7 +217,6 @@ const startCmd: Handler = async (client, state, arg) => {
     permissions: state.permissions,
     ...images,
   });
-  detach(state, images);
   state.marked = new Set(result.sessions.length > 1 ? result.sessions.map((s) => s.id) : []);
   return {
     notice: startNotice(result),
@@ -237,7 +238,6 @@ function launchPermissions(state: TuiState) {
 }
 
 function registerOrchestrator(state: TuiState, session: SessionInfo) {
-  state.images = [];
   state.marked.clear();
   state.expandedParents.add(session.id);
   applyEvent(state, { type: "session", session });
@@ -304,14 +304,13 @@ const askCmd: Handler = async (client, state, arg) => {
     throw new Error(usage("ask"));
   }
   state.notice = "asking…";
+  const images = attached(state);
   const known = await client.profiles();
   const profiles = new Set(known.map((p) => p.id));
-  const images = attached(state);
   const requests = askRequests(profiles, arg, state.cwd).map((req) => ({ ...req, ...images }));
   const answers = await Promise.all(
     requests.map(async (req) => ({ question: req.text, result: await client.ask(req) })),
   );
-  detach(state, images);
   state.answers.push(...answers);
   return {};
 };
@@ -699,15 +698,9 @@ function nothingWaiting(state: TuiState) {
   return `nothing waiting here · ${others} other session${others > 1 ? "s" : ""} waiting${hint}`;
 }
 
-/** The attached images, for a request; `detach` drops them once it succeeds. */
-function attached(state: TuiState): { images?: string[] } {
-  return state.images.length > 0 ? { images: [...state.images] } : {};
-}
-
-/** Drops the images a request carried; one attached while it was in flight stays. */
-function detach(state: TuiState, sent: { images?: string[] }) {
-  const gone = new Set(sent.images);
-  state.images = state.images.filter((path) => !gone.has(path));
+function attached(state: TuiState) {
+  const { images } = prepareSend(state.draft);
+  return images.length ? { images } : {};
 }
 
 /** Commands that change nothing on the host: they run while it is lost. */
@@ -762,7 +755,6 @@ async function sendPlain(client: PanClient, state: TuiState, text: string): Prom
   }
   const images = attached(state);
   await client.send({ ids, text, ...images });
-  detach(state, images);
   return { notice: ids.length > 1 ? `sent to ${ids.length} sessions` : "" };
 }
 
@@ -771,14 +763,15 @@ export async function runComposer(
   state: TuiState,
   text: string,
 ): Promise<CommandResult> {
+  const prepared = prepareSend({ ...state.draft, text }).text.trim();
   const answer = /^\/(?<n>\d+)$/u.exec(text)?.groups?.["n"];
   if (answer) {
     return answerPrompt(client, state, (options) => options[Number(answer) - 1]?.id);
   }
   if (!text.startsWith("/")) {
-    return sendPlain(client, state, text);
+    return sendPlain(client, state, prepared);
   }
-  return runSlash(client, state, text);
+  return runSlash(client, state, prepared);
 }
 
 /** pan's command, else the selected session's (`//name`: always the session's). */

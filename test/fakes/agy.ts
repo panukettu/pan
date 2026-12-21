@@ -124,7 +124,12 @@ async function reply(client: AgentContext, sessionId: string, text: string) {
 async function say(client: AgentContext, sessionId: string, text: string) {
   await client.notify("session/update", {
     sessionId,
-    update: { sessionUpdate: "usage_update", used: 42_000, size: 1_000_000 },
+    update: {
+      sessionUpdate: "usage_update",
+      used: 42_000,
+      size: 1_000_000,
+      cost: { currency: "USD", amount: 0.23 },
+    },
   });
   const half = Math.ceil(text.length / 2);
   for (const part of [text.slice(0, half), text.slice(half)]) {

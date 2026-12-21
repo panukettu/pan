@@ -26,13 +26,14 @@ test("ask several agents, discard one reply, keep another and open a default ans
     await page.getByRole("heading", { name: "new session" }).waitFor();
     const ask = pan.ask.bind(pan);
     pan.ask = async (input) => ask({ ...input, text: `${input.text} ${input.images?.join(",")}` });
+    await page.getByRole("textbox", { name: "message", exact: true }).fill("/ask winter greens");
     await page.getByLabel("attach image").setInputFiles({
       name: "mint.png",
       mimeType: "image/png",
       buffer: Buffer.from([137, 80, 78, 71]),
     });
     await page.getByRole("list", { name: "attachments" }).waitFor();
-    await enter(page, "/ask winter greens");
+    await page.getByRole("textbox", { name: "message", exact: true }).press("Enter");
     await page.getByRole("list", { name: "attachments" }).waitFor({ state: "hidden" });
     await results.getByText("open", { exact: true }).click();
     await results.waitFor({ state: "hidden" });

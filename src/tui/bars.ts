@@ -1,5 +1,3 @@
-import nodePath from "node:path";
-
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { cells, clipCells, wrapCells } from "../native/cells.ts";
@@ -392,11 +390,11 @@ function heldBlock(state: TuiState, width: number, rows: number): Row[] {
  */
 function slashRows(state: TuiState, width: number): Row[] {
   const offer = sessionOffer(state);
-  const choices = choiceMatches(state.draft, offer).map((c): Row => [
+  const choices = choiceMatches(state.draft.text, offer).map((c): Row => [
     TONE.accent.fg(bold(c.value)),
     TONE.subtle.fg(c.about && ` ${c.about}`),
   ]);
-  const matches = slashMatches(state.draft, offer);
+  const matches = slashMatches(state.draft.text, offer);
   const about = matches.length === 1;
   const commands = matches.map((m): Row => [
     (m.session ? TONE.cyan : TONE.accent).fg(bold(`/${m.name}`)),
@@ -404,20 +402,9 @@ function slashRows(state: TuiState, width: number): Row[] {
     TONE.subtle.fg(about ? ` — ${m.about}` : ""),
   ]);
   const entries = choices.length > 0 ? choices : commands;
-  const completes = completeSlash(state.draft, offer) !== null;
+  const completes = completeSlash(state.draft.text, offer) !== null;
   const tab = completes ? [[TONE.subtle.fg("tab completes")]] : [];
   return entries.length > 0 ? wrap([...entries, ...tab], width) : [];
-}
-
-const IMAGE_KEYS = "   ⌫ drops the last";
-
-/** The images the next message carries, by file name. */
-function imageRows(state: TuiState, width: number): Row[] {
-  if (state.images.length === 0) {
-    return [];
-  }
-  const names = state.images.map((p) => `▣ ${nodePath.basename(p)}`).join(GAP);
-  return [[TONE.cyan.fg(clipCells(names, width - cells(IMAGE_KEYS))), TONE.subtle.fg(IMAGE_KEYS)]];
 }
 
 function elsewhereRows(state: TuiState, width: number): Row[] {
@@ -526,14 +513,19 @@ function composerHints(state: TuiState, width: number, spare: number, active: nu
   if (state.focus === "orchestrate" && !active) {
     return [launchRow(state, width), workerRow(state, width)];
   }
-  return state.focus === "composer"
-    ? slashRows(state, width).slice(0, Math.max(0, spare - active))
-    : [];
+  if (state.focus !== "composer") {
+    return [];
+  }
+  const limit = Math.max(0, spare - active);
+  if (state.mentions.length) {
+    const paths = state.mentions.map((name): Row => [TONE.cyan.fg(clipCells(`@${name}`, width))]);
+    return wrap([...paths, [TONE.subtle.fg("tab completes")]], width).slice(0, limit);
+  }
+  return slashRows(state, width).slice(0, limit);
 }
 
 export function promptBar(state: TuiState, room: BarRoom) {
-  // right above the composer: who else waits, then what the next message carries
-  const foot = [...elsewhereRows(state, room.width), ...imageRows(state, room.width)];
+  const foot = elsewhereRows(state, room.width);
   const rows = room.rows - foot.length;
   const enhance = enhanceBlock(state, room.width);
   const prompt = enhance.length > 0 ? [] : promptBlock(state, room.width, rows);

@@ -18,6 +18,7 @@ interface Block {
 /** The prompt side of a Messages API usage block: what one request put in the context window. */
 export interface PromptUsage {
   input_tokens: number;
+  output_tokens?: number;
   cache_creation_input_tokens: number | null;
   cache_read_input_tokens: number | null;
 }
@@ -58,12 +59,20 @@ export function parseLines(text: string): Line[] {
   return lines;
 }
 
-export function promptTokens(usage: PromptUsage) {
-  return (
+export function promptContext(usage: PromptUsage, windowTokens: number | null) {
+  const inputTokens =
     usage.input_tokens +
     (usage.cache_creation_input_tokens ?? 0) +
-    (usage.cache_read_input_tokens ?? 0)
-  );
+    (usage.cache_read_input_tokens ?? 0);
+  return {
+    usedTokens: inputTokens,
+    windowTokens,
+    inputTokens,
+    ...(typeof usage.cache_read_input_tokens === "number" && {
+      cacheReadTokens: usage.cache_read_input_tokens,
+    }),
+    ...(typeof usage.output_tokens === "number" && { outputTokens: usage.output_tokens }),
+  };
 }
 
 export function resultText(content: unknown): string {

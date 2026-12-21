@@ -114,6 +114,7 @@ function say(text: string, sidechain: Json[] = []) {
     is_error: false,
     result: text,
     modelUsage: MODEL_USAGE,
+    total_cost_usd: 0.14,
   });
 }
 

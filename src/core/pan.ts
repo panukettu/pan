@@ -82,7 +82,7 @@ import {
   scrubbedPrefixes,
   withHostSettings,
 } from "./config.ts";
-import { fileChanges, listFolder, previewFile } from "./files.ts";
+import { fileChanges, listFiles, listFolder, previewFile } from "./files.ts";
 import { gitStatus } from "./git.ts";
 import {
   type AgyImageTarget,
@@ -697,6 +697,10 @@ function isInsideDir(dir: string, candidate: string) {
 interface ActiveShell {
   cancel: () => void;
   done: Promise<unknown>;
+}
+
+function inProcessLatency() {
+  return null;
 }
 
 /** The core service. Every UI talks to this, in-process or through the server. */
@@ -1473,6 +1477,8 @@ export class Pan implements PanClient {
     return state;
   }
 
+  readonly latencyMs = inProcessLatency;
+  readonly listFiles = listFiles;
   readonly listFolder = listFolder;
   readonly fileChanges = fileChanges;
   readonly previewFile = previewFile;

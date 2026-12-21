@@ -1,3 +1,6 @@
+import { useEffect, useMemo, useState } from "react";
+
+import { applyMention, fileMatches, mentionAt, MentionFiles } from "../src/shared/mentions.ts";
 import { isPermissionMode } from "../src/shared/modes.ts";
 import {
   ARGUMENT,
@@ -104,6 +107,75 @@ function profileRows(draft: string, offer: Offer) {
       value: `${head}${id}`,
       session: false,
     }));
+}
+
+interface FileList {
+  cwd: string;
+  paths: string[];
+}
+
+async function readFiles(
+  cache: MentionFiles,
+  desk: Workspace,
+  cwd: string,
+  show: (list: FileList) => void,
+) {
+  const paths = await cache.load(desk.api, cwd);
+  show({ cwd, paths });
+}
+
+function useFileList(desk: Workspace, query: string, text: string) {
+  const cache = useMemo(() => new MentionFiles(), []);
+  const [list, setList] = useState<FileList>({ cwd: "", paths: [] });
+  useEffect(() => {
+    let current = true;
+    if (query) {
+      void readFiles(cache, desk, query, (next) => {
+        if (current) {
+          setList(next);
+        }
+      });
+    }
+    return () => {
+      current = false;
+    };
+  }, [cache, desk, query, text]);
+  return query === list.cwd ? list.paths : [];
+}
+
+function mentionFolder(desk: Workspace, fallback: string) {
+  const { host, detail, connection } = desk.snapshot();
+  if (!host?.capabilities.includes("files") || connection !== "connected") {
+    return "";
+  }
+  return detail?.session.cwd ?? fallback;
+}
+
+export function useSuggestions(
+  desk: Workspace,
+  text: string,
+  cursor: number,
+  folder: string,
+  offer: Offer,
+) {
+  const mention = mentionAt(text, cursor);
+  const files = useFileList(desk, mention ? mentionFolder(desk, folder) : "", text);
+  if (!mention) {
+    return suggest(text, offer);
+  }
+  const matches = fileMatches(files, mention.prefix);
+  return matches.map((path): Suggestion => {
+    const next = applyMention(text, mention, path);
+    return {
+      key: `file:${path}`,
+      label: `@${path}`,
+      hint: "",
+      about: "",
+      value: next.text,
+      cursor: next.cursor,
+      session: false,
+    };
+  });
 }
 
 /** Suggestions for the draft: argument values, profile names, else command names. */

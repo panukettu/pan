@@ -1,7 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { EMPTY_DRAFT, removeAttachment, syncAttachments } from "../src/shared/drafts.ts";
 import { useAction } from "./actions.ts";
-import { EMPTY, useStore } from "./composer-draft.ts";
+import { useStore } from "./composer-draft.ts";
 import { Attachments, Glyph, HistorySearch, Review, Suggestions } from "./composer-extras.tsx";
 import { useGit } from "./composer-git.ts";
 import { Location } from "./composer-location.tsx";
@@ -16,10 +17,11 @@ import {
   isCommand,
   keyDown,
   paste,
+  pickSuggestion,
   running,
   submit,
 } from "./composer-logic.ts";
-import { SUGGESTIONS_ID, suggest } from "./composer-slash.ts";
+import { SUGGESTIONS_ID, useSuggestions } from "./composer-slash.ts";
 import { Agents, Mode, Recipients, SessionTune } from "./composer-tune.tsx";
 import type {
   Composer,
@@ -42,9 +44,8 @@ interface PaneProps extends Project {
   children: ReactNode;
 }
 
-const ACCEPT = "image/png,image/jpeg,image/gif,image/webp";
 const NOTICE_MS = 2600;
-const NO_RECALL: Recall = { index: -1, stash: "" };
+const NO_RECALL: Recall = { index: -1, stash: EMPTY_DRAFT };
 
 interface Panels {
   owner: { key: string };
@@ -54,6 +55,7 @@ interface Panels {
   tuning: string;
   highlight: Highlight;
   dismissed: string | null;
+  cursor: number | null;
   sending: boolean;
   notice: string;
 }
@@ -67,6 +69,7 @@ function initialPanels(key: string): Panels {
     tuning: "",
     highlight: { text: "", index: 0 },
     dismissed: null,
+    cursor: null,
     sending: false,
     notice: "",
   };
@@ -89,9 +92,8 @@ function usePanels(key: string) {
     },
     [owner],
   );
-  const setReview: Composer["setReview"] = (change) => {
+  const setReview: Composer["setReview"] = (change) =>
     update(({ review }) => ({ review: typeof change === "function" ? change(review) : change }));
-  };
   useEffect(() => {
     const timer = notice ? setTimeout(() => update({ notice: "" }), NOTICE_MS) : undefined;
     return () => clearTimeout(timer);
@@ -103,6 +105,7 @@ function usePanels(key: string) {
     setReview,
     setTuning: (tuning: string) => update({ tuning }),
     setHighlight: (highlight: Highlight) => update({ highlight }),
+    setCursor: (cursor: number) => update({ cursor }),
     dismiss: (dismissed: string) => update({ dismissed }),
     setSending: (sending: boolean) => update({ sending }),
     notify: (notice: string) => update({ notice }),
@@ -144,13 +147,21 @@ function useComposer(desk: Workspace, project: Project, store: Store): Composer 
   const refs = { model: useRef(null), file: useRef(null), input: useRef(null) };
   const key = desk.snapshot().selected;
   const panels = usePanels(key);
-  const entry = store.drafts[key] ?? EMPTY;
+  const entry = store.drafts[key] ?? EMPTY_DRAFT;
   const edit: Edit = (change, at = key) => store.edit(at, change);
-  const rows = panels.dismissed === entry.text ? [] : suggest(entry.text, offerOf(desk));
+  const settings = launch(desk, project, store);
+  const choices = useSuggestions(
+    desk,
+    entry.text,
+    panels.cursor ?? entry.text.length,
+    settings.cwd,
+    offerOf(desk),
+  );
+  const rows = panels.dismissed === entry.text ? [] : choices;
   const held = panels.highlight.text === entry.text ? panels.highlight.index : 0;
   return {
     ...panels,
-    ...launch(desk, project, store),
+    ...settings,
     desk,
     project,
     store,
@@ -160,7 +171,10 @@ function useComposer(desk: Workspace, project: Project, store: Store): Composer 
     rows,
     refs,
     active: Math.max(0, Math.min(held, rows.length - 1)),
-    setText: (text) => edit((current) => ({ ...current, text })),
+    setText: (text, cursor) => {
+      panels.setCursor(cursor ?? text.length);
+      edit((current) => syncAttachments(current, text));
+    },
   };
 }
 
@@ -189,10 +203,11 @@ function Input({ c }: { c: Composer }) {
       value={entry.text}
       readOnly={c.desk.sending()}
       onChange={(event) => {
-        c.setText(event.target.value);
+        c.setText(event.target.value, event.target.selectionStart);
         c.setRecall(NO_RECALL);
         c.setReview(null);
       }}
+      onSelect={(event) => c.setCursor(event.currentTarget.selectionStart)}
       onPaste={(event) => paste(c, event)}
       onKeyDown={(event) => keyDown(c, event)}
     />
@@ -202,14 +217,13 @@ function Input({ c }: { c: Composer }) {
 function Picker({ c }: { c: Composer }) {
   const { remote } = c.desk.snapshot();
   return (
-    <label className="tool" title={remote ? "images need a local host" : "attach image"}>
+    <label className="tool" title={remote ? "files need a local host" : "attach image or file"}>
       <Icon name="image" size={17} />
       <input
         ref={c.refs.file}
         type="file"
-        accept={ACCEPT}
         multiple
-        aria-label="attach image"
+        aria-label="attach image or file"
         disabled={Boolean(remote)}
         onChange={(event) => {
           const files = [...(event.target.files ?? [])];
@@ -306,21 +320,16 @@ function Command({ c }: { c: Composer }) {
 function TrayLine({ c }: { c: Composer }) {
   const { entry, notice } = c;
   const { marked } = c.desk.snapshot();
-  if (!entry.images.length && !marked.length && !notice) {
+  if (!entry.attachments.length && !marked.length && !notice) {
     return null;
   }
   return (
     <div className="tray-line">
       {marked.length > 0 && <Recipients key={c.key} desk={c.desk} />}
-      {entry.images.length > 0 && (
+      {entry.attachments.length > 0 && (
         <Attachments
-          images={entry.images}
-          onRemove={(image) =>
-            c.edit((current) => ({
-              ...current,
-              images: current.images.filter((picture) => picture.path !== image.path),
-            }))
-          }
+          items={entry.attachments}
+          onRemove={(item) => c.edit((current) => removeAttachment(current, item))}
         />
       )}
       <p className="notice" role="status">
@@ -356,7 +365,7 @@ function Tray({ c }: { c: Composer }) {
           rows={rows}
           active={active}
           onPick={(row) => {
-            c.setText(row.value);
+            pickSuggestion(c, row);
             focusComposer({ force: true });
           }}
         />
@@ -367,7 +376,7 @@ function Tray({ c }: { c: Composer }) {
           pending={review.pending}
           onKeep={() => c.setReview(null)}
           onRestore={() => {
-            c.setText(review.original);
+            c.edit(() => review.original);
             c.setReview(null);
           }}
         />
@@ -452,7 +461,7 @@ function Header({ c }: { c: Composer }) {
 
 /** The thread with its composer: launch choices or the session's settings above, the prompt below. */
 export function SessionPane({ desk, children, ...project }: PaneProps) {
-  const store = useStore();
+  const store = useStore(desk);
   const c = useComposer(desk, project, store);
   useAction((id) => action(c, id));
   const { selected, detail } = desk.snapshot();

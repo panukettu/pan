@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import type { DraftAttachment } from "../src/shared/drafts.ts";
 import { SUGGESTIONS_ID } from "./composer-slash.ts";
-import type { Picture, Suggestion } from "./composer-types.ts";
+import type { Suggestion } from "./composer-types.ts";
 import { Icon } from "./icons.tsx";
 
 const glyphs = {
@@ -59,7 +60,9 @@ export function Suggestions({ rows, active, onPick }: SuggestionsProps) {
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onPick(row)}
         >
-          <span className="name">{row.label}</span>
+          <span className="name trim" title={row.label}>
+            {row.label}
+          </span>
           {row.hint && <span className="usage">{row.hint}</span>}
           <span className="about trim">{row.about}</span>
           {row.session && <span className="tag">session</span>}
@@ -193,18 +196,18 @@ export function Review({ pending, onKeep, onRestore }: ReviewProps) {
 }
 
 interface AttachmentsProps {
-  images: Picture[];
-  onRemove: (image: Picture) => void;
+  items: DraftAttachment[];
+  onRemove: (item: DraftAttachment) => void;
 }
 
-export function Attachments({ images, onRemove }: AttachmentsProps) {
+export function Attachments({ items, onRemove }: AttachmentsProps) {
   return (
     <ul className="attachments" aria-label="attachments">
-      {images.map((image) => (
-        <li key={image.path} title={image.path}>
-          {image.preview ? <img src={image.preview} alt="" /> : <span aria-hidden="true">▣</span>}
-          <span className="trim">{image.name}</span>
-          <button type="button" aria-label={`remove ${image.name}`} onClick={() => onRemove(image)}>
+      {items.map((item) => (
+        <li key={item.path} title={item.path}>
+          {item.preview ? <img src={item.preview} alt="" /> : <span aria-hidden="true">▣</span>}
+          <span className="trim">{item.name}</span>
+          <button type="button" aria-label={`remove ${item.name}`} onClick={() => onRemove(item)}>
             <Icon name="close" size={12} />
           </button>
         </li>

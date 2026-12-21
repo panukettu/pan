@@ -38,6 +38,89 @@ async function git(cwd: string, args: string[], maxBuffer = LIMIT) {
   return stdout;
 }
 
+const MAX_PATHS = 2000;
+
+const SKIPPED = new Set([".git", "node_modules"]);
+
+interface FileWalk {
+  folders: string[];
+  paths: string[];
+}
+
+async function readFolder(cwd: string, folder: string, { folders, paths }: FileWalk) {
+  const entries = await readdir(path.join(cwd, folder), { withFileTypes: true });
+  for (const entry of entries) {
+    if (paths.length === MAX_PATHS) {
+      break;
+    }
+    const name = path.join(folder, entry.name);
+    if (entry.isFile()) {
+      paths.push(name);
+    } else if (entry.isDirectory() && !SKIPPED.has(entry.name) && folders.length < MAX_PATHS) {
+      folders.push(name);
+    }
+  }
+}
+
+async function walkFiles(cwd: string) {
+  const walk: FileWalk = { paths: [], folders: [""] };
+  for (const folder of walk.folders) {
+    await readFolder(cwd, folder, walk);
+    if (walk.paths.length === MAX_PATHS) {
+      break;
+    }
+  }
+  return walk.paths;
+}
+
+function collect(paths: Set<string>, entries: string[]) {
+  for (const entry of entries) {
+    paths.add(entry);
+    if (paths.size >= MAX_PATHS) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function gitFiles(cwd: string) {
+  const child = Bun.spawn(
+    [
+      "git",
+      "-c",
+      "core.fsmonitor=false",
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+    ],
+    {
+      cwd,
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 10_000,
+    },
+  );
+  const paths = new Set<string>();
+  const decoder = new TextDecoder();
+  let remainder = "";
+  for await (const chunk of child.stdout) {
+    const entries = (remainder + decoder.decode(chunk, { stream: true })).split("\0");
+    remainder = entries.pop() ?? "";
+    if (collect(paths, entries)) {
+      child.kill();
+      return [...paths];
+    }
+  }
+  return (await child.exited) === 0 ? [...paths] : null;
+}
+
+export async function listFiles(cwd: string): Promise<string[]> {
+  const files = Bun.which("git") ? await gitFiles(cwd) : null;
+  return (files ?? (await walkFiles(cwd))).toSorted();
+}
+
 function changes(entry: string, prefix: string): FileChange[] {
   const name = entry.slice(3);
   if (!name || !name.startsWith(prefix)) {

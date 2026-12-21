@@ -20,6 +20,7 @@ export { DeliveryUnknownError, NotSentError, PermanentConnectError } from "../sh
 export type * from "../types.ts";
 
 interface Pending {
+  started: number;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 }
@@ -29,6 +30,7 @@ type Reply = Extract<RpcResponse, { id: number }>;
 type StreamFrame = Exclude<RpcResponse, Reply | { hello: StreamHello }>;
 
 interface Socket {
+  latency: number | null;
   ws: WebSocket;
   endpoint: Endpoint;
   pending: Map<number, Pending>;
@@ -94,6 +96,7 @@ function openSocket(
       endpoint,
       pending: new Map(),
       nextId: 0,
+      latency: null,
       unlisten: new AbortController(),
       watchdog: undefined,
     };
@@ -106,6 +109,9 @@ function openSocket(
 function settle(socket: Socket, reply: Reply) {
   const waiter = socket.pending.get(reply.id);
   socket.pending.delete(reply.id);
+  if (waiter) {
+    socket.latency = Math.round(performance.now() - waiter.started);
+  }
   if ("error" in reply) {
     waiter?.reject(new Error(reply.error));
   } else {
@@ -367,7 +373,7 @@ async function call(conn: Caller, method: PanMethod, params: unknown[]) {
   socket.nextId += 1;
   const id = socket.nextId;
   return new Promise((resolve, reject) => {
-    socket.pending.set(id, { resolve, reject });
+    socket.pending.set(id, { resolve, reject, started: performance.now() });
     try {
       socket.ws.send(JSON.stringify({ id, method, params }));
     } catch (error) {
@@ -423,6 +429,7 @@ export async function connect(
   }
   return {
     ...apiFor(conn),
+    latencyMs: () => (conn.state === "open" ? conn.socket.latency : null),
     subscribe: (listener) => subscribe(conn, listener),
     disconnect: (reason) => disconnect(conn, reason),
     reconnect: () => reconnect(conn),

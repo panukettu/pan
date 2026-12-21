@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { loadConfig } from "../core/config.ts";
 import { saveConfig } from "../native/preferences.ts";
 import { connectRemote } from "../native/remote.ts";
@@ -45,6 +47,8 @@ function tuiPreferences(config: Config) {
 
 async function remoteTui(host: string, config: Config) {
   const { runTui } = await import("../tui/app.ts");
+  const { loadTuiStore, saveTuiStore } = await import("../tui/persist.ts");
+  const home = path.join(config.home, "remote", `host-${encodeURIComponent(host)}`);
   const client = await connectRemote(host);
   try {
     const { homeDir, username, permissions, panchestrator } = await remoteHostInfo(client, host);
@@ -55,8 +59,8 @@ async function remoteTui(host: string, config: Config) {
       panchestrator,
       ...tuiPreferences(config),
       saveConfig: async (patch) => saveConfig(config.home, laptopPatch(patch)),
-      store: { categorized: false, categories: {}, categoryColors: {} },
-      saveStore: async () => Promise.resolve(),
+      store: await loadTuiStore(home),
+      saveStore: async (store) => saveTuiStore(home, store),
     };
     await runTui(client, init, SELF);
   } finally {

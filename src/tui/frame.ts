@@ -23,6 +23,7 @@ import {
   stateSegments,
   targetSegment,
   targetSession,
+  telemetrySegments,
   titleWidth,
   whereSegments,
 } from "./lines.ts";
@@ -200,6 +201,7 @@ function rightOf(segments: Segment[]): Segment[] {
 function keySegments(state: TuiState, width: number): Segment[] {
   const notice = clipCells(state.notice, Math.floor(width / 2));
   return [
+    ...telemetrySegments(state),
     ...rightOf(alertSegments(state)),
     { chunks: [TONE.yellow.fg(notice)], rank: 0, right: true },
     ...hintSegments(state),

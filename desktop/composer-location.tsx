@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import type { GitInfo } from "../src/client/client.ts";
-import { homed } from "../src/shared/format.ts";
+import { homed, footerStats } from "../src/shared/format.ts";
 import type { Composer } from "./composer-types.ts";
 import { Icon } from "./icons.tsx";
 
@@ -163,6 +163,26 @@ function FolderButton({ c, path }: { c: Composer; path: string }) {
   );
 }
 
+function Telemetry({ c }: { c: Composer }) {
+  const { detail, connection, latencyMs } = c.desk.snapshot();
+  const stats = footerStats(
+    detail?.session.context ?? null,
+    connection === "connected" ? latencyMs : null,
+  );
+  if (!stats.length) {
+    return null;
+  }
+  return (
+    <span className="telemetry">
+      {stats.map(({ kind, text, title }) => (
+        <span key={kind} data-stat={kind} title={title}>
+          {text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 interface LocationProps {
   c: Composer;
   path: string;
@@ -181,12 +201,9 @@ export function Location({ c, path, editable, git }: LocationProps) {
           <FolderLabel c={c} path={path} />
         </span>
       )}
-      {git && (
-        <>
-          <Branch info={git} />
-          <Clock />
-        </>
-      )}
+      {git && <Branch info={git} />}
+      <Telemetry c={c} />
+      {git && <Clock />}
     </div>
   );
 }

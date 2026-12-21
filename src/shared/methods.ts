@@ -4,6 +4,7 @@ import { parseJson, wire } from "./wire.ts";
 const METHOD_SET = {
   hostInfo: true,
   resolveDir: true,
+  listFiles: true,
   listFolder: true,
   fileChanges: true,
   previewFile: true,

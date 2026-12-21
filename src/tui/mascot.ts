@@ -272,7 +272,7 @@ function endsWithQuestion(state: TuiState, session: SessionInfo): boolean {
 }
 
 function composerOverride(state: TuiState): MascotMood | null {
-  const draft = state.draft.trimStart();
+  const draft = state.draft.text.trimStart();
   if (ASK_OR_CONSULT_RE.test(draft)) {
     return "confused";
   }
@@ -326,7 +326,7 @@ function urgentMood(state: TuiState, mascot: MascotState): MascotMood | null {
   if (mascot.pendingCook) {
     return "cooking";
   }
-  return ANGRY_RE.test(state.draft) ? "angry" : null;
+  return ANGRY_RE.test(state.draft.text) ? "angry" : null;
 }
 
 function priorityMood(state: TuiState, mascot: MascotState, now: number): MoodTiming | null {
@@ -508,7 +508,7 @@ export function handleMascotEvent(
   } else if (event.type === "submitted") {
     mascot.pendingCook = false;
   } else if (event.type === "draft") {
-    onDraft(mascot, state.draft, event.typed, now);
+    onDraft(mascot, state.draft.text, event.typed, now);
   } else if (event.type === "pan") {
     handlePanEvent(mascot, state, event.event, now);
   }
