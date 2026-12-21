@@ -389,8 +389,8 @@ interface TranscriptView {
   sessions: readonly SessionInfo[];
   sessionIds: string;
   expanded: boolean;
-  /** the session's provider color on a mark that starts each assistant reply */
-  lead: TextChunk;
+  /** what starts each assistant reply's header: the bar and the profile, else a mark, in the provider's color */
+  lead: TextChunk[];
   /** the provider color again, left of each reply row; null without `assistantBorder` */
   bar: TextChunk | null;
   leadColor: string;
@@ -424,9 +424,9 @@ function timestamp(at: number, view: TranscriptView) {
 function assistantChunks(item: TextItem, view: TranscriptView): TextChunk[] {
   const time = timestamp(item.at, view);
   const tail = time ? ` ${time}` : "";
-  const rule = view.width - cells(view.lead.text) - cells(tail);
+  const rule = view.width - widthOf(view.lead) - cells(tail);
   return [
-    view.lead,
+    ...view.lead,
     TONE.faint.fg("─".repeat(Math.max(0, rule))),
     TONE.subtle.fg(tail),
     chunk(NL),
@@ -836,18 +836,30 @@ function selectedTranscript(state: TuiState, width: number) {
     : outputText({ text: categoryText(state, category) });
 }
 
+function providerPainted(text: string, provider: ProviderId | undefined) {
+  return provider ? painted(text, PROVIDER_COLOR[provider]) : chunk(text);
+}
+
+/** With a bar, the header reads like desktop's: the profile in bold, then the rule; without, a mark. */
+function replyLead(session: SessionInfo | undefined, bar: TextChunk | null, width: number) {
+  if (!bar || !session) {
+    return [providerPainted("● ", session?.provider)];
+  }
+  const name = clipCells(session.profile, Math.max(0, width - cells(bar.text) - 2));
+  return [bar, bold(providerPainted(name, session.provider)), chunk(" ")];
+}
+
 function transcriptView(state: TuiState, id: string, width: number): TranscriptView {
-  const provider = selectedSession(state)?.provider;
+  const session = selectedSession(state);
+  const provider = session?.provider;
   const leadColor = provider ? PROVIDER_COLOR[provider] : "";
-  const lead = provider ? painted("● ", PROVIDER_COLOR[provider]) : chunk("● ");
-  const color = provider ? painted(REPLY_BAR, PROVIDER_COLOR[provider]) : chunk(REPLY_BAR);
-  const bar = state.assistantBorder ? color : null;
+  const bar = state.assistantBorder ? providerPainted(REPLY_BAR, provider) : null;
   return {
     width,
     sessions: state.sessions,
     sessionIds: sessionIds(state),
     expanded: state.expanded.has(id),
-    lead,
+    lead: replyLead(session, bar, width),
     bar,
     leadColor,
     day: new Date().toDateString(),

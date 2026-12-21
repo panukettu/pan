@@ -2362,7 +2362,10 @@ describe("rapid move coalescing", () => {
     holdId = null;
     releaseHold();
 
-    await r.until((f) => /● ─+.*\n *▎ claude heard: FAST s4/u.test(f), "settled on s4 transcript");
+    await r.until(
+      (f) => /▎ claude ─+.*\n *▎ claude heard: FAST s4/u.test(f),
+      "settled on s4 transcript",
+    );
     expect(detailCalls).toEqual([s1, s4]);
     expect(gitCalls).toContain(d1);
     expect(gitCalls).toContain(d4);
@@ -2425,7 +2428,7 @@ describe("transcript", () => {
     });
     const frame = await r.until((f) => f.includes("hi there"), "the reply");
     expect(frame).toMatch(/▌ hello +08:03:05 {2}\n/u);
-    expect(frame).toMatch(/● ─+ 08:03:06 {2}\n +▎ hi there/u);
+    expect(frame).toMatch(/▎ \w+ ─+ 08:03:06 {2}\n +▎ hi there/u);
   });
 
   test("markdown without fences, a timed block per turn, thinking collapsed until e", async () => {
@@ -2446,7 +2449,7 @@ describe("transcript", () => {
     });
     const collapsed = await r.until((f) => f.includes("• lex chunks spec"), "the reply");
     expect(collapsed).toMatch(/▌ stream the parser +14:05:07 /u);
-    expect(collapsed).toMatch(/● ─+ 14:05:19 *\n *▎ Plan/u);
+    expect(collapsed).toMatch(/▎ \w+ ─+ 14:05:19 *\n *▎ Plan/u);
     expect(collapsed).toContain("thinking · Planning step step");
     expect(collapsed).not.toContain("TAIL");
     expect(collapsed).toContain("╭ ts");
@@ -3101,7 +3104,7 @@ async function pickSetting(r: Rig, downs: number, shown: string) {
 test("/settings assistantBorder takes the bar off replies and saves the choice", async () => {
   const items: Item[] = [{ id: "a", kind: "assistant", text: "hi there", at: 0 }];
   const r = await rig(100, { height: 34, items });
-  await r.until((f) => f.includes("▎ hi there"), "the reply's bar");
+  await r.until((f) => /▎ codex ─+.*\n *▎ hi there/u.test(f), "the reply's bar under its profile");
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
@@ -3109,7 +3112,10 @@ test("/settings assistantBorder takes the bar off replies and saves the choice",
   await pickSetting(r, 3, "false");
   expect(r.patches).toEqual([{ assistantBorder: false }]);
   r.t.mockInput.pressEscape();
-  await r.until((f) => f.includes("hi there") && !f.includes("▎"), "the reply without its bar");
+  await r.until(
+    (f) => /● ─+.*\n *hi there/u.test(f) && !f.includes("▎"),
+    "the reply without its bar, under a mark",
+  );
 });
 
 test("/settings rows for the host's defaults take effect in the running host and the TUI", async () => {

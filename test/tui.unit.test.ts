@@ -1041,12 +1041,13 @@ describe("transcript", () => {
     expect(shown).not.toMatch(/19[67]\d/u);
   });
 
-  test("a reply's rows sit right of a bar in the session's provider color", () => {
+  test("a reply's rows, its profile header first, sit right of a bar in the session's provider color", () => {
     const text = "a reply long enough to wrap onto a second row\n\n```\ncode\n```";
     const state = withItems([{ id: "a1", kind: "assistant", text, at: 0 }]);
     const shown = transcript(state, 30);
-    const rows = plain(shown).split("\n").slice(1).filter(Boolean);
+    const rows = plain(shown).split("\n").filter(Boolean);
     expect(rows).toEqual([
+      `▎ claude ${"─".repeat(21)}`,
       "▎ a reply long enough to wrap",
       "▎ onto a second row",
       "▎ ",
@@ -1219,7 +1220,7 @@ describe("transcript", () => {
       state.timelines.get("a")!.items.push(thought, tail);
       const withTail = transcript(state, 60);
       expect(plain(withTail)).toMatch(
-        /▎ first reply\n\nthinking · hmm\n● ─+ 23:59:00 \n▎ streaming/u,
+        /▎ first reply\n\nthinking · hmm\n▎ claude ─+ 23:59:00 \n▎ streaming/u,
       );
       expect(mdSpy).toHaveBeenCalledTimes(3);
 
@@ -1232,7 +1233,7 @@ describe("transcript", () => {
       // Provider change invalidates assistant lead color.
       state.sessions[0] = { ...state.sessions[0]!, provider: "codex" };
       const recolored = transcript(state, 60);
-      const lead = recolored.chunks.find((c) => c.text === "● ");
+      const lead = recolored.chunks.find((c) => c.text === "claude");
       expect(lead?.fg).toEqual(RGBA.fromHex(PROVIDER_COLOR.codex));
       expect(mdSpy).toHaveBeenCalledTimes(6);
 
