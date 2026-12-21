@@ -208,9 +208,12 @@ test.skipIf(process.platform !== "darwin")(
   async () => {
     const repo = await stagingRepo();
     const publish = path.join(repo, "dist/publish");
+    const stale = Bun.file(path.join(publish, "pan-tui-darwin-arm64"));
+    await Bun.write(stale, "stale");
     const manifest = Bun.file(path.join(publish, updateManifest));
     const archive = Bun.file(path.join(publish, updateArchive));
     await stageRelease(repo, "v1.0.0", "v1.0.0");
+    expect(await stale.exists()).toBe(false);
     expect(await manifest.text()).toBe("built manifest");
     expect(await archive.text()).toBe("built archive");
     expect(await Bun.file(path.join(publish, desktopZip)).exists()).toBe(true);

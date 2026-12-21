@@ -92,6 +92,19 @@ if [[ "$VERSION" != latest ]]; then
 fi
 curl -fsSL "${PAN_MANIFEST_URL:-$manifest}" -o "$TMP/versions.json" ||
   fail "Cannot read the $VERSION component manifest. Choose a published release from after the split."
+if plutil -extract tui raw -o - "$TMP/versions.json" >/dev/null 2>&1; then
+  fail "Release $VERSION uses the split pan-tui layout; use its own install.sh."
+fi
+
+clean_legacy_tui() {
+  if [[ -f "$DEST/pan-tui" && ! -L "$DEST/pan-tui" && -x "$DEST/pan-tui" ]]; then
+    local version
+    version="$(PAN_HOME="$TMP/home" "$DEST/pan-tui" --version 2>/dev/null | sed -n '1p')" || true
+    if [[ "$version" == pan-tui\ * ]]; then
+      rm -f "$DEST/pan-tui" || true
+    fi
+  fi
+}
 
 load_release() {
   local component="$1" value
@@ -111,7 +124,11 @@ if [[ "${1:-}" == --update ]]; then
     load_release desktop
     if valid_desktop "$APP" "$expected" 2>/dev/null; then desktop=false; fi
   fi
-  if ! "$core" && ! "$desktop"; then echo "pan is up to date."; exit 0; fi
+  if ! "$core" && ! "$desktop"; then
+    clean_legacy_tui
+    echo "pan is up to date."
+    exit 0
+  fi
 fi
 
 download() {
@@ -152,7 +169,7 @@ if "$desktop"; then
 fi
 if "$core"; then
   mv -f "$BIN_STAGE/$CLI" "$DEST/pan"
-  rm -f "$DEST/pan-tui"
+  clean_legacy_tui
 fi
 committed=true
 

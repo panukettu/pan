@@ -32,10 +32,12 @@ test("the installer defaults to core and optionally installs desktop", async () 
   const home = tempHome();
   const app = path.join(home, "Applications/pan.app");
   const metadata = path.join(app, "Contents/Resources/version.json");
-  await Bun.write(path.join(home, ".pan/bin/pan-tui"), "legacy TUI");
+  const legacyTui = path.join(home, ".pan/bin/pan-tui");
+  await Bun.write(legacyTui, '#!/bin/sh\necho "pan-tui 0.24.5"\n');
+  await Bun.$`chmod +x ${legacyTui}`;
   expect((await install(home)).exitCode).toBe(0);
   expect(await Bun.file(metadata).exists()).toBe(false);
-  expect(await Bun.file(path.join(home, ".pan/bin/pan-tui")).exists()).toBe(false);
+  expect(await Bun.file(legacyTui).exists()).toBe(false);
   const first = await install(home, zip);
   expect(first.stderr.toString()).toBe("");
   expect(first.exitCode).toBe(0);
@@ -393,4 +395,38 @@ esac
   await Bun.write(pins, JSON.stringify({ ...tags, core: tags.desktop }));
   const failed = await Bun.$`${bin} update core`.env(env).quiet().nothrow();
   expect(failed.stderr.toString()).toContain("Invalid core release tag");
+}, 20000);
+
+test("up-to-date update cleans legacy pan-tui, spares foreign files, and rejects split manifests", async () => {
+  const home = tempHome();
+  const env = await launcher(home);
+  expect((await install(home)).exitCode).toBe(0);
+  const bin = path.join(home, ".pan/bin/pan");
+  const legacy = path.join(home, ".pan/bin/pan-tui");
+
+  await Bun.write(legacy, '#!/bin/sh\necho "pan-tui 0.24.5"\n');
+  await Bun.$`chmod +x ${legacy}`;
+  expect((await Bun.$`${bin} update`.env(env).text()).trim()).toBe("pan is up to date.");
+  expect(await Bun.file(legacy).exists()).toBe(false);
+
+  await Bun.write(legacy, '#!/bin/sh\necho "unrelated tool"\n');
+  await Bun.$`chmod +x ${legacy}`;
+  expect((await install(home)).exitCode).toBe(0);
+  expect(await Bun.file(legacy).exists()).toBe(true);
+  await Bun.file(legacy).delete();
+
+  await Bun.$`mkdir -p ${legacy}`;
+  expect((await install(home)).exitCode).toBe(0);
+
+  const split = path.join(home, "split.json");
+  await Bun.write(
+    split,
+    JSON.stringify({ core: "v0.24.3", tui: "v0.24.5-tui", desktop: "v0.24.3" }),
+  );
+  const pinned = await Bun.$`bash ${path.join(root, "install.sh")}`
+    .env({ ...env, PAN_MANIFEST_URL: pathToFileURL(split).href })
+    .quiet()
+    .nothrow();
+  expect(pinned.exitCode).not.toBe(0);
+  expect(pinned.stderr.toString()).toContain("split");
 }, 20000);

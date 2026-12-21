@@ -6,11 +6,9 @@ tag="${1:?expected a release tag}"
 [[ "$(bun -p 'require("./src/shared/version.ts").VERSION')" == "$(plutil -extract version raw -o - package.json)" ]]
 manifest=stable-macos-arm64-update.json
 archive=stable-macos-arm64-pan.app.tar.zst
+rm -rf dist/publish
 mkdir -p dist/publish
-rm -f "dist/publish/$manifest" "dist/publish/$archive" "dist/$manifest" "dist/$archive"
-for file in pan-darwin-arm64 pan-desktop-darwin-arm64.zip; do
-  rm -f "dist/publish/$file" "dist/publish/$file.sha256"
-done
+rm -f "dist/$manifest" "dist/$archive"
 cp versions.json install.sh dist/publish/
 built=false
 
