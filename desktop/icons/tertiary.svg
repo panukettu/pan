@@ -1,5 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity="0.35" />
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.13" />
+    </linearGradient>
+    <filter id="shadow">
+      <feGaussianBlur stdDeviation="10.5" />
+    </filter>
+  </defs>
+  <rect x="100" y="112" width="824" height="824" rx="184" fill="black" fill-opacity="0.3" filter="url(#shadow)" />
   <rect x="100" y="100" width="824" height="824" rx="184" fill="#121214" />
+  <rect x="106" y="106" width="812" height="812" rx="178" fill="none" stroke="url(#rim)" stroke-width="12" />
   <!-- Signal Acid-Lime collector disc -->
   <circle cx="628" cy="512" r="184" fill="#b6f22e" />
   <!-- Crisp negative-space notch where primary stream enters hub -->

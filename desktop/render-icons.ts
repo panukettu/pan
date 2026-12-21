@@ -11,6 +11,7 @@ async function render(name: string) {
 }
 
 const primary = await render("primary");
+await render("secondary");
 await render("tertiary");
 const iconset = new URL("icon.iconset", import.meta.url).pathname;
 for (const size of sizes) {

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x2="0" y2="1">
+      <stop stop-color="#2c304f"/>
+      <stop offset=".76" stop-color="#111326"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#c8d4ff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#c8d4ff" stop-opacity="0.13"/>
+    </linearGradient>
+    <filter id="shadow">
+      <feGaussianBlur stdDeviation="10.5"/>
+    </filter>
+  </defs>
+  <rect x="92" y="104" width="840" height="840" rx="200" fill="black" fill-opacity="0.3" filter="url(#shadow)"/>
+  <rect x="92" y="92" width="840" height="840" rx="200" fill="url(#bg)"/>
+  <rect x="98" y="98" width="828" height="828" rx="194" fill="none" stroke="url(#rim)" stroke-width="12"/>
+  <path fill="#ffe196" d="M715 210h14v26h27v14h-27v27h-14v-27h-27v-14h27Z"/>
+  <path fill="#a5b4fc" d="M263 646h11v20h20v11h-20v20h-11v-20h-20v-11h20Z"/>
+  <g transform="translate(176 319) scale(39.9)">
+    <path fill="#060914" d="M0 2h3v.5H0zM2 3h4v.5H2zM5 8h12v.5H5zM6 9h10v.5H6zM8 10h6v.5H8z"/>
+    <path fill="#4d7a00" d="M2 1h3v2H2zM6 2h11v6h-1v1h-2v1H8V9H6Z"/>
+    <path fill="#76b900" d="M0 1h5v1H0zM5 2h1V1h10v7h-2v1H8V8H5Z"/>
+    <path fill="#a3e635" d="M0 0h3v1H0zM8 0h6v1H8zM6 1h2v1H6zM5 2h1v4H5z"/>
+    <path fill="#1a1d1a" d="M7 4h1v1H7zM8 3h1v1H8zM9 4h1v1H9zM12 4h1v1h-1zM13 3h1v1h-1zM14 4h1v1h-1zM7 6h1v1H7zM8 7h6v1H8zM14 6h1v1h-1z"/>
+  </g>
+</svg>

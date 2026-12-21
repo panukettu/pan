@@ -8,9 +8,17 @@
       <stop stop-color="#c4ff63"/>
       <stop offset="1" stop-color="#78e22f"/>
     </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.13"/>
+    </linearGradient>
+    <filter id="shadow">
+      <feGaussianBlur stdDeviation="10.5"/>
+    </filter>
   </defs>
+  <rect x="100" y="112" width="824" height="824" rx="184" fill="black" fill-opacity="0.3" filter="url(#shadow)"/>
   <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#slate)"/>
-  <rect x="106" y="106" width="812" height="812" rx="178" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="12"/>
+  <rect x="106" y="106" width="812" height="812" rx="178" fill="none" stroke="url(#rim)" stroke-width="12"/>
   <path fill="url(#ink)" fill-rule="evenodd" d="M276 788V460C276 322 376 228 512 228S748 322 748 460 648 692 512 692C465 692 423 679 396 655V788Z
     M396 460C396 530 444 580 512 580S628 530 628 460 580 340 512 340 396 390 396 460Z"/>
   <path d="M485 405L542 460 485 515" fill="none" stroke="#ffffef" stroke-width="48" stroke-linejoin="round"/>
