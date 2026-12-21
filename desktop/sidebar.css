@@ -490,3 +490,18 @@ aside .category .folder:not([data-tint="none"]) .trim {
   border-top: 1px solid var(--line);
   color: var(--mint);
 }
+aside .item .rename {
+  position: absolute;
+  top: 4px;
+  left: 32px;
+  right: 6px;
+  z-index: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  font: inherit;
+  line-height: var(--sidebar-leading);
+  color: var(--ink);
+  background: var(--base);
+  border: 1px solid var(--mint);
+  border-radius: 4px;
+}

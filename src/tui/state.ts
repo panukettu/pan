@@ -31,6 +31,7 @@ import type {
   UsageReport,
 } from "../types.ts";
 import type { FilesPanel } from "./files.ts";
+import { keybindings, type Keybindings } from "./keybindings.ts";
 import type { Search } from "./search.ts";
 import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
@@ -120,6 +121,8 @@ export interface FolderGit {
 }
 
 export interface TuiState {
+  bindings: Keybindings;
+  renaming: string | null;
   sessions: SessionInfo[];
   selected: string | null;
   /** what the top list shows */
@@ -233,7 +236,7 @@ type TuiStart = Pick<
   remote?: RemoteHost | null;
 };
 export type TuiInit = TuiStart &
-  Pick<Config, "listRefreshMs" | "composerStyle" | "panLocation"> & {
+  Pick<Config, "home" | "listRefreshMs" | "composerStyle" | "panLocation"> & {
     /** writes keys to the config file: the filter the TUI starts with (null drops it), `/settings`' values */
     saveConfig: (patch: ConfigPatch) => Promise<void>;
     saveStore: (store: TuiStore) => Promise<void>;
@@ -241,6 +244,8 @@ export type TuiInit = TuiStart &
 
 function initialCollections() {
   return {
+    bindings: keybindings(),
+    renaming: null,
     sessions: [],
     prompts: [],
     usage: [],

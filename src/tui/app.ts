@@ -7,6 +7,7 @@ import {
   type CliRenderer,
   CliRenderEvents,
   createCliRenderer,
+  InputRenderable,
   InputRenderableEvents,
   type KeyBinding,
   decodePasteBytes,
@@ -54,6 +55,7 @@ import {
   failureNotice,
   isLocalCommand,
   runComposer,
+  renameCmd,
   setPermissions,
 } from "./commands.ts";
 import {
@@ -73,7 +75,15 @@ import {
   frameTexts,
   ruleText,
 } from "./frame.ts";
-import { keyName, optionLetter } from "./keys.ts";
+import {
+  type Command,
+  globalKey,
+  keyFile,
+  loadBindings,
+  seedKeyFile,
+  stroke,
+} from "./keybindings.ts";
+import { keyName } from "./keys.ts";
 import {
   barRows,
   BORDER,
@@ -167,6 +177,7 @@ import { TimelinePanel } from "./timeline.ts";
 import {
   groupList,
   listRowId,
+  placeRename,
   sameKey,
   sessionList,
   transcript,
@@ -196,6 +207,7 @@ interface Widgets {
   root: BoxRenderable;
   top: BoxRenderable;
   list: TextRenderable;
+  rename: InputRenderable;
   listBox: BoxRenderable;
   listHead: TextRenderable;
   listFoot: TextRenderable;
@@ -307,11 +319,20 @@ function listPane(ctx: RenderContext) {
   const list = new TextRenderable(ctx, { id: "list", content: "", wrapMode: "none" });
   const listHead = borderRow(ctx, "list-head");
   const listFoot = borderRow(ctx, "list-foot");
+  const rename = new InputRenderable(ctx, {
+    id: "rename",
+    position: "absolute",
+    visible: false,
+    textColor: TONE.cream.color,
+    focusedBackgroundColor: TONE.surface.color,
+    cursorColor: TONE.accent.color,
+  });
   listBox.add(list);
+  listBox.add(rename);
   listCol.add(listHead);
   listCol.add(listBox);
   listCol.add(listFoot);
-  return { listCol, list, listBox, listHead, listFoot };
+  return { listCol, list, listBox, listHead, listFoot, rename };
 }
 
 function topPane(ctx: RenderContext) {
@@ -597,7 +618,7 @@ export class TuiApp {
   private unsubscribe: (() => void) | null = null;
   private readonly terminal: Terminal;
   /** the config file and the categories' store */
-  private readonly host: Pick<TuiInit, "saveConfig" | "saveStore">;
+  private readonly host: Pick<TuiInit, "home" | "saveConfig" | "saveStore">;
   private listPoll: ReturnType<typeof setInterval> | null = null;
   private quitting: Promise<void> | null = null;
   private launching = false;
@@ -678,6 +699,7 @@ export class TuiApp {
     const closed = new Promise<void>((resolve) => {
       this.closed = resolve;
     });
+    await this.reloadBindings();
     this.listen();
     this.setFocus("list");
     this.redraw();
@@ -1028,6 +1050,7 @@ export class TuiApp {
 
   private applySelection(id: string | null) {
     this.cancelPendingMove();
+    this.cancelRename();
     this.switchTranscript(id);
     this.state.enhanced = null;
     this.setDraft(selectDraft(this.state, this.w.composer.plainText, id));
@@ -1453,19 +1476,28 @@ export class TuiApp {
 
   private async onKey(key: KeyEvent) {
     this.emit({ type: "interact" });
-    if (this.state.search) {
-      return this.onSearchKey(key, this.state.search);
+    if (this.state.renaming) {
+      return this.onRenameKey(key);
     }
-    if (this.state.files) {
-      return this.onFilesKey(key, this.state.files);
+    const pressed = stroke(key);
+    const id = this.state.bindings.action(pressed, Boolean(this.state.timelinePanel));
+    const overlay = this.overlayAction(key, pressed, id);
+    if (overlay) {
+      return overlay();
     }
-    const option = optionLetter(key) ?? "";
-    const shared = this.sessionAction(key, option);
-    if (!shared && this.state.timelinePanel) {
-      return this.onTimelineKey(key, this.state.timelinePanel);
-    }
-    const action = shared ?? this.globalAction(key, option);
+    const action = this.launchAction(key) ?? this.boundAction(pressed, id);
     return action ? this.runKeyAction(key, action) : this.onPlainKey(key);
+  }
+
+  private overlayAction(key: KeyEvent, pressed: string, id?: Command): Action | null {
+    const { files, search, timelinePanel } = this.state;
+    if (files) {
+      return async () => this.onFilesKey(key, files, pressed, id);
+    }
+    if (search) {
+      return () => this.onSearchKey(key, search, globalKey(pressed) && id === "prompt.history");
+    }
+    return timelinePanel ? async () => this.timelineKey(key, pressed, id) : null;
   }
 
   private async runKeyAction(key: KeyEvent, action: Action) {
@@ -1474,25 +1506,34 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
-  private sessionAction(key: KeyEvent, option: string) {
-    if (option === "t" || (key.ctrl && key.name === "o")) {
-      return () => this.toggleTimeline();
-    }
-    return this.sessionNavigation[option];
+  private listFocused() {
+    const { focus, settings, orchestratePick } = this.state;
+    return focus === "list" && !settings && orchestratePick === null;
   }
 
-  private globalAction(key: KeyEvent, option: string) {
-    const launch = this.launchAction(key);
-    if (launch) {
-      return launch;
+  private boundAction(pressed: string, id: Command | undefined) {
+    if (pressed === "ctrl+c") {
+      return async () => this.quit();
     }
-    if (key.ctrl) {
-      return this.ctrlActions[key.name];
+    const list = this.listFocused();
+    if (!id || (!list && !globalKey(pressed))) {
+      return undefined;
     }
-    if (key.shift && key.name === "tab") {
-      return async () => this.cyclePermissions();
+    if (this.state.view === "groups" && list) {
+      return this.groupActions[id] ?? this.actions[id];
     }
-    return this.optionActions[option];
+    return this.actions[id];
+  }
+
+  private async timelineKey(key: KeyEvent, pressed: string, id?: Command) {
+    key.preventDefault();
+    if (pressed === "escape" || pressed === "ctrl+c") {
+      return this.toggleTimeline();
+    }
+    if (id) {
+      await this.actions[id]();
+      this.drawTimeline();
+    }
   }
 
   private launchAction(key: KeyEvent) {
@@ -1512,18 +1553,6 @@ export class TuiApp {
         : "at least one profile must stay allowed";
     }
   }
-
-  private readonly ctrlActions: Actions = {
-    c: async () => this.quit(),
-    g: async () => this.jumpWaiting(),
-    y: async () => this.okKey(),
-    n: async () => this.denyKey(),
-    f: () => this.startFilter(),
-    r: () => this.openSearch("history"),
-    t: () => this.openSearch("find"),
-    v: async () => this.pasteImage(),
-    x: () => this.showFiles(),
-  };
 
   /** The clipboard's image goes with the next message. */
   private async pasteImage() {
@@ -1580,28 +1609,26 @@ export class TuiApp {
     down: () => stepMaxAgents(this.state, -1),
   };
 
-  private readonly sessionNavigation: Actions = {
-    h: () => this.retrace(-1),
-    j: () => this.move(1),
-    k: () => this.move(-1),
-    l: () => this.retrace(1),
+  private readonly navigation = {
+    "session.back": () => this.retrace(-1),
+    "session.next": () => this.move(1),
+    "session.previous": () => this.move(-1),
+    "session.forward": () => this.retrace(1),
   };
 
-  /** In the list and the composer alike. */
-  private readonly optionActions: Actions = {
-    a: () => this.w.composer.selectAll(),
-    c: () => this.copySelected(),
-    d: this.gated(async () => this.toggleArchive()),
-    E: this.gated(async () => this.enhanceDraft()),
-    o: async () => this.expandOrKeep(),
-    O: this.gated(async () => this.openAnswer()),
-    p: () => this.toggleOrchestrate(),
-    "-": async () => this.toggleChildren(),
-    "0": this.gated(async () => this.curateSelection()),
-    space: () => this.toggleMark(),
-    u: () => {
-      this.state.usageView = NEXT_USAGE_VIEW[this.state.usageView];
-    },
+  private readonly promptActions = {
+    "prompt.accept": async () => this.okKey(),
+    "prompt.deny": async () => this.denyKey(),
+    "prompt.history": () => this.openSearch("history"),
+    "prompt.attach": async () => this.pasteImage(),
+    "prompt.selectAll": () => this.w.composer.selectAll(),
+    "prompt.copy": () => this.copySelected(),
+    "prompt.enhance": this.gated(async () => this.enhanceDraft()),
+    "prompt.continue": async () => this.expandOrKeep(),
+    "prompt.open": this.gated(async () => this.openAnswer()),
+    "prompt.chestrator": () => this.toggleOrchestrate(),
+    "prompt.permissions": async () => this.cyclePermissions(),
+    "prompt.command": () => this.startCommand(),
   };
 
   private async toggleArchive() {
@@ -1721,13 +1748,17 @@ export class TuiApp {
       key.preventDefault();
       return undefined;
     }
-    if (this.state.focus === "composer" || this.state.focus === "orchestrate") {
+    if (this.state.focus !== "list") {
       return this.onComposerKey(key);
     }
-    if (key.name === "tab") {
-      return this.setFocus("composer");
+    return this.leaveView(key);
+  }
+
+  private leaveView(key: KeyEvent) {
+    if (key.name === "escape" && this.state.view !== "sessions") {
+      this.setView("sessions");
+      this.scheduleRedraw();
     }
-    return this.onListKey(key);
   }
 
   private onWorkerKey(key: KeyEvent, index: number) {
@@ -1874,73 +1905,121 @@ export class TuiApp {
     }
   }
 
-  private listActions(): Actions {
-    return {
-      j: () => this.move(1),
-      down: () => this.move(1),
-      k: () => this.move(-1),
-      up: () => this.move(-1),
-      pagedown: () => this.w.scroll.scrollBy(this.renderer.height / 2),
-      pageup: () => this.w.scroll.scrollBy(-this.renderer.height / 2),
-      end: () => this.toBottom(),
-      space: () => this.toggleMark(),
-      "-": async () => this.toggleChildren(),
-      e: () => this.toggleToolOutput(),
-      f: () => this.openSearch("find"),
-      t: () => this.toggleTimeline(),
-      y: async () => this.apply(runComposer(this.client, this.state, "/copy")),
-      g: () => this.markGroup(),
-      G: () => this.setView(this.state.view === "groups" ? "sessions" : "groups"),
-      A: () => this.setView(this.state.view === "archived" ? "sessions" : "archived"),
-      w: async () => this.jumpWaiting(),
-      u: () => this.state.marked.clear(),
-      return: () => this.setFocus("composer"),
-      right: () => this.setFocus("composer"),
-      l: () => this.setFocus("composer"),
-      "/": () => this.startCommand(),
-      x: this.gated(async () => this.withSelected(async (id) => this.client.interrupt(id))),
-      R: this.gated(async () => this.withSelected(async (id) => this.client.release(id))),
-      o: async () => this.openNative(),
-      O: async () => this.openBeside(),
-      r: async () => this.retry(),
-      "?": async () =>
-        this.state.output === null
-          ? this.apply(runComposer(this.client, this.state, "/help"))
-          : this.closeOutput(),
-      q: async () => this.quit(),
-    };
-  }
+  private readonly sessionActions = {
+    "session.rename": () => this.startRename(),
+    "session.mark": () => this.toggleMark(),
+    "session.markGroup": () => this.markGroup(),
+    "session.clearMarks": () => this.state.marked.clear(),
+    "session.toggleChildren": async () => this.toggleChildren(),
+    "session.archive": this.gated(async () => this.toggleArchive()),
+    "session.curate": this.gated(async () => this.curateSelection()),
+    "session.waiting": async () => this.jumpWaiting(),
+    "session.stop": this.gated(async () =>
+      this.withSelected(async (id) => this.client.interrupt(id)),
+    ),
+    "session.release": this.gated(async () =>
+      this.withSelected(async (id) => this.client.release(id)),
+    ),
+    "session.terminal": async () => this.openNative(),
+    "session.rex": async () => this.openBeside(),
+    "session.refresh": async () => this.retry(),
+  };
 
-  /** In the groups view the cursor keys move over groups and space/enter act on a whole group. */
-  private groupActions(): Actions {
-    return {
-      j: () => moveGroupCursor(this.state, 1),
-      down: () => moveGroupCursor(this.state, 1),
-      k: () => moveGroupCursor(this.state, -1),
-      up: () => moveGroupCursor(this.state, -1),
-      space: () => this.markCursorGroup(),
-      return: async () => this.writeToGroup(),
-      right: async () => this.writeToGroup(),
-      l: async () => this.writeToGroup(),
-      escape: () => this.setView("sessions"),
-    };
-  }
+  private readonly timelineActions = {
+    "timeline.previous": () => this.state.timelinePanel?.move(-1),
+    "timeline.next": () => this.state.timelinePanel?.move(1),
+    "timeline.first": () => this.state.timelinePanel?.move(-Infinity),
+    "timeline.last": () => this.state.timelinePanel?.move(Infinity),
+    "timeline.pageUp": () => this.state.timelinePanel?.page(-1),
+    "timeline.pageDown": () => this.state.timelinePanel?.page(1),
+    "timeline.toggle": () => this.state.timelinePanel?.toggle(),
+    "timeline.tools": () => this.state.timelinePanel?.toggleTools(),
+    "timeline.close": () => this.toggleTimeline(),
+  };
 
-  private viewActions(): Actions {
-    if (this.state.view === "groups") {
-      return this.groupActions();
+  private readonly actions: Record<Command, Action> = {
+    ...this.navigation,
+    ...this.promptActions,
+    ...this.sessionActions,
+    ...this.timelineActions,
+    "session.write": () => this.setFocus("composer"),
+    "view.focusPrompt": () => this.setFocus("composer"),
+    "view.filter": () => this.startFilter(),
+    "view.groups": () => this.setView(this.state.view === "groups" ? "sessions" : "groups"),
+    "view.categories": async () => this.state.view === "sessions" && this.toggleCategorized(),
+    "view.archived": () => this.setView(this.state.view === "archived" ? "sessions" : "archived"),
+    "view.usage": () => {
+      this.state.usageView = NEXT_USAGE_VIEW[this.state.usageView];
+    },
+    "view.files": () => this.showFiles(),
+    "thread.find": () => this.openSearch("find"),
+    "thread.timeline": () => this.toggleTimeline(),
+    "thread.expand": () => this.toggleToolOutput(),
+    "thread.copy": async () => this.apply(runComposer(this.client, this.state, "/copy")),
+    "thread.pageDown": () => this.w.scroll.scrollBy(this.renderer.height / 2),
+    "thread.pageUp": () => this.w.scroll.scrollBy(-this.renderer.height / 2),
+    "thread.latest": () => this.toBottom(),
+    "settings.open": this.gated(async () =>
+      this.apply(runComposer(this.client, this.state, "/settings")),
+    ),
+    "settings.keybindings": async () => this.editBindings(),
+    "help.open": async () =>
+      this.state.output === null
+        ? this.apply(runComposer(this.client, this.state, "/help"))
+        : this.closeOutput(),
+    "app.quit": async () => this.quit(),
+  };
+
+  private readonly groupActions: Partial<Record<Command, Action>> = {
+    "session.next": () => moveGroupCursor(this.state, 1),
+    "session.previous": () => moveGroupCursor(this.state, -1),
+    "session.mark": () => this.markCursorGroup(),
+    "session.write": async () => this.writeToGroup(),
+  };
+
+  private startRename() {
+    const { selected, view, settings } = this.state;
+    if (!selected || view === "groups" || settings) {
+      return;
     }
-    if (this.state.view === "archived") {
-      return { escape: () => this.setView("sessions") };
+    const category = categoryOf(selected);
+    if (category === null && this.blocked()) {
+      return;
     }
-    return { c: async () => this.toggleCategorized() };
+    this.editName(selected, category);
   }
 
-  private async onListKey(key: KeyEvent) {
-    const actions = { ...this.listActions(), ...this.viewActions() };
-    const action = actions[keyName(key)];
-    if (action) {
-      await this.runKeyAction(key, action);
+  private editName(selected: string, category: string | null) {
+    this.setFocus("list");
+    this.state.renaming = selected;
+    const input = this.w.rename;
+    const session = this.state.sessions.find((row) => row.id === selected);
+    input.value = category ?? session?.name ?? "";
+    this.redraw();
+    if (input.visible) {
+      input.focus();
+      input.selectAll();
+    }
+  }
+
+  private cancelRename() {
+    if (this.state.renaming) {
+      this.state.renaming = null;
+      this.w.rename.blur();
+      this.w.rename.visible = false;
+      this.scheduleRedraw();
+    }
+  }
+
+  private async onRenameKey(key: KeyEvent) {
+    const save = ["return", "kpenter", "linefeed"].includes(key.name);
+    if (save || key.name === "escape" || (key.ctrl && key.name === "c")) {
+      key.preventDefault();
+      const name = this.w.rename.value.trim();
+      this.cancelRename();
+      if (save && (categoryOf(this.state.selected) !== null || !this.blocked())) {
+        await this.apply(renameCmd(this.client, this.state, name));
+      }
     }
   }
 
@@ -1980,9 +2059,9 @@ export class TuiApp {
     this.updateFiles(loaded);
   }
 
-  private async onFilesKey(key: KeyEvent, panel: FilesPanel) {
+  private async onFilesKey(key: KeyEvent, panel: FilesPanel, pressed: string, id?: Command) {
     key.preventDefault();
-    if (key.ctrl && ["x", "c"].includes(key.name)) {
+    if (pressed === "ctrl+c" || id === "view.files") {
       return this.setFocus(this.state.focus);
     }
     if (key.ctrl || key.meta) {
@@ -2018,32 +2097,6 @@ export class TuiApp {
     this.w.composer.blur();
     this.state.timelinePanel = new TimelinePanel();
     this.redraw();
-  }
-
-  private onTimelineKey(key: KeyEvent, panel: TimelinePanel) {
-    key.preventDefault();
-    const name = keyName(key);
-    if (key.ctrl ? key.name === "c" : ["escape", "q", "t"].includes(name)) {
-      return this.toggleTimeline();
-    }
-    if (key.ctrl || key.meta) {
-      return;
-    }
-    const actions: Actions = {
-      up: () => panel.move(-1),
-      k: () => panel.move(-1),
-      down: () => panel.move(1),
-      j: () => panel.move(1),
-      home: () => panel.move(-Infinity),
-      end: () => panel.move(Infinity),
-      pageup: () => panel.page(-1),
-      pagedown: () => panel.page(1),
-      return: () => panel.toggle(),
-      kpenter: () => panel.toggle(),
-      e: () => panel.toggleTools(),
-    };
-    actions[name]?.();
-    this.drawTimeline();
   }
 
   private hasTranscript() {
@@ -2083,7 +2136,7 @@ export class TuiApp {
     this.w.search.count.content = search.counter;
   }
 
-  private onSearchKey(key: KeyEvent, search: Search) {
+  private onSearchKey(key: KeyEvent, search: Search, older: boolean) {
     const actions: Actions = {
       escape: () => this.setFocus(this.state.focus),
       up: () => search.step(-1),
@@ -2091,9 +2144,9 @@ export class TuiApp {
       return: () => this.acceptSearch(search, key.shift),
       kpenter: () => this.acceptSearch(search, key.shift),
       linefeed: () => this.acceptSearch(search, key.shift),
-      ...(key.ctrl ? { r: () => search.step(-1), c: () => this.setFocus(this.state.focus) } : {}),
+      ...(key.ctrl ? { c: () => this.setFocus(this.state.focus) } : {}),
     };
-    const action = actions[key.name];
+    const action = older ? () => search.step(-1) : actions[key.name];
     if (action) {
       key.preventDefault();
       action();
@@ -2430,6 +2483,24 @@ export class TuiApp {
     }
   }
 
+  private async reloadBindings() {
+    const bindings = await loadBindings(keyFile(this.host.home));
+    this.state.bindings = bindings;
+    if (bindings.issues.length) {
+      this.state.notice = `keybindings.json · ${bindings.issues[0]}`;
+    }
+  }
+
+  private async editBindings() {
+    const file = keyFile(this.host.home);
+    await seedKeyFile(file);
+    const error = await this.openEditorFile(file);
+    this.state.notice = error || "keybindings reloaded";
+    if (!error) {
+      await this.reloadBindings();
+    }
+  }
+
   private async applyResult(result: CommandResult) {
     this.state.notice = result.editorDir
       ? await this.openEditor(result.editorDir)
@@ -2709,7 +2780,9 @@ export class TuiApp {
 
   private async useResult(result: CommandResult) {
     try {
-      if (result.clipboard) {
+      if (result.keybindings) {
+        await this.editBindings();
+      } else if (result.clipboard) {
         this.copy(result.clipboard);
       } else {
         await this.applyResult(result);
@@ -2721,6 +2794,7 @@ export class TuiApp {
   }
 
   private setFocus(focus: Focus) {
+    this.cancelRename();
     this.closeSearch();
     this.state.timelinePanel = null;
     this.state.files = null;
@@ -3037,6 +3111,9 @@ export class TuiApp {
     const { w, state } = this;
     const rows = height - BORDER;
     this.listRows = rows;
+    if (state.renaming && !placeRename(w.rename, state, layout, rows)) {
+      this.cancelRename();
+    }
     w.list.content =
       state.view === "groups" ? groupList(state, layout, rows) : sessionList(state, layout, rows);
   }

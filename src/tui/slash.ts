@@ -26,6 +26,7 @@ export const COMMANDS = {
     usage: "[mcp]",
     about: "inspect and change host, TUI and MCP server settings",
   },
+  keybindings: { usage: "", about: "edit local TUI shortcuts and reload them" },
   help: { usage: "", about: "all keys and commands" },
 } as const;
 
@@ -56,7 +57,7 @@ export const HELP_KEYS = 29;
 
 /** One help row: the keys in their column, then what they do. */
 export function helpRow(keys: string, about: string) {
-  return `${`  ${keys}`.padEnd(HELP_KEYS)}${about}`;
+  return `${`  ${keys}`.padEnd(Math.max(HELP_KEYS, keys.length + 3))}${about}`;
 }
 
 /** `/name USAGE` */

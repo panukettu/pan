@@ -54,6 +54,8 @@ export interface Ctx {
   toggle: (id: string, force?: boolean) => void;
   reveal: (ids: string[]) => void;
   derived: Derived;
+  editing: RenameTarget | null;
+  setEditing: (target: RenameTarget | null) => void;
   ask: AskSpec | null;
   setAsk: (spec: AskSpec | null) => void;
   menu: MenuSpec | null;
@@ -144,56 +146,57 @@ function renameFolder(ctx: Ctx, from: string, to: string) {
   ctx.notify(`category "${to}"`);
 }
 
-interface Target {
-  id?: string;
-  category?: string | null;
-}
+export type RenameTarget = { id: string } | { category: string };
 
-/** Names a session (empty clears it), or renames a category (an existing name merges them). */
-export async function rename(ctx: Ctx, name: string, target: Target = {}) {
-  const category = target.category ?? null;
-  if (category !== null) {
-    renameFolder(ctx, category, name);
-    return;
-  }
-  const id = target.id ?? ctx.desk.snapshot().selected;
-  if (!id) {
-    ctx.notify("select a session first");
+export async function rename(ctx: Ctx, name: string, target: RenameTarget) {
+  if ("category" in target) {
+    renameFolder(ctx, target.category, name);
     return;
   }
   try {
-    await ctx.desk.api.rename({ id, name });
+    await ctx.desk.api.rename({ id: target.id, name });
   } catch (error) {
     ctx.desk.report(error);
   }
 }
 
-function renameSpec(ctx: Ctx, category: string): AskSpec {
-  return {
-    title: "rename category",
-    value: category,
-    placeholder: "category name",
-    submit: (name) => void rename(ctx, name, { category }),
-  };
+function renameTarget(ctx: Ctx): RenameTarget {
+  const category = focusedCategory();
+  if (category) {
+    return { category };
+  }
+  const row = document.activeElement?.closest<HTMLButtonElement>("aside .row");
+  return { id: row?.dataset["id"] ?? ctx.desk.snapshot().selected };
 }
 
-export function askRename(ctx: Ctx, target: Target = {}) {
-  const category = target.category ?? null;
-  if (category !== null) {
-    ctx.setAsk(renameSpec(ctx, category));
+export function startRename(ctx: Ctx, target = renameTarget(ctx)) {
+  if ("id" in target && !ctx.derived.order.includes(target.id)) {
+    const session = ctx.derived.byId.get(target.id);
+    if (!session) {
+      ctx.notify("select a session first");
+      return;
+    }
+    const up = ancestors(ctx.snap.sessions, target.id);
+    const name = ctx.shelf.categories[up.at(-1) ?? target.id];
+    ctx.reveal(name ? [...up, folderKey(name)] : up);
+    ctx.setView(session.archived ? "archived" : "sessions");
+  }
+  ctx.showSidebar();
+  ctx.setEditing(target);
+}
+
+function renameAction(ctx: Ctx, args?: string) {
+  const name = args?.trim();
+  if (!name) {
+    startRename(ctx);
     return;
   }
-  const session = ctx.derived.byId.get(target.id ?? ctx.snap.selected);
-  if (!session) {
+  const { selected } = ctx.desk.snapshot();
+  if (selected) {
+    void rename(ctx, name, { id: selected });
+  } else {
     ctx.notify("select a session first");
-    return;
   }
-  ctx.setAsk({
-    title: "rename session",
-    value: session.name ?? "",
-    placeholder: "empty clears the name",
-    submit: (name) => void rename(ctx, name, { id: session.id }),
-  });
 }
 
 /** Files root sessions under `name`; null takes them out (an emptied category goes away). */
@@ -513,8 +516,7 @@ export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => vo
       ctx.setAsk(null);
     },
     "session.archive": () => void archive(ctx, targetsOf(ctx)),
-    "session.rename": (args) =>
-      args === undefined ? askRename(ctx) : void rename(ctx, args.trim()),
+    "session.rename": (args) => renameAction(ctx, args),
     "session.color": (args) => colorAction(ctx, args),
     "session.category": (args) => categoryAction(ctx, args),
     "session.curate": (args) =>

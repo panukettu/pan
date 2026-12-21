@@ -32,7 +32,15 @@ async function remoteHostInfo(client: PanClient, alias: string) {
 function tuiPreferences(config: Config) {
   const { listRefreshMs, filter = "", composerStyle, panLocation, sessionBackgrounds } = config;
   const { assistantBorder } = config;
-  return { listRefreshMs, filter, composerStyle, panLocation, sessionBackgrounds, assistantBorder };
+  return {
+    home: config.home,
+    listRefreshMs,
+    filter,
+    composerStyle,
+    panLocation,
+    sessionBackgrounds,
+    assistantBorder,
+  };
 }
 
 async function remoteTui(host: string, config: Config) {

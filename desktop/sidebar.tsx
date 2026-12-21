@@ -19,6 +19,7 @@ import { Ask, Menu, Toast, type AskSpec, type MenuSpec } from "./sidebar-dialogs
 import { List, Marks } from "./sidebar-list.tsx";
 import {
   ancestors,
+  filtered,
   listing,
   readShelf,
   sectioned,
@@ -81,6 +82,7 @@ function useOpen() {
 function useUi(saved: string) {
   const [view, setView] = useState<ListView>("sessions");
   const [query, setQuery] = useState(saved);
+  const [editing, setEditing] = useState<Ctx["editing"]>(null);
   const [ask, setAsk] = useState<AskSpec | null>(null);
   const [menu, setMenu] = useState<MenuSpec | null>(null);
   const [notice, setNotice] = useState("");
@@ -93,6 +95,8 @@ function useUi(saved: string) {
     query,
     filter: query.trim() || saved,
     setFilter: setQuery,
+    editing,
+    setEditing,
     ask,
     setAsk,
     menu,
@@ -111,6 +115,15 @@ interface DeriveSpec extends Pick<Snap, "sessions" | "groups" | "pending"> {
   filter: string;
   open: Set<string>;
   now: number;
+}
+
+function editingView(ui: ReturnType<typeof useUi>, sessions: Snap["sessions"], now: number) {
+  const { editing, filter, view } = ui;
+  if (!editing || !("id" in editing) || !filter) {
+    return { view, filter };
+  }
+  const shown = filtered(sessions, view, filter, now).some((row) => row.id === editing.id);
+  return { view, filter: shown ? filter : "" };
 }
 
 function derive(spec: DeriveSpec): Derived {
@@ -174,13 +187,14 @@ function useSidebar(snap: SidebarProps): Ctx {
   const { shelf, update, latest } = useShelf(snap.remote);
   const ui = useUi(shelf.filter.trim());
   const { open, toggle, reveal } = useOpen();
-  const { view, filter } = ui;
+  const { view, filter } = editingView(ui, sessions, now);
   const derived = useMemo(
     () => derive({ sessions, groups, pending, shelf, view, filter, open, now }),
     [sessions, groups, pending, shelf, view, filter, open, now],
   );
   const ctx: Ctx = {
     ...ui,
+    filter,
     desk,
     snap,
     shelf,

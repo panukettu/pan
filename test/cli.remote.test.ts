@@ -422,6 +422,7 @@ test("remote TUI starts in the host home and saves only laptop preferences", asy
   expect(run.code).toBe(0);
   expect(JSON.parse(run.stdout)).toEqual({
     ...prefs,
+    home,
     cwd: info.homeDir,
     permissions: info.permissions,
     panchestrator: info.panchestrator,

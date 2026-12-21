@@ -100,14 +100,50 @@ test("ArrowUp in a context menu with nothing focused lands on the last item", as
   });
 }, 15000);
 
+test("bare /rename edits the session inline, Escape restores row focus and F2 edits a category", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    const solo = row(page, "solo work");
+    await solo.click();
+    await heading(page, "solo work");
+    await command(page, "/rename");
+    const input = list(page).getByRole("textbox", { name: "rename session" });
+    expect(await input.inputValue()).toBe("solo work");
+    expect(await input.evaluate((el) => el === document.activeElement)).toBe(true);
+    await input.fill("cancelled");
+    await input.press("Escape");
+    expect(await solo.evaluate((el) => el === document.activeElement)).toBe(true);
+    await command(page, "/category garden");
+    const garden = row(page, "garden · 1");
+    await garden.press("F2");
+    const category = list(page).getByRole("textbox", { name: "rename category" });
+    await category.fill("plants");
+    await category.press("Enter");
+    await row(page, "plants · 1").waitFor();
+    expect(await focusedFolder(page).getAttribute("data-category")).toBe("plants");
+    await solo.press("F2");
+    await input.fill("new task");
+    const box = await input.boundingBox();
+    const rowBox = await solo.boundingBox();
+    expect(box!.y).toBeGreaterThanOrEqual(rowBox!.y);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(rowBox!.y + rowBox!.height);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
+    await page.getByRole("searchbox").click();
+    await row(page, "new task").waitFor();
+    expect(await page.getByRole("searchbox").evaluate((el) => el === document.activeElement)).toBe(
+      true,
+    );
+  });
+}, 15000);
+
 test("rename, categories per host and curate filing", async () => {
   await withDesk(async (page, pan) => {
     const { solo } = await seed(pan);
     await row(page, "solo work").click({ button: "right" });
     await page.getByRole("menuitem", { name: "rename" }).click();
-    const rename = page.getByRole("dialog", { name: "rename session" });
-    await rename.getByRole("textbox").fill("garden notes");
-    await rename.getByRole("textbox").press("Enter");
+    const rename = list(page).getByRole("textbox", { name: "rename session" });
+    await rename.fill("garden notes");
+    await rename.press("Enter");
     await row(page, "garden notes").waitFor();
     expect((await pan.sessions()).find((s) => s.id === solo.id)?.name).toBe("garden notes");
 
@@ -245,7 +281,7 @@ test("curation files a single proposal, skips children and filed roots, and keep
     expect(await row(page, "studio · 1").getAttribute("data-tint")).toBe("green");
     await garden.click({ button: "right" });
     await page.getByRole("menuitem", { name: "rename" }).click();
-    const rename = page.getByRole("dialog", { name: "rename category" }).getByRole("textbox");
+    const rename = list(page).getByRole("textbox", { name: "rename category" });
     await rename.fill("studio");
     await rename.press("Enter");
     expect(await row(page, "studio · 2").getAttribute("data-tint")).toBe("green");
@@ -796,5 +832,23 @@ test("/filter flags save, override and clear the sidebar default", async () => {
       await command(page, "/filter " + flag);
       await page.getByRole("button", { name: /usage: \/filter/ }).click();
     }
+  });
+}, 15000);
+
+test("rename reveals a filtered selection in a hidden sidebar and restores the filter", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    await row(page, "solo work").click();
+    await heading(page, "solo work");
+    await command(page, "/filter codex");
+    await row(page, "solo work").waitFor({ state: "hidden" });
+    await page.keyboard.press("Meta+b");
+    await command(page, "/rename");
+    const edit = list(page).getByRole("textbox", { name: "rename session" });
+    await edit.fill("garden work");
+    await edit.press("Enter");
+    await heading(page, "garden work");
+    await row(page, "garden work").waitFor({ state: "hidden" });
+    expect(await page.getByRole("searchbox").inputValue()).toBe("codex");
   });
 }, 15000);

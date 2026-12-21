@@ -12,6 +12,7 @@ import {
 import type { Group, SessionInfo } from "../src/client/client.ts";
 import { ago, tildify } from "../src/shared/format.ts";
 import { title } from "./desk.ts";
+import { focusCategory } from "./focus.ts";
 import { Icon, Mark } from "./icons.tsx";
 import { hint } from "./keys.ts";
 import type { MenuItem } from "./sidebar-dialogs.tsx";
@@ -27,7 +28,9 @@ import {
 import {
   archive,
   askCategory,
-  askRename,
+  rename,
+  startRename,
+  type RenameTarget,
   copyId,
   curate,
   file,
@@ -157,6 +160,14 @@ function foldItems(ctx: Ctx, row: TreeRow): MenuItem[] {
   ];
 }
 
+function renameItem(ctx: Ctx, target: RenameTarget): MenuItem {
+  return {
+    label: "rename",
+    hint: hint(ctx.bindings["session.rename"]),
+    run: () => startRename(ctx, target),
+  };
+}
+
 function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
   const { session } = row;
   const ids = targetsOf(ctx, session.id);
@@ -170,7 +181,7 @@ function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
       hint: hint(keys["session.mark"]),
       run: () => toggleMarks(ctx, [session.id]),
     },
-    { label: "rename", run: () => askRename(ctx, { id: session.id }) },
+    renameItem(ctx, { id: session.id }),
     ...(archived
       ? []
       : [
@@ -204,7 +215,7 @@ function categoryItems(ctx: Ctx, block: CategoryBlock): MenuItem[] {
     })),
     { label: "message all", run: () => message(ctx, ids) },
     { label: all ? "unmark all" : "mark all", run: () => toggleMarks(ctx, ids) },
-    { label: "rename", run: () => askRename(ctx, { category: block.name }) },
+    renameItem(ctx, { category: block.name }),
     { label: "curate", run: () => void curate(ctx, { filter: "", ids }) },
     { label: "uncategorize", run: () => file(ctx, ids, null) },
     { label: "archive", danger: true, run: () => void archive(ctx, ids) },
@@ -305,6 +316,67 @@ function Row({ ctx, row, live }: RowProps) {
   );
 }
 
+interface RenameProps extends CtxProps {
+  target: RenameTarget;
+  value: string;
+  depth?: number;
+}
+
+function focusRenamedCategory(name: string) {
+  const folder = document.querySelector<HTMLButtonElement>(
+    `aside [data-category="${CSS.escape(name)}"]`,
+  );
+  if (folder && document.activeElement === document.body) {
+    focusCategory(folder);
+  }
+}
+
+function renameKey(event: React.KeyboardEvent<HTMLInputElement>, target: RenameTarget) {
+  if (event.nativeEvent.isComposing || !["Enter", "Escape"].includes(event.key)) {
+    return;
+  }
+  event.preventDefault();
+  const input = event.currentTarget;
+  if (event.key === "Escape") {
+    input.value = input.defaultValue;
+  }
+  const name = input.value.trim();
+  input.parentElement?.querySelector<HTMLButtonElement>(".row, .folder")?.focus();
+  if ("category" in target && name !== target.category) {
+    requestAnimationFrame(() => focusRenamedCategory(name));
+  }
+}
+
+function Rename({ ctx, target, value, depth = 0 }: RenameProps) {
+  const ref = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  return (
+    <input
+      className="rename"
+      style={{ marginLeft: depth * 14 }}
+      ref={ref}
+      aria-label={"category" in target ? "rename category" : "rename session"}
+      spellCheck={false}
+      defaultValue={value}
+      onKeyDown={(event) => renameKey(event, target)}
+      onBlur={(event) => {
+        ctx.setEditing(null);
+        const name = event.currentTarget.value.trim();
+        if (name !== value) {
+          void rename(ctx, name, target);
+        }
+      }}
+    />
+  );
+}
+
+function editingSession(ctx: Ctx, id: string) {
+  return ctx.editing && "id" in ctx.editing && ctx.editing.id === id ? ctx.editing : null;
+}
+
 interface ItemProps extends CtxProps {
   row: TreeRow;
   indent?: number;
@@ -323,6 +395,7 @@ function rendered({ ctx, row, indent = 0 }: ItemProps) {
     waiting.has(session.id),
     ctx.snap.marked.includes(session.id),
     ctx.snap.selected === session.id,
+    editingSession(ctx, session.id),
     ago(session.updatedAt, ctx.now),
     ctx.shelf,
     ctx.view,
@@ -337,10 +410,12 @@ function sameItem(before: ItemProps, after: ItemProps) {
 function SessionItem({ ctx, row, indent = 0 }: ItemProps) {
   const live = useLive(ctx);
   const depth = row.depth + indent;
+  const target = editingSession(ctx, row.session.id);
   return (
     <div className="item" style={{ paddingLeft: depth * 14 }}>
       {depth > 0 && <span className="guide" style={{ left: depth * 14 - 6 }} />}
       <Row ctx={ctx} row={row} live={live} />
+      {target && <Rename ctx={ctx} target={target} value={row.session.name ?? ""} depth={depth} />}
       {row.descendants.length > 0 && <Fold ctx={ctx} row={row} live={live} />}
       <More live={live} label={title(row.session)} items={() => sessionItems(live(), row)} />
     </div>
@@ -362,7 +437,11 @@ function toggleFolder(ctx: Ctx, key: string, target: HTMLButtonElement) {
   ctx.toggle(key);
 }
 
-function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
+interface CategoryProps extends CtxProps {
+  block: CategoryBlock;
+}
+
+function CategoryHeader({ ctx, block }: CategoryProps) {
   const key = folderKey(block.name);
   const open = ctx.open.has(key);
   const n = block.members.length;
@@ -370,30 +449,39 @@ function Category({ ctx, block }: CtxProps & { block: CategoryBlock }) {
   const items = () => categoryItems(ctx, block);
   const color = tint(ctx.shelf, block.name);
   return (
-    <section className="category" data-tint={color}>
-      <div className="item">
-        <button
-          type="button"
-          className="folder"
-          data-category={block.name}
-          data-tint={color}
-          aria-expanded={open}
-          aria-label={categoryLabel(block.name, n, marked)}
-          onMouseDown={clearFocus}
-          onBlur={clearFocus}
-          onClick={(event) => toggleFolder(ctx, key, event.currentTarget)}
-          onKeyDown={(event) => listKeys(ctx, event)}
-          onContextMenu={(event) => openMenu(ctx, event, block.name, items())}
-        >
-          <span className="glyph" aria-hidden="true">
-            {caret(marked, open)}
-          </span>
-          <span className="trim">{block.name}</span>
-          <small>{n}</small>
-        </button>
-        <More live={() => ctx} label={block.name} items={items} />
-      </div>
-      {open &&
+    <div className="item">
+      <button
+        type="button"
+        className="folder"
+        data-category={block.name}
+        data-tint={color}
+        aria-expanded={open}
+        aria-label={categoryLabel(block.name, n, marked)}
+        onMouseDown={clearFocus}
+        onBlur={clearFocus}
+        onClick={(event) => toggleFolder(ctx, key, event.currentTarget)}
+        onKeyDown={(event) => listKeys(ctx, event)}
+        onContextMenu={(event) => openMenu(ctx, event, block.name, items())}
+      >
+        <span className="glyph" aria-hidden="true">
+          {caret(marked, open)}
+        </span>
+        <span className="trim">{block.name}</span>
+        <small>{n}</small>
+      </button>
+      {ctx.editing && "category" in ctx.editing && ctx.editing.category === block.name && (
+        <Rename ctx={ctx} target={ctx.editing} value={block.name} />
+      )}
+      <More live={() => ctx} label={block.name} items={items} />
+    </div>
+  );
+}
+
+function Category({ ctx, block }: CategoryProps) {
+  return (
+    <section className="category" data-tint={tint(ctx.shelf, block.name)}>
+      <CategoryHeader ctx={ctx} block={block} />
+      {ctx.open.has(folderKey(block.name)) &&
         block.rows.map((row) => <Item key={row.session.id} ctx={ctx} row={row} indent={1} />)}
     </section>
   );

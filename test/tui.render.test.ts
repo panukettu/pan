@@ -197,6 +197,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     wrap(pan),
     t.renderer,
     {
+      home,
       cwd: home,
       permissions,
       listRefreshMs,
@@ -1736,6 +1737,11 @@ describe("keys", () => {
     r.t.mockInput.pressKey("G");
     const groups = await r.until((f) => f.includes("groups (1)"), "groups view");
     expect(statusRow(groups)).toMatch(/^ask +.*enter write to group/u);
+    r.t.mockInput.pressTab();
+    const draft = await r.until((f) => statusRow(f).includes("enter send"), "composer focused");
+    expect(draft).not.toContain("2 marked");
+    r.t.mockInput.pressEscape();
+    await r.until((f) => statusRow(f).includes("enter write to group"), "groups focused");
     r.t.mockInput.pressKey("u");
     r.t.mockInput.pressKey(" ");
     const marked = await r.until((f) => f.includes("2 marked"), "marked group");
@@ -3646,4 +3652,43 @@ describe("!command", () => {
     const dismissed = await r.until((f) => !f.includes("exit 3"), "dismissed by esc");
     expect(statusRow(dismissed)).toContain("enter send");
   });
+});
+
+test("F2 edits a list row, Escape cancels, and Enter persists category and session names", async () => {
+  const stores: TuiStore[] = [];
+  const r = await rig(110, {
+    saveStore: async (store) => {
+      stores.push(store);
+    },
+  });
+  const input = r.t.mockInput;
+  input.pressKey("F2");
+  await input.typeText("qx");
+  await r.until((f) => /▌.*qx/u.test(f), "inline session edit");
+  input.pressEscape();
+  await r.until((f) => /▌.*日本語/u.test(f), "session unchanged");
+  input.pressKey("F2");
+  await input.typeText("new name");
+  input.pressArrow("left");
+  input.pressBackspace();
+  input.pressEnter();
+  await r.until((f) => /▌.*codex.*new nae/u.test(f), "edited session");
+  const [only] = await r.pan.sessions();
+  expect(only?.name).toBe("new nae");
+  input.pressTab();
+  await input.typeText("/category garden");
+  input.pressEnter();
+  await r.until((f) => f.includes('1 in category "garden"'), "filed");
+  input.pressEscape();
+  await r.until((f) => statusRow(f).includes("enter write"), "list focus");
+  input.pressKey("c");
+  await r.until((f) => f.includes("▾1 garden"), "categorized");
+  input.pressArrow("up");
+  input.pressKey("F2");
+  await input.typeText("tools");
+  await r.until((f) => /▌≡.*tools/u.test(f), "inline category edit");
+  input.pressEnter();
+  await r.until((f) => /▌≡.*▾1 tools/u.test(f), "renamed category");
+  expect(stores.at(-1)?.categories).toEqual({ [only!.id]: "tools" });
+  expect(statusRow(await r.frame())).toContain("enter write");
 });

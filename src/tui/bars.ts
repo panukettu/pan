@@ -6,6 +6,7 @@ import { cells, clipCells, wrapCells } from "../native/cells.ts";
 import { PROVIDER_COLOR, modelName } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
 import type { PendingPrompt } from "../types.ts";
+import type { Command } from "./keybindings.ts";
 import { wrappedMarkdownRows } from "./md.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
@@ -50,12 +51,25 @@ const LABEL_CELLS = 32;
 const DETAIL_ROWS = 3;
 const ANSWER_ROWS = 8;
 const SHELL_ROWS = 8;
-const SHELL_KEYS = { running: "esc cancel", done: "ctrl+y ok", expand: "   opt+o expand" };
-/** A failed ask may have no saved session to continue. */
-const ANSWER_KEYS = {
-  saved: "ctrl+y ok   opt+o continue   opt+shift+o open",
-  unsaved: "ctrl+y ok",
-};
+
+function shortcut(state: TuiState, action: Command, label: string) {
+  const key = state.bindings.hint(action, state.focus !== "list");
+  return key ? `${key} ${label}` : "";
+}
+
+function answerKeys(state: TuiState, saved: boolean) {
+  const ok = shortcut(state, "prompt.accept", "ok");
+  if (!saved) {
+    return ok;
+  }
+  return [
+    ok,
+    shortcut(state, "prompt.continue", "continue"),
+    shortcut(state, "prompt.open", "open"),
+  ]
+    .filter(Boolean)
+    .join("   ");
+}
 
 /** The info line under the bar names the session; a question can also be answered in words. */
 const PROMPT_TEXT: Record<PendingPrompt["kind"], { mark: string; keys: string }> = {
@@ -133,12 +147,17 @@ function cap(text: string, tone: Tone) {
 }
 
 /** Numbered options, each with the ctrl key that picks it; then other ways to answer. */
-function optionRows(prompt: PendingPrompt, width: number): Row[] {
-  const keys = new Map(QUICK_KEYS.map((k) => [quickOption(prompt.options, k), `ctrl+${k}`]));
+function optionRows(state: TuiState, prompt: PendingPrompt, width: number): Row[] {
+  const keys = new Map(
+    QUICK_KEYS.map((k) => [
+      quickOption(prompt.options, k),
+      state.bindings.hint(k === "y" ? "prompt.accept" : "prompt.deny", state.focus !== "list"),
+    ]),
+  );
   const options = prompt.options.map((o, i): Row => [
     cap(`/${i + 1}`, TONE.yellow),
     chunk(` ${o.label}`),
-    TONE.subtle.fg(keys.has(o.id) ? ` ${keys.get(o.id)}` : ""),
+    TONE.subtle.fg(keys.get(o.id) ? ` ${keys.get(o.id)}` : ""),
   ]);
   const { keys: more } = PROMPT_TEXT[prompt.kind];
   const entries = more ? [...options, [TONE.subtle.fg(more)]] : options;
@@ -158,7 +177,7 @@ function promptBlock(state: TuiState, width: number, rows: number): Row[] {
     return [];
   }
   const inner = width - cells(RAIL);
-  const options = optionRows(prompt, inner);
+  const options = optionRows(state, prompt, inner);
   const detail = detailRows(prompt.detail, inner, rows - 1 - options.length);
   const block = [askerRow(state, prompt, inner), ...detail, ...options];
   return block.map((row) => [TONE.yellow.fg(RAIL), ...tinted(row, inner)]);
@@ -221,10 +240,7 @@ function answerBlock(state: TuiState, width: number, rows: number): Row[] {
   const body = all.slice(0, Math.max(0, Math.min(ANSWER_ROWS, rows - 2)));
   const cut = all.length > body.length ? `  (+${all.length - body.length} lines)` : "";
   const more = state.answers.length > 1 ? `  (+${state.answers.length - 1} more)` : "";
-  const keys = clipCells(
-    result.id ? ANSWER_KEYS.saved : ANSWER_KEYS.unsaved,
-    inner - INDENT.length,
-  );
+  const keys = clipCells(answerKeys(state, Boolean(result.id)), inner - INDENT.length);
   return [
     answerHead(answer, tone, cut + more, inner),
     ...body.map((row) => [chunk(INDENT), ...row]),
@@ -291,9 +307,10 @@ function lineRows(text: string, width: number) {
     .flatMap((line) => wrapCells(line, Math.max(1, width)));
 }
 
-function shellKeys(run: ShellRun, hasBody: boolean, inner: number): Row {
-  const expand = hasBody ? SHELL_KEYS.expand : "";
-  const keys = run.running ? SHELL_KEYS.running : SHELL_KEYS.done + expand;
+function shellKeys(state: TuiState, run: ShellRun, hasBody: boolean, inner: number): Row {
+  const expand = hasBody ? shortcut(state, "prompt.continue", "expand") : "";
+  const done = [shortcut(state, "prompt.accept", "ok"), expand].filter(Boolean).join("   ");
+  const keys = run.running ? "esc cancel" : done;
   return [chunk(INDENT), TONE.subtle.fg(clipCells(keys, Math.max(0, inner - INDENT.length)))];
 }
 
@@ -359,7 +376,7 @@ function shellBlock(state: TuiState, width: number, rows: number): Row[] {
   return [
     shellHead(state, run, aside, inner),
     ...body.map((line) => [chunk(INDENT + line)]),
-    shellKeys(run, total > 0, inner),
+    shellKeys(state, run, total > 0, inner),
   ].map((row) => [shellTone(run).fg(RAIL), ...tinted(clipRow(row, inner), inner)]);
 }
 
@@ -409,7 +426,7 @@ function elsewhereRows(state: TuiState, width: number): Row[] {
     return [];
   }
   const head = `⚑ ${others.length} waiting elsewhere: `;
-  const keys = "   ctrl+g / w jump";
+  const keys = `   ${shortcut(state, "session.waiting", "jump")}`;
   const names = others
     .map((w) => `${clipCells(sessionLabel(state, w.sessionId), LABEL_CELLS)} (${w.count})`)
     .join(", ");
@@ -420,6 +437,11 @@ function elsewhereRows(state: TuiState, width: number): Row[] {
       TONE.subtle.fg(keys),
     ],
   ];
+}
+
+function enhanceKey(state: TuiState, action: Command) {
+  const key = state.bindings.hint(action, state.focus !== "list");
+  return TONE.subtle.fg(key ? ` (${key})` : "");
 }
 
 function enhanceBlock(state: TuiState, width: number): Row[] {
@@ -433,8 +455,8 @@ function enhanceBlock(state: TuiState, width: number): Row[] {
   ];
   const options = wrap(
     [
-      [TONE.cyan.fg(bold("keep")), TONE.subtle.fg(" (ctrl+y)")],
-      [TONE.yellow.fg(bold("undo")), TONE.subtle.fg(" (ctrl+n)")],
+      [TONE.cyan.fg(bold("keep")), enhanceKey(state, "prompt.accept")],
+      [TONE.yellow.fg(bold("undo")), enhanceKey(state, "prompt.deny")],
     ],
     inner - INDENT.length,
   ).map((row) => [chunk(INDENT), ...row]);
@@ -473,7 +495,7 @@ function launchRow(state: TuiState, width: number): Row {
     max,
     TONE.subtle.fg(" opt+↑↓"),
     perm,
-    TONE.subtle.fg(" shift+tab"),
+    TONE.subtle.fg(` ${state.bindings.hint("prompt.permissions", true)}`),
   ];
   return widthOf(row) <= width ? row : clipRow([label, profile, max, perm], width);
 }

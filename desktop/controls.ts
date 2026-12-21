@@ -84,6 +84,7 @@ function ignoreKey(event: KeyboardEvent, id?: Command) {
   return (
     event.defaultPrevented ||
     event.isComposing ||
+    (event.target instanceof Element && event.target.matches("aside .rename")) ||
     blockedByDialog(id) ||
     (event.key === "Escape" && closeTool(event))
   );

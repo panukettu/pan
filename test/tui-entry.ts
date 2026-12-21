@@ -26,6 +26,7 @@ pan.terminal = async () => ({
 /** what `O` asks Rex to run, before `open ID` */
 const PAN_CLI = [process.execPath, path.join(import.meta.dir, "..", "src", "cli", "cli.ts")];
 const init = {
+  home,
   cwd: home,
   permissions: "ask" as const,
   listRefreshMs: 10_000,

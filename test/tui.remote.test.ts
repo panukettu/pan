@@ -143,6 +143,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     },
   };
   const init = {
+    home,
     cwd: homeDir,
     permissions: "ask" as const,
     listRefreshMs: 60_000,

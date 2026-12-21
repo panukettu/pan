@@ -66,6 +66,8 @@ Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command
 | ----------------------------------- | --------------------------------------------------- |
 | `→` / `enter`, `←` / `esc`          | write to row, back to list                          |
 | `?`                                 | show keys                                           |
+| `F2`                                | rename session or category in place                 |
+| `/keybindings`                      | edit local shortcuts and reload on editor exit      |
 | `/new P1,P2 TEXT`                   | start group (`profile/model@effort` per agent)      |
 | `opt+p` / `/chestrator PROMPT`      | panchestrator mode / launch                         |
 | `/handoff PROFILE [TEXT]`           | continue selected session on another profile        |
@@ -89,6 +91,8 @@ Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command
 | `o` / `O`                           | native CLI / Rex pane                               |
 | `q`                                 | quit                                                |
 
+Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITOR`, including over SSH. The file stays on the laptop. Each action accepts one shortcut, a list of shortcuts, or `""` to disable it. Omitted actions keep their [defaults](src/tui/default-keybindings.json). Plain letters are case-sensitive and stay available for typing in the composer. `?` or `/help` shows active keys and reports invalid or conflicting bindings.
+
 ## Desktop
 
 `pan --desktop` installs and launches `~/Applications/pan.app` (checksum-verified, not notarized). Best with Erisevka Term.
@@ -102,6 +106,7 @@ Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command
 | `Ctrl+G` / `Ctrl+Y` / `Ctrl+N`  | next waiting request, accept, deny   |
 | `Opt+J` / `Opt+K` / `Opt+-`     | next / prev session, fold category   |
 | `Opt+Space` / `Opt+D` / `Opt+0` | mark, archive or restore, curate     |
+| `F2` / `/rename`                | rename session or category in place  |
 | `Cmd+F` / `Opt+T` / `Cmd+E`     | find, timeline, expand steps         |
 | `Cmd+Shift+C`                   | copy last reply                      |
 | `Cmd+,`                         | settings, host and keybindings       |

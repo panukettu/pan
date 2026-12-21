@@ -20,6 +20,7 @@ import type {
   SessionSettings,
   StartResult,
 } from "../types.ts";
+import { commands, type Command, type Keybindings } from "./keybindings.ts";
 import type { SettingsTab } from "./settings.ts";
 import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slash.ts";
 import {
@@ -55,6 +56,7 @@ export interface CommandResult {
   notice?: string;
   output?: Output;
   editorDir?: string;
+  keybindings?: true;
   clipboard?: string;
   timeline?: boolean;
   files?: true;
@@ -74,115 +76,112 @@ type Handler = (client: PanClient, state: TuiState, arg: string) => Promise<Comm
 /** The option id that carries a free-text answer to a question. */
 const TEXT_OPTION = "text";
 
-type HelpRow = [keys: string, about: string];
+const labels: Record<Command, string> = {
+  "session.next": "next session or group",
+  "session.previous": "previous session or group",
+  "session.back": "back through session history",
+  "session.forward": "forward through session history",
+  "session.rename": "rename session or category (enter saves, esc cancels)",
+  "session.mark": "mark or unmark a session, category or group for a shared message",
+  "session.markGroup": "mark the selected session's group",
+  "session.clearMarks": "clear marks",
+  "session.toggleChildren": "expand or collapse a category or sub-agents",
+  "session.archive": "archive or restore marked or selected sessions",
+  "session.curate": "rename and categorize the selection with handyman",
+  "session.waiting": "jump to the next session waiting for an answer",
+  "session.stop": "interrupt the turn",
+  "session.release": "release pan's process",
+  "session.terminal": "open in its own CLI",
+  "session.rex": "open in a Rex pane beside pan",
+  "session.refresh": "refresh list, usage and git state",
+  "session.write": "write to the selection, marked sessions or highlighted group",
+  "view.focusPrompt": "focus the composer without changing recipients",
+  "view.filter": "filter the list",
+  "view.groups": "groups view (esc returns to sessions)",
+  "view.categories": "group sessions by category",
+  "view.archived": "archived view (esc returns to sessions)",
+  "view.usage": "cycle usage panel, summary and hidden",
+  "view.files": "toggle files and Git changes",
+  "thread.timeline": "toggle timeline",
+  "thread.find": "find in transcript (enter or ↑ older, ↓ newer, esc close)",
+  "thread.expand": "expand or collapse every tool call and thought",
+  "thread.copy": "copy the latest assistant reply as Markdown",
+  "thread.pageUp": "scroll transcript up",
+  "thread.pageDown": "scroll transcript down",
+  "thread.latest": "scroll to latest output",
+  "prompt.command": "start a command",
+  "prompt.permissions": "cycle permissions (ask, auto, full)",
+  "prompt.history": "search sent lines (↑ older, ↓ newer, enter edit, esc cancel)",
+  "prompt.selectAll": "select the whole draft",
+  "prompt.copy": "copy selected text again (drag copies on release)",
+  "prompt.enhance": "enhance the draft with handyman",
+  "prompt.attach": "attach clipboard image (drop files to attach, backspace removes)",
+  "prompt.chestrator": "toggle panchestrator launch mode",
+  "prompt.accept": "allow, keep the enhanced draft or dismiss the answer or shell output",
+  "prompt.deny": "deny or undo draft enhancement",
+  "prompt.continue": "keep the /ask session or expand shell output",
+  "prompt.open": "keep and open the /ask session",
+  "settings.open": "open settings",
+  "settings.keybindings": "edit local shortcuts",
+  "help.open": "toggle help",
+  "app.quit": "quit (sessions keep running in the host)",
+  "timeline.previous": "previous step",
+  "timeline.next": "next step",
+  "timeline.first": "first step",
+  "timeline.last": "latest step",
+  "timeline.pageUp": "previous page",
+  "timeline.pageDown": "next page",
+  "timeline.toggle": "expand or collapse a step",
+  "timeline.tools": "show or hide tool calls",
+  "timeline.close": "close timeline",
+};
 
-const LIST_HELP: HelpRow[] = [
-  ["↑ ↓  j k", "move"],
-  ["→  enter  l", "write to the selection (or the marked sessions)"],
-  ["space  opt+space", "mark / unmark for a shared message (opt+space: composer too)"],
-  ["g  u", "mark the selected session's group; clear marks"],
-  ["G", "groups view: space marks a group, → writes to it"],
-  ["c", "categorized view: sessions under their /category, opt+- opens one"],
-  ["opt+0", "curate the selection (marked, category or session): rename and categorize"],
-  ["A", "archived view (A or esc returns to sessions)"],
-  ["opt+d", "archive marked / selected session (unarchives in archived view; composer too)"],
-  ["w  ctrl+g", "jump to the next session waiting for an answer (? in the list)"],
-  ["/  ctrl+f", "start a command; filter the list (ctrl+f works in the composer too)"],
-  [
-    "shift+tab",
-    "the selected session's permission mode, and new sessions': ask, auto, full (composer too)",
-  ],
-  ["e", "expand / collapse every tool call and thought"],
-  ["-  opt+-", "expand / collapse a session's sub-agents (opt+-: composer too)"],
-  ["pgup pgdn  end", "scroll the transcript; end: latest"],
-  ["f  ctrl+t", "find in transcript (ctrl+t in composer too), enter / ↑ older, ↓ newer, esc close"],
-  [
-    "t  opt+t  ctrl+o",
-    "toggle timeline (opt+t or ctrl+o in composer), ↑↓ move, enter unfold, e tools",
-  ],
-  ["ctrl+x", "toggle files and Git changes (composer too)"],
-  ["y", "copy the latest assistant reply as Markdown"],
-  ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
-  ["x  R", "interrupt the turn; release pan's process"],
-  ["r", "refresh list, usage and git state"],
-  ["click", "a row selects it, the composer writes"],
-  [
-    "drag  opt+c",
-    "select text, e.g. in the transcript: copied when you let go; opt+c copies again",
-  ],
-  ["opt+j  opt+k", "select the session below / above (composer and timeline too)"],
-  ["opt+h  opt+l", "back / forward through session history (composer and timeline too)"],
-  [
-    "ctrl+v",
-    "attach the clipboard's image to the next message (dropped image files attach too; ⌫ drops)",
-  ],
-  [
-    "ctrl+y  opt+o  opt+O",
-    "an /ask answer: ok (deletes its session) / continue (lists it) / open (lists and selects it)",
-  ],
-  ["opt+u", "usage: panel → summary in the list's bottom border → none → panel"],
-  ["opt+p", "toggle panchestrator launch mode (composer too)"],
-  ["q  ctrl+c", "quit (sessions keep running in the host)"],
-];
-
-const COMPOSER_HELP: HelpRow[] = [
-  ["enter", "send to the marked sessions, else the selected one"],
-  ["alt+enter", "new line (a pasted text keeps its lines)"],
-  ["esc  ←  tab", "back to the list (← and tab in an empty composer)"],
-  ["↑ ↓", "recall lines sent this run (on the first / last line)"],
-  ["ctrl+r", "search sent lines, ctrl+r / ↑ older, ↓ newer, enter edit, esc cancel"],
-  ["opt+a", "select the whole draft: opt+c copies it, backspace clears it"],
-  ["shift+opt+e", "enhance drafted prompt with handyman (ctrl+y keep, ctrl+n undo)"],
-  ["opt+p", "toggle panchestrator launch mode"],
-  ["/", "pan's commands, then the session's own (//name: only its own); tab completes"],
-  [
-    "!command",
-    "run a shell command on the host in the composer's folder: esc cancels, ctrl+y ok, opt+o expands its output",
-  ],
-  [
-    "folders",
-    "the composer bar: the selected session's; the list's top border: where new sessions start",
-  ],
-];
-
-const FILES_HELP: HelpRow[] = [
-  ["tab", "switch between files and Git changes"],
-  ["↑ ↓  j k  pgup pgdn", "move or scroll the preview"],
-  ["enter  →", "enter a folder or preview a file or change"],
-  ["←  backspace", "back to the list or parent folder"],
-  ["r  o", "refresh or open the selection in the local editor"],
-  ["esc", "leave preview or close the panel"],
-];
-
-const ORCHESTRATE_HELP: HelpRow[] = [
-  ["enter  esc", "launch / cancel"],
-  ["opt+←→  hyper+←→", "choose the coordinator profile"],
-  ["opt+↑↓  hyper+↑↓", "raise / lower max agents by one"],
-  ["shift+tab", "cycle launch permissions"],
-  ["opt+1…9", "toggle a worker profile by position (when sent as meta)"],
-  ["tab", "pick allowed workers with ←→ or h/l, space toggles, a allows all"],
-  ["tab  enter  esc", "return from the worker list to the draft"],
-];
-
-const PROMPT_HELP: HelpRow[] = [
-  ["/1 /2 …", "pick the option labelled /1 /2 …"],
-  ["ctrl+y  ctrl+n", "allow / deny"],
-  ["ctrl+g", "jump to the next waiting session (works in the composer too)"],
-];
-
-function helpSection(title: string, rows: HelpRow[]) {
-  return [title, ...rows.map(([keys, about]) => helpRow(keys, about))].join("\n");
+function shortcutHelp(bindings: Keybindings, timeline: boolean) {
+  const rows = [];
+  for (const id of commands) {
+    const keys = bindings.all(id);
+    if (keys.length && id.startsWith("timeline.") === timeline) {
+      rows.push(helpRow(keys.join("  "), labels[id]));
+    }
+  }
+  return rows.join("\n");
 }
 
-const HELP = [
-  "pan · keys and commands (esc or ? closes this)",
-  helpSection("List", LIST_HELP),
-  helpSection("Composer (the info line above it names where enter sends)", COMPOSER_HELP),
-  helpSection("Files (ctrl+x)", FILES_HELP),
-  helpSection("Panchestrator (opt+p)", ORCHESTRATE_HELP),
-  `Commands\n${commandHelp()}`,
-  helpSection("Prompts (the selected session's, above the composer)", PROMPT_HELP),
-].join("\n\n");
+function help({ bindings }: TuiState) {
+  const toggle = bindings.hint("help.open");
+  return [
+    `pan · keys and commands (esc${toggle ? ` or ${toggle}` : ""} closes this)`,
+    ...bindings.issues.map((issue) => `keybindings.json · ${issue}`),
+    "List (ctrl, opt, shift+tab and function keys also work in the composer)",
+    shortcutHelp(bindings, false),
+    helpRow("ctrl+c", "quit or close the active input panel"),
+    "Timeline (esc closes, modified session keys also work here)",
+    shortcutHelp(bindings, true),
+    "Files",
+    helpRow("tab", "switch between files and Git changes"),
+    helpRow("↑ ↓  j k  pgup pgdn", "move or scroll the preview"),
+    helpRow("enter  →", "enter a folder or preview a file or change"),
+    helpRow("←  backspace", "back to the list or parent folder"),
+    helpRow("r  o", "refresh or open the selection in the local editor"),
+    helpRow("esc", "leave preview or close the panel"),
+    "Composer",
+    helpRow("enter  alt+enter", "send to selection or marks, insert a new line"),
+    helpRow("esc  ←  tab", "back to the list (← and tab in an empty composer)"),
+    helpRow("↑ ↓", "recall sent lines on the first or last line"),
+    helpRow("/  //  tab", "commands, session commands only, complete"),
+    helpRow("!command", "run a shell command on the host (esc cancels)"),
+    helpRow("/1 /2 …", "pick a prompt option"),
+    "Panchestrator",
+    helpRow("enter  esc", "launch or cancel"),
+    helpRow("opt+←→  hyper+←→", "choose the coordinator profile"),
+    helpRow("opt+↑↓  hyper+↑↓", "raise or lower max agents by one"),
+    helpRow("opt+1…9", "toggle a worker profile by position (when sent as meta)"),
+    helpRow("tab", "pick workers with ←→ or h/l, space toggles, a allows all"),
+    helpRow("tab  enter  esc", "return from the worker list to the draft"),
+    "Commands",
+    commandHelp(),
+  ].join("\n");
+}
 
 function splitFirst(text: string) {
   const trimmed = text.trim();
@@ -388,7 +387,7 @@ function showPermissions(state: TuiState, id: string, mode: PermissionMode | nul
 }
 
 /** A selected category is renamed (an existing name merges them); a session gets its name in the list. */
-const renameCmd: Handler = async (client, state, arg) => {
+export const renameCmd: Handler = async (client, state, arg) => {
   const category = categoryOf(state.selected);
   if (category === null) {
     await client.rename({ id: selectedOrThrow(state), name: arg });
@@ -465,7 +464,7 @@ const categoryCmd: Handler = async (_client, state, arg) => {
 const colorCmd: Handler = async (_client, state, arg) => {
   const name = categoryOf(state.selected);
   if (name === null) {
-    throw new Error("select a category first (c lists them)");
+    throw new Error("select a category first");
   }
   const picked = arg.trim() || nextCategoryColor(state.categoryColors.get(name));
   if (picked === "default") {
@@ -498,7 +497,7 @@ const filterCmd: Handler = async (_client, state, arg) => {
   return Promise.resolve({ ...change, ...reselect(state) });
 };
 
-const helpCmd: Handler = async () => Promise.resolve({ output: { text: HELP } });
+const helpCmd: Handler = async (_, state) => ({ output: { text: help(state) } });
 
 function copyReply(state: TuiState, arg: string): CommandResult {
   const timeline = state.timelines.get(selectedOrThrow(state));
@@ -661,6 +660,8 @@ const HANDLERS: Record<CommandName, Handler> = {
   prune: pruneCmd,
   version: versionCmd,
   help: helpCmd,
+  keybindings: async (_, _state, arg) =>
+    arg ? { notice: usage("keybindings") } : { keybindings: true },
   answer: answerCmd,
   timeline: async (_, state, arg) => {
     selectedOrThrow(state);
@@ -693,7 +694,9 @@ function nothingWaiting(state: TuiState) {
   if (others === 0) {
     return "nothing is waiting for an answer";
   }
-  return `nothing waiting here · ${others} other session${others > 1 ? "s" : ""} waiting (ctrl+g jumps)`;
+  const key = state.bindings.hint("session.waiting", state.focus !== "list");
+  const hint = key ? ` (${key} jumps)` : "";
+  return `nothing waiting here · ${others} other session${others > 1 ? "s" : ""} waiting${hint}`;
 }
 
 /** The attached images, for a request; `detach` drops them once it succeeds. */
@@ -710,6 +713,7 @@ function detach(state: TuiState, sent: { images?: string[] }) {
 /** Commands that change nothing on the host: they run while it is lost. */
 const LOCAL_COMMANDS: ReadonlySet<string> = new Set([
   "help",
+  "keybindings",
   "filter",
   "copy",
   "timeline",

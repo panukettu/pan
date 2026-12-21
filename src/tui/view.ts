@@ -1,4 +1,4 @@
-import { StyledText, type TextChunk, bold, italic } from "@opentui/core";
+import { type InputRenderable, StyledText, type TextChunk, bold, italic } from "@opentui/core";
 
 import { cells, clipCells, clipStart, fit, splitCells, wrapWords } from "../native/cells.ts";
 import {
@@ -309,11 +309,32 @@ export function listRowId(state: TuiState, height: number, row: number) {
   return rows[row]?.id ?? null;
 }
 
+export function placeRename(
+  input: InputRenderable,
+  state: TuiState,
+  layout: Layout,
+  height: number,
+) {
+  const rows = shown(visibleSessions(state), state.selected, height);
+  const index = rows.findIndex((row) => row.id === state.renaming);
+  if (index === -1 || state.renaming !== state.selected) {
+    return false;
+  }
+  const { meta, profile, id } = layout.columns;
+  const offset = categoryOf(state.selected) === null ? profile + id : 0;
+  const left = Math.min(3 + meta + offset, Math.max(0, layout.list - 5));
+  input.left = left;
+  input.top = index;
+  input.width = layout.list - left;
+  input.visible = true;
+  return true;
+}
+
 function noSessions(state: TuiState) {
   if (state.view === "archived") {
     return state.filter && state.sessions.some((s) => !s.ephemeral && s.archived)
       ? `no archived sessions match "${state.filter}"`
-      : "no archived sessions — opt+d archives a session";
+      : "no archived sessions";
   }
   if (state.filter && state.sessions.some((s) => !s.ephemeral && !s.archived)) {
     return `no sessions match "${state.filter}"`;

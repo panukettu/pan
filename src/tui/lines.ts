@@ -12,6 +12,7 @@ import {
 } from "../shared/format.ts";
 import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.ts";
 import { coordinatorLabel, type Row, widthOf } from "./bars.ts";
+import type { Command } from "./keybindings.ts";
 import type { Layout } from "./layout.ts";
 import {
   composerCwd,
@@ -190,7 +191,10 @@ function targetChunks(state: TuiState, width: number): TextChunk[] {
   return [TONE.cream.fg(clipCells(description, Math.max(TARGET_MIN, Math.floor(width / 3))))];
 }
 
-const NEW_OUTPUT = "↓ new output · end";
+function newOutput(state: TuiState) {
+  const key = state.bindings.hint("thread.latest");
+  return key ? `↓ new output · ${key}` : "↓ new output";
+}
 const INFO_RANK = { folder: 1, git: 2, upstream: 6 } as const;
 
 /** A folder and its branch, dropped from the branch's end on a narrow line. */
@@ -216,7 +220,9 @@ export function stateSegments(state: TuiState, now: number): Segment[] {
   return [
     {
       chunks: [
-        TONE.accent.fg(state.unseen && !state.timelinePanel && !state.files ? NEW_OUTPUT : ""),
+        TONE.accent.fg(
+          state.unseen && !state.timelinePanel && !state.files ? newOutput(state) : "",
+        ),
       ],
       rank: 0,
       right: true,
@@ -235,7 +241,7 @@ export function targetSegment(state: TuiState, width: number): Segment {
 
 function infoStatus(state: TuiState, now: number) {
   if (state.focus === "orchestrate") {
-    return state.orchestratePick === null ? "opt+p / esc cancel" : "tab / enter / esc done";
+    return state.orchestratePick === null ? cancelHint(state) : "tab / enter / esc done";
   }
   const session = targetSession(state);
   return session ? stateText(state, session, now) : "";
@@ -329,12 +335,12 @@ function listTitle(state: TuiState) {
   const filter = filtered ? ` · filter "${clipCells(state.filter, FILTER_TITLE_CELLS)}"` : "";
   if (state.view === "groups") {
     const count = listCount(visibleGroups(state).length, totalGroups(state), filtered);
-    return `groups (${count})${filter} · G sessions`;
+    return `groups (${count})${filter} · ${state.bindings.hint("view.groups") || "esc"} sessions`;
   }
   const count = listCount(visibleSessions(state).length, totalSessions(state), filtered);
   const categorized = state.categorized ? " · categorized" : "";
   return state.view === "archived"
-    ? `archived (${count})${filter} · A sessions`
+    ? `archived (${count})${filter} · ${state.bindings.hint("view.archived") || "esc"} sessions`
     : `sessions (${count})${filter}${categorized}`;
 }
 
@@ -357,52 +363,91 @@ type Mode =
   | "find"
   | "timeline"
   | "files"
-  | "preview";
+  | "preview"
+  | "rename";
+type Hint = string | [Command, string];
 
-/** Key hints, most useful first: a narrow line keeps the first ones; `?` lists every key. */
-const KEYS: Record<Mode, string[]> = {
+const KEYS: Record<Mode, Hint[]> = {
   sessions: [
-    "enter write",
-    "? help",
-    "t timeline",
-    "opt+p orchestrate",
-    "space mark",
-    "ctrl+f filter",
-    "f find",
-    "G groups",
-    "A archived",
-    "q quit",
-    "opt+d archive",
-    "y copy",
+    ["session.write", "write"],
+    ["help.open", "help"],
+    ["session.rename", "rename"],
+    ["thread.timeline", "timeline"],
+    ["prompt.chestrator", "orchestrate"],
+    ["session.mark", "mark"],
+    ["view.filter", "filter"],
+    ["thread.find", "find"],
+    ["view.groups", "groups"],
+    ["app.quit", "quit"],
+    ["view.archived", "archived"],
+    ["session.archive", "archive"],
+    ["thread.copy", "copy"],
   ],
-  groups: ["enter write to group", "? help", "space mark group", "G sessions", "A archived"],
-  archived: ["A sessions", "? help", "opt+d unarchive", "ctrl+f filter", "q quit"],
+  groups: [
+    ["session.write", "write to group"],
+    ["help.open", "help"],
+    ["session.mark", "mark group"],
+    ["view.groups", "sessions"],
+    ["view.archived", "archived"],
+  ],
+  archived: [
+    ["view.archived", "sessions"],
+    ["help.open", "help"],
+    ["session.archive", "unarchive"],
+    ["view.filter", "filter"],
+    ["app.quit", "quit"],
+  ],
   composer: [
     "enter send",
     "esc list",
     "/ commands",
-    "opt+t timeline",
-    "shift+opt+e enhance",
-    "ctrl+r history",
+    ["thread.timeline", "timeline"],
+    ["prompt.enhance", "enhance"],
+    ["prompt.history", "history"],
   ],
   files: ["tab switch", "enter open", "← back", "r refresh", "esc close"],
   preview: ["esc back", "↑↓ scroll", "pgup/pgdn page", "r refresh", "tab switch"],
-  timeline: ["enter toggle", "esc close", "e tools", "↑↓ steps", "pgup/pgdn page", "end latest"],
-  history: ["enter edit", "esc cancel", "↑↓ matches", "ctrl+r older"],
-  find: ["enter older", "esc close", "↑↓ matches"],
+  timeline: [
+    ["timeline.toggle", "toggle"],
+    "esc close",
+    ["timeline.tools", "tools"],
+    ["timeline.previous", "previous"],
+    ["timeline.next", "next"],
+    ["timeline.last", "latest"],
+  ],
+  history: ["enter edit", "esc cancel", "↑↓ matches", ["prompt.history", "older"]],
+  find: ["enter older", "esc cancel", "↑↓ matches"],
   orchestrate: [
     "enter launch",
     "tab allow",
     "opt+←→ coordinator",
     "opt+↑↓ max",
-    "shift+tab perm",
-    "opt+p / esc cancel",
+    ["prompt.permissions", "perm"],
+    "esc cancel",
   ],
   workers: ["space toggle", "tab done", "←→ move", "a all", "opt+1…9 toggle"],
+  rename: ["enter save", "esc cancel"],
 };
 
+function cancelHint(state: TuiState) {
+  const key = state.bindings.hint("prompt.chestrator", true);
+  return key ? `${key} / esc cancel` : "esc cancel";
+}
+
+function activeHint(state: TuiState, hint: Hint) {
+  if (typeof hint === "string") {
+    return hint;
+  }
+  const [id, label] = hint;
+  const key = state.bindings.hint(
+    id,
+    !state.timelinePanel && (state.focus !== "list" || Boolean(state.search)),
+  );
+  return key ? `${key} ${label}` : "";
+}
+
 /** Lower ranks win the room on a narrow line: the session's group, the top hints, the permission mode, the other hints. */
-const RANK = { session: 1, hint: 2, perm: 5, rest: 6 } as const;
+const RANK = { session: 1, hint: 1, perm: 5, rest: 6 } as const;
 const TOP_HINTS = 2;
 
 function hintRank(index: number) {
@@ -472,6 +517,9 @@ function sessionChunks(state: TuiState): TextChunk[] {
 }
 
 function modeOf(state: TuiState): Mode {
+  if (state.renaming) {
+    return "rename";
+  }
   if (state.files) {
     return state.files.preview ? "preview" : "files";
   }
@@ -523,9 +571,9 @@ function statusSegments(state: TuiState): Segment[] {
 
 /** The key hints of the focus at the line's right end, the most useful kept on a narrow line. */
 export function hintSegments(state: TuiState): Segment[] {
-  const keys = KEYS[state.search?.mode ?? modeOf(state)];
+  const keys = KEYS[state.search?.mode ?? modeOf(state)].map((h) => activeHint(state, h));
   const hints = state.files && !state.remote ? [...keys, "o editor"] : keys;
-  return hints.map((h, i): Segment => ({
+  return hints.filter(Boolean).map((h, i): Segment => ({
     chunks: hintChunks(h),
     rank: hintRank(i),
     right: true,
