@@ -66,6 +66,7 @@ import {
   renameCmd,
   setPermissions,
 } from "./commands.ts";
+import { cleanSelectionText } from "./copy.ts";
 import {
   editorEntry,
   filesKey,
@@ -1763,7 +1764,8 @@ export class TuiApp {
   /** The composer's selection, else the screen's. */
   private copySelected() {
     const draft = this.w.composer.hasSelection() ? this.w.composer.getSelectedText() : "";
-    const text = draft || (this.renderer.getSelection()?.getSelectedText() ?? "");
+    const selection = this.renderer.getSelection();
+    const text = draft || (selection ? cleanSelectionText(selection, this.w.log) : "");
     if (text) {
       this.copy(text);
       this.renderer.clearSelection();
@@ -1772,7 +1774,7 @@ export class TuiApp {
 
   /** A finished drag (over the transcript, say) copies what it selected. */
   private copySelection(selection: Selection) {
-    const text = selection.getSelectedText();
+    const text = cleanSelectionText(selection, this.w.log);
     if (text) {
       this.copy(text);
     }

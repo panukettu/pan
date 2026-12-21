@@ -1,6 +1,5 @@
 import type { MouseEvent, TextChunk, TextRenderable } from "@opentui/core";
 
-import { cells } from "../native/cells.ts";
 import {
   PROVIDER_COLOR,
   resolveSessionRef,
@@ -9,6 +8,7 @@ import {
 } from "../shared/format.ts";
 import { MARKDOWN_LINK } from "../shared/markdown.ts";
 import type { Segment, SessionInfo, Style } from "../types.ts";
+import { bufferCells } from "./copy.ts";
 import { chunk, painted, segmentChunk } from "./theme.ts";
 
 interface TranscriptChunk extends TextChunk {
@@ -68,14 +68,6 @@ interface SessionHit {
   start: number;
   end: number;
   sessionId: string;
-}
-
-/** OpenTUI counts a line break as one column and a tab as two. */
-function bufferCells(text: string) {
-  const flat = text.replaceAll("\n", " ").replaceAll("\t", "  ");
-  return flat.includes("\u001b")
-    ? Bun.stringWidth(flat, { countAnsiEscapeCodes: true })
-    : cells(flat);
 }
 
 function rowLinks(chunks: TranscriptChunk[], row: number, offset: number, width: number) {

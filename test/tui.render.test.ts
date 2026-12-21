@@ -1341,6 +1341,68 @@ describe("keys", () => {
     expect(copied).toHaveLength(2);
   });
 
+  test("dragging across code blocks, wrapped prose, quotes and user messages strips transcript chrome and rejoins soft wraps", async () => {
+    const code = [
+      "SELECT encode(",
+      "        sha256('a │ b'),",
+      "",
+      "        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+      "    ) AS checksum",
+    ].join("\n");
+    const prose = "Run the migration carefully before deploying to production servers.";
+    const prompt = "please check this long prompt that wraps across lines cleanly";
+    const r = await rig(44, {
+      height: 36,
+      items: [
+        { id: "u1", kind: "user", text: prompt, at: Date.UTC(2026, 0, 1, 12, 0) },
+        assistant(`${prose}\n\n> quoted line\n\n\`\`\`sql\n${code}\n\`\`\``),
+      ],
+    });
+    const copied: string[] = [];
+    spyOn(r.t.renderer, "copyToClipboardOSC52").mockImplementation((text: string) => {
+      copied.push(text);
+      return true;
+    });
+    const frame = await r.until((f) => f.includes("AS checksum"), "the code block");
+    const rows = linesOf(frame);
+    const codeTop = rows.findIndex((l) => l.includes("SELECT encode("));
+    const codeEnd = rows.findIndex((l) => l.includes("AS checksum"));
+    // Start inside the reply border (col 1, skipping "▎") and drag across wrapped & indented code lines.
+    await r.t.mockMouse.drag(
+      rows[codeTop]!.indexOf("▎") + 1,
+      codeTop,
+      rows[codeEnd]!.indexOf("checksum") + "checksum".length - 1,
+      codeEnd,
+    );
+    await r.frame();
+    expect(copied.at(-1)).toBe(code);
+    r.t.mockInput.pressKey("c", { meta: true });
+    await r.frame();
+    expect(copied.at(-1)).toBe(code);
+
+    const proseTop = rows.findIndex((l) => l.includes("Run the migration"));
+    const quoteRow = rows.findIndex((l) => l.includes("quoted line"));
+    await r.t.mockMouse.drag(
+      rows[proseTop]!.indexOf("▎"),
+      proseTop,
+      rows[quoteRow]!.indexOf("quoted line") + "quoted line".length - 1,
+      quoteRow,
+    );
+    await r.frame();
+    expect(copied.at(-1)).toBe(`${prose}\n\nquoted line`);
+
+    const userTop = rows.findIndex((l) => l.includes("please check"));
+    const userEnd = rows.findIndex((l) => l.includes("cleanly"));
+    await r.t.mockMouse.drag(
+      rows[userTop]!.indexOf("▌"),
+      userTop,
+      rows[userEnd]!.length - 1,
+      userEnd,
+    );
+    await r.frame();
+    expect(copied.at(-1)).toBe(prompt);
+  });
+
   test("opt+a selects the whole draft: opt+c copies it, backspace clears it (Finnish layout: , ç)", async () => {
     const r = await rig(100);
     const copied: string[] = [];

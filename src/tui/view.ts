@@ -30,8 +30,9 @@ import type {
   UsageWindow,
 } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
+import { chrome, keepCopy, softBreak } from "./copy.ts";
 import type { Columns, Layout } from "./layout.ts";
-import { markdownRows, userRows } from "./md.ts";
+import { type WrappedRow, markdownWrappedRows, userWrappedRows } from "./md.ts";
 import { settingsText } from "./settings.ts";
 import { HELP_KEYS } from "./slash.ts";
 import {
@@ -427,7 +428,10 @@ interface CachedItemChunks {
 const textChunkCache = new WeakMap<Item, CachedItemChunks>();
 
 function markdownChunks(blocks: MdBlock[], view: TranscriptView) {
-  return markdownRows(blocks, view.width, view.sessions).flatMap((row) => [...row, chunk(NL)]);
+  return markdownWrappedRows(blocks, view.width, view.sessions).flatMap(({ chunks, wrap }) => [
+    ...chunks,
+    wrap === undefined ? chunk(NL) : softBreak(wrap),
+  ]);
 }
 
 function timestamp(at: number, view: TranscriptView) {
@@ -523,14 +527,15 @@ function replyChunks(text: string, view: TranscriptView) {
 const USER_CHROME = 3;
 
 /** One row of a user message: the bar, the text on the block's tint, `tail` (the time, or its room) at the right. */
-function userRow(row: TextChunk[], width: number, tail: string): TextChunk[] {
-  const pad = " ".repeat(Math.max(0, width - widthOf(row)) + 1);
-  const body = [chunk(" "), ...row, chunk(pad)].map((c) => (c.fg ? c : TONE.cream.fg(c)));
+function userRow(row: WrappedRow, width: number, tail: string): TextChunk[] {
+  const pad = " ".repeat(Math.max(0, width - widthOf(row.chunks)) + 1);
+  const body = row.chunks.map((c) => (c.fg ? c : TONE.cream.fg(c)));
+  const nl = row.wrap === undefined ? chunk(NL) : softBreak(row.wrap);
   return [
-    TONE.accent.fg(CURSOR),
-    ...over(body, TONE.surface),
-    TONE.surface.bg(TONE.subtle.fg(tail)),
-    chunk(NL),
+    chrome(TONE.accent.fg(CURSOR)),
+    ...over([chrome(chunk(" ")), ...body, chrome(chunk(pad))], TONE.surface),
+    chrome(TONE.surface.bg(TONE.subtle.fg(tail))),
+    nl,
   ];
 }
 
@@ -538,7 +543,7 @@ function userRow(row: TextChunk[], width: number, tail: string): TextChunk[] {
 function userChunks(item: TextItem, view: TranscriptView): TextChunk[] {
   const time = timestamp(item.at, view);
   const room = Math.max(1, view.width - USER_CHROME - cells(time));
-  const rows = userRows(item.text, room, view.sessions);
+  const rows = userWrappedRows(item.text, room, view.sessions);
   const blank = " ".repeat(cells(time));
   return [...rows.flatMap((row, i) => userRow(row, room, i === 0 ? time : blank)), chunk(NL)];
 }
@@ -546,7 +551,9 @@ function userChunks(item: TextItem, view: TranscriptView): TextChunk[] {
 /** Thinking in full (collapsed, it folds into the work around it). */
 function reasoningChunks(item: TextItem, view: TranscriptView): TextChunk[] {
   const blocks = parseMarkdown(item.text);
-  const body = markdownChunks(blocks, view).map((c) => ("sessionId" in c ? c : TONE.subtle.fg(c)));
+  const body = markdownChunks(blocks, view).map((c) =>
+    "sessionId" in c ? c : keepCopy(c, TONE.subtle.fg(c)),
+  );
   return [TONE.subtle.fg(italic("thinking · ")), ...body];
 }
 
@@ -877,7 +884,7 @@ function transcriptView(state: TuiState, id: string, width: number): TranscriptV
   const session = selectedSession(state);
   const provider = session?.provider;
   const leadColor = provider ? PROVIDER_COLOR[provider] : "";
-  const bar = state.assistantBorder ? providerPainted(REPLY_BAR, provider) : null;
+  const bar = state.assistantBorder ? chrome(providerPainted(REPLY_BAR, provider)) : null;
   return {
     width,
     sessions: state.sessions,
