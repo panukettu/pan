@@ -66,7 +66,7 @@ function passes(filter: EventFilter, event: PanEvent) {
   return id === null || filter.includes(id);
 }
 
-function deliver(ws: Socket, entry: Sequenced) {
+export function deliver(ws: Socket, entry: Sequenced) {
   return (
     !passes(ws.data.filter, entry.event) ||
     sendFrame(ws, { event: entry.event, seq: entry.seq }) !== 0
@@ -124,7 +124,7 @@ function replay(stream: Stream, resume: StreamCursor | null): Replay {
 /** Hello, then replayed events, then live ones: all sent from here on, so nothing interleaves. */
 export function join(stream: Stream, ws: Socket, heartbeatMs: number) {
   const { resync, from, missed } = replay(stream, ws.data.resume);
-  const hello = { epoch: stream.epoch, seq: from, resync, heartbeatMs };
+  const hello = { epoch: stream.epoch, seq: from, resync, heartbeatMs, appMcp: true };
   if (sendFrame(ws, { hello }) === 0 || !missed.every((entry) => deliver(ws, entry))) {
     return;
   }

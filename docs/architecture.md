@@ -126,6 +126,14 @@ Consults and CLI asks aren't saved by the provider (claude `--no-session-persist
 
 `OpenOptions.systemPrompt` carries instructions for one provider open. `OpenOptions.bridge` carries only the MCP endpoint and headers. Claude receives the system instructions via `--append-system-prompt` and Codex via `developerInstructions` on `thread/start` and `thread/resume`. When ACP `initialize` advertises `agentCapabilities._meta.antigravity.systemPrompt.append` as `true`, Agy receives the text in `_meta.antigravity.systemPrompt.append` on `session/new` and `session/resume`. Otherwise Pan appends a `<pan-bridge>` note to the first non-slash turn after each open or resume and hides it from live display, history, and preview titles.
 
+## Direct app MCP
+
+[App MCP sessions](api.md#app-mcp-sessions) bind one live provider to a Streamable HTTP server owned by the calling app. Pan checks discovery with a bounded, literal-header HTTP client that refuses proxies and redirects. The provider connects directly. No Pan bridge token or relay registration is created, even with `bridge: true`. Pan records an unlisted, read-only session marker in SQLite to prevent native resume. Credentials and app instructions stay out of that record. WebSocket connections own the provider lifetime and receive private live events without replay.
+
+- Codex gets a dedicated app-server process and an ephemeral read-only thread. Pan sets the server as required, scopes automatic approval to its tools and checks the connected thread catalog before sending input.
+- Claude receives the server via stdin at initialization with strict MCP configuration and persistence disabled. Pan checks that Claude applied the configuration and reports connected tools. Only Read, Grep and Glob remain available as built-ins. App sessions omit extra profile CLI arguments to protect those flags.
+- Agy gets a dedicated ACP host with `--process-per-session`, terminal sandboxing and plan mode. Pan requires HTTP MCP support, supplies the server on `session/new` and grants only single-use requests identified as that server's MCP calls. ACP does not provide a per-server connection status here. Agy may store MCP headers in its native database, so its app host uses a private temporary `--gemini-dir` removed on shutdown or provider exit. Authentication must be available to that isolated host. A hard crash can leave temporary files behind. The app must invalidate expired credentials.
+
 ## Multi-agent
 
 - `start` with several profiles creates a group; `send` takes any set of IDs (CLI: `g:<group>` expands). With `worktree: "worktree"`, each started session gets its own git worktree (see [api.md](api.md#config-panconfigjson-pan_home-to-move-it)).

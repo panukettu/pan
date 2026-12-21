@@ -3,6 +3,7 @@ import nodePath from "node:path";
 
 import type {
   EffortLevel,
+  McpServerStatus,
   ModelInfo,
   PermissionResult,
   PermissionUpdate,
@@ -19,6 +20,7 @@ import { type LineProc, raceTimeout, spawnLines, stopProc } from "../../core/pro
 import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
 import type {
+  AppMcp,
   ContextUse,
   DriverPrompt,
   DriverSink,
@@ -141,16 +143,33 @@ function checkEffort(effort: string, model: SessionModel | undefined) {
 
 function claudeEnv(opts: OpenOptions) {
   const env = profileEnv(opts.profile);
-  if (opts.bridge && !env["MCP_TOOL_TIMEOUT"] && !process.env["MCP_TOOL_TIMEOUT"]) {
+  if (
+    (opts.bridge || opts.appMcp) &&
+    !env["MCP_TOOL_TIMEOUT"] &&
+    !process.env["MCP_TOOL_TIMEOUT"]
+  ) {
     env["MCP_TOOL_TIMEOUT"] = DEFAULT_MCP_TOOL_TIMEOUT;
   }
   return env;
 }
 
 function permissionArgs(opts: OpenOptions) {
+  if (opts.appMcp) {
+    return [
+      ...READ_ONLY_FLAGS,
+      "--strict-mcp-config",
+      "--await-initialize",
+      "--allowedTools",
+      `mcp__${opts.appMcp.name}__*`,
+    ];
+  }
   return opts.readOnly
     ? READ_ONLY_FLAGS
     : [...PERMISSION_FLAGS[opts.permissions], "--allow-dangerously-skip-permissions"];
+}
+
+function profileArgs(opts: OpenOptions) {
+  return opts.appMcp ? [] : (opts.profile.args ?? []);
 }
 
 export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: string | null) {
@@ -181,7 +200,7 @@ export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: 
   if (opts.systemPrompt) {
     args.push("--append-system-prompt", opts.systemPrompt);
   }
-  return [...args, ...(opts.profile.args ?? [])];
+  return [...args, ...profileArgs(opts)];
 }
 
 function bridgeConfig(bridge: NonNullable<OpenOptions["bridge"]>) {
@@ -231,6 +250,7 @@ export class ClaudeSession implements Handle {
   private effortEpoch = 0;
   /** what the CLI's `initialize` reply offers; none when it never replied */
   private readonly models: Promise<SessionModel[]>;
+  private readonly appName: string | undefined;
 
   constructor(opts: OpenOptions, sink: DriverSink) {
     this.nativeId = opts.resume ?? crypto.randomUUID();
@@ -251,7 +271,8 @@ export class ClaudeSession implements Handle {
       this.removeMcpConfig();
       throw error;
     }
-    this.models = this.initialize();
+    this.appName = opts.appMcp?.name;
+    this.models = this.initialize(opts.appMcp);
   }
 
   async send(input: Input) {
@@ -372,16 +393,56 @@ export class ClaudeSession implements Handle {
     });
   }
 
-  /** The reply lists the commands and models; a process that exits first reports that through its exit. */
-  private async initialize() {
+  async checkApp() {
     try {
-      const response = await this.request({ subtype: "initialize" });
+      await this.models;
+      await this.waitForTools();
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
+  }
+
+  private async waitForTools() {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const response = await this.request({ subtype: "mcp_status" });
+      const servers = wire<McpServerStatus[]>(response["mcpServers"]);
+      const server = servers.find((entry) => entry.name === this.appName);
+      if (server?.status === "connected" && server.tools?.length) {
+        return;
+      }
+      if (server?.status !== "pending") {
+        break;
+      }
+      await Bun.sleep(100);
+    }
+    throw new Error("claude app MCP connection failed");
+  }
+
+  private async launch(app?: AppMcp) {
+    const servers = app
+      ? { mcpServers: { [app.name]: { type: "http", url: app.url, headers: app.headers } } }
+      : {};
+    const response = await this.request({ subtype: "initialize", ...servers });
+    if (app && response["mcp_servers_applied"] !== true) {
+      throw new Error("claude did not apply app MCP configuration");
+    }
+    return response;
+  }
+
+  private async initialize(app?: AppMcp) {
+    try {
+      const response = await this.launch(app);
       this.offer(wire<SlashCommand[]>(response["commands"] ?? []));
       const models = wire<ModelInfo[]>(response["models"] ?? []).map((m) => sessionModel(m));
       this.sink({ type: "models", models });
       void this.reportEffort();
       return models;
-    } catch {
+    } catch (error) {
+      if (app) {
+        throw error;
+      }
       // the exit event carries the failure
       return [];
     }
@@ -701,6 +762,11 @@ export class ClaudeSession implements Handle {
           error: `pan does not handle ${request.subtype}`,
         },
       });
+      return;
+    }
+    if (this.appName) {
+      const allowed = request.tool_name.startsWith(`mcp__${this.appName}__`);
+      this.respond(message.request_id, decide(request, allowed ? "allow" : "deny"));
       return;
     }
     this.ask({ requestId: message.request_id, request, answers: [] });

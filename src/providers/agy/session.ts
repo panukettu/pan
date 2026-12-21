@@ -17,6 +17,7 @@ import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
 import { appendBridgeNote } from "../../shared/bridge.ts";
+import { isJson } from "../../shared/config.ts";
 import type {
   DriverPrompt,
   DriverSink,
@@ -70,11 +71,12 @@ const CONTINUE_PROMPT =
 type Agent = Awaited<ReturnType<AcpHost["agent"]>>;
 
 export function mcpServers(opts: OpenOptions): McpServer[] {
-  if (!opts.bridge) {
+  const server = opts.appMcp ?? opts.bridge;
+  if (!server) {
     return [];
   }
-  const headers = Object.entries(opts.bridge.headers).map(([name, value]) => ({ name, value }));
-  return [{ type: "http", name: "pan", url: opts.bridge.url, headers }];
+  const headers = Object.entries(server.headers).map(([name, value]) => ({ name, value }));
+  return [{ type: "http", name: opts.appMcp?.name ?? "pan", url: server.url, headers }];
 }
 
 export async function promptBlocks(input: Input): Promise<ContentBlock[]> {
@@ -87,6 +89,21 @@ export async function promptBlocks(input: Input): Promise<ContentBlock[]> {
       mimeType: img.mediaType,
     })),
   ];
+}
+
+function isAppTool(tool: RequestPermissionRequest["toolCall"], server: string) {
+  const { name, rawInput } = tool;
+  if (name === "call_mcp_tool" || (!name && tool._meta?.["is_mcp_tool_call"] === true)) {
+    return isJson(rawInput) && rawInput["ServerName"] === server;
+  }
+  return name?.startsWith(`mcp_${server}_`);
+}
+
+function readOnlyPermission(request: RequestPermissionRequest, opts: OpenOptions) {
+  if (opts.appMcp && isAppTool(request.toolCall, opts.appMcp.name)) {
+    return selected(pickOption(request, ["allow_once"]));
+  }
+  return selected(pickOption(request, ["reject_once", "reject_always"]));
 }
 
 function pickOption(request: RequestPermissionRequest, kinds: PermissionOption["kind"][]) {
@@ -154,24 +171,34 @@ export class AgySession implements Handle {
       this.agentRef = agent;
       const base = this.sessionRequest(opts);
       const opened = await newOrResumed(agent, base, opts.resume);
-      this.nativeId = opened.sessionId;
-      this.onConfig(opened.configOptions);
-      this.unlisten = this.host.listen(this.nativeId, {
-        update: (n) => this.onUpdate(n),
-        permission: async (request, signal) => this.onPermission(request, signal),
-        elicitation: async (request, signal) => this.onElicitation(request, signal),
-        exit: (error) => {
-          this.stopTurn();
-          this.sink({ type: "exit", error });
-        },
-      });
-      await this.setupOpened(base, opts);
+      this.listen(opened);
+      await this.resumeAndConfigure(agent, base, opts);
+    } catch (error) {
+      await this.close();
+      throw error;
     } finally {
       release();
     }
   }
 
+  private listen(opened: NewSessionResponse) {
+    this.nativeId = opened.sessionId;
+    this.onConfig(opened.configOptions);
+    this.unlisten = this.host.listen(this.nativeId, {
+      update: (n) => this.onUpdate(n),
+      permission: async (request, signal) => this.onPermission(request, signal),
+      elicitation: async (request, signal) => this.onElicitation(request, signal),
+      exit: (error) => {
+        this.stopTurn();
+        this.sink({ type: "exit", error });
+      },
+    });
+  }
+
   private sessionRequest(opts: OpenOptions): NewSessionRequest {
+    if (opts.appMcp && !this.host.supportsHttpMcp?.()) {
+      throw new Error("agy does not support HTTP MCP");
+    }
     const base = { cwd: opts.cwd, mcpServers: mcpServers(opts) };
     const append = opts.systemPrompt;
     if (append && this.host.supportsSystemPromptAppend?.()) {
@@ -179,15 +206,6 @@ export class AgySession implements Handle {
     }
     this.pendingBridgeNote = append || null;
     return base;
-  }
-
-  private async setupOpened(base: NewSessionRequest, opts: OpenOptions) {
-    try {
-      await this.resumeAndConfigure(this.agent(), base, opts);
-    } catch (error) {
-      await this.close();
-      throw error;
-    }
   }
 
   async send(input: Input) {
@@ -256,6 +274,13 @@ export class AgySession implements Handle {
     this.closed = true;
     this.stopTurn();
     this.unlisten?.();
+    await this.closeSession();
+    if (this.opts?.appMcp) {
+      await this.host.dispose();
+    }
+  }
+
+  private async closeSession() {
     if (!this.agentRef || !this.nativeId) {
       return;
     }
@@ -419,7 +444,7 @@ export class AgySession implements Handle {
   ): Promise<RequestPermissionResponse> {
     const { opts } = this;
     if (opts?.readOnly) {
-      return selected(pickOption(request, ["reject_once", "reject_always"]));
+      return readOnlyPermission(request, opts);
     }
     if (opts?.permissions === "full") {
       return selected(pickOption(request, ["allow_always", "allow_once"]));

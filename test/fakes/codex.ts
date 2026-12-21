@@ -7,12 +7,15 @@
  */
 import { appendFileSync } from "node:fs";
 
+import { draw } from "./studio.ts";
+
 type Json = Record<string, any>;
 
 const env = process.env;
 const waiting = new Map<number, (result: Json) => void>();
 let seq = 100;
 let turn = 0;
+let thread: Json = {};
 let onSteer: ((text: string) => void) | null = null;
 const settings = { model: "gpt-fake", effort: "high", approval: "", sandbox: "" };
 
@@ -141,6 +144,10 @@ function onTurn(input: Json[]) {
   if (skill) {
     return say(`skill ${skill["name"]} ${skill["path"]}: ${text}`);
   }
+  if (text === "DRAW") {
+    void drawTurn();
+    return;
+  }
   if (text === "PERMIT") {
     return ask("item/commandExecution/requestApproval", { command: "rm -rf build" }, (r) =>
       say(r["decision"]),
@@ -174,13 +181,44 @@ function onTurn(input: Json[]) {
   return say(`heard: ${text}`);
 }
 
+async function drawTurn() {
+  const config = thread["config"];
+  if (
+    settings.approval !== "never" ||
+    settings.sandbox !== "read-only" ||
+    !thread["ephemeral"] ||
+    config["mcp_servers.pan.url"] ||
+    config["mcp_servers.studio.default_tools_approval_mode"] !== "approve" ||
+    !config["mcp_servers.studio.required"]
+  ) {
+    return say("missing isolated studio configuration");
+  }
+  const result = await draw({
+    type: "http",
+    url: config["mcp_servers.studio.url"],
+    headers: config["mcp_servers.studio.http_headers"],
+  });
+  say(`${thread["developerInstructions"]} ${result}`);
+}
+
 function onRequest(message: Json) {
   if (message["method"] === "initialize" && env["FAKE_INIT"] === "fail") {
     return out({ id: message["id"], error: { message: "initialize refused" } });
   }
+  if (message["method"] === "mcpServerStatus/list") {
+    const url = thread["config"]["mcp_servers.studio.url"];
+    const server = {
+      name: "studio",
+      httpOrigin: new URL(url).origin,
+      runtimeStatus: "connected",
+      tools: { draw: {} },
+    };
+    return out({ id: message["id"], result: { data: [server] } });
+  }
   out({ id: message["id"], result: RESULTS[message["method"]] ?? {} });
   if (message["method"] === "thread/start") {
-    const { approvalPolicy, sandbox } = message["params"];
+    thread = message["params"];
+    const { approvalPolicy, sandbox } = thread;
     Object.assign(settings, { approval: approvalPolicy, sandbox });
   }
   if (message["method"] === "thread/compact/start") {

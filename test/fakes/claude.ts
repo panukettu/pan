@@ -9,6 +9,8 @@
  */
 import { argv as processArgv, env, stdout } from "node:process";
 
+import { draw } from "./studio.ts";
+
 type Json = Record<string, any>;
 
 const argv = processArgv.slice(2);
@@ -17,6 +19,7 @@ let seq = 0;
 let model = "fake-sonnet";
 let effort = "high";
 let mode = startMode();
+let studio: Json | undefined;
 
 const COMMANDS = [
   {
@@ -152,6 +155,10 @@ function onUser(text: string) {
     type: "rate_limit_event",
     rate_limit_info: { status: "allowed", unifiedWindows: { five_hour: window } },
   });
+  if (text === "DRAW") {
+    void drawTurn();
+    return;
+  }
   if (text === "PERMIT") {
     return ask({ tool_name: "Bash", input: { command: "rm -rf build" } }, (r) =>
       say(r["behavior"]),
@@ -204,10 +211,42 @@ function setMode(requestId: string, next: string) {
   return settle(requestId, null, { mode });
 }
 
+async function drawTurn() {
+  const flags = [
+    "--await-initialize",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--allowedTools",
+    "mcp__studio__*",
+  ];
+  if (
+    !studio ||
+    mode !== "dontAsk" ||
+    flags.some((flag) => !argv.includes(flag)) ||
+    argv.includes("--mcp-config") ||
+    argv.includes("--allow-dangerously-skip-permissions") ||
+    argv[argv.indexOf("--tools") + 1] !== "Read,Grep,Glob"
+  ) {
+    return say("missing isolated studio configuration");
+  }
+  const result = await draw({ type: "http", url: studio["url"], headers: studio["headers"] });
+  say(`${argv[argv.indexOf("--append-system-prompt") + 1]} ${result}`);
+}
+
 function onControl(requestId: string, request: Json) {
+  if (request["subtype"] === "mcp_status") {
+    const server = { name: "studio", status: "connected", tools: [{ name: "draw" }] };
+    return settle(requestId, null, { mcpServers: studio ? [server] : [] });
+  }
   if (request["subtype"] === "initialize") {
     out({ type: "system", subtype: "init", model });
-    return settle(requestId, null, { commands: COMMANDS, models: MODELS });
+    const servers = request["mcpServers"];
+    studio = servers?.pan ? undefined : servers?.studio;
+    return settle(requestId, null, {
+      commands: COMMANDS,
+      models: MODELS,
+      mcp_servers_applied: !!studio,
+    });
   }
   if (request["subtype"] === "get_settings") {
     return settle(requestId, null, { applied: { model, effort } });

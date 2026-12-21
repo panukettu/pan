@@ -17,6 +17,7 @@ export interface SessionMeta {
   permissions: PermissionMode | null;
   orchestrator: boolean;
   readOnly?: boolean;
+  appBound?: boolean;
   policy?: OrchestratorPolicy | null;
 }
 
@@ -31,6 +32,7 @@ interface MetaRow {
   permissions: PermissionMode | null;
   orchestrator: number;
   read_only: number;
+  app_bound: number;
   policy: string | null;
 }
 
@@ -172,6 +174,7 @@ function toMeta(r: MetaRow): SessionMeta {
     permissions: r.permissions,
     orchestrator: r.orchestrator === 1,
     readOnly: r.read_only === 1,
+    appBound: r.app_bound === 1,
     policy: parsePolicy(r.policy),
   };
 }
@@ -202,6 +205,7 @@ export class Store {
       ["permissions", "text"],
       ["orchestrator", "integer not null default 0"],
       ["policy", "text"],
+      ["app_bound", "integer not null default 0"],
       ["read_only", "integer not null default 0"],
     ]);
     this.addColumns("seen", [
@@ -222,12 +226,12 @@ export class Store {
   putMeta(meta: SessionMeta) {
     this.db
       .query(
-        `insert into sessions (id, profile, group_id, parent_id, ephemeral, created_at, permissions, orchestrator, policy, read_only, cwd)
-         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        `insert into sessions (id, profile, group_id, parent_id, ephemeral, created_at, permissions, orchestrator, policy, read_only, cwd, app_bound)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          on conflict(id) do update set profile = ?2, group_id = coalesce(?3, group_id),
            parent_id = coalesce(?4, parent_id), ephemeral = ?5, permissions = coalesce(?7, permissions),
            orchestrator = max(orchestrator, ?8), policy = coalesce(?9, policy),
-           read_only = ?10, cwd = ?11`,
+           read_only = ?10, cwd = ?11, app_bound = ?12`,
       )
       .run(
         meta.id,
@@ -241,6 +245,7 @@ export class Store {
         meta.policy ? JSON.stringify(meta.policy) : null,
         meta.readOnly ? 1 : 0,
         meta.cwd,
+        meta.appBound ? 1 : 0,
       );
   }
 

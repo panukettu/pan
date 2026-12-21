@@ -28,6 +28,7 @@ import type {
   RenameRequest,
   ConsultRequest,
   Driver,
+  DriverSink,
   Group,
   Handle,
   HandoffRequest,
@@ -70,6 +71,7 @@ import type {
   WorktreeMode,
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
+import { AppBinding, type AppOwner } from "./app-mcp.ts";
 import { type Classifier, envClassifier } from "./classify.ts";
 import {
   DEFAULT_MCP_SERVERS,
@@ -195,7 +197,8 @@ interface WorkerSlots {
   worktree: WorktreeMode;
 }
 
-interface OpenSpec extends Omit<OpenOptions, "bridge"> {
+interface OpenSpec extends Omit<OpenOptions, "bridge" | "appMcp"> {
+  app?: AppBinding;
   onOpening?: OnOpening | undefined;
   slots?: WorkerSlots | undefined;
   groupId: string | null;
@@ -369,6 +372,10 @@ function newCategory(proposed: string | null, categories: string[]) {
   return proposed && !taken.has(proposed.toLowerCase()) ? proposed : null;
 }
 
+function inputOf({ text, images }: Input): Input {
+  return { text, ...(images ? { images } : {}) };
+}
+
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -438,11 +445,16 @@ async function interruptOne(live: LiveSession) {
   if (!handle) {
     return;
   }
-  await raceTimeout(
-    handle.interrupt(),
-    INTERRUPT_TIMEOUT_MS,
-    `interrupt timed out after ${INTERRUPT_TIMEOUT_MS / 1000}s; press R (or run \`pan release\`) to reset the session`,
-  );
+  live.app?.interrupt();
+  try {
+    await raceTimeout(
+      handle.interrupt(),
+      INTERRUPT_TIMEOUT_MS,
+      `interrupt timed out after ${INTERRUPT_TIMEOUT_MS / 1000}s; press R (or run \`pan release\`) to reset the session`,
+    );
+  } catch (error) {
+    throw live.app ? new Error("app MCP interrupt failed") : error;
+  }
 }
 
 /** Sends the prompt and waits for the turn it starts; resolves to that turn's error. */
@@ -785,7 +797,7 @@ export class Pan implements PanClient {
     return all.filter((s) => matches(s, query)).slice(0, query.limit ?? DEFAULT_LIMIT);
   }
 
-  async detail(id: string): Promise<SessionDetail> {
+  async detail(id: string, owner?: AbortSignal): Promise<SessionDetail> {
     const resolved = this.resolveId(id);
     const opening = this.opening.get(resolved);
     if (opening) {
@@ -793,7 +805,7 @@ export class Pan implements PanClient {
     }
     const live = this.live.get(resolved);
     if (live) {
-      return this.liveDetail(live);
+      return this.liveDetail(live, owner);
     }
     const session = await this.findInfo(resolved);
     const items = await this.historyOf(session);
@@ -812,7 +824,8 @@ export class Pan implements PanClient {
     return session.orchestrator ? stripOrchestratorItem(raw) : raw;
   }
 
-  private liveDetail(live: LiveSession): SessionDetail {
+  private liveDetail(live: LiveSession, owner?: AbortSignal): SessionDetail {
+    live.app?.checkOwner(owner);
     const offered = live.offeredModels();
     const models = offered.length > 0 ? offered : this.modelCatalog.get(live.info.profile);
     return {
@@ -824,14 +837,49 @@ export class Pan implements PanClient {
     };
   }
 
-  async start(request: StartRequest, onOpening?: OnOpening): Promise<StartResult> {
+  async start(
+    request: StartRequest,
+    onOpening?: OnOpening,
+    owner?: AppOwner,
+  ): Promise<StartResult> {
     this.refuseDisposed();
     const req = { ...request, agents: expandAgents(request.agents) };
+    if (req.appMcp !== undefined || req.systemPrompt !== undefined) {
+      return this.trackOpen(this.startApp(req, new AppBinding(req, owner)));
+    }
     const profiles = req.agents.map((a) => this.profile(a.profile));
     const { parentId } = this.lineage(req);
     const rootId = orchestratorRoot(parentId, this.live, this.store);
     const slots = rootId ? this.reserveSlots(rootId, profiles) : undefined;
     return this.trackOpen(this.startSessions(req, profiles, slots, onOpening));
+  }
+
+  private async startApp(req: StartRequest, app: AppBinding): Promise<StartResult> {
+    const profile = this.profile(req.agents[0]?.profile ?? "");
+    await app.probe();
+    try {
+      const live = await this.open({
+        app,
+        profile,
+        cwd: req.cwd,
+        resume: null,
+        model: null,
+        permissions: "ask",
+        ephemeral: true,
+        readOnly: true,
+        groupId: null,
+        parentId: null,
+        ...(req.systemPrompt ? { systemPrompt: req.systemPrompt } : {}),
+      });
+      return await this.finishStart(req, null, [live], []);
+    } catch {
+      app.close();
+      return {
+        group: null,
+        sessions: [],
+        errors: [`${profile.id}: app MCP provider attachment failed`],
+      };
+    }
   }
 
   private async startSessions(
@@ -898,12 +946,15 @@ export class Pan implements PanClient {
     return waitForSessions(req, this.waitHost(), signal);
   }
 
-  async send(req: SendRequest) {
-    const input: Input = { text: req.text, ...(req.images ? { images: req.images } : {}) };
+  async send(req: SendRequest, owner?: AbortSignal) {
+    const input = inputOf(req);
     const callerId = req.callerId ? this.resolveId(req.callerId) : null;
     const results = await Promise.allSettled(
       req.ids.map(async (id) => {
-        const live = await this.ensureLive(id);
+        const live = await this.ensureLive(id, owner);
+        if (live.app) {
+          await this.checkFollowup(live, live.app, input);
+        }
         this.markSender(live, callerId);
         await live.send(input);
         this.wakeWaits(live.info.id);
@@ -917,8 +968,21 @@ export class Pan implements PanClient {
     }
   }
 
-  async interrupt(id: string, options?: InterruptOptions) {
-    const live = this.requireLive(id);
+  private async checkFollowup(live: LiveSession, app: AppBinding, input: Input) {
+    app.checkText(input.text);
+    try {
+      await app.probe();
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new Error("app MCP turn interrupted", { cause: error });
+      }
+      await this.releaseLive(live);
+      throw error;
+    }
+  }
+
+  async interrupt(id: string, options?: InterruptOptions, owner?: AbortSignal) {
+    const live = this.requireLive(id, owner);
     this.cancelTurn(live.info.id);
     const descendants =
       live.info.orchestrator && options?.cascade ? this.interruptibleDescendants(live.info.id) : [];
@@ -1145,13 +1209,19 @@ export class Pan implements PanClient {
     await live.handle?.runCommand(req.name, req.args ?? "");
   }
 
-  async answer(req: AnswerRequest) {
-    await this.requireLive(req.sessionId).answer(req);
+  async answer(req: AnswerRequest, owner?: AbortSignal) {
+    const live = this.requireLive(req.sessionId, owner);
+    live.app?.checkText(req.text ?? "");
+    try {
+      await live.answer(req);
+    } catch (error) {
+      throw live.app ? new Error("app MCP answer failed") : error;
+    }
   }
 
   /** With `worktreeCleanup: "delete"`, the session's worktree goes too unless it has changes. */
-  async release(id: string) {
-    const live = this.requireLive(id);
+  async release(id: string, owner?: AbortSignal) {
+    const live = this.requireLive(id, owner);
     const { id: rootId, orchestrator } = live.info;
     if (orchestrator) {
       this.releasing.add(rootId);
@@ -1437,7 +1507,7 @@ export class Pan implements PanClient {
   /** Only an ask's saved session, never one the user had listed, may be kept or discarded. */
   private keptAsk(id: string) {
     const meta = this.store.meta(id);
-    if (!meta?.ephemeral) {
+    if (!meta?.ephemeral || meta.appBound) {
       throw new Error(`${id} is not a kept answer`);
     }
     return meta;
@@ -1511,7 +1581,7 @@ export class Pan implements PanClient {
     const { permissions, panchestrator } = this.config;
     return {
       protocol: HOST_PROTOCOL,
-      capabilities: ["files"],
+      capabilities: ["files", "appMcp"],
       homeDir: homedir(),
       username: userInfo().username,
       permissions,
@@ -1552,7 +1622,7 @@ export class Pan implements PanClient {
   }
 
   async pending() {
-    return Promise.resolve([...this.live.values()].flatMap((l) => l.pending()));
+    return Promise.resolve([...this.live.values()].flatMap((l) => (l.app ? [] : l.pending())));
   }
 
   /** The native CLI command to continue a session; releases pan's process first so only one drives it. */
@@ -1704,7 +1774,11 @@ export class Pan implements PanClient {
   /** A session started from another (start_sessions) records it as parent and runs in its mode by default. */
   private lineage(req: StartRequest) {
     const parentId = req.parentId ? this.resolveId(req.parentId) : null;
-    const inherited = parentId ? this.store.meta(parentId)?.permissions : null;
+    const parent = parentId ? this.store.meta(parentId) : null;
+    if (parent?.appBound) {
+      throw new Error("app MCP sessions cannot start workers");
+    }
+    const inherited = parent?.permissions;
     return { parentId, permissions: req.permissions ?? inherited ?? this.config.permissions };
   }
 
@@ -1727,20 +1801,28 @@ export class Pan implements PanClient {
     return this.live.get(this.resolveId(id));
   }
 
-  private requireLive(id: string) {
+  private requireLive(id: string, owner?: AbortSignal) {
     const live = this.liveOf(id);
     if (!live) {
       throw new Error(`session ${id} is not attached`);
     }
+    live.app?.checkOwner(owner);
     return live;
   }
 
   private async findInfo(id: string): Promise<SessionInfo> {
     const resolved = this.resolveId(id);
+    if (this.store.meta(resolved)?.appBound) {
+      throw new Error("app MCP sessions cannot resume, start a new session");
+    }
     const live = this.live.get(resolved);
     if (live) {
       return live.info;
     }
+    return this.savedInfo(resolved);
+  }
+
+  private async savedInfo(resolved: string) {
     const { provider, nativeId } = splitId(resolved);
     const native = await this.nativeSessions(provider);
     const found = native.find((s) => s.id === resolved);
@@ -1775,12 +1857,13 @@ export class Pan implements PanClient {
     };
   }
 
-  private async ensureLive(id: string) {
+  private async ensureLive(id: string, owner?: AbortSignal) {
     const resolved = this.resolveId(id);
     await this.closing.get(resolved);
     this.refuseDisposed();
     const live = this.live.get(resolved);
     if (live?.handle) {
+      live.app?.checkOwner(owner);
       return live;
     }
     const opening = this.opening.get(resolved) ?? this.resume(resolved);
@@ -1946,7 +2029,11 @@ export class Pan implements PanClient {
   }
 
   private newLive(spec: OpenSpec) {
-    const live = new LiveSession(placeholder(spec), (event) => this.fromLive(live, event));
+    const live = new LiveSession(
+      placeholder(spec),
+      (event) => this.fromLive(live, event),
+      spec.app,
+    );
     live.usageHandler((event) => {
       const usage = this.board.merge(event.usage);
       if (usage) {
@@ -1989,7 +2076,9 @@ export class Pan implements PanClient {
   private async openSession(spec: OpenSpec) {
     const live = this.newLive(spec);
     const leaseId = this.leaseResume(spec);
-    this.byToken.set(live.token, live);
+    if (!spec.app) {
+      this.byToken.set(live.token, live);
+    }
     try {
       await this.attach(live, spec);
     } catch (error) {
@@ -2004,7 +2093,7 @@ export class Pan implements PanClient {
 
   private providerOptions(token: string, spec: OpenSpec): OpenOptions {
     const { cwd, profile, resume, permissions, readOnly, model } = spec;
-    const mcp = spec.ephemeral || readOnly ? null : this.bridge?.(token);
+    const mcp = this.sessionBridge(token, spec);
     const systemPrompt = mcp ? this.bridgeInstructions(mcp.instructions, spec) : spec.systemPrompt;
     return {
       cwd,
@@ -2014,9 +2103,14 @@ export class Pan implements PanClient {
       readOnly,
       model,
       ephemeral: spec.ephemeral && !spec.kept,
+      ...(spec.app ? { appMcp: spec.app.endpoint } : {}),
       bridge: mcp ? { url: mcp.url, headers: mcp.headers } : null,
       ...(systemPrompt ? { systemPrompt } : {}),
     };
+  }
+
+  private sessionBridge(token: string, spec: OpenSpec) {
+    return spec.ephemeral || spec.readOnly ? null : this.bridge?.(token);
   }
 
   private bridgeInstructions(instructions: string, spec: OpenSpec) {
@@ -2038,12 +2132,14 @@ export class Pan implements PanClient {
     const opts = this.providerOptions(live.token, spec);
     const seed = spec.resume ? await orEmpty(async () => this.historyOf(live.info)) : [];
     this.checkOpening(spec);
-    const handle = await driver.open(opts, (event) => {
+    const sink: DriverSink = (event) => {
       if (event.type === "models") {
         this.modelCatalog.update(spec.profile.id, event.models);
       }
       live.apply(event);
-    });
+    };
+    const { app } = spec;
+    const handle = await driver.open(opts, app ? (event) => app.forward(event, sink) : sink);
     try {
       this.adopt(live, spec, handle, seed);
     } catch (error) {
@@ -2079,6 +2175,7 @@ export class Pan implements PanClient {
 
   private adopt(live: LiveSession, spec: OpenSpec, handle: Handle, seed: Item[]) {
     this.checkOpening(spec);
+    spec.app?.checkLive();
     const id = `${spec.profile.provider}:${handle.nativeId}`;
     if (!spec.ephemeral) {
       this.claimHandle(spec, id);
@@ -2087,7 +2184,14 @@ export class Pan implements PanClient {
     this.exited.delete(id);
     this.invalidateListCache();
     live.activate(handle, seed);
-    if (spec.ephemeral && !spec.kept && spec.profile.provider !== "agy") {
+    spec.app?.onDisconnect(() => {
+      void this.releaseLive(live);
+    });
+    this.saveMeta(live, spec);
+  }
+
+  private saveMeta(live: LiveSession, spec: OpenSpec) {
+    if (spec.ephemeral && !spec.kept && !spec.app && spec.profile.provider !== "agy") {
       return;
     }
     this.store.putMeta({
@@ -2102,6 +2206,7 @@ export class Pan implements PanClient {
       permissions: spec.readOnly || spec.ephemeral ? null : spec.permissions,
       orchestrator: Boolean(spec.orchestrator),
       readOnly: spec.readOnly,
+      appBound: Boolean(spec.app),
     });
   }
 
@@ -2116,7 +2221,13 @@ export class Pan implements PanClient {
       this.cancelTurn(event.sessionId);
     }
     this.notifyParents(live, event);
-    if (!live.info.ephemeral || !EPHEMERAL_HIDDEN.has(event.type)) {
+    this.publishLive(live, event);
+  }
+
+  private publishLive(live: LiveSession, event: PanEvent) {
+    if (live.app?.owner) {
+      live.app.owner.emit(event);
+    } else if (live.app || !live.info.ephemeral || !EPHEMERAL_HIDDEN.has(event.type)) {
       this.emit(event);
     }
   }
@@ -2212,6 +2323,7 @@ export class Pan implements PanClient {
 
   private evictLive(live: LiveSession) {
     const { id } = live.info;
+    live.app?.close();
     this.rememberExited(live);
     this.live.delete(id);
     this.policies.delete(id);
@@ -2221,6 +2333,7 @@ export class Pan implements PanClient {
 
   /** The session stays listed (and leased) until its process is closed; a send meanwhile waits, then resumes it. */
   private async releaseLive(live: LiveSession) {
+    live.app?.close();
     const { id } = live.info;
     const closing = this.closing.get(id) ?? this.closeLive(live);
     this.closing.set(id, closing);
@@ -2234,7 +2347,7 @@ export class Pan implements PanClient {
     }
     this.checkRoot(orchestratorRoot(live.info.parentId, this.live, this.store));
     live.owesParent = live.info.parentId !== null;
-    await live.send(req);
+    await live.send(inputOf(req));
   }
 
   /** Start = open + first turn: a session whose first turn failed is released and reported as an error. */
@@ -2242,6 +2355,9 @@ export class Pan implements PanClient {
     const sent = await Promise.allSettled(lives.map(async (l) => this.firstTurn(l, req)));
     const failed = lives.filter((_, i) => sent[i]?.status === "rejected");
     await Promise.allSettled(failed.map(async (l) => this.releaseOne(l, true)));
+    if (req.appMcp && failed.length) {
+      return { started: [], errors: ["app MCP first turn failed"] };
+    }
     const errors = sent.flatMap((r, i) =>
       r.status === "rejected" ? [`${lives[i]?.info.profile}: ${errorText(r.reason)}`] : [],
     );
@@ -2250,7 +2366,7 @@ export class Pan implements PanClient {
 
   private async closeLive(live: LiveSession) {
     const error = await closeQuietly(live.handle);
-    live.apply({ type: "exit", error });
+    live.apply({ type: "exit", error: live.app && error ? live.app.redact(error) : error });
     this.closing.delete(live.info.id);
     this.detach(live);
   }
@@ -2496,10 +2612,18 @@ export class Pan implements PanClient {
     }
   }
 
+  private requireWaitable(id: string) {
+    const live = this.live.get(id);
+    if (live?.app?.owner) {
+      throw new Error("watch app MCP turns on the opening connection");
+    }
+    return live;
+  }
+
   private waitHost(): WaitHost {
     return {
       resolveId: (id) => this.resolveId(id),
-      liveOf: (id) => this.live.get(id),
+      liveOf: (id) => this.requireWaitable(id),
       exitedOf: (id) => this.exited.get(id),
       isOpening: (id) => this.opening.has(id),
       fallbackEntry: async (id) => this.detachedEntry(id),

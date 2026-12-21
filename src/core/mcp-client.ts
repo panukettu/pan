@@ -4,6 +4,7 @@ import { envRefsOf, expandEnvTemplate, headlessEnv } from "../shared/env.ts";
 import { VERSION } from "../shared/version.ts";
 import { parseJson, wire } from "../shared/wire.ts";
 import type {
+  AppMcp,
   HttpMcpRelay,
   McpRelayCallRequest,
   McpRelayCallResult,
@@ -346,12 +347,14 @@ interface HttpSession {
 
 class HttpClient extends Upstream<HttpSession> {
   private readonly url: string;
+  private readonly direct: boolean;
   private readonly headers: Headers;
 
-  constructor(config: HttpMcpRelay, env: Env) {
+  constructor(config: HttpMcpRelay | AppMcp, env?: Env) {
     super();
-    this.url = expandEnvTemplate(config.url, env);
-    this.headers = new Headers(expandEntries(config.headers, env));
+    this.url = env ? expandEnvTemplate(config.url, env) : config.url;
+    this.headers = new Headers(env ? expandEntries(config.headers, env) : config.headers);
+    this.direct = !env;
     this.headers.set("content-type", "application/json");
     this.headers.set("accept", "application/json, text/event-stream");
   }
@@ -369,6 +372,9 @@ class HttpClient extends Upstream<HttpSession> {
       headers.set(PROTOCOL_HEADER, session.protocolVersion);
     }
     const init = message ? { method: "POST", body: JSON.stringify(message) } : { method: "DELETE" };
+    if (this.direct) {
+      return fetch(this.url, { ...init, headers, signal, redirect: "error", proxy: false });
+    }
     return fetchSameOrigin(this.url, { ...init, headers, signal });
   }
 
@@ -443,6 +449,20 @@ class HttpClient extends Upstream<HttpSession> {
     } catch {
       // Initialization was interrupted before a session was established.
     }
+  }
+}
+
+export async function checkAppEndpoint(app: AppMcp, signal: AbortSignal) {
+  const client = new HttpClient(app);
+  try {
+    const tools = await client.listTools(signal);
+    if (!tools.length || tools.some((tool) => !tool.name)) {
+      throw new Error("Missing tools");
+    }
+  } catch {
+    throw new Error("app MCP endpoint unavailable or tool discovery failed");
+  } finally {
+    await client.close();
   }
 }
 

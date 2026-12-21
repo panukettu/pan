@@ -2,6 +2,7 @@ import { notice, textItem } from "../../core/items.ts";
 import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
 import { clip } from "../../shared/text.ts";
 import type {
+  AppMcp,
   DriverPrompt,
   DriverSink,
   Handle,
@@ -22,6 +23,7 @@ import type { ServerNotification } from "./protocol/ServerNotification.ts";
 import type { ServerRequest } from "./protocol/ServerRequest.ts";
 import type { AskForApproval } from "./protocol/v2/AskForApproval.ts";
 import type { AsyncUserInputQuestion } from "./protocol/v2/AsyncUserInputQuestion.ts";
+import type { ListMcpServerStatusResponse } from "./protocol/v2/ListMcpServerStatusResponse.ts";
 import type { Model } from "./protocol/v2/Model.ts";
 import type { ModelListResponse } from "./protocol/v2/ModelListResponse.ts";
 import type { SandboxMode } from "./protocol/v2/SandboxMode.ts";
@@ -113,18 +115,30 @@ interface PendingAsyncQuestion {
 
 type Waiting = PendingRequest | PendingAsyncQuestion;
 
-function threadParams(opts: OpenOptions) {
-  const config: Record<string, unknown> = {};
-  if (opts.bridge) {
-    config["mcp_servers.pan.url"] = opts.bridge.url;
-    config["mcp_servers.pan.http_headers"] = opts.bridge.headers;
-    config["mcp_servers.pan.tool_timeout_sec"] = BRIDGE_TIMEOUT_SEC;
+function mcpConfig(opts: OpenOptions) {
+  const server = opts.appMcp ?? opts.bridge;
+  if (!server) {
+    return {};
   }
+  const prefix = `mcp_servers.${opts.appMcp?.name ?? "pan"}`;
+  const config: Record<string, unknown> = {
+    [`${prefix}.url`]: server.url,
+    [`${prefix}.http_headers`]: server.headers,
+    [`${prefix}.tool_timeout_sec`]: BRIDGE_TIMEOUT_SEC,
+  };
+  if (opts.appMcp) {
+    config[`${prefix}.required`] = true;
+    config[`${prefix}.default_tools_approval_mode`] = "approve";
+  }
+  return config;
+}
+
+function threadParams(opts: OpenOptions) {
   return {
     cwd: opts.cwd,
     model: opts.model ?? opts.profile.model ?? null,
     ...(opts.readOnly ? READ_ONLY : POLICIES[opts.permissions]),
-    config,
+    config: mcpConfig(opts),
     ...(opts.systemPrompt ? { developerInstructions: opts.systemPrompt } : {}),
   };
 }
@@ -186,6 +200,7 @@ export class CodexSession implements Handle {
   private cwd = "";
   /** what `configure` asked for; every `turn/start` carries it */
   private overrides: TurnOverrides = {};
+  private appSession = false;
   /** the mode chosen last; null for a read-only session */
   private mode: OpenOptions["permissions"] | null = null;
   private skills: SkillMetadata[] = [];
@@ -197,8 +212,35 @@ export class CodexSession implements Handle {
   }
 
   async open(opts: OpenOptions) {
+    this.appSession = Boolean(opts.appMcp);
+    const response = await this.openThread(opts);
+    this.model = response.model;
+    this.cwd = opts.cwd;
+    this.mode = opts.readOnly ? null : opts.permissions;
+    this.listen(response);
+    void this.loadSkills();
+    void this.loadModels();
+  }
+
+  private async openThread(opts: OpenOptions) {
+    try {
+      const response = await this.startThread(opts);
+      this.nativeId = response.thread.id;
+      if (opts.appMcp) {
+        await this.checkApp(opts.appMcp);
+      }
+      return response;
+    } catch (error) {
+      if (this.appSession) {
+        await this.host.dispose();
+      }
+      throw error;
+    }
+  }
+
+  private async startThread(opts: OpenOptions) {
     const params = threadParams(opts);
-    const response = opts.resume
+    return opts.resume
       ? await this.host.request<ThreadStartResponse>("thread/resume", {
           threadId: opts.resume,
           ...params,
@@ -208,10 +250,9 @@ export class CodexSession implements Handle {
           ...params,
           ephemeral: opts.ephemeral,
         });
-    this.nativeId = response.thread.id;
-    this.model = response.model;
-    this.cwd = opts.cwd;
-    this.mode = opts.readOnly ? null : opts.permissions;
+  }
+
+  private listen(response: ThreadStartResponse) {
     const effort = response.reasoningEffort ? { effort: response.reasoningEffort } : {};
     this.sink({ type: "meta", model: response.model, ...effort });
     this.unlisten = this.host.listen(this.nativeId, {
@@ -227,8 +268,24 @@ export class CodexSession implements Handle {
       },
       exit: (error) => this.sink({ type: "exit", error }),
     });
-    void this.loadSkills();
-    void this.loadModels();
+  }
+
+  private async checkApp(app: AppMcp) {
+    const params = { threadId: this.nativeId, serverName: app.name };
+    const { data } = await this.host.request<ListMcpServerStatusResponse>(
+      "mcpServerStatus/list",
+      params,
+      15_000,
+    );
+    const server = data.find((entry) => entry.name === app.name);
+    if (
+      server?.httpOrigin !== new URL(app.url).origin ||
+      server.runtimeStatus !== "connected" ||
+      server.toolsError ||
+      !Object.keys(server.tools).length
+    ) {
+      throw new Error("codex app MCP connection failed");
+    }
   }
 
   async send(input: Input) {
@@ -284,6 +341,10 @@ export class CodexSession implements Handle {
 
   /** A running turn keeps the policy it started with: in full mode pan grants what it still asks. */
   private onRequest(waiting: PendingRequest) {
+    if (this.appSession && APPROVALS.has(waiting.request.method)) {
+      waiting.respond(reply(waiting.request, "decline"));
+      return;
+    }
     if (this.mode === "full" && APPROVALS.has(waiting.request.method)) {
       waiting.respond(reply(waiting.request, "accept"));
       return;
@@ -375,6 +436,13 @@ export class CodexSession implements Handle {
     this.pending?.resolve(null);
     this.pending = null;
     this.declineWaiting();
+    await this.unsubscribe();
+    if (this.appSession) {
+      await this.host.dispose();
+    }
+  }
+
+  private async unsubscribe() {
     if (!this.host.isRunning()) {
       return;
     }

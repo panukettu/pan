@@ -178,7 +178,10 @@ class CodexHosts {
     }
   }
 
-  hostFor(profile: Profile) {
+  hostFor(profile: Profile, isolated = false) {
+    if (isolated) {
+      return this.makeHost(profileEnv(profile));
+    }
     const host = this.hosts.get(profile.id) ?? this.makeHost(profileEnv(profile));
     this.hosts.set(profile.id, host);
     return host;
@@ -227,7 +230,7 @@ export function codexDriver(options: CodexDriverOptions = {}): ProfileDriver {
     list: async () => hosts.list(),
     history: async (nativeId, _cwd, profile) => hosts.history(nativeId, profile),
     open: async (opts, sink) => {
-      const session = new CodexSession(hosts.hostFor(opts.profile), sink);
+      const session = new CodexSession(hosts.hostFor(opts.profile, Boolean(opts.appMcp)), sink);
       await session.open(opts);
       return session;
     },

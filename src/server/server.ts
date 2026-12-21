@@ -1,5 +1,6 @@
 import type { ServerWebSocket } from "bun";
 
+import type { AppOwner } from "../core/app-mcp.ts";
 import type { Pan } from "../core/pan.ts";
 import { isMethod, parseFrame } from "../shared/methods.ts";
 import { wire } from "../shared/wire.ts";
@@ -10,11 +11,13 @@ import type {
   McpHandler,
   RpcRequest,
   ServeOptions,
+  StartRequest,
   StreamCursor,
 } from "../types.ts";
 import { ahpAuthorized, authorized, upgradeHeaders } from "./auth.ts";
 import { ahpOriginAllowed, hostAllowed, originAllowed, preflight, withCors } from "./origin.ts";
 import {
+  deliver,
   join,
   leave,
   sendFrame,
@@ -37,7 +40,7 @@ class AhpData {
   socket!: AhpSocket;
 }
 
-type PanData = StreamData & { kind: "pan" };
+type PanData = StreamData & { kind: "pan"; lifetime: AbortController };
 type SocketData = PanData | AhpData;
 type Socket = ServerWebSocket<SocketData>;
 type Upgrader = Bun.Server<SocketData>;
@@ -46,13 +49,32 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function call(pan: Pan, method: unknown, params: unknown): Promise<unknown> {
+async function start(pan: Pan, req: StartRequest, owner?: AppOwner) {
+  if (req.appMcp !== undefined && !owner) {
+    throw new Error("app MCP requires a live WebSocket");
+  }
+  return pan.start(req, undefined, owner);
+}
+
+async function call(
+  pan: Pan,
+  method: unknown,
+  params: unknown,
+  owner?: AppOwner,
+): Promise<unknown> {
   if (!isMethod(method)) {
     throw new Error(`unknown method ${String(method)}`);
   }
   const args: unknown[] = Array.isArray(params) ? params : [];
+  if (method === "start") {
+    return start(pan, wire(args[0]), owner);
+  }
+  if (method === "interrupt") {
+    return pan.interrupt(wire(args[0]), wire(args[1]), owner?.signal);
+  }
   const fn = wire<(...a: unknown[]) => Promise<unknown>>(pan[method]);
-  return await fn.apply(pan, args);
+  const scoped = ["send", "detail", "release", "answer"].includes(method);
+  return await fn.apply(pan, scoped ? [args[0], owner?.signal] : args);
 }
 
 async function discardUndelivered(pan: Pan, request: RpcRequest<"ask">, result: AskResult) {
@@ -62,17 +84,21 @@ async function discardUndelivered(pan: Pan, request: RpcRequest<"ask">, result: 
   }
 }
 
-async function onMessage(pan: Pan, ws: ServerWebSocket<PanData>, raw: string | Buffer) {
+async function onMessage(host: Host, ws: ServerWebSocket<PanData>, raw: string | Buffer) {
   const frame = parseFrame(String(raw));
   if (!frame) {
     return;
   }
   const request = wire<RpcRequest>(frame);
   try {
-    const result = (await call(pan, request.method, request.params)) ?? null;
+    const owner: AppOwner = {
+      signal: ws.data.lifetime.signal,
+      emit: (event) => deliver(ws, { event, seq: host.stream.seq }),
+    };
+    const result = (await call(host.pan, request.method, request.params, owner)) ?? null;
     const sent = sendFrame(ws, { id: request.id, result });
     if (sent === 0 && request.method === "ask") {
-      await discardUndelivered(pan, wire<RpcRequest<"ask">>(request), wire<AskResult>(result));
+      await discardUndelivered(host.pan, wire<RpcRequest<"ask">>(request), wire<AskResult>(result));
     }
   } catch (error) {
     sendFrame(ws, { id: request.id, error: errorText(error) });
@@ -115,6 +141,7 @@ function resumeOf(url: URL): StreamCursor | null {
 function upgrade(request: Request, server: Upgrader, url: URL) {
   const data: PanData = {
     kind: "pan",
+    lifetime: new AbortController(),
     filter: filterOf(url.searchParams.get("events")),
     resume: resumeOf(url),
     heartbeat: undefined,
@@ -196,7 +223,7 @@ function openSocket(host: Host, ws: Socket) {
 
 function receive(host: Host, ws: Socket, raw: string | Buffer) {
   if (isPan(ws)) {
-    void onMessage(host.pan, ws, raw);
+    void onMessage(host, ws, raw);
   } else if (typeof raw !== "string") {
     ws.close(4002, "text frames only");
   } else if (ws.data.kind === "ahp") {
@@ -206,6 +233,7 @@ function receive(host: Host, ws: Socket, raw: string | Buffer) {
 
 function closeSocket(host: Host, ws: Socket) {
   if (isPan(ws)) {
+    ws.data.lifetime.abort();
     leave(host.stream, ws);
   } else if (ws.data.kind === "ahp") {
     host.ahp?.close(ws.data.socket);

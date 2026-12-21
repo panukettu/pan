@@ -11,7 +11,10 @@ export function claudeDriver(dirs: string[]): Driver {
     history: async (nativeId) => readClaudeHistory(dirs, nativeId),
     open: async (opts: OpenOptions, sink: DriverSink) => {
       const session = new ClaudeSession(opts, sink);
-      return Promise.resolve(session);
+      if (opts.appMcp) {
+        await session.checkApp();
+      }
+      return session;
     },
     usage: async (profile: Profile) => fetchClaudeUsage(profileEnv(profile)),
     terminal: (nativeId, profile) => ["claude", "--resume", nativeId, ...(profile.args ?? [])],

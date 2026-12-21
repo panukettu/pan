@@ -261,7 +261,18 @@ export interface StartAgent {
   effort?: string;
 }
 
+/** A private Streamable HTTP endpoint on the daemon host, valid for one live session. */
+export interface AppMcp {
+  name: string;
+  url: string;
+  headers: Record<string, string>;
+}
+
 export interface StartRequest extends Input {
+  /** One read-only agent with worktree none and permissions ask. */
+  appMcp?: AppMcp;
+  /** Instructions for this app MCP session. */
+  systemPrompt?: string;
   agents: StartAgent[];
   cwd: string;
   /** default: the parent's mode when `parentId` is set, else the config's */
@@ -711,6 +722,7 @@ export interface StreamCursor {
 
 /** First frame on every socket. `seq` is where the client resumes; replayed events follow unless `resync`. */
 export interface StreamHello extends StreamCursor {
+  appMcp?: boolean;
   resync: boolean;
   heartbeatMs: number;
 }
@@ -790,6 +802,7 @@ export interface McpBridge {
 }
 
 export interface OpenOptions {
+  appMcp?: AppMcp;
   cwd: string;
   profile: Profile;
   resume: string | null;

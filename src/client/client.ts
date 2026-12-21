@@ -12,6 +12,7 @@ import type {
   PanEvent,
   PanMethod,
   RpcResponse,
+  StartRequest,
   StreamCursor,
   StreamHello,
 } from "../types.ts";
@@ -57,6 +58,7 @@ interface Socket {
 }
 
 interface Caller {
+  hello: StreamHello;
   socket: Socket;
   state: ConnectionState;
 }
@@ -70,7 +72,6 @@ interface Dialed {
 interface Connection extends Caller {
   target: Endpoint | EndpointResolver;
   options: ConnectOptions;
-  hello: StreamHello;
   listeners: Set<Listener>;
   delay: number;
   retry: ReturnType<typeof setTimeout> | undefined;
@@ -236,7 +237,7 @@ async function dial(
   try {
     const dialed = await firstHello(socket, shutdown);
     if (options.verify) {
-      await options.verify(apiFor({ socket, state: "open" }));
+      await options.verify(apiFor({ socket, hello: dialed.hello, state: "open" }));
     }
     if (socket.unlisten.signal.aborted || socket.ws.readyState !== WebSocket.OPEN) {
       throw new NotSentError();
@@ -386,6 +387,13 @@ async function call(conn: Caller, method: PanMethod, params: unknown[]) {
   const { socket } = conn;
   if (conn.state !== "open" || socket.ws.readyState !== WebSocket.OPEN) {
     throw new NotSentError();
+  }
+  if (
+    method === "start" &&
+    conn.hello.appMcp !== true &&
+    wire<StartRequest>(params[0]).appMcp !== undefined
+  ) {
+    throw new NotSentError("pan daemon does not support app MCP");
   }
   socket.nextId += 1;
   const id = socket.nextId;

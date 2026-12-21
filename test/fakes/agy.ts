@@ -10,10 +10,14 @@ import {
   type AvailableCommand,
   agent,
   ndJsonStream,
+  type McpServer,
   type PermissionOption,
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
 
+import { draw } from "./studio.ts";
+
+let studio: McpServer | undefined;
 const env = process.env;
 const ALLOW: PermissionOption = { optionId: "allow", name: "Allow", kind: "allow_once" };
 const REJECT: PermissionOption = { optionId: "reject", name: "Reject", kind: "reject_once" };
@@ -105,7 +109,38 @@ async function ask(client: AgentContext, sessionId: string, multiple: boolean) {
   return JSON.stringify(response);
 }
 
+async function drawTurn(client: AgentContext, sessionId: string) {
+  if (
+    !studio ||
+    !("type" in studio) ||
+    studio.type !== "http" ||
+    studio.name !== "studio" ||
+    mode !== "plan"
+  ) {
+    return "missing isolated studio configuration";
+  }
+  const { outcome } = await client.request("session/request_permission", {
+    sessionId,
+    toolCall: {
+      toolCallId: "draw1",
+      name: "call_mcp_tool",
+      title: "MCP Tool call",
+      rawInput: { ServerName: "studio", ToolName: "draw", Arguments: {} },
+    },
+    options: [ALLOW, REJECT],
+  });
+  if (outcome.outcome !== "selected" || outcome.optionId !== "allow") {
+    return "draw denied";
+  }
+  const headers = Object.fromEntries(studio.headers.map(({ name, value }) => [name, value]));
+  const result = await draw({ type: "http", url: studio.url, headers });
+  return `${JSON.parse(openMeta).antigravity.systemPrompt.append} ${result}`;
+}
+
 async function reply(client: AgentContext, sessionId: string, text: string) {
+  if (text === "DRAW") {
+    return drawTurn(client, sessionId);
+  }
   if (text === "CAPABILITIES") {
     return capabilities;
   }
@@ -157,9 +192,25 @@ agent({ name: "fake-agy" })
       throw new Error("initialize refused");
     }
     const _meta = { antigravity: { systemPrompt: { append: true } } };
-    return { protocolVersion: 1, agentCapabilities: { _meta } };
+    return {
+      protocolVersion: 1,
+      agentCapabilities: {
+        _meta,
+        mcpCapabilities: { http: process.argv.includes("--process-per-session") },
+      },
+    };
   })
-  .onRequest("session/new", ({ client, params }) => {
+  .onRequest("session/new", async ({ client, params }) => {
+    if (env["FAKE_AGY_HOME"]) {
+      const index = process.argv.indexOf("--gemini-dir");
+      const dir = process.argv[index + 1];
+      if (index < 0 || !dir) {
+        throw new Error("Missing isolated agy directory");
+      }
+      await Bun.write(env["FAKE_AGY_HOME"], dir);
+      await Bun.write(`${dir}/conversation`, JSON.stringify(params.mcpServers));
+    }
+    studio = params.mcpServers.length === 1 ? params.mcpServers[0] : undefined;
     openMeta = JSON.stringify(params._meta ?? null);
     setTimeout(() => {
       const update = { sessionUpdate: "available_commands_update", availableCommands: COMMANDS };

@@ -13,6 +13,7 @@ import type {
   SessionInfo,
   SessionState,
 } from "../types.ts";
+import type { AppBinding } from "./app-mcp.ts";
 import { lastReply as replyFromItems, latestMessage, liveStatus } from "./items.ts";
 
 const TITLE_CHARS = 80;
@@ -44,6 +45,7 @@ function shouldSyncDelta(kind: "user" | "assistant" | "reasoning", prev: string,
 /** A session pan holds a process for: its timeline, pending prompts and state. */
 export class LiveSession {
   info: SessionInfo;
+  readonly app: AppBinding | undefined;
   handle: Handle | null = null;
   readonly token = crypto.randomUUID();
   /** Whether the parent session gets the result of the work in progress. */
@@ -62,7 +64,8 @@ export class LiveSession {
   private turnError: string | null = null;
   private onUsage: ((event: Extract<DriverEvent, { type: "usage" }>) => void) | null = null;
 
-  constructor(info: SessionInfo, emit: Emit) {
+  constructor(info: SessionInfo, emit: Emit, app?: AppBinding) {
+    this.app = app;
     this.info = info;
     this.emit = emit;
   }
@@ -109,6 +112,7 @@ export class LiveSession {
 
   /** Send `input` and track an idle send until the turn starts/ends or the send fails. */
   async send(input: Input) {
+    this.app?.checkLive();
     if (!this.handle) {
       throw new Error("session is not attached");
     }
@@ -122,7 +126,7 @@ export class LiveSession {
       if (starting) {
         this.startingTurn = false;
       }
-      throw error;
+      throw this.app ? new Error("app MCP provider send failed") : error;
     }
   }
 

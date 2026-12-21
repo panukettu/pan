@@ -1,4 +1,6 @@
-import { homedir } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import nodePath from "node:path";
 
 import type {
   client as AcpClientFactory,
@@ -45,7 +47,7 @@ const INITIALIZE: InitializeRequest = {
 export type AcpHost = Pick<
   AgyHost,
   "agent" | "hold" | "hasListener" | "isListener" | "listen" | "dispose"
-> & { supportsSystemPromptAppend?: () => boolean };
+> & { supportsSystemPromptAppend?: () => boolean; supportsHttpMcp?: () => boolean };
 
 function advertisesAppend(antigravity: unknown) {
   const prompt = isJson(antigravity) ? antigravity["systemPrompt"] : null;
@@ -63,6 +65,14 @@ export class AgyHost {
   private generation = 0;
   private busy = 0;
   private canAppend = false;
+  private httpMcp = false;
+  private appDir: string | null = null;
+
+  static forApp(env: Record<string, string>) {
+    const host = new AgyHost(env, 0);
+    host.appDir = mkdtempSync(nodePath.join(tmpdir(), "pan-agy-"));
+    return host;
+  }
 
   constructor(env: Record<string, string>, idleMs = IDLE_MS) {
     this.env = env;
@@ -100,6 +110,10 @@ export class AgyHost {
     }
   }
 
+  supportsHttpMcp() {
+    return this.httpMcp;
+  }
+
   supportsSystemPromptAppend() {
     return this.canAppend;
   }
@@ -133,6 +147,14 @@ export class AgyHost {
     if (proc) {
       await stopProc(proc);
     }
+    this.removeAppDir();
+  }
+
+  private removeAppDir() {
+    if (this.appDir) {
+      rmSync(this.appDir, { recursive: true, force: true });
+      this.appDir = null;
+    }
   }
 
   private clearIdle() {
@@ -156,7 +178,19 @@ export class AgyHost {
   }
 
   private spawnAcp() {
-    return Bun.spawn(["agy", "acp"], {
+    const argv = ["agy", "acp"];
+    if (this.appDir) {
+      argv.push(
+        "--process-per-session",
+        "--gemini-dir",
+        this.appDir,
+        "--sandbox",
+        "--disable-telemetry",
+        "--log-file",
+        "/dev/null",
+      );
+    }
+    return Bun.spawn(argv, {
       cwd: homedir(),
       env: headlessEnv(process.env, this.env),
       stdin: "pipe",
@@ -188,6 +222,7 @@ export class AgyHost {
       if (gen !== this.generation) {
         throw new Error("agy host disposed");
       }
+      this.httpMcp = agentCapabilities?.mcpCapabilities?.http === true;
       this.canAppend = advertisesAppend(agentCapabilities?._meta?.["antigravity"]);
     } catch (error) {
       await stopProc(proc);
@@ -225,6 +260,7 @@ export class AgyHost {
       listener.exit(`agy acp exited with ${code}`);
     }
     this.listeners.clear();
+    this.removeAppDir();
   }
 }
 

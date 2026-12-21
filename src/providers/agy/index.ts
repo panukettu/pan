@@ -113,6 +113,11 @@ export interface AgyDriverOptions {
   profile?: Profile;
 }
 
+function appHost(options: AgyDriverOptions, profile: Profile) {
+  const env = profileEnv(profile);
+  return options.host ? options.host(env) : AgyHost.forApp(env);
+}
+
 export function agyDriver(options: AgyDriverOptions = {}): Driver {
   const makeHost = options.host ?? ((env) => new AgyHost(env));
   const hosts = new Map<string, AcpHost>();
@@ -136,7 +141,8 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
       if (opts.resume) {
         await history.awaitIdle(opts.resume);
       }
-      const session = new AgySession(hostFor(opts.profile), sink);
+      const host = opts.appMcp ? appHost(options, opts.profile) : hostFor(opts.profile);
+      const session = new AgySession(host, sink);
       await session.open(opts);
       return session;
     },
