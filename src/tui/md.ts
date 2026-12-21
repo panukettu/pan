@@ -34,32 +34,69 @@ export function userRows(text: string, width: number, sessions: readonly Session
   });
 }
 
-/** Code lines wrap to rows that fit behind the gutter; tabs become spaces. */
-function wrapCode(block: CodeBlock, width: number): CodeBlock {
-  const lines = block.lines.flatMap((line) =>
-    wrapCells(line.replaceAll("\t", TAB), width - cells(CODE_GUTTER)),
-  );
-  return { ...block, lines };
+interface CodeCursor {
+  parts: TextChunk[];
+  index: number;
+  offset: number;
 }
 
-function markdownSegments(blocks: MdBlock[], width: number) {
-  const wrapped = blocks.map((b) => (b.kind === "code" ? wrapCode(b, width) : b));
-  return markdownLines(wrapped, width).map(expandOversizeLinks);
+function takeChunks(cursor: CodeCursor, length: number) {
+  const row: TextChunk[] = [];
+  let remaining = length;
+  for (
+    let part = cursor.parts[cursor.index];
+    part && remaining > 0;
+    part = cursor.parts[cursor.index]
+  ) {
+    const text = part.text.slice(cursor.offset, cursor.offset + remaining);
+    row.push({ ...part, text });
+    remaining -= text.length;
+    cursor.offset += text.length;
+    if (cursor.offset === part.text.length) {
+      cursor.index += 1;
+      cursor.offset = 0;
+    }
+  }
+  return row;
+}
+
+/** Wrap the full line by grapheme, then cut the colored chunks at those boundaries. */
+function codeRows(block: CodeBlock, width: number) {
+  return markdownLines([block], width).flatMap((line) => {
+    const [gutter, ...body] = line;
+    if (gutter?.text !== CODE_GUTTER) {
+      return wrapLine(line, width).map((row) => row.map(segmentChunk));
+    }
+    const parts = body.map((s) => segmentChunk({ ...s, text: s.text.replaceAll("\t", TAB) }));
+    const source = parts.map((part) => part.text).join("");
+    const available = width - cells(CODE_GUTTER);
+    if (cells(source) <= available) {
+      return [[segmentChunk(gutter), ...parts]];
+    }
+    const cursor = { parts, index: 0, offset: 0 };
+    return wrapCells(source, available).map((row) => [
+      segmentChunk(gutter),
+      ...takeChunks(cursor, row.length),
+    ]);
+  });
 }
 
 /** Markdown as rows of chunks that fit `width`; other lines than code break at spaces. */
 export function markdownRows(blocks: MdBlock[], width: number, sessions: readonly SessionInfo[]) {
-  return blocks.flatMap((block) =>
-    markdownSegments([block], width).flatMap((line) =>
-      block.kind === "code"
-        ? [line.map(segmentChunk)]
-        : wrapChunks(
-            line,
-            line.flatMap((s) => inlineChunks(s, sessions)),
-            width,
-          ),
-    ),
-  );
+  return blocks.flatMap((block) => {
+    if (block.kind === "code") {
+      return codeRows(block, width);
+    }
+    return markdownLines([block], width)
+      .map(expandOversizeLinks)
+      .flatMap((line) =>
+        wrapChunks(
+          line,
+          line.flatMap((s) => inlineChunks(s, sessions)),
+          width,
+        ),
+      );
+  });
 }
 
 /** A line's chunks cut where its words wrap, so a link cut in two stays one on both rows; row-ending spaces go. */
@@ -107,7 +144,13 @@ function wrapLine(line: Segment[], width: number) {
 
 /** Markdown as rows of chunks that fit `width`, lines broken at spaces: for a text that doesn't wrap itself. */
 export function wrappedMarkdownRows(blocks: MdBlock[], width: number) {
-  return markdownSegments(blocks, width)
-    .flatMap((line) => wrapLine(line, width))
-    .map((row) => row.map(segmentChunk));
+  return blocks.flatMap((block) => {
+    if (block.kind === "code") {
+      return codeRows(block, width);
+    }
+    return markdownLines([block], width)
+      .map(expandOversizeLinks)
+      .flatMap((line) => wrapLine(line, width))
+      .map((row) => row.map(segmentChunk));
+  });
 }

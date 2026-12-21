@@ -3,6 +3,7 @@ import { marked, type MarkedToken, type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, useContext, type ReactNode } from "react";
 
 import { sessionRefFromUrl, splitSessionRefs } from "../src/shared/format.ts";
+import { highlight } from "../src/shared/highlight.ts";
 import { Clipboard } from "./thread-clipboard.ts";
 import { useLink, useSessionLink } from "./thread-links.ts";
 
@@ -41,6 +42,7 @@ export function Copy({ text, label }: CopyProps) {
 }
 
 function Code({ text, lang }: Tokens.Code) {
+  const tokens = highlight(text, lang);
   return (
     <div className="thread-code">
       <div>
@@ -48,7 +50,13 @@ function Code({ text, lang }: Tokens.Code) {
         <Copy text={text} label="copy code" />
       </div>
       <pre data-find>
-        <code>{text}</code>
+        <code>
+          {tokens?.map(({ kind, text: part }, index) => (
+            <span className={`tok-${kind}`} key={index}>
+              {part}
+            </span>
+          )) ?? text}
+        </code>
       </pre>
     </div>
   );

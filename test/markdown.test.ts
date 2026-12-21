@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { paintSegments, painter } from "../src/shared/ansi.ts";
 import { markdownLines, parseMarkdown } from "../src/shared/markdown.ts";
+import { markdownRows, wrappedMarkdownRows } from "../src/tui/md.ts";
 
 describe("parseMarkdown", () => {
   test("fenced code keeps its lines and language, drops the fences", () => {
@@ -149,5 +150,95 @@ describe("markdownLines", () => {
     expect(paintSegments(line!, painter("truecolor"))).toBe(
       "See \u001B]8;;https://d.io/x\u001B\\\u001B[38;2;122;162;247;4mdocs\u001B[0m\u001B]8;;\u001B\\ and \u001B]8;;https://e.io\u001B\\\u001B[38;2;122;162;247;4mhttps://e.io\u001B[0m\u001B]8;;\u001B\\",
     );
+  });
+});
+
+function fenced(lang: string, code: string) {
+  return parseMarkdown(`~~~${lang}\n${code}\n~~~`);
+}
+
+describe("fenced code highlighting", () => {
+  test.each([
+    ["TS", 'const name = "Ada"; // greet', "const"],
+    ["javascript", "return 42", "return"],
+    ["tsx", 'return <Button size="sm" />', "Button"],
+    ["rust", "pub fn add() {}", "fn"],
+    ["go", "func main() {}", "func"],
+    ["cpp", "int main() {}", "int"],
+    ["java", "public class App {}", "public"],
+    ["swift", "let x = 1", "let"],
+    ["php", "function greet() {}", "function"],
+    ["python", "def greet(name):", "def"],
+    ["ruby", "def greet(name)", "def"],
+    ["lua", "local value = 2", "local"],
+    ["bash", "echo $HOME", "echo"],
+    ["console", "$ bun test", "bun"],
+    ["json", '{"name": "Ada"}', '"name"'],
+    ["yaml", "name: Ada", "name"],
+    ["toml", "name = 'Ada'", "name"],
+    ["css", ".box { color: #fff }", "color"],
+    ["html", '<div id="x">hello</div>', "div"],
+    ["xml", "<item />", "item"],
+    ["svg", "<path />", "path"],
+    ["sql", "SELECT id FROM users", "SELECT"],
+  ])("%s highlights syntax while preserving the source", (lang, source, token) => {
+    const [label, line] = markdownLines(fenced(lang, source));
+    expect(label).toEqual([{ text: `╭ ${lang}`, styles: ["dim"] }]);
+    expect(paintSegments(line!, painter("none"))).toBe(`│ ${source}`);
+    const color = line!.find((part) => part.text === token)?.styles[0];
+    expect(color).toMatch(/^#[\da-f]{6}$/u);
+    expect(color).not.toBe("#e0af68");
+    expect(new Set(line!.slice(1).map((part) => part.styles[0])).size).toBeGreaterThan(1);
+  });
+
+  test("multiline comments stay colored across blank lines and end before real code", () => {
+    const [, first, blank, last] = markdownLines(fenced("js", "/* start\n\nend */ const x = 42;"));
+    expect(blank?.map((s) => s.text).join("")).toBe("│ ");
+    expect(last?.[1]?.text).toBe("end */");
+    expect(last?.[1]?.styles).toEqual(first?.[1]?.styles);
+    expect(last?.find((s) => s.text === "const")?.styles).not.toEqual(first?.[1]?.styles);
+  });
+
+  test("diff hunks, removals and additions have distinct colors across the whole line", () => {
+    const lines = ["@@ -1 +1 @@", "-old value", "+new value"];
+    const rows = markdownLines(fenced("diff", lines.join("\n"))).slice(1);
+    expect(rows.map((row) => row[1]?.text)).toEqual(lines);
+    expect(new Set(rows.map((row) => row[1]?.styles[0])).size).toBe(3);
+  });
+
+  test.each(["", "unknown", "constructor"])("%s falls back to plain code", (lang) => {
+    const code = 'const a = "hi";';
+    expect(markdownLines(fenced(lang, code)).at(-1)).toEqual([
+      { text: "│ ", styles: ["dim"] },
+      { text: code, styles: ["#e0af68"] },
+    ]);
+  });
+
+  test("the character cap applies to the whole block, including line breaks", () => {
+    const line = "const x = 1;".padEnd(30_000);
+    const rows = markdownLines(fenced("ts", `${line}\n${line}`)).slice(1);
+    expect(rows.map((row) => row.slice(1))).toEqual([
+      [{ text: line, styles: ["#e0af68"] }],
+      [{ text: line, styles: ["#e0af68"] }],
+    ]);
+  });
+
+  test("both TUI views wrap a string with tabs and wide characters without losing its color", () => {
+    const blocks = fenced("ts", 'const x = "ab\t界cd";');
+    for (const rows of [markdownRows(blocks, 8, []), wrappedMarkdownRows(blocks, 8)]) {
+      expect(rows.map((row) => row.map((part) => part.text).join(""))).toEqual([
+        "╭ ts",
+        "│ const ",
+        '│ x = "a',
+        "│ b    ",
+        '│ 界cd";',
+      ]);
+      const stringColor = rows[2]?.find((part) => part.text === '"a')?.fg;
+      expect(stringColor).toBeDefined();
+      expect(stringColor).not.toEqual(rows[1]?.[1]?.fg);
+      expect(rows[3]?.[1]?.fg).toEqual(stringColor);
+      expect(rows[4]?.[1]?.fg).toEqual(stringColor);
+      expect(rows[4]?.at(-1)?.fg).not.toEqual(stringColor);
+    }
   });
 });

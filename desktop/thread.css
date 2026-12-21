@@ -249,7 +249,39 @@ article:hover > .thread-author .thread-copy,
   padding-top: 10px;
   font-size: max(11px, 0.94em);
   white-space: pre;
-  color: var(--path);
+}
+.thread-code pre,
+.thread-code .tok-property {
+  color: light-dark(#884909, var(--path));
+}
+.thread-code .tok-plain {
+  color: var(--ink);
+}
+.thread-code .tok-comment {
+  color: var(--dim);
+}
+.thread-code .tok-keyword {
+  color: light-dark(#7535a6, #c8a4ff);
+}
+.thread-code .tok-string,
+.thread-code .tok-added {
+  color: light-dark(#246b35, #a1dc85);
+}
+.thread-code .tok-number {
+  color: light-dark(#9e480a, #ffae73);
+}
+.thread-code .tok-function,
+.thread-code .tok-hunk {
+  color: light-dark(#195bb5, var(--blue));
+}
+.thread-code .tok-type {
+  color: light-dark(#006a71, #65d9ce);
+}
+.thread-code .tok-operator {
+  color: light-dark(#435b77, #a6c8ee);
+}
+.thread-code .tok-removed {
+  color: light-dark(#b22339, #ff889a);
 }
 .thread-run {
   font-size: max(11px, 0.91em);

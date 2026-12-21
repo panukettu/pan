@@ -1,4 +1,5 @@
 import type { CodeBlock, Hex, MdBlock, MdSpan, MdStyle, Segment, Style } from "../types.ts";
+import { highlight, type Token, type TokenKind } from "./highlight.ts";
 
 /** An open fence: its marker run and indentation, and the block its lines go to. */
 interface Fence {
@@ -246,6 +247,20 @@ export function parseMarkdown(text: string): MdBlock[] {
 const CODE_COLOR: Hex = "#e0af68";
 const HEADING_COLOR: Hex = "#bb9af7";
 const LINK_COLOR: Hex = "#7aa2f7";
+const TOKEN_COLORS: Record<TokenKind, Hex> = {
+  plain: "#c0caf5",
+  comment: "#8993b5",
+  keyword: HEADING_COLOR,
+  string: "#9ece6a",
+  number: "#ff9e64",
+  function: LINK_COLOR,
+  type: "#2ac3de",
+  property: "#7dcfff",
+  operator: "#89ddff",
+  added: "#9ece6a",
+  removed: "#f7768e",
+  hunk: LINK_COLOR,
+};
 /** Code lines sit behind this gutter instead of fences. */
 export const CODE_GUTTER = "│ ";
 const RULE = "┄";
@@ -271,9 +286,34 @@ function dim(text: string): Segment {
   return { text, styles: ["dim"] };
 }
 
+function appendToken(line: Segment[], text: string, kind: TokenKind) {
+  if (text) {
+    line.push({ text, styles: [TOKEN_COLORS[kind]] });
+  }
+}
+
+function highlightedLines(tokens: Token[]): Segment[][] {
+  let line = [dim(CODE_GUTTER)];
+  const lines = [line];
+  for (const { text, kind } of tokens) {
+    const [head = "", ...rest] = text.split("\n");
+    appendToken(line, head, kind);
+    for (const part of rest) {
+      line = [dim(CODE_GUTTER)];
+      lines.push(line);
+      appendToken(line, part, kind);
+    }
+  }
+  return lines;
+}
+
 /** The language as a dim label, then each line behind a dim gutter. */
 function codeLines(block: CodeBlock): Segment[][] {
   const label = block.lang ? [[dim(`╭ ${block.lang}`)]] : [];
+  const tokens = highlight(block.lines.join("\n"), block.lang);
+  if (tokens && block.lines.length) {
+    return [...label, ...highlightedLines(tokens)];
+  }
   const lines = block.lines.map((line) => [dim(CODE_GUTTER), { text: line, styles: [CODE_COLOR] }]);
   return [...label, ...lines];
 }
