@@ -19,7 +19,8 @@ import {
 import { saveConfig } from "../src/native/preferences.ts";
 import { connectRemote } from "../src/native/remote.ts";
 import { wire } from "../src/shared/wire.ts";
-import { type Bridge, webLink } from "./bridge.ts";
+import { applyAppIcon, readAppIcon, saveAppIcon } from "./app-icon.ts";
+import { type AppIcon, type Bridge, webLink } from "./bridge.ts";
 import { connectLocal, DesktopConnection } from "./connection.ts";
 import { keyStore } from "./keyfile.ts";
 import { isCommand } from "./keys.ts";
@@ -86,6 +87,14 @@ async function mcpServers(patch?: McpServersPatch) {
   const next = await current().mcpServers(patch);
   await saveConfig(home, { mcpServers: patch });
   return next;
+}
+
+async function appIcon(icon?: AppIcon) {
+  if (!icon) {
+    return readAppIcon(home);
+  }
+  applyAppIcon(await saveAppIcon(home, icon));
+  return icon;
 }
 
 let pendingApply = false;
@@ -177,6 +186,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
       mcpServers,
       checkUpdates,
       applyUpdate,
+      appIcon,
       ask: desktop.ask,
       keep: desktop.keep,
       discard: desktop.discard,
@@ -302,6 +312,7 @@ export const window = new BrowserWindow({
   navigationRules: JSON.stringify(["^*", url]),
   rpc,
 });
+applyAppIcon(await readAppIcon(home));
 const stopMouseNavigation = installMouseNavigation((command) => rpc.send.command(command));
 const stopNotifications = Utils.onNotificationClick(({ id }) => notifications.click(id));
 window.on("will-close", stopNotifications);

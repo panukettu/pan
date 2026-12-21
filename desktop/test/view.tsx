@@ -101,6 +101,7 @@ createRoot(document.querySelector("#root")!).render(
       },
       checkUpdates: updater.check,
       applyUpdate: updater.apply,
+      appIcon: async (icon) => icon ?? "primary",
     }}
     waiting={notifications.sync}
     remote={remote}

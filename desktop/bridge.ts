@@ -14,6 +14,13 @@ export interface OpenTarget {
   id: string;
   cwd: string;
 }
+export const appIcons = [
+  { id: "primary", label: "counterform" },
+  { id: "secondary", label: "classic pixel pan" },
+  { id: "tertiary", label: "swiss" },
+] as const;
+export type AppIcon = (typeof appIcons)[number]["id"];
+
 interface Native {
   hostLatency: () => Promise<number | null>;
   connect: PanApi["profiles"];
@@ -24,6 +31,7 @@ interface Native {
   openTarget: (target: OpenTarget) => Promise<void>;
   checkUpdates: () => Promise<UpdateSnapshot>;
   applyUpdate: (target: UpdateTarget) => Promise<UpdateSnapshot>;
+  appIcon: (icon?: AppIcon) => Promise<AppIcon>;
 }
 type Actions = Omit<PanApi, "wait" | "terminal" | "mcpTools" | "mcpCall"> & Native;
 export type DesktopApi = Actions & Pick<PanClient, "subscribe">;

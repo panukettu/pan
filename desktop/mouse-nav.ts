@@ -1,15 +1,14 @@
 import { dlopen, FFIType, JSCallback } from "bun:ffi";
 import { existsSync } from "node:fs";
-import path from "node:path";
 
 import { mouseCommands, type Command } from "./keys.ts";
+import { nativeLibrary } from "./native.ts";
 
 export function installMouseNavigation(send: (command: Command) => void) {
-  const file = path.resolve(path.dirname(process.execPath), "../Resources/libpan-mouse.dylib");
-  if (process.platform !== "darwin" || !existsSync(file)) {
+  if (process.platform !== "darwin" || !existsSync(nativeLibrary)) {
     return () => undefined;
   }
-  const lib = dlopen(file, {
+  const lib = dlopen(nativeLibrary, {
     pan_install_mouse_nav: { args: [FFIType.function], returns: FFIType.void },
     pan_remove_mouse_nav: { args: [], returns: FFIType.void },
   });

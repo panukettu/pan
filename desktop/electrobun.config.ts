@@ -10,7 +10,7 @@ export default {
     baseUrl: "https://github.com/panukettu/pan/releases/latest/download",
     generatePatch: false,
   },
-  scripts: { postBuild: "build-mouse-nav.ts", postWrap: "write-protocol.ts" },
+  scripts: { postBuild: "build-native.ts", postWrap: "write-protocol.ts" },
   build: {
     mainProcess: "bun",
     bun: { entrypoint: "main.ts" },
@@ -22,6 +22,9 @@ export default {
     },
     copy: {
       "pan.png": "views/desk/pan.png",
+      "icons/primary.png": "views/desk/icons/primary.png",
+      "icons/secondary.png": "views/desk/icons/secondary.png",
+      "icons/tertiary.png": "views/desk/icons/tertiary.png",
       "sidebar.css": "views/desk/sidebar.css",
       "composer.css": "views/desk/composer.css",
       "thread.css": "views/desk/thread.css",

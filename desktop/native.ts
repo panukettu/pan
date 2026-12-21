@@ -5,6 +5,9 @@ import { editorArgv } from "../src/shared/env.ts";
 import { imageType } from "../src/shared/images.ts";
 import { sourceLocation, type Attachment, type OpenTarget } from "./bridge.ts";
 
+export const resources = path.resolve(path.dirname(process.execPath), "../Resources");
+export const nativeLibrary = path.join(resources, "libpan-native.dylib");
+
 const formats = new Map([
   ["image/png", "png"],
   ["image/jpeg", "jpg"],

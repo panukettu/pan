@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+import { appIcons, type AppIcon, type DesktopApi } from "./bridge.ts";
 
 const layouts = ["terminal", "compact", "panel"] as const;
 const faces = [
@@ -162,6 +164,39 @@ export function Layout() {
         >
           <span aria-hidden="true" className={`layout-preview ${name}`} />
           {name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+interface AppIconProps {
+  api: Pick<DesktopApi, "appIcon">;
+}
+
+export function AppIconChoice({ api }: AppIconProps) {
+  const [icon, setIcon] = useState<AppIcon>();
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const saved = await api.appIcon();
+      if (active) {
+        setIcon(saved);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [api]);
+  const choose = async (next: AppIcon) => setIcon(await api.appIcon(next));
+  return (
+    <div className="layouts" role="group" aria-label="app icon">
+      <strong>app icon</strong>
+      {appIcons.map(({ id, label }) => (
+        <button type="button" key={id} aria-pressed={id === icon} onClick={() => void choose(id)}>
+          <img className="icon-preview" src={`icons/${id}.png`} alt="" />
+          {label}
         </button>
       ))}
     </div>

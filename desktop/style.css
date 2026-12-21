@@ -1649,6 +1649,10 @@ dialog header {
   border-color: color-mix(in srgb, var(--mint) 54%, transparent);
   color: var(--mint);
 }
+.icon-preview {
+  width: 40px;
+  height: 40px;
+}
 .layout-preview {
   width: 68px;
   height: 24px;

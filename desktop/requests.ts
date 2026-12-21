@@ -50,6 +50,7 @@ export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"
     detail: async (id) => request.detail(id),
     resolveDir: async (input) => request.resolveDir(input),
     hostLatency: async () => request.hostLatency(),
+    appIcon: async (icon) => request.appIcon(icon),
     listFiles: async (cwd) => request.listFiles(cwd),
     listFolder: async (input) => request.listFolder(input),
     fileChanges: async (input) => request.fileChanges(input),
