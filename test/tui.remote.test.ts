@@ -521,7 +521,7 @@ describe("delivery", () => {
 });
 
 describe("remote mode", () => {
-  test("file drops, clipboard images, native CLI, Rex panes and /editor say they are not supported", async () => {
+  test("clipboard images, native CLI, Rex panes and /editor say they are not supported; pasted paths stay text", async () => {
     const r = await rig(140);
     const spawn = spyOn(Bun, "spawn");
     r.t.mockInput.pressKey("o");
@@ -532,9 +532,9 @@ describe("remote mode", () => {
     r.t.mockInput.pressKey("v", { ctrl: true });
     await r.until((f) => f.includes("clipboard images are not supported in remote mode"), "ctrl+v");
     expect(r.clipboardReads()).toBe(0);
-    await r.t.mockInput.pasteBracketedText("/tmp/shot.png");
-    await r.until((f) => f.includes("file drops are not supported in remote mode"), "drop");
-    expect(composerRow(await r.frame())).not.toContain("shot.png");
+    await r.t.mockInput.pasteBracketedText("/srv/app/main.go");
+    await r.until((f) => composerRow(f).includes("/srv/app/main.go"), "the path as text");
+    r.t.mockInput.pressKey("u", { ctrl: true });
     await submit(r, "/editor");
     await r.until((f) => f.includes("/editor is not supported in remote mode"), "/editor");
     expect(r.remote.count("terminal")).toBe(0);

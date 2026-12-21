@@ -1,6 +1,6 @@
 import { bold, StyledText, type TextChunk } from "@opentui/core";
 
-import { clipCells, clipStart, wrapCells } from "../native/cells.ts";
+import { cells, clipCells, clipStart, wrapCells } from "../native/cells.ts";
 import { stripTerminalEscapes } from "../shared/ansi.ts";
 import type { FileChange, FolderEntry, PanClient, PreviewRequest } from "../types.ts";
 import { TAB } from "./md.ts";
@@ -25,6 +25,8 @@ export interface FilesPanel {
   offset: number;
   loading: "opening" | "list" | "preview" | null;
   message: string;
+  /** null until the Changes tab has read the folder's Git status */
+  changes: number | null;
 }
 
 export interface FilesSize {
@@ -43,6 +45,7 @@ export function openFiles(cwd: string): FilesPanel {
     offset: 0,
     loading: "opening",
     message: "",
+    changes: null,
   };
 }
 
@@ -102,7 +105,8 @@ async function readList(client: PanClient, panel: FilesPanel) {
     return withRows(panel, folderRows(entries, folder), "empty folder");
   }
   const changes = await client.fileChanges(cwd);
-  return withRows(panel, changeRows(changes ?? []), changes ? "no changes" : "not a git repo");
+  const counted = { ...panel, changes: changes?.length ?? null };
+  return withRows(counted, changeRows(changes ?? []), changes ? "no changes" : "not a git repo");
 }
 
 async function checkHost(client: PanClient, panel: FilesPanel): Promise<FilesPanel | string> {
@@ -256,13 +260,14 @@ function title(panel: FilesPanel, width: number) {
   const here = tab === "files" && folder ? `${root}/${folder}` : root;
   const name = preview ? `${preview.target.kind} · ${preview.target.path}` : here;
   const files = tab === "files" ? bold(TONE.accent.fg("Files")) : TONE.subtle.fg("Files");
-  const changes = tab === "changes" ? bold(TONE.accent.fg("Changes")) : TONE.subtle.fg("Changes");
+  const label = panel.changes === null ? "Changes" : `Changes · ${panel.changes}`;
+  const changes = tab === "changes" ? bold(TONE.accent.fg(label)) : TONE.subtle.fg(label);
   return [
     files,
     chunk("  "),
     changes,
     chunk("  "),
-    TONE.cream.fg(clipStart(singleLine(name), width - 16)),
+    TONE.cream.fg(clipStart(singleLine(name), width - 9 - cells(label))),
   ];
 }
 

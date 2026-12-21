@@ -518,7 +518,10 @@ function composerHints(state: TuiState, width: number, spare: number, active: nu
   }
   const limit = Math.max(0, spare - active);
   if (state.mentions.length) {
-    const paths = state.mentions.map((name): Row => [TONE.cyan.fg(clipCells(`@${name}`, width))]);
+    const paths = state.mentions.map((name, i): Row => {
+      const text = clipCells(`@${name}`, width);
+      return [i === state.mentionPick ? bold(TONE.accent.fg(text)) : TONE.cyan.fg(text)];
+    });
     return wrap([...paths, [TONE.subtle.fg("tab completes")]], width).slice(0, limit);
   }
   return slashRows(state, width).slice(0, limit);

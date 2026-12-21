@@ -1064,6 +1064,27 @@ describe("prompts", () => {
 });
 
 describe("model and context", () => {
+  test("the status line shows the session's cache hits, cost and the host's round-trip time", async () => {
+    const spy = new Spy();
+    const wrap = (client: PanClient) =>
+      new Proxy(spy.wrap(client), {
+        get: (target, key, receiver) =>
+          key === "latencyMs" ? () => 42 : Reflect.get(target, key, receiver),
+      });
+    const r = await rig(200, { wrap });
+    const [codex] = await r.pan.sessions();
+    const context = {
+      usedTokens: 100_000,
+      windowTokens: 200_000,
+      inputTokens: 80_000,
+      cacheReadTokens: 60_000,
+      costUsd: 1.234,
+    };
+    spy.emit({ type: "session", session: { ...codex!, context } });
+    const frame = await r.until((f) => statusRow(f).includes("75% cache"), "the cache share");
+    expect(statusRow(frame)).toMatch(/ctx 50% · 100k.*75% cache.*\$1\.23.*42ms/u);
+  });
+
   test("a row's model fills with its context use; the status line brackets it as model@effort", async () => {
     const spy = new Spy();
     const r = await rig(160, { wrap: spy.wrap });
@@ -1457,18 +1478,84 @@ describe("keys", () => {
     const file = nodePath.join(r.home, "alpha.ts");
     await Bun.write(file, "");
     await Bun.write(nodePath.join(r.home, "alpine.ts"), "");
+    const options = (f: string) =>
+      linesOf(f).filter((line) => /@alpha\.ts|@alpine\.ts/u.test(line) && !/│[›◈] /u.test(line));
     input.pressTab();
-    await input.typeText("review @al");
+    await input.typeText("review @alp");
     await r.until((f) => f.includes("@alpha.ts") && f.includes("@alpine.ts"), "mention options");
     input.pressTab();
-    await r.until((f) => composerRow(f).includes("review @alpha.ts "), "first path");
+    const first = await r.until((f) => composerRow(f).includes("review @alpha.ts "), "first path");
+    expect(options(first).join("\n")).toMatch(/@alpha\.ts.*@alpine\.ts/su);
     input.pressTab();
-    await r.until((f) => composerRow(f).includes("review @alpine.ts "), "second path");
+    const second = await r.until((f) => composerRow(f).includes("review @alpine.ts "), "second");
+    expect(options(second).join("\n")).toMatch(/@alpha\.ts.*@alpine\.ts/su);
+    input.pressTab();
+    await r.until((f) => composerRow(f).includes("review @alpha.ts "), "back to the first path");
+    input.pressTab();
+    await r.until((f) => composerRow(f).includes("review @alpine.ts "), "second path again");
     await input.pasteBracketedText(file);
     await r.until((f) => composerRow(f).includes("[File #1: alpha.ts]"), "file token");
     input.pressEnter();
     await r.until((f) => f.includes("codex heard: review @alpine.ts"), "sent");
     expect(r.world.sent.at(-1)?.text).toBe("review @alpine.ts " + file);
+  });
+
+  test("pasted text that only looks like a path stays text; existing files attach", async () => {
+    const r = await rig(140);
+    const input = r.t.mockInput;
+    const file = nodePath.join(r.home, "notes.txt");
+    await Bun.write(file, "notes");
+    input.pressTab();
+    await input.pasteBracketedText("/api/v1/users");
+    await r.until((f) => composerRow(f).includes("/api/v1/users"), "the route as text");
+    await input.pasteBracketedText(" /usr/bin");
+    await r.until((f) => composerRow(f).includes("/api/v1/users /usr/bin"), "the folder as text");
+    await input.pasteBracketedText(file);
+    await r.until((f) => composerRow(f).includes("/usr/bin [File #1: notes.txt]"), "the file");
+    input.pressEnter();
+    await r.until((f) => f.includes("codex heard: /api/v1/users /usr/bin"), "sent");
+    expect(r.world.sent.at(-1)?.text).toBe(`/api/v1/users /usr/bin ${file}`);
+  });
+
+  test("backspacing a token mid-draft leaves the caret where the token was", async () => {
+    const r = await rig(115);
+    const input = r.t.mockInput;
+    const file = nodePath.join(r.home, "a.txt");
+    await Bun.write(file, "a");
+    input.pressTab();
+    await input.typeText("hello ");
+    await input.pasteBracketedText(file);
+    await r.until((f) => composerRow(f).includes("hello [File #1: a.txt]"), "the token");
+    await input.typeText(" world");
+    for (let i = 0; i < 6; i++) input.pressArrow("left");
+    input.pressBackspace();
+    await r.until((f) => composerRow(f).includes("hello world"), "the token removed");
+    await input.typeText("X");
+    await r.until((f) => composerRow(f).includes("hello Xworld"), "typing at the token's place");
+  });
+
+  test("!command quotes attached paths; an image-only send leaves no blank history line", async () => {
+    const dir = tempHome();
+    const notes = nodePath.join(dir, "my notes.txt");
+    const shot = nodePath.join(dir, "shot.png");
+    await Bun.write(notes, "quoted contents");
+    await Bun.write(shot, "png");
+    const r = await rig(115, { clipboard: async () => shot });
+    const input = r.t.mockInput;
+    input.pressTab();
+    await input.typeText("!cat ");
+    await input.pasteBracketedText(notes.replaceAll(" ", "\\ "));
+    await r.until((f) => composerRow(f).includes("[File #1: my notes.txt]"), "the file token");
+    input.pressEnter();
+    await r.until((f) => f.includes("quoted contents"), "the command's output");
+    input.pressEscape();
+    await r.until(emptyComposer, "the dismissed output");
+    input.pressKey("v", { ctrl: true });
+    await r.until((f) => composerRow(f).includes("[Image #1: shot.png]"), "the image");
+    input.pressEnter();
+    await r.until((f) => f.includes("codex heard") && emptyComposer(f), "the image sent");
+    input.pressArrow("up");
+    await r.until((f) => composerRow(f).includes("!cat '"), "the quoted command recalled");
   });
 
   test("ctrl+v and pasted images add tokens and backspace removes the last token", async () => {
@@ -2902,6 +2989,29 @@ describe("transcript", () => {
     await r.until((f) => statusRow(f).includes("enter write"), "esc leaves");
   });
 
+  test("global chords leave the worker picker and panchestrator mode in place; F2 renames nothing there", async () => {
+    const r = await rig(120);
+    const input = r.t.mockInput;
+    input.pressKey("p", { meta: true });
+    await r.until((f) => statusRow(f).includes("enter launch"), "panchestrator mode");
+    input.pressKey("F2");
+    await r.frame();
+    await input.typeText("task");
+    await r.until((f) => f.includes("◈ task"), "typing stays in the launch draft");
+    input.pressTab();
+    await r.until((f) => f.includes("space toggle"), "the worker picker");
+    input.pressKey("f", { ctrl: true });
+    input.pressKey("p", { meta: true });
+    input.pressKey("x", { ctrl: true });
+    input.pressKey("F2");
+    input.pressKey(" ");
+    const picked = await r.until((f) => f.includes("[ ] claude"), "space still toggles");
+    expect(picked).toContain("space toggle");
+    expect(picked).not.toContain("/filter");
+    input.pressTab();
+    await r.until((f) => statusRow(f).includes("enter launch") && f.includes("◈ task"), "back");
+  });
+
   test("in panchestrator mode opt+↑↓ and hyper+↑↓ step the launch's max agents down to 1; opt+p still leaves", async () => {
     const calls: unknown[] = [];
     const r = await rig(120, { wrap: recordingOrchestrate(calls) });
@@ -3164,6 +3274,27 @@ test("/settings changes the composer's style live, the host's worktree mode, and
   r.t.mockInput.pressEnter();
   await r.t.mockInput.typeText("after");
   await r.until((f) => f.includes("› after"), "the new composer takes typing");
+});
+
+test("/settings keeps global chords from taking focus; esc closes it and typing resumes", async () => {
+  const r = await rig(120, { height: 34 });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("› composerStyle"), "the panel");
+  r.t.mockInput.pressKey("f", { ctrl: true });
+  r.t.mockInput.pressKey("p", { meta: true });
+  r.t.mockInput.pressKey("x", { ctrl: true });
+  r.t.mockInput.pressKey("F2");
+  r.t.mockInput.pressArrow("down");
+  const panel = await r.until((f) => f.includes("› panLocation"), "arrows still move the panel");
+  expect(panel).not.toContain("◈ panchestrator");
+  expect(panel).not.toContain("/filter");
+  r.t.mockInput.pressEscape();
+  await r.until((f) => !f.includes("panLocation"), "the panel closed");
+  r.t.mockInput.pressEnter();
+  await r.t.mockInput.typeText("after");
+  await r.until((f) => f.includes("› after"), "the composer takes typing");
 });
 
 async function pickSetting(r: Rig, downs: number, shown: string) {

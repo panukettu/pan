@@ -202,6 +202,7 @@ test("Changes groups and colors Git status and distinguishes both patches for th
   await shown(r, "added");
   keys.pressTab();
   const frame = await shown(r, "untracked · 1");
+  expect(frame).toContain("Changes · 5");
   expect(frame).toMatch(
     /staged · 2.*A added.*M old.*unstaged · 2.*D gone.*M old.*untracked · 1.*\? new/su,
   );

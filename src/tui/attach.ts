@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 
@@ -15,9 +16,27 @@ function unquoted(word: string) {
   );
 }
 
-export function pastedPaths(text: string): string[] | null {
+function pastedPaths(text: string): string[] | null {
   const paths = (text.trim().match(WORD) ?? []).map(unquoted);
   return paths.length && paths.every((p) => /^\/(?:[^/]+\/|[^/]+\.)/u.test(p)) ? paths : null;
+}
+
+function regularFile(path: string) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Pasted text is a file drop only when every path in it is a file on this machine. */
+export function droppedFiles(text: string) {
+  const paths = pastedPaths(text);
+  return paths?.every(regularFile) ? paths : null;
+}
+
+export function shellQuoted(path: string) {
+  return `'${path.replaceAll("'", String.raw`'\''`)}'`;
 }
 
 export function attachPaths(draft: SavedDraft, paths: string[]) {

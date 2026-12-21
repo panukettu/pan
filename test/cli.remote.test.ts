@@ -9,6 +9,7 @@ import { serve } from "../src/server/server.ts";
 import { VERSION } from "../src/shared/version.ts";
 import type { PanClient, PanEvent } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { Screen } from "./vt.ts";
 
 const ALIAS = "home-macbook";
 const TOKEN = "private-test-token";
@@ -523,6 +524,78 @@ try {
   process.exitCode = 1;
 }
 `;
+
+const REMOTE_TUI = `
+const { main } = await import("./src/cli/commands.ts");
+await main(["--host", "${ALIAS}"]);
+process.exit(0);
+`;
+
+/** The real TUI over the fake SSH forward, in a PTY. */
+function remoteTerminal(ssh: string, home: string, visual = "false") {
+  const screen = new Screen(120, 35);
+  const decoder = new TextDecoder();
+  const child = Bun.spawn([process.execPath, "-e", REMOTE_TUI], {
+    env: { ...process.env, PATH: path.dirname(ssh), PAN_HOME: home, VISUAL: visual },
+    timeout: 15000,
+    terminal: {
+      cols: screen.cols,
+      rows: screen.height,
+      data: (_, data) => screen.write(decoder.decode(data, { stream: true })),
+    },
+  });
+  return {
+    child,
+    shows: async (pattern: RegExp) => {
+      const end = Date.now() + 5000;
+      while (!pattern.test(screen.text())) {
+        if (Date.now() > end) throw new Error(`expected ${pattern}\n${screen.text()}`);
+        await Bun.sleep(20);
+      }
+    },
+    type: async (keys: string) => {
+      child.terminal!.write(keys);
+      await Bun.sleep(90);
+    },
+  };
+}
+
+test("remote TUI keeps drafts per host and edits the laptop's keybindings", async () => {
+  await using host = daemon();
+  await host.pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: host.pan.config.home,
+    text: "hello",
+  });
+  const ssh = await fakeSsh(host.reply);
+  const home = tempHome();
+  const editor = path.join(home, "edit");
+  await Bun.write(editor, `printf '%s' '{"help.open":"!"}' > "$1"`);
+  const first = remoteTerminal(ssh, home, `/bin/sh "${editor}"`);
+  await first.shows(/enter write/u);
+  await first.type("/");
+  await first.type("keybindings");
+  await first.type("\r");
+  await first.shows(/keybindings reloaded/u);
+  await first.type("\x1b");
+  await first.shows(/! help/u);
+  await first.type("\t");
+  await first.type("remote draft");
+  await first.shows(/› remote draft/u);
+  await first.type("\x03");
+  expect(await first.child.exited).toBe(0);
+  const keys = await Bun.file(path.join(home, "tui", "keybindings.json")).json();
+  expect(keys).toEqual({ "help.open": "!" });
+  const store = await Bun.file(path.join(home, "remote", `host-${ALIAS}`, "tui.json")).json();
+  expect(Object.values(store.drafts)).toEqual([{ text: "remote draft", attachments: [] }]);
+  expect(existsSync(path.join(home, "tui.json"))).toBe(false);
+  const second = remoteTerminal(ssh, home);
+  await second.shows(/› remote draft/u);
+  await second.shows(/! help/u);
+  await second.type("\x03");
+  expect(await second.child.exited).toBe(0);
+  await stopped(ssh, 2);
+}, 20000);
 
 test("disconnect cancels a pending SSH forward and allows a fresh reconnect", async () => {
   await using host = daemon();

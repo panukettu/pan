@@ -174,6 +174,8 @@ export interface TuiState {
   answers: Answer[];
   drafts: Map<string, SavedDraft>;
   mentions: string[];
+  /** the mention tab put in the draft, while tab cycles through `mentions` */
+  mentionPick: number | null;
   filesEnabled: boolean;
   latencyMs: number | null;
   /** the usage panel, else its summary in the status line */
@@ -262,6 +264,7 @@ function initialCollections() {
     expandedParents: new Set<string>(),
     turns: new Map<string, number>(),
     mentions: [],
+    mentionPick: null,
     filesEnabled: false,
     latencyMs: null,
     unconfirmed: new Set<string>(),
@@ -1263,7 +1266,7 @@ function unsentDraft(history: History, draft: SavedDraft) {
 
 /** Keep a sent line for recall; a repeat of the last one is kept once. */
 export function remember(history: History, line: string) {
-  if (history.lines.at(-1) !== line) {
+  if (line && history.lines.at(-1) !== line) {
     history.lines.push(line);
   }
   history.at = history.lines.length;
