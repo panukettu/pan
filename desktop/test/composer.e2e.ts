@@ -57,7 +57,8 @@ test("slash suggestions complete commands and arguments, configure and route ses
   await withDesk(async (page, pan) => {
     await enter(page, "FAST hello");
     await page.getByText("codex heard: FAST hello").waitFor();
-    await page.getByRole("meter", { name: "context" }).waitFor();
+    await page.locator(".location").getByRole("meter", { name: "context" }).waitFor();
+    expect(await page.locator(".identity").getByRole("meter", { name: "context" }).count()).toBe(0);
     const box = input(page);
     const list = page.getByRole("listbox", { name: "suggestions" });
     await box.fill("/mo");

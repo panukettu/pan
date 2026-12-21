@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import type { GitInfo } from "../src/client/client.ts";
-import { footerStats, homed, panWorktreeFolder } from "../src/shared/format.ts";
+import { contextPercent, footerStats, homed, panWorktreeFolder } from "../src/shared/format.ts";
 import type { Composer } from "./composer-types.ts";
 import { Icon } from "./icons.tsx";
 
@@ -160,19 +160,46 @@ interface TelemetryProps {
   c: Composer;
 }
 
+function contextLevel(percent: number | null) {
+  if (percent === null || percent < 50) {
+    return "low";
+  }
+  return percent >= 80 ? "high" : "mid";
+}
+
+function meterAttrs(percent: number | null) {
+  if (percent === null) {
+    return {};
+  }
+  return {
+    role: "meter" as const,
+    "aria-label": "context",
+    "aria-valuemin": 0,
+    "aria-valuemax": 100,
+    "aria-valuenow": Math.round(percent),
+  };
+}
+
 function Telemetry({ c }: TelemetryProps) {
   const { detail, connection, latencyMs } = c.desk.snapshot();
-  const stats = footerStats(
-    detail?.session.context ?? null,
-    connection === "connected" ? latencyMs : null,
-  );
+  const context = detail?.session.context ?? null;
+  const stats = footerStats(context, connection === "connected" ? latencyMs : null);
   if (!stats.length) {
     return null;
   }
+  const percent = contextPercent(context);
+  const level = contextLevel(percent);
+  const meter = meterAttrs(percent);
   return (
     <span className="telemetry">
       {stats.map(({ kind, text, title }) => (
-        <span key={kind} data-stat={kind} title={title}>
+        <span
+          key={kind}
+          data-stat={kind}
+          data-level={kind === "context" ? level : undefined}
+          title={title}
+          {...(kind === "context" ? meter : {})}
+        >
           {text}
         </span>
       ))}

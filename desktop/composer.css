@@ -80,15 +80,14 @@
   border-bottom-color: var(--mint);
 }
 
-/* session identity: model and effort read as text until hovered */
+/* session identity: model and effort pickers */
 .identity .profile {
   color: var(--text);
 }
 .pick {
   position: relative;
-  gap: 4px;
-  padding: 2px 6px;
-  margin: 0 -2px;
+  gap: 3px;
+  padding: 2px 5px;
   border-radius: 6px;
   color: var(--ink);
   font-size: max(11px, 0.875rem);
@@ -98,7 +97,7 @@
   content: "▾";
   font-size: 10px;
   color: var(--dim);
-  opacity: 0;
+  opacity: 0.38;
   transition: opacity 0.12s;
 }
 .pick:hover,
@@ -119,42 +118,6 @@
   opacity: 0;
   width: 100%;
   cursor: pointer;
-}
-.context {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  margin-left: auto;
-  min-width: 46px;
-  height: 18px;
-  padding: 0 6px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  font:
-    12px/1 caption,
-    var(--font);
-  color: var(--dim);
-  flex: none;
-}
-.context .fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: color-mix(in srgb, var(--mint) 22%, transparent);
-}
-.context.mid .fill {
-  background: color-mix(in srgb, var(--path) 30%, transparent);
-}
-.context.high {
-  color: var(--path);
-  border-color: color-mix(in srgb, var(--path) 50%, transparent);
-}
-.context.high .fill {
-  background: color-mix(in srgb, var(--path) 45%, transparent);
-}
-.context .value {
-  position: relative;
-  margin: auto;
 }
 
 /* tray: panels between the thread and the prompt */
@@ -390,7 +353,25 @@
   opacity: 0;
   cursor: inherit;
 }
-.mode-full {
+.mode {
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.mode:hover,
+.mode:focus-within {
+  background: var(--hover);
+  color: var(--text);
+}
+.mode:has(:focus-visible) {
+  outline: 2px solid var(--mint);
+}
+.mode-full,
+.mode-full:hover,
+.mode-full:focus-within {
   color: var(--path);
 }
 .git-marks {
@@ -424,12 +405,13 @@
   .tools {
     opacity: 1;
   }
-  .context {
-    min-width: 38px;
-  }
 }
 main {
   container-type: inline-size;
+}
+.compose .location {
+  flex-wrap: wrap;
+  row-gap: 3px;
 }
 .compose .location :is(.path, .branch) {
   min-width: 0;
@@ -439,15 +421,37 @@ main {
 }
 .compose .location time {
   font-size: max(11px, calc(var(--composer-size) - 4px));
+  color: var(--dim);
 }
-:root:not([data-layout="panel"]) .command :is(.mode, .tools) {
+:root:not([data-layout="panel"]) .command .tools {
   min-height: var(--prompt-height);
 }
-:root:not([data-layout="panel"]) .command > .tool {
+:root:not([data-layout="panel"]) .command > :is(.tool, .mode) {
   margin-top: calc((var(--prompt-height) - 28px) / 2);
 }
 [data-layout="terminal"] .compose .send {
   margin-top: calc((var(--prompt-height) - 38px) / 2);
+}
+[data-layout="terminal"] .compose:not(.git):has(.telemetry) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 2px;
+}
+[data-layout="terminal"] .compose:not(.git):has(.telemetry) .location {
+  max-width: none;
+  min-height: 28px;
+}
+[data-layout="terminal"] .location {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+[data-layout="terminal"] .location .telemetry {
+  margin-left: auto;
+}
+[data-layout="terminal"] .location .telemetry + time {
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
 }
 [data-layout="compact"] .compose {
   display: flex;
@@ -462,19 +466,23 @@ main {
   border-color: color-mix(in srgb, var(--mint) 38%, var(--line));
 }
 [data-layout="compact"] .location {
+  flex: 1 1 auto;
   min-height: var(--prompt-height);
   max-width: 100%;
-  gap: 8px;
+  gap: 4px 10px;
+}
+[data-layout="compact"] .location .telemetry {
+  margin-left: auto;
 }
 .location .short-label,
-[data-layout="compact"] .location .full-label,
-[data-layout="compact"] .location time {
+:is([data-layout="compact"], [data-layout="panel"]) .location .full-label,
+:is([data-layout="compact"], [data-layout="panel"]) .location time {
   display: none;
 }
-[data-layout="compact"] .location .short-label {
+:is([data-layout="compact"], [data-layout="panel"]) .location .short-label {
   display: inline;
 }
-[data-layout="compact"] .branch::before {
+:is([data-layout="compact"], [data-layout="panel"]) .branch::before {
   display: none;
 }
 [data-layout="compact"] .command {
@@ -492,9 +500,9 @@ main {
   flex-wrap: wrap;
   align-items: center;
   flex-direction: row;
-  gap: 4px 10px;
+  gap: 6px 10px;
   margin: 4px var(--gutter) 14px;
-  padding: 7px 10px 8px 14px;
+  padding: 10px 12px 8px 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: color-mix(in srgb, var(--side) 65%, var(--base));
@@ -508,8 +516,8 @@ main {
 [data-layout="panel"] .entry {
   order: -1;
   flex: 0 0 100%;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  padding-bottom: 8px;
 }
 [data-layout="panel"] .chevron {
   display: none;
@@ -518,14 +526,29 @@ main {
   max-width: none;
   flex: 1;
   min-width: 0;
+  gap: 4px 10px;
+  min-height: 28px;
 }
-[data-layout="panel"] .location time {
-  display: none;
+[data-layout="panel"] .tools {
+  height: 28px;
 }
 [data-layout="panel"] .send {
   align-self: center;
   width: 32px;
   height: 32px;
+}
+@container (max-width: 720px) {
+  [data-layout="terminal"] .branch::before {
+    display: none;
+  }
+  [data-layout="terminal"] .location .telemetry {
+    margin-left: 0;
+  }
+  [data-layout="terminal"] .location .telemetry + time {
+    margin-left: auto;
+    padding-left: 0;
+    border-left: none;
+  }
 }
 @container (max-width:620px) {
   [data-layout="compact"] .command {
@@ -559,29 +582,37 @@ main {
 .suggestions .name.trim {
   max-width: 100%;
 }
-.compose .location {
-  flex-wrap: wrap;
-  row-gap: 3px;
-}
 .location .telemetry {
   display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  flex: none;
   font-size: max(11px, calc(var(--composer-size) - 4px));
   font-variant-numeric: tabular-nums;
-  color: var(--ink);
+  color: var(--dim);
 }
 .telemetry [data-stat] {
   white-space: nowrap;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--tint);
+}
+.telemetry [data-stat] + [data-stat]::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--dim);
+  opacity: 0.45;
 }
 .telemetry [data-stat="context"] {
   color: var(--mint);
 }
+.telemetry [data-stat="context"][data-level="mid"] {
+  color: var(--path);
+}
+.telemetry [data-stat="context"][data-level="high"] {
+  color: var(--claude);
+}
 @container (max-width: 540px) {
   .location .telemetry {
-    gap: 2px;
+    flex-wrap: wrap;
+    gap: 2px 6px;
   }
 }

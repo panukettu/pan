@@ -17,7 +17,7 @@ import type {
   SessionModel,
   StartAgent,
 } from "../src/client/client.ts";
-import { contextPercent, modelName } from "../src/shared/format.ts";
+import { modelName } from "../src/shared/format.ts";
 import { effortsOf } from "../src/shared/slash.ts";
 import { agentLabel, MODES } from "./composer-draft.ts";
 import { title, type Workspace } from "./desk.ts";
@@ -382,47 +382,6 @@ export function Agents({ desk, agents, onChange, tuning, onTuning }: AgentsProps
   );
 }
 
-function level(percent: number) {
-  if (percent >= 80) {
-    return "high";
-  }
-  return percent >= 50 ? "mid" : "low";
-}
-
-function tokens(count: number) {
-  return count >= 1000 ? `${Math.round(count / 100) / 10}k` : String(count);
-}
-
-/** Context fill as a meter; just the tokens used while the model's window is unknown. */
-function Context({ session }: { session: SessionInfo }) {
-  const { context } = session;
-  const percent = contextPercent(context);
-  if (!context) {
-    return null;
-  }
-  if (percent === null) {
-    return (
-      <span className="context" title={`context ${tokens(context.usedTokens)} tokens`}>
-        {tokens(context.usedTokens)}
-      </span>
-    );
-  }
-  return (
-    <span
-      className={`context ${level(percent)}`}
-      role="meter"
-      aria-label="context"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(percent)}
-      title={`context ${tokens(context.usedTokens)} of ${tokens(context.windowTokens ?? 0)} tokens`}
-    >
-      <span className="fill" style={{ inlineSize: `${Math.max(percent, 2)}%` }} />
-      <span className="value">{Math.round(percent)}%</span>
-    </span>
-  );
-}
-
 interface PickProps {
   label: string;
   value: string;
@@ -498,7 +457,7 @@ function EffortPick({ desk, detail }: Omit<SessionTuneProps, "modelRef">) {
   );
 }
 
-/** The target's profile, live model and effort pickers, and context fill. */
+/** The target's profile and live model and effort pickers. */
 export function SessionTune(props: SessionTuneProps) {
   const { session } = props.detail;
   const locked = session.transcriptOnly || session.busyElsewhere;
@@ -514,7 +473,6 @@ export function SessionTune(props: SessionTuneProps) {
           <EffortPick desk={props.desk} detail={props.detail} />
         </>
       )}
-      <Context session={session} />
     </div>
   );
 }

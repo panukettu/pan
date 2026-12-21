@@ -790,10 +790,10 @@ button.error {
 [data-layout="terminal"] .git .location::before {
   content: "";
   position: absolute;
-  top: 50%;
+  top: 16px;
   left: -22px;
   width: 14px;
-  height: calc(50% + var(--prompt-height) / 2);
+  height: calc(100% - 16px + var(--prompt-height) / 2);
   box-sizing: border-box;
   border: 1px solid var(--dim);
   border-right: none;
