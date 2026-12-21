@@ -31,6 +31,7 @@
   "view.archive": "",
   "view.categories": "",
   "view.usage": "Opt+U",
+  "view.files": "Ctrl+X",
   "prompt.history": "Ctrl+R",
   "prompt.enhance": "Opt+Shift+E",
   "prompt.attach": "Cmd+Shift+A",

@@ -21,12 +21,10 @@ export const COMMANDS = {
     about:
       "the selected category's row tint (default, slate, none, purple, blue, cyan, green, yellow, orange, red); alone steps to the next",
   },
-  files: { usage: "", about: "browse the working folder and Git changes" },
   settings: {
     usage: "[mcp]",
     about: "inspect and change host, TUI and MCP server settings",
   },
-  keybindings: { usage: "", about: "edit local TUI shortcuts and reload them" },
   help: { usage: "", about: "all keys and commands" },
 } as const;
 

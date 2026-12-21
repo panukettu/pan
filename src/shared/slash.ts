@@ -39,6 +39,8 @@ export const SLASH_COMMANDS = {
     usage: "",
     about: "open the selected session's folder or the current folder in your editor",
   },
+  files: { usage: "", about: "browse the working folder and Git changes" },
+  keybindings: { usage: "", about: "edit local shortcuts" },
   perm: {
     usage: "ask|auto|full",
     about: "the selected session's permission mode, and new sessions'",

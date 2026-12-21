@@ -34,6 +34,7 @@ export const labels: Record<Command, string> = {
   "view.archive": "archived sessions",
   "view.categories": "categories",
   "view.usage": "usage",
+  "view.files": "files and git changes",
   "prompt.history": "prompt history",
   "prompt.enhance": "enhance prompt",
   "prompt.attach": "attach image",

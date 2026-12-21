@@ -33,6 +33,8 @@ const commands = new Map<string, Command>([
   ["timeline", "thread.timeline"],
   ["copy", "thread.copy"],
   ["settings", "settings.open"],
+  ["keybindings", "settings.keybindings"],
+  ["files", "view.files"],
   ["version", "host.settings"],
   ["editor", "session.editor"],
   ["help", "palette.commands"],

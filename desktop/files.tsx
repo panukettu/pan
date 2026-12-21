@@ -1,6 +1,7 @@
-import { memo, useEffect, useEffectEvent, useState } from "react";
+import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { FileChange, FolderEntry, PreviewRequest } from "../src/client/client.ts";
+import { useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
 import { source } from "./workflow-runs.ts";
@@ -267,36 +268,48 @@ function BrowserPanel(root: Root) {
 
 const Browser = memo(BrowserPanel);
 
+interface FileActionsProps {
+  onRefresh: () => void;
+}
+
+function FileActions({ onRefresh }: FileActionsProps) {
+  return (
+    <div className="file-actions">
+      <button type="button" aria-label="refresh files" title="refresh files" onClick={onRefresh}>
+        <Icon name="refresh" size={16} />
+      </button>
+      <button
+        type="button"
+        aria-label="close files"
+        popoverTarget="files"
+        popoverTargetAction="hide"
+      >
+        <Icon name="close" size={16} />
+      </button>
+    </div>
+  );
+}
+
 export function Files({ desk }: Props) {
   const [open, setOpen] = useState(false);
   const [revision, setRevision] = useState(0);
+  const panel = useRef<HTMLElement>(null);
   const cwd = source(desk)?.cwd ?? desk.snapshot().cwd;
+  useAction((id) => {
+    if (id === "view.files" && desk.snapshot().hostCapabilities.includes("files")) {
+      panel.current?.togglePopover();
+    }
+  });
   return (
     <section
+      ref={panel}
       className="tool-panel"
       id="files"
       popover="auto"
       aria-label="working folder"
       onToggle={(event) => setOpen(event.newState === "open")}
     >
-      <div className="file-actions">
-        <button
-          type="button"
-          aria-label="refresh files"
-          title="refresh files"
-          onClick={() => setRevision(revision + 1)}
-        >
-          <Icon name="refresh" size={16} />
-        </button>
-        <button
-          type="button"
-          aria-label="close files"
-          popoverTarget="files"
-          popoverTargetAction="hide"
-        >
-          <Icon name="close" size={16} />
-        </button>
-      </div>
+      <FileActions onRefresh={() => setRevision(revision + 1)} />
       {open && cwd && <Browser key={cwd} revision={revision} desk={desk} cwd={cwd} />}
     </section>
   );
