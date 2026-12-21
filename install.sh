@@ -11,6 +11,7 @@ DEST="${PAN_INSTALL_DIR:-${PAN_HOME:-$HOME/.pan}/bin}"
 APP="$HOME/Applications/pan.app"
 BASE="https://github.com/$REPO/releases"
 CLI=pan-darwin-arm64
+CLI_ARCHIVE="$CLI.gz"
 ZIP=pan-desktop-darwin-arm64.zip
 core=false
 desktop=false
@@ -152,9 +153,10 @@ stage_binary() {
 }
 
 if "$core"; then
+  download core "$CLI_ARCHIVE" "$TMP" "${PAN_BIN_URL:-}"
   mkdir -p "$DEST"
   BIN_STAGE="$(mktemp -d "$DEST/.pan.XXXXXXXX")"
-  download core "$CLI" "$BIN_STAGE" "${PAN_BIN_URL:-}"
+  gzip -dc "$TMP/$CLI_ARCHIVE" > "$BIN_STAGE/$CLI"
   stage_binary pan "$CLI" version
 fi
 if "$desktop"; then

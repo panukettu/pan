@@ -33,7 +33,8 @@ stage() {
   fi
 }
 
-stage core pan-darwin-arm64
+stage core pan-darwin-arm64.gz
 stage desktop pan-desktop-darwin-arm64.zip --pattern "$manifest" --pattern "$archive"
+gzip -dc dist/pan-darwin-arm64.gz > dist/pan-darwin-arm64
 chmod +x dist/pan-darwin-arm64
 "$built" || { echo "Tag $tag is absent from versions.json" >&2; exit 1; }

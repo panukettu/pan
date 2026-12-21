@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { bumpVersion, highestVersion, preflight } from "../scripts/release.ts";
@@ -162,14 +162,16 @@ async function stagingRepo() {
   await Bun.write(path.join(repo, "desktop", updateManifest), "built manifest");
   await Bun.write(path.join(repo, "desktop", updateArchive), "built archive");
   const assets = {
-    core: "pan-darwin-arm64",
+    core: "pan-darwin-arm64.gz",
     desktop: desktopZip,
+    "v1.0.0-core": "pan-darwin-arm64.gz",
     "v0.9.0-desktop": desktopZip,
     "v0.8.0": desktopZip,
   };
   for (const [dir, asset] of Object.entries(assets)) {
-    await Bun.write(path.join(repo, dir, asset), dir);
-    const digest = new Bun.CryptoHasher("sha256").update(dir).digest("hex");
+    const body = asset.endsWith(".gz") ? Bun.gzipSync(dir) : dir;
+    await Bun.write(path.join(repo, dir, asset), body);
+    const digest = new Bun.CryptoHasher("sha256").update(body).digest("hex");
     await Bun.write(path.join(repo, dir, asset + ".sha256"), `${digest}  ${asset}\n`);
   }
   await Bun.write(
@@ -191,10 +193,10 @@ done
   return repo;
 }
 
-async function stageRelease(repo: string, core: string, desktop: string) {
+async function stageRelease(repo: string, core: string, desktop: string, tag = core) {
   await Bun.write(path.join(repo, "versions.json"), JSON.stringify({ core, desktop }));
   const script = path.resolve(import.meta.dir, "../scripts/stage-release.sh");
-  const result = Bun.spawnSync(["bash", script, core], {
+  const result = Bun.spawnSync(["bash", script, tag], {
     cwd: repo,
     env: { ...process.env, PATH: `${repo}:${process.env["PATH"]}` },
     stderr: "pipe",
@@ -214,6 +216,9 @@ test.skipIf(process.platform !== "darwin")(
     const archive = Bun.file(path.join(publish, updateArchive));
     await stageRelease(repo, "v1.0.0", "v1.0.0");
     expect(await stale.exists()).toBe(false);
+    expect(await Bun.file(path.join(publish, "pan-darwin-arm64.gz")).exists()).toBe(true);
+    expect(await Bun.file(path.join(publish, "pan-darwin-arm64")).exists()).toBe(false);
+    expect(await Bun.file(path.join(repo, "dist/pan-darwin-arm64")).text()).toBe("core");
     expect(await manifest.text()).toBe("built manifest");
     expect(await archive.text()).toBe("built archive");
     expect(await Bun.file(path.join(publish, desktopZip)).exists()).toBe(true);
@@ -229,5 +234,11 @@ test.skipIf(process.platform !== "darwin")(
     expect(warnings).toContain("v0.8.0");
     expect(await manifest.exists()).toBe(false);
     expect(await archive.exists()).toBe(false);
+
+    await stageRelease(repo, "v1.0.0-core", "v1.0.1-desktop", "v1.0.1-desktop");
+    expect(await Bun.file(path.join(publish, "pan-darwin-arm64.gz")).exists()).toBe(false);
+    expect(await Bun.file(path.join(publish, "pan-darwin-arm64")).exists()).toBe(false);
+    expect(await Bun.file(path.join(repo, "dist/pan-darwin-arm64")).text()).toBe("v1.0.0-core");
+    expect(statSync(path.join(repo, "dist/pan-darwin-arm64")).mode & 0o111).not.toBe(0);
   },
 );

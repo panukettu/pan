@@ -11,6 +11,7 @@ import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
 const root = path.resolve(import.meta.dir, "../..");
 const manifest = pathToFileURL(path.join(root, "versions.json")).href;
 const cli = path.join(root, "dist/pan-darwin-arm64");
+const cliArchive = cli + ".gz";
 const zip = path.join(root, "dist/pan-desktop-darwin-arm64.zip");
 
 async function install(home: string, desktop?: string) {
@@ -21,7 +22,7 @@ async function install(home: string, desktop?: string) {
       HOME: home,
       PAN_HOME: path.join(home, ".pan"),
       PAN_MANIFEST_URL: manifest,
-      PAN_BIN_URL: pathToFileURL(cli).href,
+      PAN_BIN_URL: pathToFileURL(cliArchive).href,
       PAN_DESKTOP_URL: pathToFileURL(desktop ?? zip).href,
     })
     .quiet()
@@ -252,7 +253,7 @@ test("core serves headlessly and updates installed components without disturbing
   const env = {
     ...(await launcher(home)),
     PAN_INSTALL_DIR: path.dirname(bin),
-    PAN_BIN_URL: pathToFileURL(cli).href,
+    PAN_BIN_URL: pathToFileURL(cliArchive).href,
     PAN_VERSION: "latest",
   };
   await Bun.$`bash ${path.join(root, "install.sh")} --core-only`.env(env).quiet();
@@ -375,7 +376,7 @@ test("component suffixes stay in download URLs but not binary or app versions", 
     `#!/bin/bash
 case "$2" in
   file://*) exec /usr/bin/curl "$@" ;;
-  */${tags.core}/pan-darwin-arm64*|*/${tags.desktop}/pan-desktop-darwin-arm64.zip*)
+  */${tags.core}/pan-darwin-arm64.gz*|*/${tags.desktop}/pan-desktop-darwin-arm64.zip*)
     cp "$DIST/\${2##*/}" "$4" ;;
   *) exit 22 ;;
 esac
