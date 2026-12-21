@@ -57,6 +57,14 @@ import {
   setPermissions,
 } from "./commands.ts";
 import {
+  editorEntry,
+  filesKey,
+  filesText,
+  type FilesPanel,
+  openFiles,
+  readFiles,
+} from "./files.ts";
+import {
   type FootGeometry,
   type FrameSpec,
   footGeometry,
@@ -1013,7 +1021,7 @@ export class TuiApp {
     }
     if (id && this.state.timelinePanel) {
       this.state.timelinePanel = new TimelinePanel();
-    } else if (this.state.search || this.state.timelinePanel) {
+    } else if (this.state.search || this.state.timelinePanel || this.state.files) {
       this.setFocus(this.state.focus);
     }
   }
@@ -1448,6 +1456,9 @@ export class TuiApp {
     if (this.state.search) {
       return this.onSearchKey(key, this.state.search);
     }
+    if (this.state.files) {
+      return this.onFilesKey(key, this.state.files);
+    }
     const option = optionLetter(key) ?? "";
     const shared = this.sessionAction(key, option);
     if (!shared && this.state.timelinePanel) {
@@ -1511,6 +1522,7 @@ export class TuiApp {
     r: () => this.openSearch("history"),
     t: () => this.openSearch("find"),
     v: async () => this.pasteImage(),
+    x: () => this.showFiles(),
   };
 
   /** The clipboard's image goes with the next message. */
@@ -1849,7 +1861,8 @@ export class TuiApp {
       prompt.sessionId === this.state.selected &&
       this.state.focus === "composer" &&
       !this.state.search &&
-      !this.state.timelinePanel;
+      !this.state.timelinePanel &&
+      !this.state.files;
     return !known && !seen;
   }
 
@@ -1929,6 +1942,69 @@ export class TuiApp {
     if (action) {
       await this.runKeyAction(key, action);
     }
+  }
+
+  private showFiles() {
+    if (this.state.settings || this.blocked()) {
+      return;
+    }
+    this.closeOutput();
+    this.w.composer.blur();
+    this.updateFiles(openFiles(composerCwd(this.state)));
+  }
+
+  private updateFiles(panel: FilesPanel | null) {
+    if (!panel) {
+      return this.setFocus(this.state.focus);
+    }
+    if (panel === this.state.files) {
+      return;
+    }
+    this.state.notice = "";
+    this.state.files = panel;
+    this.scheduleRedraw();
+    if (panel.loading) {
+      this.guard(this.loadFiles(panel));
+    }
+  }
+
+  private async loadFiles(panel: FilesPanel) {
+    const loaded = await readFiles(this.client, panel);
+    if (this.state.files !== panel) {
+      return;
+    }
+    if (typeof loaded === "string") {
+      this.state.notice = loaded;
+      return this.setFocus(this.state.focus);
+    }
+    this.updateFiles(loaded);
+  }
+
+  private async onFilesKey(key: KeyEvent, panel: FilesPanel) {
+    key.preventDefault();
+    if (key.ctrl && ["x", "c"].includes(key.name)) {
+      return this.setFocus(this.state.focus);
+    }
+    if (key.ctrl || key.meta) {
+      return;
+    }
+    const name = keyName(key);
+    if (name === "o" && !panel.loading) {
+      return this.editSelection(panel);
+    }
+    const size = { width: this.renderer.width - LOG_CHROME, height: this.w.timeline.height };
+    this.updateFiles(filesKey(panel, name, size));
+  }
+
+  private async editSelection(panel: FilesPanel) {
+    if (!this.unsupported("editor is not supported in remote mode")) {
+      const entry = editorEntry(panel);
+      const target = path.join(panel.cwd, entry.path);
+      this.state.notice = entry.directory
+        ? await this.openEditor(target)
+        : await this.openEditorFile(target);
+    }
+    this.scheduleRedraw();
   }
 
   private toggleTimeline() {
@@ -2349,7 +2425,7 @@ export class TuiApp {
     await this.reveal(session.id);
     this.state.focus = "composer";
     this.setDraft(takeUnownedDraft(this.state));
-    if (!this.state.search && !this.state.timelinePanel) {
+    if (!this.state.search && !this.state.timelinePanel && !this.state.files) {
       this.w.composer.focus();
     }
   }
@@ -2378,6 +2454,9 @@ export class TuiApp {
     if (result.output !== undefined) {
       this.setFocus(this.state.focus);
       this.state.output = result.output;
+    }
+    if (result.files) {
+      this.showFiles();
     }
     if (result.timeline) {
       this.toggleTimeline();
@@ -2644,6 +2723,7 @@ export class TuiApp {
   private setFocus(focus: Focus) {
     this.closeSearch();
     this.state.timelinePanel = null;
+    this.state.files = null;
     this.state.orchestratePick = null;
     this.switchDraftFocus(focus);
     if (focus !== "list") {
@@ -2792,7 +2872,7 @@ export class TuiApp {
 
   /** The prompt bar under a top pane `pane` tall, and the composer's placeholder; returns the bar's rows. */
   private drawBar(layout: Layout, pane: number, foot: FootGeometry) {
-    if (this.state.timelinePanel) {
+    if (this.state.timelinePanel || this.state.files) {
       this.w.prompt.height = 0;
       return 0;
     }
@@ -2822,10 +2902,10 @@ export class TuiApp {
     this.w.composerBox.height = BORDER - TOP_BORDER + pad + padBottom + lines;
   }
 
-  /** The timeline, find and `/settings` draw for the pane's height too. */
+  /** Panels and transcript search also depend on the height of the pane. */
   private inspectingTranscript() {
-    const { timelinePanel, search, settings } = this.state;
-    return timelinePanel !== null || search?.mode === "find" || settings !== null;
+    const { timelinePanel, search, settings, files } = this.state;
+    return files !== null || timelinePanel !== null || search?.mode === "find" || settings !== null;
   }
 
   private transcriptLoaded() {
@@ -2833,15 +2913,24 @@ export class TuiApp {
   }
 
   private drawTranscript(width: number, rows: number) {
-    const { timelinePanel } = this.state;
-    this.w.scroll.visible = rows > 0 && !timelinePanel;
-    this.w.timeline.visible = rows > 0 && timelinePanel !== null;
+    const panel = this.state.timelinePanel ?? this.state.files;
+    this.w.scroll.visible = rows > 0 && !panel;
+    this.w.timeline.visible = rows > 0 && panel !== null;
     const key = transcriptKey(this.state, width);
     key.push(this.inspectingTranscript() ? rows : 0);
     if (sameKey(key, this.drawn)) {
       return;
     }
     this.drawn = key;
+    this.showTranscript(width, rows);
+  }
+
+  private showTranscript(width: number, rows: number) {
+    const { timelinePanel, files } = this.state;
+    if (files) {
+      this.w.timeline.content = filesText(files, { width, height: rows });
+      return;
+    }
     if (timelinePanel) {
       return this.drawTimeline(width, rows);
     }

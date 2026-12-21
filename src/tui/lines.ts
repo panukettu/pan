@@ -215,7 +215,9 @@ export function whereSegments(state: TuiState): Segment[] {
 export function stateSegments(state: TuiState, now: number): Segment[] {
   return [
     {
-      chunks: [TONE.accent.fg(state.unseen && !state.timelinePanel ? NEW_OUTPUT : "")],
+      chunks: [
+        TONE.accent.fg(state.unseen && !state.timelinePanel && !state.files ? NEW_OUTPUT : ""),
+      ],
       rank: 0,
       right: true,
     },
@@ -346,7 +348,16 @@ export function listHeadBorder(state: TuiState, width: number, active: Tone | nu
   return borderLine([title, ...launch], width, active ?? TONE.faint, TOP);
 }
 
-type Mode = ListView | "composer" | "orchestrate" | "workers" | "history" | "find" | "timeline";
+type Mode =
+  | ListView
+  | "composer"
+  | "orchestrate"
+  | "workers"
+  | "history"
+  | "find"
+  | "timeline"
+  | "files"
+  | "preview";
 
 /** Key hints, most useful first: a narrow line keeps the first ones; `?` lists every key. */
 const KEYS: Record<Mode, string[]> = {
@@ -374,6 +385,8 @@ const KEYS: Record<Mode, string[]> = {
     "shift+opt+e enhance",
     "ctrl+r history",
   ],
+  files: ["tab switch", "enter open", "← back", "r refresh", "esc close"],
+  preview: ["esc back", "↑↓ scroll", "pgup/pgdn page", "r refresh", "tab switch"],
   timeline: ["enter toggle", "esc close", "e tools", "↑↓ steps", "pgup/pgdn page", "end latest"],
   history: ["enter edit", "esc cancel", "↑↓ matches", "ctrl+r older"],
   find: ["enter older", "esc close", "↑↓ matches"],
@@ -459,6 +472,9 @@ function sessionChunks(state: TuiState): TextChunk[] {
 }
 
 function modeOf(state: TuiState): Mode {
+  if (state.files) {
+    return state.files.preview ? "preview" : "files";
+  }
   if (state.timelinePanel) {
     return "timeline";
   }
@@ -507,7 +523,9 @@ function statusSegments(state: TuiState): Segment[] {
 
 /** The key hints of the focus at the line's right end, the most useful kept on a narrow line. */
 export function hintSegments(state: TuiState): Segment[] {
-  return KEYS[state.search?.mode ?? modeOf(state)].map((h, i): Segment => ({
+  const keys = KEYS[state.search?.mode ?? modeOf(state)];
+  const hints = state.files && !state.remote ? [...keys, "o editor"] : keys;
+  return hints.map((h, i): Segment => ({
     chunks: hintChunks(h),
     rank: hintRank(i),
     right: true,

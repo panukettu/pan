@@ -782,6 +782,9 @@ function sessionIds(state: TuiState) {
 
 /** Everything the transcript is drawn from: equal keys draw the same transcript. */
 export function transcriptKey(state: TuiState, width: number): unknown[] {
+  if (state.files) {
+    return [state.files, width];
+  }
   const id = state.selected ?? "";
   const timeline = state.timelines.get(id);
   const provider = selectedSession(state)?.provider;

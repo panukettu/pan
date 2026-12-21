@@ -57,6 +57,7 @@ export interface CommandResult {
   editorDir?: string;
   clipboard?: string;
   timeline?: boolean;
+  files?: true;
   select?: string;
   /** reveal a session across views/filters and select it */
   reveal?: string;
@@ -99,6 +100,7 @@ const LIST_HELP: HelpRow[] = [
     "t  opt+t  ctrl+o",
     "toggle timeline (opt+t or ctrl+o in composer), ↑↓ move, enter unfold, e tools",
   ],
+  ["ctrl+x", "toggle files and Git changes (composer too)"],
   ["y", "copy the latest assistant reply as Markdown"],
   ["o  O", "open in its own CLI (interactive); O: in a Rex pane beside pan"],
   ["x  R", "interrupt the turn; release pan's process"],
@@ -143,6 +145,15 @@ const COMPOSER_HELP: HelpRow[] = [
   ],
 ];
 
+const FILES_HELP: HelpRow[] = [
+  ["tab", "switch between files and Git changes"],
+  ["↑ ↓  j k  pgup pgdn", "move or scroll the preview"],
+  ["enter  →", "enter a folder or preview a file or change"],
+  ["←  backspace", "back to the list or parent folder"],
+  ["r  o", "refresh or open the selection in the local editor"],
+  ["esc", "leave preview or close the panel"],
+];
+
 const ORCHESTRATE_HELP: HelpRow[] = [
   ["enter  esc", "launch / cancel"],
   ["opt+←→  hyper+←→", "choose the coordinator profile"],
@@ -167,6 +178,7 @@ const HELP = [
   "pan · keys and commands (esc or ? closes this)",
   helpSection("List", LIST_HELP),
   helpSection("Composer (the info line above it names where enter sends)", COMPOSER_HELP),
+  helpSection("Files (ctrl+x)", FILES_HELP),
   helpSection("Panchestrator (opt+p)", ORCHESTRATE_HELP),
   `Commands\n${commandHelp()}`,
   helpSection("Prompts (the selected session's, above the composer)", PROMPT_HELP),
@@ -636,6 +648,8 @@ const HANDLERS: Record<CommandName, Handler> = {
   img: imgCmd,
   cd: cdCmd,
   editor: editorCmd,
+  files: async (_, _state, arg) =>
+    Promise.resolve(arg ? { notice: usage("files") } : { files: true }),
   perm: permCmd,
   rename: renameCmd,
   curate: curateCmd,

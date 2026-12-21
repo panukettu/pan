@@ -30,6 +30,7 @@ import type {
   ShellResult,
   UsageReport,
 } from "../types.ts";
+import type { FilesPanel } from "./files.ts";
 import type { Search } from "./search.ts";
 import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
@@ -162,6 +163,7 @@ export interface TuiState {
   output: Output | null;
   /** the `/settings` panel, shown in the transcript's place while open */
   settings: SettingsPanel | null;
+  files: FilesPanel | null;
   /** the composer's text */
   draft: string;
   /** /ask answers above the composer, oldest first */
@@ -265,6 +267,7 @@ function initialCollections() {
     enhanced: null,
     sessionGit: null,
     shell: null,
+    files: null,
   };
 }
 
