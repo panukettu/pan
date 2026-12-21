@@ -3826,6 +3826,26 @@ async function selectSub(r: Rig) {
 }
 
 describe("folders", () => {
+  test.each([
+    ["main-claude-20-12-19-16/src", "storefront/src"],
+    ["main-claude-20-12-19-16-2/.worktrees/ui", "storefront/.worktrees/ui"],
+  ])("Pan worktrees show the project and branch for %s", async (folder, project) => {
+    const branch = "main-claude-20-12-19-16";
+    const cwd = `/home/dev/.pan/worktrees/storefront/${folder}`;
+    const host = hostCalls((path) => (path === cwd ? { ...MAIN, branch } : MAIN));
+    const r = await rig(120, {
+      wrap: host.wrap,
+      sessions: [{ provider: "claude", session: { cwd, title: "checkout" } }],
+      ready: (f) => f.includes("checkout"),
+    });
+    await r.t.mockMouse.click(10, rowOf(await r.frame(), "checkout"));
+    const frame = await r.until((f) => infoRow(f).includes(`@${branch}`), "the worktree branch");
+    expect(infoRow(frame)).toContain(`${project}@${branch}`);
+    expect(linesOf(frame)[rowOf(frame, "checkout")]).toContain(project);
+    r.t.resize(60, 25);
+    expect(infoRow(await r.frame())).toContain(`claude · ${project} · checkout`);
+  });
+
   test("the list's top border names where new sessions start; the composer's, the selected session's folder", async () => {
     const host = hostCalls((cwd) => (cwd.endsWith("/sub") ? FEAT : MAIN));
     const r = await rig(140, { wrap: host.wrap });

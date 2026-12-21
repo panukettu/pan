@@ -10,6 +10,7 @@ import {
   contextPercent,
   homed,
   modelName,
+  panWorktreeFolder,
   sessionMark,
   shortId,
   twoDigits,
@@ -117,6 +118,12 @@ function showsModel(session: SessionInfo, columns: Columns) {
   return columns.model > 0 && (Boolean(session.model) || contextPercent(session.context) !== null);
 }
 
+export function folderLabel(cwd: string, remote: RemoteHost | null, width: number) {
+  const path = homed(cwd, remote);
+  const project = panWorktreeFolder(path);
+  return project ? clipCells(project, width) : clipStart(path, width);
+}
+
 /** The folder flush against the model, or against the row's end when there is no model to show. */
 function folderCell(
   session: SessionInfo,
@@ -125,7 +132,7 @@ function folderCell(
   remote: RemoteHost | null,
 ) {
   const room = columns.cwd + columns.spare + (model ? 0 : columns.model);
-  const folder = columns.cwd > 0 ? clipStart(homed(session.cwd, remote), columns.cwd - 1) : "";
+  const folder = columns.cwd > 0 ? folderLabel(session.cwd, remote, columns.cwd - 1) : "";
   return room > 0 ? `${" ".repeat(Math.max(0, room - 1 - cells(folder)))}${folder} ` : "";
 }
 

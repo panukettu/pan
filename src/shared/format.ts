@@ -74,6 +74,14 @@ export function homed(path: string, remote: RemoteHost | null) {
   return path.startsWith(`${homeDir}/`) ? `~${path.slice(homeDir.length)}` : path;
 }
 
+const PAN_WORKTREE =
+  /(?<!\/\.claude)\/worktrees\/(?<repo>[^/]+)\/[^/]+-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?(?<suffix>\/.*)?$/u;
+
+export function panWorktreeFolder(path: string) {
+  const tree = PAN_WORKTREE.exec(path)?.groups;
+  return tree ? tree["repo"] + (tree["suffix"] ?? "") : null;
+}
+
 export function bar(percent: number, width = BAR_WIDTH) {
   const filled = Math.max(0, Math.min(width, Math.round((percent / 100) * width)));
   return `${"█".repeat(filled)}${"░".repeat(width - filled)}`;

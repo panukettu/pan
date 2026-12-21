@@ -7,8 +7,8 @@ import {
   STATE_MARK,
   contextPercent,
   footerStats,
-  homed,
   modelName,
+  panWorktreeFolder,
   twoDigits,
 } from "../shared/format.ts";
 import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.ts";
@@ -30,7 +30,7 @@ import {
   waitingIds,
 } from "./state.ts";
 import { TONE, type Tone, chunk, clipRow, painted, pill } from "./theme.ts";
-import { spinner } from "./view.ts";
+import { folderLabel, spinner } from "./view.ts";
 
 /** Key hints are joined with " · "; the branch and what is said about it go together. */
 const HINTS = "hints";
@@ -102,11 +102,10 @@ const WORKTREE = /^(?<repo>.+)\/(?:\.claude\/worktrees|\.worktrees)\/(?<tree>.+)
 const FOLDER_CELLS = 40;
 const BRANCH_CELLS = 40;
 
-/** A folder: `repo/worktree` inside a worktree, else the path under `~`. */
 function pathChunks(cwd: string, remote: RemoteHost | null): TextChunk[] {
   const { repo, tree } = WORKTREE.exec(cwd)?.groups ?? {};
-  if (!repo || !tree) {
-    return [TONE.cyan.fg(clipStart(homed(cwd, remote), FOLDER_CELLS))];
+  if (!repo || !tree || panWorktreeFolder(cwd)) {
+    return [TONE.cyan.fg(folderLabel(cwd, remote, FOLDER_CELLS))];
   }
   const name = repo.split("/").at(-1) ?? "";
   return [TONE.cyan.fg(name), TONE.subtle.fg("/"), TONE.cyan.fg(clipStart(tree, FOLDER_CELLS))];

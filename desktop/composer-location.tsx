@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import type { GitInfo } from "../src/client/client.ts";
-import { homed, footerStats } from "../src/shared/format.ts";
+import { footerStats, homed, panWorktreeFolder } from "../src/shared/format.ts";
 import type { Composer } from "./composer-types.ts";
 import { Icon } from "./icons.tsx";
 
@@ -56,14 +56,7 @@ function LocationLabel({ full, short }: LabelProps) {
 }
 
 function compactFolder(path: string) {
-  const tree =
-    /\/worktrees\/(?<repo>[^/]+)\/[^/]+-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?(?<suffix>\/.*)?$/u.exec(
-      path,
-    )?.groups;
-  if (tree) {
-    return tree["repo"] + (tree["suffix"] ?? "");
-  }
-  return path.split("/").at(-1) || path;
+  return panWorktreeFolder(path) ?? (path.split("/").at(-1) || path);
 }
 
 function Branch({ info }: { info: GitInfo }) {

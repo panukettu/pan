@@ -822,7 +822,7 @@ describe("layout", () => {
   test("info line: profile · the session's folder@branch · description in its own color; the target's state at the right end, no notice", () => {
     const id = "claude:f134c41b-a579-4016-83df-135ea118e8de";
     const state = stateWith(id, []);
-    const cwd = "/work/repo/.claude/worktrees/ui";
+    const cwd = "/work/repo/.claude/worktrees/ui/build-21-12-18-09";
     state.sessions.push({ ...session(id, "Streaming parser refactor that goes on and on"), cwd });
     state.git = { branch: "launch", dirty: false, upstream: true, ahead: 0, behind: 0 };
     const ui = { branch: "feat/ui", dirty: true, upstream: true, ahead: 2, behind: 1 };
@@ -830,7 +830,9 @@ describe("layout", () => {
     state.notice = "sent to claude";
     const styled = infoBorder(state, layoutFor(120), TONE.faint);
     const line = plain(styled);
-    expect(line).toMatch(/^╭─ claude · repo\/ui@feat\/ui ● ↑2 ↓1 · Streaming parser/u);
+    expect(line).toMatch(
+      /^╭─ claude · repo\/ui\/build-21-12-18-09@feat\/ui ● ↑2 ↓1 · Streaming parser/u,
+    );
     expect(line).toMatch(/─+ ● idle ─╮$/u);
     expect(line).not.toContain("sent to claude");
     expect(line).not.toContain("f134c41b");
