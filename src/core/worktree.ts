@@ -3,6 +3,8 @@ import nodePath from "node:path";
 
 import { twoDigits } from "../shared/format.ts";
 import type { PruneResult, Worktree } from "../types.ts";
+import { initializeCheckout, prepareDestination } from "./bootstrap-run.ts";
+import { approvedBootstrap } from "./bootstrap.ts";
 import { mapConcurrent } from "./proc.ts";
 
 /** Where and for whom a new session's worktree is made. */
@@ -56,7 +58,7 @@ async function git(cwd: string, args: string[], timeoutMs = 0): Promise<GitRun> 
       new Response(proc.stderr).text(),
       proc.exited,
     ]);
-    return { ok: code === 0, out: out.trim(), err: err.trim() };
+    return { ok: code === 0, out: out.replace(/\n$/u, ""), err: err.trim() };
   } finally {
     if (timer) {
       clearTimeout(timer);
@@ -135,28 +137,49 @@ export async function fetchBase(cwd: string) {
   await git(target.repo, ["fetch", "--quiet", target.parts[0], target.parts[1]], FETCH_TIMEOUT_MS);
 }
 
-async function rollbackCheckout({ repo, path, branch, baseCommit }: Worktree) {
+type CheckoutBranch = "new" | "existing";
+
+async function rollbackCheckout(
+  { repo, path, branch, baseCommit }: Worktree,
+  mode: CheckoutBranch,
+  added: boolean,
+) {
   const ref = `refs/heads/${branch}`;
   if (existsSync(nodePath.join(path, ".git"))) {
     const current = await git(path, ["symbolic-ref", "-q", "HEAD"]);
-    if (current.ok && current.out === ref) {
+    if (added || (current.ok && current.out === ref)) {
       await git(repo, ["worktree", "remove", "--force", path]);
     }
   } else {
     await git(repo, ["worktree", "prune"]);
   }
-  await git(repo, ["update-ref", "-d", ref, baseCommit]);
+  if (mode === "new") {
+    await git(repo, ["update-ref", "-d", ref, baseCommit]);
+  }
 }
 
-async function checkoutNewBranch(tree: Worktree) {
-  const { repo, branch, path, cwd, baseCommit } = tree;
-  await gitOrThrow(repo, ["branch", branch, baseCommit]);
+async function prepareCheckout(tree: Worktree, home: string, mode: CheckoutBranch) {
+  const { repo, branch, baseCommit } = tree;
+  const setup = await approvedBootstrap(home, repo);
+  if (setup) {
+    prepareDestination(home, tree);
+  }
+  if (mode === "new") {
+    await gitOrThrow(repo, ["branch", branch, baseCommit]);
+  }
+  return setup;
+}
+
+async function checkout(tree: Worktree, home: string, mode: CheckoutBranch) {
+  const setup = await prepareCheckout(tree, home, mode);
+  let added = false;
   try {
-    await gitOrThrow(repo, ["worktree", "add", "-q", path, branch]);
-    mkdirSync(cwd, { recursive: true });
+    await gitOrThrow(tree.repo, ["worktree", "add", "-q", tree.path, tree.branch]);
+    added = true;
+    await initializeCheckout(tree, setup);
     return tree;
   } catch (error) {
-    await rollbackCheckout(tree);
+    await rollbackCheckout(tree, mode, added);
     throw error;
   }
 }
@@ -180,7 +203,11 @@ export async function createWorktree(spec: WorktreeSpec): Promise<Worktree | nul
   const path = worktreePath(spec.home, repo.out, branch);
   const prefix = await gitOrThrow(spec.cwd, ["rev-parse", "--show-prefix"]);
   const cwd = nodePath.join(path, prefix);
-  return checkoutNewBranch({ repo: repo.out, path, cwd, branch, base, baseCommit: head.out });
+  return checkout(
+    { repo: repo.out, path, cwd, branch, base, baseCommit: head.out },
+    spec.home,
+    "new",
+  );
 }
 
 /** `<home>/worktrees/<repo folder>/<branch without pan/, slashes as dashes>` */
@@ -347,13 +374,13 @@ async function restoreCommit(tree: Worktree) {
 }
 
 /** Checks a removed worktree out again where it was, on its branch, or on a new one off current base. */
-export async function restoreWorktree(tree: Worktree): Promise<Worktree> {
+export async function restoreWorktree(tree: Worktree, home: string): Promise<Worktree> {
   if (!existsSync(tree.path)) {
     await gitOrThrow(tree.repo, ["worktree", "prune"]);
     if (!(await branchExists(tree.repo, tree.branch))) {
-      return checkoutNewBranch({ ...tree, baseCommit: await restoreCommit(tree) });
+      return checkout({ ...tree, baseCommit: await restoreCommit(tree) }, home, "new");
     }
-    await gitOrThrow(tree.repo, ["worktree", "add", "-q", tree.path, tree.branch]);
+    return checkout(tree, home, "existing");
   }
   mkdirSync(tree.cwd, { recursive: true });
   return tree;

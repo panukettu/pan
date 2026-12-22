@@ -20,6 +20,7 @@ import type {
   StartRequest,
   StartResult,
 } from "../types.ts";
+import { reviewBootstrap } from "./bootstrap.ts";
 import { daemonVersion, ensureHost, healthy, killHost, liveDaemon, NO_HOST } from "./daemon.ts";
 import { launchDesktop } from "./desktop.ts";
 import type { Host } from "./host.ts";
@@ -1134,6 +1135,19 @@ export const COMMANDS: Record<string, Command> = {
     lines: async (profiles) => Promise.resolve(profileTable(profiles, COLOR)),
   }),
   config: configCmd,
+  bootstrap: {
+    group: "info",
+    args: "[--revoke]",
+    about: "review and approve this project's .pan-worktree.json or revoke approval",
+    noConfig: true,
+    run: async (argv) => {
+      const { values, positionals } = parse(argv, { revoke: { type: "boolean" } });
+      if (positionals.length > 0) {
+        throw new UsageError("unexpected argument");
+      }
+      await reviewBootstrap(Boolean(values.revoke));
+    },
+  },
   amphetamine: amphetamineCmd,
   vscode: vscodeCmd,
   version,

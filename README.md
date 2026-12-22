@@ -54,6 +54,7 @@ pan usage                                             # check usages
 | `pan chestrator "PROMPT"`                 | orchestrator coordinating workers (`-p`, `-m`, `--max-agents`, `--no-wait`) |
 | `pan ask -p P1,P2 "Q"` / `pan img PROMPT` | one-shot answers / image → `~/.pan/img`                                     |
 | `pan open ID`                             | native CLI                                                                  |
+| `pan bootstrap [--revoke]`                | review or revoke [worktree setup](docs/api.md#worktree-bootstrap)           |
 | `pan config [--write\|--edit]`            | config with defaults                                                        |
 | `pan usage` / `version` / `kill`          | usages / pan + host version / stop host and sessions                        |
 | `pan vscode [setup\|remove\|status]`      | register pan as VS Code remote agent host                                   |

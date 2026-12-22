@@ -130,7 +130,7 @@ const result = await client.start({
 - `pan config` prints the file with every default filled in (path on stderr); `pan config --write` saves it while keeping existing values; `pan config --edit` opens it in `$VISUAL` / `$EDITOR` (fallback `vi`, seeding defaults when missing or with `--write`, validating on exit 0). The printed profile `env` is masked (see below); the written file keeps the real values.
 - `$schema` points to [`schemas/config.schema.json`](../schemas/config.schema.json), published at `https://raw.githubusercontent.com/panukettu/pan/main/schemas/config.schema.json` for editors.
 - Built-in profiles stay out of `config.json` (`pan profiles` lists them). pan records its defaults in `~/.pan/defaults.json`; when defaults change, `config.json` gets every changed default (overwriting its value) and any missing keys, keeping the rest.
-- `worktree`: `"none"` runs new sessions (`start`: `/new`, `pan new`, groups, `start_sessions`) in the starting folder. `"worktree"` creates a branch `pan/<base>/<profile>/<dd-mm>/<hh-mm>` (`-2`… on a clash) off the current commit, checks it out under `~/.pan/worktrees/<repo>/`, and runs in the same subfolder there. Outside a git repo (or in one without commits), the session runs in place. Uncommitted changes aren't carried over. On start, pan runs a best-effort non-interactive fetch of `<base>`'s upstream (cached 30 s) and emits UI-only notices when `<base>` lags its upstream or newer/tagged sibling `pan/<base>/*` worktrees. The worktree, branch, and base (branch and commit) are recorded in `pan.db`; a handoff works in its source's worktree.
+- `worktree`: `"none"` runs new sessions (`start`: `/new`, `pan new`, groups, `start_sessions`) in the starting folder. `"worktree"` creates a branch `pan/<base>/<profile>/<dd-mm>/<hh-mm>` (`-2`… on a clash) off the current commit, checks it out under `~/.pan/worktrees/<repo>/`, and runs in the same subfolder there. Outside a git repo (or in one without commits), the session runs in place. Only files selected in [worktree bootstrap](#worktree-bootstrap) carry over local changes. On start, pan runs a best-effort non-interactive fetch of `<base>`'s upstream (cached 30 s) and emits UI-only notices when `<base>` lags its upstream or newer/tagged sibling `pan/<base>/*` worktrees. The worktree, branch, and base (branch and commit) are recorded in `pan.db`; a handoff works in its source's worktree.
 - `composerStyle`: the TUI composer's layout: `"classic"`, `"docked"`, `"docked-chips"`, `"docked-tinted"`, `"docked-borders"`, `"chips-border"`, `"chips-toolbar"` or `"chips-soft"` (see the README's TUI section). Another value fails config loading.
 - `sessionBackgrounds` sets the local TUI list colors, including when connected over SSH. Override any subset with six-digit `#RRGGBB` values or `"none"` for the terminal background. Starting, running and waiting sessions use `active`. Other sessions use `inactive`. A focused category or selected session uses `selected`. The `category` color applies to headers without a `/color` override. Use `/color default` to clear one.
 - `panLocation`: `"left"` (default) or `"right"`, the side of the composer the TUI's pan mascot sits on (the end of the panel in the docked styles). Another value fails config loading.
@@ -243,3 +243,22 @@ const result = await client.start({
 - Claude `config`: sets a Claude profile's Claude Code config directory (login, settings, sessions), passed as `CLAUDE_CONFIG_DIR` unless it matches the default (`$CLAUDE_CONFIG_DIR` or `~/.claude`). Without it, a profile with `ANTHROPIC_BASE_URL` gets `~/.pan/profiles/<id>`, and any other uses the default. pan lists sessions from every Claude profile's dir under the first profile using that dir; each dir is an account with its own usage row (the default dir's row is `claude`).
 
 Pan sends system instructions through Claude's and Agy's system prompts or Codex's developer instructions. Agy hosts without system prompt support receive a hidden `<pan-bridge>` note on the first non-slash turn after opening or resuming.
+
+## Worktree bootstrap
+
+To prepare new worktrees, put `.pan-worktree.json` in the root of the source Git checkout. You can keep it local. Both fields are optional.
+
+```json
+{
+  "copy": [".env.local", "config/dev.local.json"],
+  "commands": [["bun", "install", "--frozen-lockfile"]]
+}
+```
+
+Run `pan bootstrap` from that checkout or a subdirectory, in a terminal on the Pan host with the same `PAN_HOME`. Review the project path, files and command arguments, then enter `yes`. This saves approval without running anything. Answering no or running `pan bootstrap --revoke` clears the project's approval.
+
+Pan checks approval before each new checkout, including a resume or handoff after cleanup. If approval is missing or the file list, command order or arguments change, Pan stops before opening the session. Review again with `pan bootstrap` and retry. Agent permission modes cannot approve setup. Pan stores a fingerprint under `$PAN_HOME/bootstrap/` outside the project. Removing the manifest disables setup. Existing worktrees and sessions running in place skip setup.
+
+- `copy` lists individual regular files relative to the source root. Pan copies their current contents to the same paths in the new worktree with owner-only permissions. Paths cannot traverse symlinks, enter `.git`, contain `.` or `..` components, or overwrite existing files. Agents can read these copies. Ignore private files and generated output in Git to avoid committing them and to allow clean worktree removal.
+- `commands` lists argument arrays. Pan runs them in order at the worktree root after copying files, even when the session starts in a subdirectory. Pan passes arguments directly without shell expansion. Commands run as your user with the host environment. Only approve projects you trust. Approval covers the listed paths and commands. Copied data, scripts and dependencies used by those commands can change across checkouts without another prompt.
+- Keep secrets out of command arguments, which appear during review. Pan discards command output and reports the failed step by number. If a copy fails, a command fails or a command exceeds five minutes, Pan stops setup and removes the failed checkout. A saved branch survives for retry. Pan cannot undo effects outside the checkout.

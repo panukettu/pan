@@ -574,7 +574,7 @@ for (const operation of ["create", "restore"]) {
       baseCommit: git(repo, "rev-parse", "HEAD"),
     };
     const checkout =
-      operation === "create" ? createWorktree({ ...spec, cwd }) : restoreWorktree(tree);
+      operation === "create" ? createWorktree({ ...spec, cwd }) : restoreWorktree(tree, spec.home);
     await expect(checkout).rejects.toThrow();
     expect(existsSync(dir)).toBe(false);
     expect(git(repo, "branch", "--list", branch)).toBe("");
