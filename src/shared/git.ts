@@ -5,9 +5,13 @@ const AHEAD_BEHIND = /^\+(?<ahead>\d+) -(?<behind>\d+)$/u;
 const DETACHED = "(detached)";
 const SHORT_ID = 7;
 
+export function shortCommit(id: string) {
+  return id.slice(0, SHORT_ID);
+}
+
 function branchName(headers: Map<string, string>) {
   const head = headers.get("head") ?? "";
-  return head === DETACHED ? (headers.get("oid") ?? "").slice(0, SHORT_ID) : head;
+  return head === DETACHED ? shortCommit(headers.get("oid") ?? "") : head;
 }
 
 /** `git status --porcelain=v2 --branch` as the status line shows it. */

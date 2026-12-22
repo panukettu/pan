@@ -2248,7 +2248,8 @@ export class TuiApp {
     }
     this.closeOutput();
     this.w.composer.blur();
-    this.updateFiles(openFiles(composerCwd(this.state)));
+    const session = this.state.focus === "orchestrate" ? null : this.state.selected;
+    this.updateFiles(openFiles(composerCwd(this.state), session ?? ""));
   }
 
   private updateFiles(panel: FilesPanel | null) {

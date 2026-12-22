@@ -15,6 +15,7 @@ import type {
   AnswerRequest,
   ArchiveRequest,
   AskRequest,
+  BranchDiffRequest,
   ClassifyRequest,
   Item,
   AskResult,
@@ -72,6 +73,7 @@ import type {
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
 import { AppBinding, type AppOwner } from "./app-mcp.ts";
+import { branchDiff, branchReview } from "./branch-review.ts";
 import { type Classifier, envClassifier } from "./classify.ts";
 import {
   DEFAULT_MCP_SERVERS,
@@ -1560,6 +1562,19 @@ export class Pan implements PanClient {
   readonly gitStatus = gitStatus;
   readonly resolveDir = resolveDir;
 
+  async branchReview(id: string) {
+    const tree = this.store.worktree(id);
+    return tree ? branchReview(tree) : null;
+  }
+
+  async branchDiff(req: BranchDiffRequest) {
+    const tree = this.store.worktree(req.id);
+    if (!tree) {
+      throw new Error(`no worktree: ${req.id}`);
+    }
+    return branchDiff(tree, req);
+  }
+
   async shell(req: ShellRequest) {
     this.refuseDisposed();
     const id = req.id || crypto.randomUUID();
@@ -1586,7 +1601,7 @@ export class Pan implements PanClient {
     const { permissions, panchestrator } = this.config;
     return {
       protocol: HOST_PROTOCOL,
-      capabilities: ["files", "appMcp"],
+      capabilities: ["files", "appMcp", "branchReview"],
       homeDir: homedir(),
       username: userInfo().username,
       permissions,

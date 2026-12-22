@@ -2,22 +2,34 @@ import { bold, StyledText, type TextChunk } from "@opentui/core";
 
 import { cells, clipCells, clipStart, wrapCells } from "../native/cells.ts";
 import { stripTerminalEscapes } from "../shared/ansi.ts";
-import type { FileChange, FolderEntry, PanClient, PreviewRequest } from "../types.ts";
+import { shortCommit } from "../shared/git.ts";
+import type { BranchReview, FileChange, FolderEntry, PanClient } from "../types.ts";
+import { type BranchEntry, branchName, branchRows } from "./files-branch.ts";
 import { TAB } from "./md.ts";
 import { chunk, clipRow, TONE, type Tone } from "./theme.ts";
 import { windowStart } from "./view.ts";
 
-type Entry = FileChange | { kind: "directory" | "file"; path: string; name: string };
+interface Named<Kind> {
+  kind: Kind;
+  path: string;
+  name: string;
+}
+
+type Leaf = FileChange | BranchEntry | Named<"file">;
+type Entry = Leaf | Named<"directory">;
 type ListRow = Entry | { kind: "heading"; text: string };
+type Tab = "files" | "changes" | "branch";
 
 interface Preview {
-  target: PreviewRequest;
+  entry: Leaf;
   text: string;
 }
 
 export interface FilesPanel {
   cwd: string;
-  tab: "files" | "changes";
+  /** the session the folder belongs to; empty without one */
+  session: string;
+  tab: Tab;
   folder: string;
   rows: ListRow[];
   row: number;
@@ -27,6 +39,8 @@ export interface FilesPanel {
   message: string;
   /** null until the Changes tab has read the folder's Git status */
   changes: number | null;
+  /** the session's worktree branch, which the Branch tab reviews; null without one */
+  branch: BranchReview | null;
 }
 
 export interface FilesSize {
@@ -34,9 +48,10 @@ export interface FilesSize {
   height: number;
 }
 
-export function openFiles(cwd: string): FilesPanel {
+export function openFiles(cwd: string, session: string): FilesPanel {
   return {
     cwd,
+    session,
     tab: "files",
     folder: "",
     rows: [],
@@ -46,6 +61,7 @@ export function openFiles(cwd: string): FilesPanel {
     loading: "opening",
     message: "",
     changes: null,
+    branch: null,
   };
 }
 
@@ -53,7 +69,7 @@ function folderRows(entries: FolderEntry[], folder: string): Entry[] {
   return entries
     .toSorted((a, b) => Number(b.directory) - Number(a.directory))
     .map(({ name, directory }) => ({
-      kind: directory ? "directory" : "file",
+      kind: directory ? ("directory" as const) : ("file" as const),
       path: folder ? `${folder}/${name}` : name,
       name,
     }));
@@ -98,8 +114,16 @@ function withRows(panel: FilesPanel, rows: ListRow[], empty: string): FilesPanel
   };
 }
 
+async function readBranch(client: PanClient, panel: FilesPanel) {
+  const branch = await client.branchReview(panel.session);
+  return withRows({ ...panel, branch }, branch ? branchRows(branch) : [], "no commits");
+}
+
 async function readList(client: PanClient, panel: FilesPanel) {
   const { cwd, folder } = panel;
+  if (panel.tab === "branch") {
+    return readBranch(client, panel);
+  }
   if (panel.tab === "files") {
     const entries = await client.listFolder({ cwd, path: folder });
     return withRows(panel, folderRows(entries, folder), "empty folder");
@@ -110,10 +134,30 @@ async function readList(client: PanClient, panel: FilesPanel) {
 }
 
 async function checkHost(client: PanClient, panel: FilesPanel): Promise<FilesPanel | string> {
-  const host = await client.hostInfo();
-  return host.capabilities.includes("files")
-    ? { ...panel, loading: "list" }
-    : "host does not support files";
+  const { capabilities } = await client.hostInfo();
+  if (!capabilities.includes("files")) {
+    return "host does not support files";
+  }
+  const reviewed = panel.session && capabilities.includes("branchReview");
+  const branch = reviewed ? await client.branchReview(panel.session) : null;
+  const tab = branch && !branch.checkedOut ? "branch" : "files";
+  return { ...panel, branch, tab, loading: "list" };
+}
+
+async function previewText(client: PanClient, { cwd, session: id }: FilesPanel, entry: Leaf) {
+  if (entry.kind === "commit") {
+    return client.branchDiff({ id, commit: entry.path });
+  }
+  if (entry.kind === "branch") {
+    return client.branchDiff({ id, path: entry.path });
+  }
+  return client.previewFile({ cwd, kind: entry.kind, path: entry.path });
+}
+
+async function readPreview(client: PanClient, panel: FilesPanel, { entry }: Preview) {
+  const patch = await previewText(client, panel, entry);
+  const text = stripTerminalEscapes(patch).replaceAll("\t", TAB);
+  return { ...panel, loading: null, preview: { entry, text } };
 }
 
 export async function readFiles(
@@ -127,9 +171,7 @@ export async function readFiles(
     if (panel.loading === "list" || !panel.preview) {
       return await readList(client, panel);
     }
-    const { target } = panel.preview;
-    const text = stripTerminalEscapes(await client.previewFile(target)).replaceAll("\t", TAB);
-    return { ...panel, loading: null, preview: { target, text } };
+    return await readPreview(client, panel, panel.preview);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (panel.loading === "opening") {
@@ -140,7 +182,8 @@ export async function readFiles(
 }
 
 function browse(panel: FilesPanel, folder: string): FilesPanel {
-  return { ...openFiles(panel.cwd), tab: panel.tab, folder, loading: "list" };
+  const { cwd, session, tab, branch } = panel;
+  return { ...openFiles(cwd, session), tab, branch, folder, loading: "list" };
 }
 
 function enter(panel: FilesPanel): FilesPanel {
@@ -151,8 +194,7 @@ function enter(panel: FilesPanel): FilesPanel {
   if (entry.kind === "directory") {
     return browse(panel, entry.path);
   }
-  const target = { cwd: panel.cwd, kind: entry.kind, path: entry.path };
-  return { ...panel, preview: { target, text: "" }, offset: 0, loading: "preview" };
+  return { ...panel, preview: { entry, text: "" }, offset: 0, loading: "preview" };
 }
 
 function back(panel: FilesPanel, key: string): FilesPanel | null {
@@ -163,6 +205,10 @@ function back(panel: FilesPanel, key: string): FilesPanel | null {
     return browse(panel, panel.folder.split("/").slice(0, -1).join("/"));
   }
   return null;
+}
+
+function tabsOf({ branch }: FilesPanel): Tab[] {
+  return branch ? ["files", "changes", "branch"] : ["files", "changes"];
 }
 
 function clamp(index: number, limit: number) {
@@ -201,7 +247,8 @@ export function filesKey(panel: FilesPanel, key: string, size: FilesSize): Files
 
 function navigate(panel: FilesPanel, key: string, size: FilesSize): FilesPanel {
   if (key === "tab") {
-    const tab = panel.tab === "files" ? "changes" : "files";
+    const tabs = tabsOf(panel);
+    const tab = tabs[(tabs.indexOf(panel.tab) + 1) % tabs.length] ?? "files";
     return { ...browse(panel, panel.folder), tab };
   }
   if (key === "r") {
@@ -224,7 +271,7 @@ function navigate(panel: FilesPanel, key: string, size: FilesSize): FilesPanel {
 }
 
 export function editorEntry(panel: FilesPanel) {
-  const entry = selected(panel);
+  const entry = panel.tab === "branch" ? undefined : selected(panel);
   const folder = panel.tab === "files" ? panel.folder : "";
   return { path: entry?.path ?? folder, directory: !entry || entry.kind === "directory" };
 }
@@ -247,6 +294,9 @@ function entryRow(entry: ListRow, picked: boolean) {
     return [cursor, badge.fg(`${entry.status} `), paint(singleLine(entry.path))];
   }
   const name = singleLine(entry.name);
+  if (entry.kind === "commit") {
+    return [cursor, TONE.subtle.fg(`${shortCommit(entry.path)} `), paint(name)];
+  }
   return [cursor, entry.kind === "directory" ? TONE.blue.fg(`${name}/`) : paint(name)];
 }
 
@@ -254,20 +304,38 @@ function singleLine(text: string) {
   return stripTerminalEscapes(text).replaceAll(/\s/gu, " ");
 }
 
-function title(panel: FilesPanel, width: number) {
-  const { tab, folder, preview } = panel;
+function tabLabel({ changes, branch }: FilesPanel, tab: Tab) {
+  if (tab === "files") {
+    return "Files";
+  }
+  if (tab === "changes") {
+    return changes === null ? "Changes" : `Changes · ${changes}`;
+  }
+  return `Branch · ${branch?.files.length ?? 0}`;
+}
+
+function location(panel: FilesPanel) {
+  const { tab, folder, preview, branch } = panel;
+  if (preview) {
+    const { entry } = preview;
+    return `${entry.kind} · ${entry.kind === "commit" ? entry.name : entry.path}`;
+  }
+  if (tab === "branch" && branch) {
+    return branchName(branch);
+  }
   const root = panel.cwd.split("/").filter(Boolean).at(-1) ?? "/";
-  const here = tab === "files" && folder ? `${root}/${folder}` : root;
-  const name = preview ? `${preview.target.kind} · ${preview.target.path}` : here;
-  const files = tab === "files" ? bold(TONE.accent.fg("Files")) : TONE.subtle.fg("Files");
-  const label = panel.changes === null ? "Changes" : `Changes · ${panel.changes}`;
-  const changes = tab === "changes" ? bold(TONE.accent.fg(label)) : TONE.subtle.fg(label);
+  return tab === "files" && folder ? `${root}/${folder}` : root;
+}
+
+function title(panel: FilesPanel, width: number) {
+  const labels = tabsOf(panel).map((tab) => ({ tab, text: tabLabel(panel, tab) }));
+  const used = labels.reduce((sum, { text }) => sum + cells(text) + 2, 0);
   return [
-    files,
-    chunk("  "),
-    changes,
-    chunk("  "),
-    TONE.cream.fg(clipStart(singleLine(name), width - 9 - cells(label))),
+    ...labels.flatMap(({ tab, text }) => [
+      tab === panel.tab ? bold(TONE.accent.fg(text)) : TONE.subtle.fg(text),
+      chunk("  "),
+    ]),
+    TONE.cream.fg(clipStart(singleLine(location(panel)), width - used)),
   ];
 }
 
@@ -284,6 +352,15 @@ function diffTone(line: string, header: boolean) {
   return line.startsWith("-") ? TONE.red : null;
 }
 
+/** A tone per patch line; each file's lines before its first hunk are its header. */
+function diffTones(lines: string[]) {
+  let header = lines[0]?.startsWith("--- ") ?? false;
+  return lines.map((line) => {
+    header = line.startsWith("diff --git ") || (header && !line.startsWith("@@"));
+    return diffTone(line, header);
+  });
+}
+
 interface Wrapped {
   width: number;
   rows: TextChunk[];
@@ -296,15 +373,11 @@ function previewRows(preview: Preview, width: number) {
   if (cached?.width === width) {
     return cached.rows;
   }
-  let header = /^(?:diff --git |--- )/u.test(preview.text);
-  const rows: TextChunk[] = [];
-  for (const line of preview.text.replace(/\n$/u, "").split("\n")) {
-    header &&= !line.startsWith("@@");
-    const tone = preview.target.kind === "file" ? null : diffTone(line, header);
-    for (const part of wrapCells(line, Math.max(1, width))) {
-      rows.push(tone ? tone.fg(part) : chunk(part));
-    }
-  }
+  const lines = preview.text.replace(/\n$/u, "").split("\n");
+  const tones = preview.entry.kind === "file" ? [] : diffTones(lines);
+  const rows = lines.flatMap((line, i) =>
+    wrapCells(line, Math.max(1, width)).map((part) => tones[i]?.fg(part) ?? chunk(part)),
+  );
   wrapped.set(preview, { width, rows });
   return rows;
 }

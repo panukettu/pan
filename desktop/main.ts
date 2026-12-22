@@ -205,6 +205,8 @@ const rpc = BrowserView.defineRPC<Bridge>({
       listFolder: async (input) => current().listFolder(input),
       fileChanges: async (input) => current().fileChanges(input),
       previewFile: async (input) => current().previewFile(input),
+      branchReview: async (input) => current().branchReview(input),
+      branchDiff: async (input) => current().branchDiff(input),
       gitStatus: async (input) => current().gitStatus(input),
       shell: desktop.shell,
       cancelShell: async (input) => current().cancelShell(input),

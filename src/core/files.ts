@@ -32,7 +32,7 @@ export async function listFolder(req: FolderRequest) {
     .toSorted((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
 }
 
-async function git(cwd: string, args: string[], maxBuffer = LIMIT) {
+export async function git(cwd: string, args: string[], maxBuffer = LIMIT) {
   const flags = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false"];
   const { stdout } = await execute("git", [...flags, ...args], { cwd, timeout: 10_000, maxBuffer });
   return stdout;

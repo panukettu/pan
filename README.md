@@ -78,7 +78,7 @@ Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command
 | `shift+tab`                         | cycle permission mode                               |
 | `ctrl+f` / `/filter`                | filter: profile, age (`2d`), `"text"`, count        |
 | `/cd`, `/editor`, `/settings [mcp]` | launch folder, open editor, settings panel          |
-| `ctrl+x` / `/files`                 | browse files and Git changes, `tab` switches views  |
+| `ctrl+x` / `/files`                 | files, Git changes, branch commits; `tab` switches  |
 | `!COMMAND`                          | shell command on host, streamed panel               |
 | `w` / `ctrl+g`                      | next waiting prompt (`/1`, `/2`… or `/answer TEXT`) |
 | `space` / `opt+space`, `G`, `g`     | mark session, group view, mark group                |

@@ -56,6 +56,8 @@ export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"
     listFolder: async (input) => request.listFolder(input),
     fileChanges: async (input) => request.fileChanges(input),
     previewFile: async (input) => request.previewFile(input),
+    branchReview: async (input) => request.branchReview(input),
+    branchDiff: async (input) => request.branchDiff(input),
     gitStatus: async (input) => request.gitStatus(input),
     usage: async (input) => request.usage(input, { maxRequestTime: 60_000 }),
     amphetamine: async (input) =>

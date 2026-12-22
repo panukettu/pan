@@ -1,8 +1,14 @@
 import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type { FileChange, FolderEntry, PreviewRequest } from "../src/client/client.ts";
+import type {
+  BranchReview,
+  FileChange,
+  FolderEntry,
+  PreviewRequest,
+} from "../src/client/client.ts";
 import { useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
+import { Branch, BranchHeading, type BranchTarget } from "./files-branch.tsx";
 import { Icon } from "./icons.tsx";
 import { source } from "./workflow-runs.ts";
 
@@ -12,10 +18,14 @@ interface Props {
 
 interface Root extends Props {
   cwd: string;
+  /** the session the folder belongs to; empty without one */
+  session: string;
   revision: number;
 }
 
-type Target = Pick<PreviewRequest, "path" | "kind">;
+type FileTarget = Pick<PreviewRequest, "path" | "kind">;
+type Target = FileTarget | BranchTarget;
+type Tab = "files" | "changes" | "branch";
 
 interface BrowserProps extends Root {
   folder: string;
@@ -130,18 +140,31 @@ function patchColor(line: string) {
   return line.startsWith("-") ? "removed" : "";
 }
 
-interface PatchProps {
-  text: string;
+/** A class per patch line; each file's lines before its first hunk are its header. */
+function patchColors(rows: string[]) {
+  let header = false;
+  return rows.map((line) => {
+    header = line.startsWith("diff --git ") || (header && !line.startsWith("@@"));
+    return header ? "header" : patchColor(line);
+  });
 }
 
-function Patch({ text }: PatchProps) {
+interface PatchProps {
+  text: string;
+  /** a commit's patch names each file it changed */
+  headers: boolean;
+}
+
+function Patch({ text, headers }: PatchProps) {
   const rows = text.split("\n");
   if (rows.length > 5000) {
     return text;
   }
-  const start = rows.findIndex((line) => line.startsWith("@@"));
-  return rows.slice(Math.max(start, 0)).map((line, i) => (
-    <span key={i} className={patchColor(line)}>
+  const start = headers ? 0 : rows.findIndex((line) => line.startsWith("@@"));
+  const shown = rows.slice(Math.max(start, 0));
+  const colors = patchColors(shown);
+  return shown.map((line, i) => (
+    <span key={i} className={colors[i]}>
       {line}
       {"\n"}
     </span>
@@ -153,21 +176,35 @@ interface PreviewProps extends Root {
   close: () => void;
 }
 
-function Preview({ desk, cwd, revision, target, close }: PreviewProps) {
-  const { data, error } = useRead(revision, async () => desk.api.previewFile({ cwd, ...target }));
+async function readPreview({ desk, cwd, session: id, target }: PreviewProps) {
+  if (target.kind === "commit") {
+    return desk.api.branchDiff({ id, commit: target.path });
+  }
+  if (target.kind === "branch") {
+    return desk.api.branchDiff({ id, path: target.path });
+  }
+  return desk.api.previewFile({ cwd, ...target });
+}
+
+function Preview(props: PreviewProps) {
+  const { revision, target, close } = props;
+  const { data, error } = useRead(revision, async () => readPreview(props));
+  const name = target.kind === "commit" ? target.name : target.path;
   return (
     <div className="file-preview">
       <div className="file-heading">
         <button type="button" aria-label="back to list" onClick={close}>
           <Icon name="back" size={16} />
         </button>
-        <span className="trim" title={target.path}>
-          {target.path}
+        <span className="trim" title={name}>
+          {name}
         </span>
         {target.kind !== "file" && <small>{target.kind}</small>}
       </div>
       {data ? (
-        <pre>{target.kind === "file" ? data : <Patch text={data} />}</pre>
+        <pre>
+          {target.kind === "file" ? data : <Patch text={data} headers={target.kind === "commit"} />}
+        </pre>
       ) : (
         <p>{error || "loading…"}</p>
       )}
@@ -194,23 +231,36 @@ function Breadcrumb({ folder, enter, cwd }: BrowserProps) {
 
 interface TreeProps extends BrowserProps {
   changes?: FileChange[] | null;
+  review?: BranchReview | null;
   error: string;
 }
 
+function List(props: TreeProps) {
+  const { changes, review } = props;
+  if (review) {
+    return <Branch {...props} review={review} />;
+  }
+  return changes ? (
+    <Changes {...props} changes={changes} />
+  ) : (
+    <Directory key={props.folder} {...props} />
+  );
+}
+
 function Tree(props: TreeProps) {
-  const { select, folder, changes, error } = props;
+  const { select, folder, changes, review, error } = props;
   const selected = currentSelection(props.selected, changes);
   return (
     <div className="file-body">
       <div className="file-tree">
-        <Breadcrumb {...props} folder={changes ? "" : folder} />
+        {review ? (
+          <BranchHeading review={review} />
+        ) : (
+          <Breadcrumb {...props} folder={changes ? "" : folder} />
+        )}
         <div className="file-list">
           {error && <p>{error}</p>}
-          {changes ? (
-            <Changes {...props} changes={changes} />
-          ) : (
-            <Directory key={folder} {...props} />
-          )}
+          <List {...props} />
         </div>
       </div>
       {selected && (
@@ -226,7 +276,7 @@ function Tree(props: TreeProps) {
 }
 
 function currentSelection(target: Target | null, changes: FileChange[] | null | undefined) {
-  if (!target || target.kind === "file") {
+  if (!target || !kinds.some((kind) => kind === target.kind)) {
     return target;
   }
   return changes?.some((change) => change.kind === target.kind && change.path === target.path)
@@ -234,34 +284,103 @@ function currentSelection(target: Target | null, changes: FileChange[] | null | 
     : null;
 }
 
-function BrowserPanel(root: Root) {
+async function readReview({ desk, session }: Root) {
+  const reviewed = session && desk.snapshot().host?.capabilities.includes("branchReview");
+  return reviewed ? desk.api.branchReview(session) : null;
+}
+
+interface Reads {
+  changes?: FileChange[] | null;
+  review?: BranchReview | null;
+  error: string;
+  /** until the branch is read: it decides the first tab */
+  loading: boolean;
+}
+
+function useReads(root: Root): Reads {
   const { desk, cwd, revision } = root;
+  const changes = useRead(revision, async () => desk.api.fileChanges(cwd));
+  const branch = useRead(revision, async () => readReview(root));
+  return {
+    changes: changes.data,
+    review: branch.data,
+    error: changes.error,
+    loading: branch.data === undefined && !branch.error,
+  };
+}
+
+/** The picked tab while it has something to show; a removed worktree leaves its branch to look at. */
+function shownTab(picked: Tab | null, { changes, review }: Reads): Tab {
+  const available = { files: true, changes: Boolean(changes), branch: Boolean(review) };
+  if (picked && available[picked]) {
+    return picked;
+  }
+  return review && !review.checkedOut ? "branch" : "files";
+}
+
+interface TabProps {
+  tab: Tab;
+  shown: Tab;
+  count?: number;
+  pick: (tab: Tab) => void;
+}
+
+function TabButton({ tab, shown, count, pick }: TabProps) {
+  return (
+    <button type="button" aria-pressed={tab === shown} onClick={() => pick(tab)}>
+      {count === undefined ? tab : `${tab} · ${count}`}
+    </button>
+  );
+}
+
+type TabBarProps = Reads & Pick<TabProps, "shown" | "pick">;
+
+function TabBar({ changes, review, shown, pick }: TabBarProps) {
+  const tabs = { shown, pick };
+  return (
+    <div className="file-tabs">
+      <TabButton {...tabs} tab="files" />
+      {changes && <TabButton {...tabs} tab="changes" count={changes.length} />}
+      {review && <TabButton {...tabs} tab="branch" count={review.files.length} />}
+    </div>
+  );
+}
+
+function useBrowsing() {
   const [folder, setFolder] = useState("");
   const [selected, setSelected] = useState<Target | null>(null);
-  const [diff, setDiff] = useState(false);
-  const { data, error } = useRead(revision, async () => desk.api.fileChanges(cwd));
+  const [picked, setPicked] = useState<Tab | null>(null);
   const enter = (path: string) => {
     setFolder(path);
     setSelected(null);
   };
-  const tab = (value: boolean) => {
-    setDiff(value);
+  const pick = (tab: Tab) => {
+    setPicked(tab);
     setSelected(null);
   };
-  const props = { ...root, folder, enter, selected, select: setSelected };
+  return { folder, selected, picked, enter, pick, select: setSelected };
+}
+
+function BrowserPanel(root: Root) {
+  const { picked, pick, ...browsing } = useBrowsing();
+  const reads = useReads(root);
+  const shown = shownTab(picked, reads);
   return (
     <>
-      <div className="file-tabs">
-        <button type="button" aria-pressed={!diff} onClick={() => tab(false)}>
-          files
-        </button>
-        {data && (
-          <button type="button" aria-pressed={diff} onClick={() => tab(true)}>
-            changes · {data.length}
-          </button>
-        )}
-      </div>
-      <Tree {...props} error={error} changes={diff ? data : null} />
+      <TabBar {...reads} shown={shown} pick={pick} />
+      {reads.loading ? (
+        <div className="file-body">
+          <p>loading…</p>
+        </div>
+      ) : (
+        <Tree
+          {...root}
+          {...browsing}
+          error={reads.error}
+          changes={shown === "changes" ? reads.changes : null}
+          review={shown === "branch" ? reads.review : null}
+        />
+      )}
     </>
   );
 }
@@ -290,11 +409,16 @@ function FileActions({ onRefresh }: FileActionsProps) {
   );
 }
 
+function workingFolder(desk: Workspace) {
+  const session = source(desk);
+  return { cwd: session?.cwd ?? desk.snapshot().cwd, session: session?.id ?? "" };
+}
+
 export function Files({ desk }: Props) {
   const [open, setOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const panel = useRef<HTMLElement>(null);
-  const cwd = source(desk)?.cwd ?? desk.snapshot().cwd;
+  const folder = workingFolder(desk);
   useAction((id) => {
     if (id === "view.files" && desk.snapshot().host?.capabilities.includes("files")) {
       panel.current?.togglePopover();
@@ -310,7 +434,14 @@ export function Files({ desk }: Props) {
       onToggle={(event) => setOpen(event.newState === "open")}
     >
       <FileActions onRefresh={() => setRevision(revision + 1)} />
-      {open && cwd && <Browser key={cwd} revision={revision} desk={desk} cwd={cwd} />}
+      {open && folder.cwd && (
+        <Browser
+          key={`${folder.session}:${folder.cwd}`}
+          revision={revision}
+          desk={desk}
+          {...folder}
+        />
+      )}
     </section>
   );
 }

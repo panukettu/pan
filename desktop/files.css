@@ -48,6 +48,12 @@
   direction: rtl;
   unicode-bidi: plaintext;
 }
+.file-list .subject {
+  direction: ltr;
+}
+.file-list small {
+  flex: none;
+}
 .file-heading small {
   margin-left: auto;
 }
@@ -128,6 +134,9 @@
   display: block;
   width: max-content;
   min-width: 100%;
+}
+.file-preview .header {
+  color: var(--dim);
 }
 .file-preview .hunk {
   color: var(--blue);

@@ -8,6 +8,8 @@ const METHOD_SET = {
   listFolder: true,
   fileChanges: true,
   previewFile: true,
+  branchReview: true,
+  branchDiff: true,
   gitStatus: true,
   shell: true,
   cancelShell: true,

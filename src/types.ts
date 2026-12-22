@@ -494,6 +494,29 @@ export interface PreviewRequest extends FolderRequest {
   kind: "file" | FileChange["kind"];
 }
 
+/** A commit a session's branch holds beyond the commit it started from. */
+export interface BranchCommit {
+  id: string;
+  subject: string;
+}
+
+/** A file the branch's commits changed, by its path in the repository. */
+export type BranchFile = Pick<FileChange, "path" | "status">;
+
+/** A session's committed work: its worktree branch against `baseCommit`, newest commit first. */
+export interface BranchReview {
+  branch: string;
+  base: string;
+  baseCommit: string;
+  /** false once the worktree is removed: the branch is what is left to look at */
+  checkedOut: boolean;
+  commits: BranchCommit[];
+  files: BranchFile[];
+}
+
+/** One commit's patch, or one file's across the whole branch. */
+export type BranchDiffRequest = { id: string } & ({ commit: string } | { path: string });
+
 /** A working tree as `git status` reports it. */
 export interface GitInfo {
   /** the branch, or a short commit id when detached */
@@ -549,6 +572,9 @@ export interface PanApi {
   listFolder: (req: FolderRequest) => Promise<FolderEntry[]>;
   fileChanges: (cwd: string) => Promise<FileChange[] | null>;
   previewFile: (req: PreviewRequest) => Promise<string>;
+  /** the commits of a session's worktree branch, read without a checkout; null without such a branch */
+  branchReview: (id: string) => Promise<BranchReview | null>;
+  branchDiff: (req: BranchDiffRequest) => Promise<string>;
   gitStatus: (cwd: string) => Promise<GitInfo | null>;
   shell: (req: ShellRequest) => Promise<ShellResult>;
   cancelShell: (id: string) => Promise<boolean>;
