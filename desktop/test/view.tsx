@@ -6,6 +6,7 @@ import { App } from "../app.tsx";
 import { openPending } from "../bridge.ts";
 import type { KeyStore } from "../keys.ts";
 import { Notifications } from "../notifications.ts";
+import { fakeProviders, providerWorld, type ProviderWorld } from "./fake-providers.ts";
 import { fakeUpdater, updateWorld, type UpdateWorld } from "./fake-updater.ts";
 
 interface Dock {
@@ -20,6 +21,7 @@ declare global {
     dock: Dock;
     openedLinks: string[];
     updates: UpdateWorld;
+    providers: ProviderWorld;
   }
 }
 
@@ -61,6 +63,8 @@ const client = await connect({
 });
 window.updates = updateWorld();
 const updater = fakeUpdater(window.updates);
+window.providers = providerWorld({ supported: !location.search.includes("legacy-host") });
+const providers = fakeProviders(window.providers);
 
 async function connectProfiles() {
   if (location.search.includes("offline") && !sessionStorage.getItem("testedOffline")) {
@@ -95,6 +99,9 @@ createRoot(document.querySelector("#root")!).render(
         return (await fetch("/categories", opts)).json();
       },
       hostLatency: async () => client.latencyMs(),
+      hostInfo: async () => providers.hostInfo(await client.hostInfo()),
+      providerStatus: providers.status,
+      updateProvider: providers.update,
       connect: connectProfiles,
       saveAttachment: async ({ name }) => "/tmp/" + name,
       copyText: async (text) => navigator.clipboard.writeText(text),

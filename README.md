@@ -123,11 +123,13 @@ Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITO
 | `Cmd+F` / `Opt+T` / `Cmd+E`     | find, timeline, expand steps         |
 | `Opt+Cmd+F` / `/search`         | search all sessions' messages        |
 | `Cmd+Shift+C`                   | copy last reply                      |
-| `Cmd+,`                         | settings, host and keybindings       |
+| `Cmd+,`                         | settings, host, providers, keys      |
 
 `Cmd+[` / `Cmd+]`, `Hyper+A` / `Hyper+D` and mouse buttons 4 / 5 go back / forward. `Hyper` = `Ctrl+Opt+Cmd+Shift`.
 
 Remap in `~/.pan/desktop/keybindings.json` ([defaults](desktop/default-keybindings.json)).
+
+**Settings → Providers** shows each agent CLI's installed version on the connected host, local or SSH, and the models each profile last reported. **Update** runs that CLI's own updater on that host, one at a time, and reports a version change only when the version it reads afterwards differs.
 
 ## MCP tools
 
