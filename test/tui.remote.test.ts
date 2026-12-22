@@ -103,6 +103,7 @@ interface RigOptions {
   composerStyle?: ComposerStyle;
   homeDir?: string;
   providers?: Pick<PanClient, "providerStatus" | "updateProvider">;
+  hostInfoGate?: Promise<void>;
 }
 
 const rigs: Rig[] = [];
@@ -128,6 +129,12 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   ]);
   const t = await createTestRenderer({ width, height, exitOnCtrlC: false });
   const remote = new Remote();
+  if (options.hostInfoGate) {
+    remote.overrides.set("hostInfo", async () => {
+      await options.hostInfoGate;
+      return pan.hostInfo();
+    });
+  }
   if (options.providers) {
     remote.overrides.set("providerStatus", options.providers.providerStatus);
     remote.overrides.set("updateProvider", options.providers.updateProvider);
@@ -195,7 +202,11 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     until,
   };
   rigs.push(r);
-  await until((f) => f.includes("sessions (1)"), "the first frame");
+  if (options.hostInfoGate) {
+    await until(() => remote.count("hostInfo") > 0, "host info requested");
+  } else {
+    await until((f) => f.includes("sessions (1)"), "the first frame");
+  }
   return r;
 }
 
@@ -610,6 +621,7 @@ const codexStatus: ProviderStatus = {
 };
 
 async function openProviders(r: Rig) {
+  const reads = r.remote.count("providerStatus");
   const keys = r.t.mockInput;
   keys.pressKey("/");
   await keys.typeText("settings");
@@ -617,7 +629,7 @@ async function openProviders(r: Rig) {
   await r.until((f) => f.includes("composerStyle"), "general settings");
   keys.pressTab();
   await r.until((f) => f.includes("tab providers"), "MCP settings");
-  expect(r.remote.count("providerStatus")).toBe(0);
+  expect(r.remote.count("providerStatus")).toBe(reads);
   keys.pressTab();
 }
 
@@ -719,7 +731,8 @@ test("/settings can retry provider reads and failed updates without losing the s
   await r.until((f) => f.includes("status unavailable"), "status error");
   r.remote.overrides.set("providerStatus", async () => []);
   keys.pressKey("r");
-  await r.until((f) => f.includes("no providers"), "empty response");
+  const empty = await r.until((f) => f.includes("no providers"), "empty response");
+  expect(empty).not.toContain("←→ scroll");
   r.remote.overrides.set("providerStatus", async () => [codexStatus]);
   keys.pressKey("r");
   await r.until((f) => f.includes("› codex"), "successful retry");
@@ -730,6 +743,116 @@ test("/settings can retry provider reads and failed updates without losing the s
   keys.pressKey("u");
   const done = await r.until((f) => f.includes("3.2.1"), "update retry");
   expect(done).not.toContain("updater failed");
+});
+
+test.each(["success", "failure"])(
+  "/settings retains a background update %s through automatic reload",
+  async (outcome) => {
+    const update = gate();
+    const r = await rig(115, {
+      providers: {
+        providerStatus: async () => [codexStatus],
+        updateProvider: async () => {
+          await update.opened;
+          if (outcome === "failure") throw new Error("vendor refused");
+          return codexStatus;
+        },
+      },
+    });
+    const keys = r.t.mockInput;
+    await openProviders(r);
+    await r.until((f) => f.includes("› codex"), "initial catalog");
+    keys.pressKey("u");
+    await r.until((f) => f.includes("updating codex"), "pending update");
+    const closed = outcome === "failure";
+    closed ? keys.pressKey("q") : keys.pressTab();
+    await r.until((f) => f.includes(closed ? "cached answer" : "composerStyle"), "left Providers");
+    update.open();
+    await r.frame();
+    r.remote.overrides.set("providerStatus", async () => [{ ...codexStatus, version: "2.7.0" }]);
+    if (closed) {
+      await openProviders(r);
+    } else {
+      keys.pressTab();
+      keys.pressTab();
+    }
+    const refreshed = await r.until((f) => f.includes("2.7.0"), "new automatic read");
+    expect(refreshed).toContain(closed ? "vendor refused" : "codex · updater finished");
+  },
+);
+
+test("/settings keeps the catalog and follows the latest selection across refresh and retry", async () => {
+  const agy: ProviderStatus = { ...codexStatus, provider: "agy", profiles: [] };
+  const r = await rig(110, {
+    providers: {
+      providerStatus: async () => [agy, codexStatus],
+      updateProvider: async () => codexStatus,
+    },
+  });
+  const keys = r.t.mockInput;
+  await openProviders(r);
+  await r.until((f) => f.includes("› agy"), "first provider");
+  keys.pressArrow("down");
+  await r.until((f) => f.includes("› codex"), "second provider");
+  r.remote.overrides.set("providerStatus", async () => {
+    throw new Error("read failed");
+  });
+  keys.pressKey("r");
+  const failed = await r.until((f) => f.includes("read failed"), "failed refresh");
+  expect(failed).toContain("› codex");
+  expect(failed).toContain("no models reported");
+  const read = gate();
+  r.remote.overrides.set("providerStatus", async () => {
+    await read.opened;
+    return [codexStatus, { ...agy, version: "2.0.1" }];
+  });
+  keys.pressKey("r");
+  const pending = await r.until((f) => f.includes("loading providers"), "retry");
+  expect(pending).toContain("› codex");
+  keys.pressKey("k");
+  await r.until((f) => f.includes("› agy"), "changed selection during retry");
+  read.open();
+  const after = await r.until((f) => f.includes("2.0.1"), "reordered status list");
+  expect(after).toContain("› agy");
+  expect(after).not.toContain("read failed");
+});
+
+const providerReads = {
+  providerStatus: async () => [codexStatus],
+  updateProvider: async () => codexStatus,
+};
+
+test("/settings waits for the initial host capabilities before loading providers", async () => {
+  const info = gate();
+  const r = await rig(120, { providers: providerReads, hostInfoGate: info.opened });
+  await openProviders(r);
+  const waiting = await r.until((f) => f.includes("providers · home-macbook"), "Providers");
+  expect(waiting).not.toContain("does not support");
+  expect(waiting).not.toContain("no providers");
+  expect(r.remote.count("providerStatus")).toBe(0);
+  info.open();
+  await r.until((f) => f.includes("› codex"), "automatic first load");
+  expect(r.remote.count("providerStatus")).toBe(1);
+});
+
+test("/settings opens Providers offline and loads when the host reconnects", async () => {
+  const r = await rig(120, { providers: providerReads });
+  const keys = r.t.mockInput;
+  keys.pressKey("/");
+  await keys.typeText("settings mcp");
+  keys.pressEnter();
+  await r.until((f) => f.includes("tab providers"), "MCP");
+  r.remote.emit({ type: "connection", state: "disconnected" });
+  keys.pressTab();
+  const offline = await r.until((f) => f.includes("providers · home-macbook"), "Providers");
+  expect(offline).not.toContain("no providers");
+  expect(offline).toContain("disconnected");
+  expect(r.remote.count("providerStatus")).toBe(0);
+  keys.pressKey("r");
+  expect(r.remote.reconnects).toBe(1);
+  r.remote.emit({ type: "connection", state: "open", resync: true });
+  await r.until((f) => f.includes("› codex"), "automatic reload on reconnect");
+  expect(r.remote.count("providerStatus")).toBe(1);
 });
 
 test("a late MCP refresh leaves Providers open", async () => {

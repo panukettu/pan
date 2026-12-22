@@ -41,6 +41,7 @@ import {
   TURN_CONFUSED_MS,
 } from "../src/tui/mascot.ts";
 import { mcpEditTemplate, parseMcpEdit } from "../src/tui/settings-mcp.ts";
+import { ProviderSettings } from "../src/tui/settings-providers.ts";
 import { type SettingsPanel, steppedSetting } from "../src/tui/settings.ts";
 import { choiceMatches, completeSlash } from "../src/tui/slash.ts";
 import {
@@ -76,6 +77,7 @@ import type {
   Item,
   PanClient,
   PendingPrompt,
+  ProviderStatus,
   SessionInfo,
   StartResult,
   UsageReport,
@@ -218,6 +220,43 @@ test("an MCP edit that renames the server removes the old name", () => {
   const edited = mcpEditTemplate(server).replace('"docs"', '"renamed"');
   expect(parseMcpEdit(edited, server.name)).toEqual({ renamed: server.config, docs: null });
   expect(parseMcpEdit(mcpEditTemplate(server), server.name)).toEqual({ docs: server.config });
+});
+
+test("/settings only renders and scrolls the catalog when a row is available", async () => {
+  const panel = new ProviderSettings();
+  panel.supported = true;
+  const models = ["first", "last"].map((name) => ({ name, label: name, id: name, efforts: [] }));
+  const status: ProviderStatus = {
+    provider: "codex",
+    installed: true,
+    version: "1.0",
+    profiles: [{ id: "work", models }],
+  };
+  await panel.load({ providerStatus: async () => [status] });
+  expect(plain(panel.render(null, 80, 2)).split("\n")).toHaveLength(2);
+  panel.navigate("end");
+  expect(plain(panel.render(null, 80, 3))).toContain("work · first");
+  await panel.update({ updateProvider: async () => status });
+  const feedback = plain(panel.render(null, 80, 3));
+  expect(feedback.split("\n")).toHaveLength(3);
+  expect(feedback).toContain("version unchanged");
+  panel.scroll(1);
+  expect(plain(panel.render(null, 80, 4))).toContain("work · first");
+  panel.scroll(1);
+  expect(plain(panel.render(null, 80, 4))).toContain("work · last");
+});
+
+test("/settings short error panels keep the error visible within their height", async () => {
+  const panel = new ProviderSettings();
+  panel.supported = true;
+  await panel.load({
+    providerStatus: async () => {
+      throw new Error("unavailable");
+    },
+  });
+  const text = plain(panel.render(null, 80, 2));
+  expect(text).toContain("unavailable");
+  expect(text.split("\n")).toHaveLength(2);
 });
 
 describe("/settings steps", () => {

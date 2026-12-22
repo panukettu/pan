@@ -3603,6 +3603,14 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   );
 });
 
+test("/settings slash hint mentions provider updates", async () => {
+  const r = await rig(140);
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("sett");
+  const hint = await r.until((f) => f.includes("/settings"), "settings command");
+  expect(hint).toContain("update provider CLIs");
+});
+
 function unsupportedProviders(client: PanClient, requests: string[]) {
   const read = client.hostInfo.bind(client);
   client.hostInfo = async () => ({ ...(await read()), capabilities: [] });
@@ -3646,6 +3654,7 @@ test("/settings mcp cycles through unsupported Providers and still edits servers
     "unsupported host",
   );
   expect(unsupported).toContain("providers · local");
+  expect(unsupported).not.toContain("←→ scroll");
   r.t.mockInput.pressKey("r");
   r.t.mockInput.pressKey("u");
   r.t.mockInput.pressTab();

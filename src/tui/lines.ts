@@ -409,7 +409,7 @@ const KEYS: Record<Mode, Hint[]> = {
     ["prompt.history", "history"],
   ],
   files: ["tab switch", "enter open", "← back", "r refresh", "esc close"],
-  providers: ["esc close", "tab general", "←→ scroll", "home/end jump"],
+  providers: ["esc close", "tab general"],
   preview: ["esc back", "↑↓ scroll", "pgup/pgdn page", "r refresh", "tab switch"],
   timeline: [
     ["timeline.toggle", "toggle"],

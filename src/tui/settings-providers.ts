@@ -6,8 +6,10 @@ import { errorText } from "../shared/errors.ts";
 import type { PanClient, ProviderId, ProviderStatus, SessionModel } from "../types.ts";
 import { chunk, TONE } from "./theme.ts";
 
-type Activity =
-  | { kind: "idle" | "loading" }
+type StatusRead = { kind: "idle" | "loading" | "ready" } | { kind: "error"; message: string };
+
+type Update =
+  | { kind: "idle" }
   | { kind: "updating"; provider: ProviderId }
   | { kind: "finished" | "error"; message: string };
 
@@ -36,11 +38,8 @@ function versionChange(before: string | null, after: string | null) {
   return before === after ? "version unchanged" : `${before} → ${after}`;
 }
 
-function feedback(activity: Activity) {
+function feedback(activity: Update) {
   switch (activity.kind) {
-    case "loading": {
-      return [TONE.cream.fg("loading providers…")];
-    }
     case "updating": {
       return [TONE.yellow.fg(`updating ${activity.provider}…`)];
     }
@@ -76,39 +75,47 @@ function lines(rows: TextChunk[], width: number) {
 }
 
 export class ProviderSettings {
-  supported = false;
-  private activity: Activity = { kind: "idle" };
+  supported: boolean | undefined;
+  private read: StatusRead = { kind: "idle" };
+  private activity: Update = { kind: "idle" };
   private statuses: ProviderStatus[] = [];
   private row = 0;
   private models: string[] = [];
   private offset = 0;
-  private page = 1;
+  private page = 0;
 
   private get busy() {
-    return this.activity.kind === "loading" || this.activity.kind === "updating";
+    return this.read.kind === "loading" || this.activity.kind === "updating";
   }
 
-  async load(client: PanClient) {
+  async load(client: Pick<PanClient, "providerStatus">, reason: "open" | "refresh" = "open") {
     if (!this.supported || this.busy) {
       return;
     }
-    const selected = this.statuses[this.row]?.provider;
-    this.activity = { kind: "loading" };
-    this.statuses = [];
-    try {
-      this.statuses = await client.providerStatus();
-      this.row = Math.max(
-        0,
-        this.statuses.findIndex((s) => s.provider === selected),
-      );
-      this.pick(0);
+    if (reason === "refresh") {
       this.activity = { kind: "idle" };
+    }
+    this.read = { kind: "loading" };
+    try {
+      this.replaceStatuses(await client.providerStatus());
+      this.read = { kind: "ready" };
     } catch (error) {
-      this.activity = { kind: "error", message: `provider status failed · ${errorText(error)}` };
+      this.read = { kind: "error", message: `provider status failed · ${errorText(error)}` };
     }
   }
 
-  async update(client: PanClient) {
+  private replaceStatuses(statuses: ProviderStatus[]) {
+    const selected = this.statuses[this.row]?.provider;
+    const index = statuses.findIndex((status) => status.provider === selected);
+    this.statuses = statuses;
+    this.row = Math.max(0, index);
+    if (index === -1) {
+      this.offset = 0;
+    }
+    this.refreshCatalog();
+  }
+
+  async update(client: Pick<PanClient, "updateProvider">) {
     const index = this.row;
     const selected = this.statuses[index];
     if (!this.supported || this.busy || !selected?.installed) {
@@ -119,7 +126,7 @@ export class ProviderSettings {
       const refreshed = await client.updateProvider(selected.provider);
       this.statuses = this.statuses.with(index, refreshed);
       if (this.row === index) {
-        this.pick(0);
+        this.refreshCatalog();
       }
       this.activity = {
         kind: "finished",
@@ -136,12 +143,19 @@ export class ProviderSettings {
   pick(delta: number) {
     const count = this.statuses.length;
     this.row = count ? (this.row + delta + count) % count : 0;
+    this.offset = 0;
+    this.refreshCatalog();
+  }
+
+  private refreshCatalog() {
     const selected = this.statuses[this.row];
     this.models = selected ? catalog(selected) : [];
-    this.offset = 0;
   }
 
   scroll(delta: number) {
+    if (!this.page) {
+      return;
+    }
     const last = Math.max(0, this.models.length - this.page);
     this.offset = Math.max(0, Math.min(last, this.offset + delta));
   }
@@ -172,7 +186,7 @@ export class ProviderSettings {
   private details(width: number, height: number) {
     const selected = this.statuses[this.row];
     if (!selected) {
-      return this.activity.kind === "idle" ? [TONE.subtle.fg("no providers")] : [];
+      return this.read.kind === "ready" ? [TONE.subtle.fg("no providers")] : [];
     }
     const visible = height >= this.statuses.length + 2 ? this.statuses : [selected];
     return [
@@ -182,30 +196,63 @@ export class ProviderSettings {
   }
 
   private catalogRows(height: number) {
+    if (height <= 0) {
+      return [];
+    }
     this.page = Math.max(1, height - 1);
     this.scroll(0);
     const total = this.models.length;
     const models = this.models.slice(this.offset, this.offset + this.page);
-    const range = `${this.offset + 1}–${this.offset + models.length}/${total}`;
-    const heading = total > this.page ? `PgUp/PgDn models ${range}` : "last reported models";
     const rows = total ? models.map(chunk) : [TONE.subtle.fg("  no profiles")];
     if (height > 1) {
-      rows.unshift(TONE.cyan.fg(`↑↓ pick · ${heading} · r refresh`));
+      rows.unshift(this.catalogHeading(models.length));
     }
     return rows;
   }
 
-  render(host: string | null, width: number, height: number) {
-    const rows = [bold(TONE.cream.fg(titleFor(host, width)))];
-    if (!this.supported) {
-      rows.push(TONE.yellow.fg("host does not support provider updates"));
-    } else {
-      rows.push(...feedback(this.activity));
-      if (!this.statuses.length && !this.busy) {
-        rows.push(TONE.cyan.fg("r refresh"));
-      }
+  private catalogHeading(shown: number) {
+    if (this.models.length <= shown) {
+      return TONE.cyan.fg("↑↓ pick · last reported models · r refresh");
+    }
+    const range = `${this.offset + 1}–${this.offset + shown}/${this.models.length}`;
+    return TONE.cyan.fg(
+      `↑↓ pick · PgUp/PgDn models ${range} · r refresh · ←→ scroll · home/end jump`,
+    );
+  }
+
+  private statusRows() {
+    if (this.read.kind === "loading") {
+      return [TONE.cream.fg("loading providers…")];
+    }
+    if (this.read.kind === "error") {
+      return [TONE.red.fg(this.read.message)];
+    }
+    return [];
+  }
+
+  private body(width: number, height: number) {
+    const rows = [...feedback(this.activity), ...this.statusRows()];
+    if (height > rows.length) {
       rows.push(...this.details(width, height - rows.length));
     }
-    return lines(rows, width);
+    if (!this.statuses.length && !this.busy && height > rows.length) {
+      rows.push(TONE.cyan.fg("r refresh"));
+    }
+    return rows;
+  }
+
+  render(host: string | null, width: number, height: number, unavailable = "") {
+    this.page = 0;
+    const rows = [bold(TONE.cream.fg(titleFor(host, width)))];
+    if (unavailable) {
+      rows.push(TONE.yellow.fg(unavailable));
+    } else if (this.supported === undefined) {
+      rows.push(TONE.cream.fg("checking provider support…"));
+    } else if (!this.supported) {
+      rows.push(TONE.yellow.fg("host does not support provider updates"));
+    } else {
+      rows.push(...this.body(width, height - 1));
+    }
+    return lines(rows.slice(0, Math.max(0, height)), width);
   }
 }

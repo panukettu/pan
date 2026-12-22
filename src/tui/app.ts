@@ -990,6 +990,7 @@ export class TuiApp {
     this.state.syncing = false;
     if (loaded && this.state.connection === "open") {
       this.guard(this.reloadTranscript());
+      this.guard(this.loadProviders());
     }
     this.scheduleRedraw();
   }
@@ -1093,7 +1094,11 @@ export class TuiApp {
   /** A remote host's panchestrator defaults; the cwd stays the TUI's. */
   private async readHostInfo() {
     const host = await this.client.hostInfo();
-    this.providers.supported = host.capabilities.includes("providerUpdates");
+    const supported = host.capabilities.includes("providerUpdates");
+    if (supported !== this.providers.supported) {
+      this.providers.supported = supported;
+      this.guard(this.loadProviders());
+    }
     this.state.filesEnabled = host.capabilities.includes("files");
     this.state.followupsEnabled = host.capabilities.includes("followups");
     if (this.state.remote) {
@@ -2939,9 +2944,7 @@ export class TuiApp {
     const shared: Actions = {
       tab: async () => {
         this.state.settings = switchedTab(panel);
-        if (this.state.settings.tab === "providers") {
-          await this.providerAction("r");
-        }
+        await this.loadProviders();
       },
       up: () => this.pickSetting(panel, -1),
       k: () => this.pickSetting(panel, -1),
@@ -2955,14 +2958,25 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
+  private async loadProviders() {
+    if (this.state.settings?.tab === "providers" && hostReady(this.state)) {
+      this.scheduleRedraw();
+      await this.providers.load(this.client);
+      this.scheduleRedraw();
+    }
+  }
+
   private async providerAction(pressed: string) {
     if (!["r", "return", "kpenter", "linefeed", "u"].includes(pressed)) {
       return this.providers.navigate(pressed);
     }
+    if (pressed === "r" && this.state.connection === "disconnected") {
+      return this.retry();
+    }
     if (!this.blocked()) {
       this.scheduleRedraw();
       await (pressed === "r"
-        ? this.providers.load(this.client)
+        ? this.providers.load(this.client, "refresh")
         : this.providers.update(this.client));
     }
   }
@@ -3401,7 +3415,8 @@ export class TuiApp {
     this.w.scroll.visible = rows > 0 && !panel;
     this.w.timeline.visible = rows > 0 && panel;
     if (providers) {
-      this.w.timeline.content = this.providers.render(settings.host, width, rows);
+      const unavailable = hostReady(this.state) ? "" : blockedNotice(this.state);
+      this.w.timeline.content = this.providers.render(settings.host, width, rows, unavailable);
       return;
     }
     this.drawCachedTranscript(width, rows);
