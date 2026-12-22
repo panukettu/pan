@@ -183,12 +183,18 @@ async function permission(page: Page) {
   const deny = page.getByRole("button", { name: "deny", exact: true });
   await deny.waitFor();
   await input.fill("next");
-  await input.press("Enter");
-  expect(await input.inputValue()).toBe("next");
   await input.press("Shift+Enter");
   expect(await input.inputValue()).toBe("next\n");
+  await input.press("Enter");
+  const queue = page.getByRole("region", { name: "Follow-ups" });
+  await queue.getByText("next", { exact: true }).waitFor();
+  await input.and(page.locator(":placeholder-shown")).waitFor();
+  const reply = page.getByText("codex heard: next", { exact: true });
+  expect(await reply.count()).toBe(0);
   await deny.click();
   await page.getByText("codex heard: PERMIT (deny)").waitFor();
+  await reply.waitFor();
+  await queue.waitFor({ state: "hidden" });
 }
 
 async function restart(page: Page) {

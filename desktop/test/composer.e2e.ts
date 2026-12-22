@@ -585,11 +585,13 @@ test("wrapped attachment labels stay aligned with the editable draft when scroll
     await box.pressSequentially(" done");
     const draft = await box.inputValue();
     expect(draft).toEndWith(".txt] done");
-    const scroll = await box.evaluate((node) => node.scrollTop);
-    expect(scroll).toBeGreaterThan(0);
-    const mirror = page.locator(".draft-mirror");
-    await until(async () => (await mirror.evaluate((node) => node.scrollTop)) === scroll);
-    expect(await mirror.innerText()).toBe(draft);
+    await page.waitForFunction(() => {
+      const input = document.querySelector(".entry textarea")!;
+      const mirror = document.querySelector(".draft-mirror")!;
+      const bottom = input.scrollHeight - input.clientHeight;
+      return bottom > 0 && input.scrollTop === bottom && mirror.scrollTop === input.scrollTop;
+    });
+    expect(await page.locator(".draft-mirror").innerText()).toBe(draft);
   });
 }, 15000);
 
