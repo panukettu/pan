@@ -18,7 +18,7 @@ async function updateAgent(name: string) {
   if (code !== 0) {
     throw new Error(`exit ${code}${versions ? `, ${versions}` : ""}`);
   }
-  out(`${name}: ${versions || "updated"}`);
+  out(`${name}: ${versions || "version unknown"}`);
 }
 
 export async function updateAgents() {

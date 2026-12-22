@@ -1,3 +1,6 @@
+import { addAbortListener } from "node:events";
+import { homedir } from "node:os";
+
 import type { Subprocess } from "bun";
 
 import { headlessEnv } from "../shared/env.ts";
@@ -6,37 +9,52 @@ import { DETACHED, raceTimeout, terminate } from "./proc.ts";
 
 export const PROVIDER_CLIS: readonly ProviderId[] = ["codex", "agy", "claude"];
 const UPDATE_TIMEOUT_MS = 120_000;
+const UPDATE_GRACE_MS = 500;
 
-async function bounded<T>(child: Subprocess, result: Promise<T>, ms: number, message?: string) {
-  try {
-    return await raceTimeout(result, ms, message);
-  } catch (error) {
-    terminate(child, "SIGKILL");
-    throw error;
-  }
+function hostOptions() {
+  return { cwd: homedir(), env: headlessEnv(process.env) };
 }
 
-export async function providerVersion(bin: string) {
+async function readVersion(probe: Subprocess<"ignore", "pipe", "pipe">, host?: AbortSignal) {
+  using _cancel = host && addAbortListener(host, () => terminate(probe, "SIGKILL"));
+  const output = Promise.all([
+    probe.exited,
+    new Response(probe.stdout).text(),
+    new Response(probe.stderr).text(),
+  ]);
   try {
-    const probe = Bun.spawn([bin, "--version"], {
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: DETACHED,
-      killSignal: "SIGKILL",
-      maxBuffer: 64 * 1024,
-    });
-    const output = Promise.all([
-      probe.exited,
-      new Response(probe.stdout).text(),
-      new Response(probe.stderr).text(),
-    ]);
-    const [code, stdout, stderr] = await bounded(probe, output, 5000);
+    const [code, stdout, stderr] = await raceTimeout(output, 5000);
     if (code !== 0) {
       return null;
     }
     return /\d+(?:\.\d+)+(?:[-+][\w.-]+)?/u.exec(`${stdout}\n${stderr}`)?.[0] ?? null;
   } catch {
+    terminate(probe, "SIGKILL");
+    await probe.exited;
     return null;
   }
+}
+
+export async function providerVersion(bin: string, host?: AbortSignal) {
+  try {
+    host?.throwIfAborted();
+    const probe = Bun.spawn([bin, "--version"], {
+      ...(host ? hostOptions() : {}),
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: DETACHED,
+      killSignal: "SIGKILL",
+      maxBuffer: 64 * 1024,
+    });
+    return await readVersion(probe, host);
+  } catch {
+    return null;
+  }
+}
+
+function updateError(provider: ProviderId, reason: string) {
+  return new Error(
+    `${provider} update ${reason}. Run \`${provider} update\` in a terminal on that host.`,
+  );
 }
 
 function spawnUpdate(provider: ProviderId) {
@@ -46,24 +64,38 @@ function spawnUpdate(provider: ProviderId) {
   }
   try {
     return Bun.spawn([bin, "update"], {
-      env: headlessEnv(process.env, { CI: "1" }),
+      ...hostOptions(),
       stdio: ["ignore", "ignore", "ignore"],
       detached: DETACHED,
     });
   } catch {
-    throw new Error(`${provider} update failed to start`);
+    throw updateError(provider, "failed to start");
   }
 }
 
-export async function updateOnHost(provider: ProviderId) {
+async function stopUpdate(child: Subprocess) {
+  terminate(child, "SIGTERM");
+  await Bun.sleep(UPDATE_GRACE_MS);
+  terminate(child, "SIGKILL");
+  await child.exited;
+}
+
+export async function updateOnHost(provider: ProviderId, shutdown: AbortSignal) {
   const child = spawnUpdate(provider);
-  const code = await bounded(
-    child,
-    child.exited,
-    UPDATE_TIMEOUT_MS,
-    `${provider} update timed out`,
-  );
+  const stop = AbortSignal.any([shutdown, AbortSignal.timeout(UPDATE_TIMEOUT_MS)]);
+  let stopping: Promise<void> | undefined;
+  using _cancel = addAbortListener(stop, () => {
+    stopping = stopUpdate(child);
+  });
+  const code = await child.exited;
+  if (stop.aborted) {
+    await stopping;
+    if (shutdown.aborted) {
+      throw new Error("pan is shutting down");
+    }
+    throw updateError(provider, "timed out");
+  }
   if (code !== 0) {
-    throw new Error(`${provider} update failed (exit ${code})`);
+    throw updateError(provider, `failed (exit ${code})`);
   }
 }

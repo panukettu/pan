@@ -42,7 +42,7 @@ test("pan update agents skips missing CLIs and treats unavailable versions as op
   expect(run.code).toBe(0);
   expect(await Bun.file(path.join(home, "updates")).text()).toBe("agy\nclaude\n");
   expect(run.stdout).toContain("codex: skipped");
-  expect(run.stdout).toContain("agy: updated");
+  expect(run.stdout).toContain("agy: version unknown");
   expect(run.stdout).toContain("claude: 2.0.0 → 2.0.1");
 });
 

@@ -767,7 +767,8 @@ export class Pan implements PanClient {
   private readonly shells = new Map<string, ActiveShell>();
   private readonly board: UsageBoard;
   private readonly modelCatalog: ModelCatalog;
-  private readonly updatingProviders = new Set<ProviderId>();
+  private readonly providerShutdown = new AbortController();
+  private readonly updatingProviders = new Map<ProviderId, Promise<ProviderStatus>>();
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
   private readonly classifier: Classifier | null;
@@ -1597,8 +1598,9 @@ export class Pan implements PanClient {
   }
 
   private async readProvider(provider: ProviderId): Promise<ProviderStatus> {
+    this.refuseDisposed();
     const bin = Bun.which(provider);
-    const version = bin ? await providerVersion(bin) : null;
+    const version = bin ? await providerVersion(bin, this.providerShutdown.signal) : null;
     const profiles = this.config.profiles
       .filter((profile) => profile.provider === provider)
       .map(({ id }) => ({ id, models: this.modelCatalog.get(id) }));
@@ -1618,13 +1620,18 @@ export class Pan implements PanClient {
     if (this.updatingProviders.has(provider)) {
       throw new Error(`${provider} update already running`);
     }
-    this.updatingProviders.add(provider);
+    const update = this.runProviderUpdate(provider);
+    this.updatingProviders.set(provider, update);
     try {
-      await updateOnHost(provider);
-      return await this.readProvider(provider);
+      return await update;
     } finally {
       this.updatingProviders.delete(provider);
     }
+  }
+
+  private async runProviderUpdate(provider: ProviderId) {
+    await updateOnHost(provider, this.providerShutdown.signal);
+    return this.readProvider(provider);
   }
 
   async profiles() {
@@ -1780,7 +1787,8 @@ export class Pan implements PanClient {
     this.disposed = true;
     closeQueues(this.live.values());
     this.reviews.cancel();
-    await this.stopShells();
+    this.providerShutdown.abort();
+    await Promise.all([this.stopShells(), Promise.allSettled(this.updatingProviders.values())]);
     this.notifier.dispose();
     await Promise.allSettled([this.awake.disable(), this.web.dispose(), this.relays.dispose()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));

@@ -60,7 +60,11 @@ function parameters(method: string, params: unknown): unknown[] {
   if (method === "updateProvider" && args.length !== 1) {
     throw new Error("expected one provider");
   }
-  if (method === "providerStatus" && args.length !== 0) {
+  if (
+    method === "providerStatus" &&
+    params !== undefined &&
+    (!Array.isArray(params) || args.length !== 0)
+  ) {
     throw new Error("providerStatus takes no arguments");
   }
   return args;
