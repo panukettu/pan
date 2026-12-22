@@ -474,15 +474,16 @@ describe("pan CLI", () => {
     expect(schema.properties.instructions.properties.ask).not.toHaveProperty("minLength");
   });
 
-  test("`config` includes handyman defaults and matches the schema's coordinator instructions", async () => {
+  test("`config` includes handyman defaults and matches all instruction defaults in the schema", async () => {
     const shown = await cli(["config"]);
     expect(shown.code).toBe(0);
     const parsed = JSON.parse(shown.stdout);
     expect(parsed.handyman).toEqual({ profile: "claude", model: "claude-sonnet-5-5" });
     const schema = await Bun.file(SCHEMA).json();
     expect(schema.properties).toHaveProperty("handyman");
-    expect(parsed.instructions.orchestrator).toBe(
-      schema.properties.instructions.properties.orchestrator.default,
+    const instructions = schema.properties.instructions.properties;
+    expect(parsed.instructions).toEqual(
+      Object.fromEntries(Object.keys(instructions).map((key) => [key, instructions[key].default])),
     );
   });
 

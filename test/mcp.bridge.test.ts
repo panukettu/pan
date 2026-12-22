@@ -10,13 +10,14 @@ const home = tempHome();
 const { world, drivers } = fakeDrivers();
 const daemonToken = "bridge-test-token";
 let port = 0;
+const config = testConfig(home);
 const pan = new Pan({
-  config: testConfig(home),
+  config,
   drivers,
   bridge: (sessionToken) => ({
     url: `http://127.0.0.1:${port}/mcp`,
     headers: { authorization: `Bearer ${daemonToken}`, "x-pan-session": sessionToken },
-    instructions: "use pan",
+    instructions: config.instructions.bridge,
   }),
 });
 const server = serve(pan, 0, { token: daemonToken, mcp: mcpHttpHandler(pan) });
@@ -64,6 +65,8 @@ describe("MCP Streamable HTTP bridge", () => {
     const id = started.sessions[0]?.id ?? "";
     const bridge = world.opened.at(-1)?.bridge;
     expect(bridge?.url).toBe(`http://127.0.0.1:${port}/mcp`);
+    expect(world.opened.at(-1)?.systemPrompt).toContain("web_search");
+    expect(world.opened.at(-1)?.systemPrompt).toContain("web_reader");
 
     expect((await mcpPost({}, { id: 1, method: "ping" })).status).toBe(401);
     expect(

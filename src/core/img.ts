@@ -47,12 +47,12 @@ export function imageFileName(model: string, prompt: string, ext: string) {
   return `${base}.${ext}`;
 }
 
-export function agyImagePrompt(prompt: string, target: string, aspectRatio?: string) {
+export function agyImagePrompt(instructions: string, spec: AgyImageTarget, aspectRatio?: string) {
   return [
-    "Generate one image now using the `image-generator` subagent (Nano Banana). Do not write a plan or ask clarifying questions.",
-    `Brief: ${prompt}`,
+    instructions,
+    `Brief: ${spec.prompt}`,
     ...(aspectRatio ? [`Aspect ratio: ${aspectRatio}`] : []),
-    `When \`image-generator\` finishes, copy the saved image file to \`${target}\` (keeping its own extension if not PNG) and reply with only the final file path.`,
+    `Copy the saved image to \`${spec.target}\` (keeping its own extension if not PNG) and reply with only the final file path.`,
   ].join("\n");
 }
 

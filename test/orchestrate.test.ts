@@ -814,6 +814,7 @@ describe("panchestrator core and MCP", () => {
       worktreeCleanup: "keep",
       panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     });
+    config.instructions.worker = "Report verification results.";
     await pan.orchestrate({ cwd: repo, text: "FAST boss" });
     const orchToken = tokenOf(world);
     expect(world.opened[0]?.systemPrompt).toEndWith(config.instructions.orchestratorWorktree);
@@ -827,6 +828,7 @@ describe("panchestrator core and MCP", () => {
     expect(ro.isError).toBe(false);
     expect(ro.text).toContain(`(${repo})`);
     expect(world.opened.at(-1)?.readOnly).toBe(true);
+    expect(world.opened.at(-1)?.systemPrompt).toBe(config.instructions.worker);
 
     // worktree: "none" runs directly in cwd without readOnly
     const direct = await callTool(handle, orchToken, "start_sessions", {
@@ -837,7 +839,7 @@ describe("panchestrator core and MCP", () => {
     expect(direct.isError).toBe(false);
     expect(direct.text).toContain(`(${repo})`);
     expect(world.opened.at(-1)?.readOnly).toBe(false);
-    expect(world.opened.at(-1)?.systemPrompt).toBe("use pan");
+    expect(world.opened.at(-1)?.systemPrompt).toBe(`use pan\n\n${config.instructions.worker}`);
 
     // Invalid worktree mode is rejected
     const badWt = await callTool(handle, orchToken, "start_sessions", {
@@ -905,6 +907,7 @@ describe("panchestrator core and MCP", () => {
     await pan.send({ ids: [roId], text: "FAST followup" });
     expect(world.opened.at(-1)?.readOnly).toBe(true);
     expect(world.opened.at(-1)?.bridge).toBeNull();
+    expect(world.opened.at(-1)?.systemPrompt).toBe(pan.config.instructions.worker);
     await pan.release(roId);
 
     // Kept /ask resumes writable

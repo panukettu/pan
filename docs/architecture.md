@@ -119,11 +119,13 @@ Codex questions arrive either as blocking `item/tool/requestUserInput` server re
 | auto | `--permission-mode auto`                   | `on-request` + workspace-write        | `auto` mode                             |
 | full | `--dangerously-skip-permissions`           | `never` + danger-full-access          | `auto` + pan grants tool permissions    |
 
-Asks and consults run with full permissions and no MCP bridge. They are hidden from listings, and only their prompts and usage reach the event stream. Pan sends `instructions.ask` as system instructions for the initial answer only. The default asks agents to avoid edits. An empty string omits the instructions. The user turn carries the question and any files, or the consult introduction, transcript and question. With `context: false`, a consult sends only the question as the user turn.
+Asks and consults run with full permissions and no MCP bridge. They are hidden from listings, and only their prompts and usage reach the event stream. Pan sends `instructions.ask` as system instructions for the initial answer only. The default instructions allow temporary files under `/tmp` and prohibit all other state changes. An empty string omits the instructions. The user turn carries the question and any files, or the consult introduction, transcript and question. With `context: false`, a consult sends only the question as the user turn.
 
 Consults and CLI asks aren't saved by the provider (claude `--no-session-persistence`, codex ephemeral threads; agy saves every conversation). The TUI's `/ask` passes `keep`, so the provider saves the session (still unlisted) until `keep(id)` lists it or `discard(id)` deletes it; a session open in its CLI isn't deleted. Resuming a kept ask uses the ordinary session instructions.
 
 ## System instructions
+
+Pan adds `instructions.worker` to child sessions on start, handoff, and resume. Workers with the MCP bridge receive the bridge guidance first. Read-only workers receive worker guidance without the bridge. Either instruction can be disabled independently with an empty string.
 
 `OpenOptions.systemPrompt` carries instructions for one provider open. `OpenOptions.bridge` carries only the MCP endpoint and headers. Claude receives the system instructions via `--append-system-prompt` and Codex via `developerInstructions` on `thread/start` and `thread/resume`. When ACP `initialize` advertises `agentCapabilities._meta.antigravity.systemPrompt.append` as `true`, Agy receives the text in `_meta.antigravity.systemPrompt.append` on `session/new` and `session/resume`. Otherwise Pan appends a `<pan-bridge>` note to the first non-slash turn after each open or resume and hides it from live display, history, and preview titles.
 

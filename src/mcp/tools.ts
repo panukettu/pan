@@ -410,7 +410,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "ask_agents",
     description:
-      "Ask other coding agents (Claude Code, Codex, Antigravity…) for their opinion. They run in your working folder with full permissions. By default they see your conversation and receive system instructions to avoid changes (`instructions.ask`). Returns each agent's answer. Use this tool or start_sessions for reviews so pan can track the sessions as yours. Never run the claude, codex or agy CLIs yourself.",
+      "Ask other coding agents (Claude Code, Codex, Antigravity…) for their opinion. They run in your working folder with full permissions. By default they see your conversation and receive instructions to avoid changes except for temporary files under /tmp (`instructions.ask`). Returns each agent's answer. Use this tool or start_sessions for reviews so pan can track the sessions as yours. Never run the claude, codex or agy CLIs yourself.",
     inputSchema: {
       type: "object",
       properties: {

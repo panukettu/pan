@@ -472,9 +472,8 @@ async function answerOf(live: LiveSession, input: Input, signal?: AbortSignal) {
   return { ok: !error, text: error ? `${text}\n\n[error: ${error}]`.trim() : text };
 }
 
-async function runAgyImg(live: LiveSession, spec: AgyImageTarget, aspectRatio?: string) {
+async function runAgyImg(live: LiveSession, spec: AgyImageTarget, text: string) {
   const startedAt = Date.now();
-  const text = agyImagePrompt(spec.prompt, spec.target, aspectRatio);
   const reply = await answerOf(live, { text }, AbortSignal.timeout(IMG_TIMEOUT_MS));
   if (!reply.ok) {
     return { model: spec.model, path: null, error: reply.text || "agy image turn failed" };
@@ -1304,7 +1303,8 @@ export class Pan implements PanClient {
       return null;
     }
     try {
-      const summary = await this.runHandyman(handoffCompactPrompt(omitted), tmpdir());
+      const prompt = handoffCompactPrompt(this.config.instructions, omitted);
+      const summary = await this.runHandyman(prompt, tmpdir());
       return summary || null;
     } catch (error) {
       process.stderr.write(
@@ -2099,7 +2099,9 @@ export class Pan implements PanClient {
   private providerOptions(token: string, spec: OpenSpec): OpenOptions {
     const { cwd, profile, resume, permissions, readOnly, model } = spec;
     const mcp = this.sessionBridge(token, spec);
-    const systemPrompt = mcp ? this.bridgeInstructions(mcp.instructions, spec) : spec.systemPrompt;
+    const systemPrompt = [mcp?.instructions, this.sessionInstructions(spec)]
+      .filter(Boolean)
+      .join("\n\n");
     return {
       cwd,
       profile,
@@ -2119,17 +2121,16 @@ export class Pan implements PanClient {
     return spec.ephemeral || spec.readOnly ? null : this.bridge?.(token);
   }
 
-  private bridgeInstructions(instructions: string, spec: OpenSpec) {
+  private sessionInstructions(spec: OpenSpec) {
     if (!spec.orchestrator) {
-      return instructions;
+      return spec.parentId ? this.config.instructions.worker : spec.systemPrompt;
     }
     const policy = spec.policy ?? defaultOrchestratorPolicy(this.config);
-    const coordinator = orchestratorInstructions(this.config.instructions, {
+    return orchestratorInstructions(this.config.instructions, {
       maxAgents: policy.maxAgents,
       profiles: policy.allowedProfiles ?? this.config.profiles.map((p) => p.id),
       worktree: policy.worktree,
     });
-    return [instructions, coordinator].filter(Boolean).join("\n\n");
   }
 
   private async attach(live: LiveSession, spec: OpenSpec) {
@@ -2489,7 +2490,12 @@ export class Pan implements PanClient {
     try {
       await mkdir(dir, { recursive: true });
       live = await this.openAgyImg(profile, dir);
-      return await runAgyImg(live, spec, req.aspectRatio ?? this.config.img.aspectRatio);
+      const text = agyImagePrompt(
+        this.config.instructions.image,
+        spec,
+        req.aspectRatio ?? this.config.img.aspectRatio,
+      );
+      return await runAgyImg(live, spec, text);
     } catch (error) {
       return { model: profile.id, path: null, error: errorText(error) };
     } finally {

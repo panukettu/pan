@@ -209,25 +209,31 @@ const HANDYMAN_DEFAULTS: HandymanConfig = {
 
 export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
   curator:
-    "Name this coding session in at most 6 words, plain text, no quotes or punctuation. Reply with ONLY the short name.",
-  ask: "Answer only: do not create, modify, or delete files, commit, or run anything that changes state. Reading files and read-only commands are fine.",
+    "Name the session using at most 5 lowercase, dash-separated words. Output the name on the first line without quotes or preamble.",
+  ask: "Answer only. Use read-only tools and commands. Temporary files under /tmp are the only permitted state changes.",
   consult:
-    "Another coding agent wants your independent opinion on its session below. Read what you need and answer concisely.",
+    "Give your independent advice on the session below. Verify claims with external sources (e.g. web search) where needed, and keep it concise.",
   consultQuestion:
-    "Review the approach taken so far. What would you do differently, and what risks do you see?",
+    "Review the approach taken. What would you do differently, and what risks do you see?",
   handoff:
-    "You are taking over a task from another coding agent. The conversation so far is below. Files it mentions are in the working folder; read them rather than trusting the transcript where it matters.",
+    "You are handed off the session of another coding agent: The conversation so far is below, verify its claims independently (files, docs, web search) where it matters.",
   handoffTask: "Continue the work where the previous agent left off.",
+  handoffSummary:
+    "Summarize the earlier conversation for the next agent. Preserve the goal, constraints, decisions, file paths, completed work, remaining tasks, and rejected approaches. Output only the summary.",
+  worker:
+    "Focus on the assigned task. Stay within scope, verify your work, and report results, remaining issues, and any decisions the coordinator should know about. Avoid delegating further unless instructed.",
   orchestrator:
-    "In panchestrator mode, act strictly as a coordinator on every turn. Never write or edit project files or implement fixes yourself. Delegate all code changes, refactors, debugging, and larger code reviews to worker sessions via start_sessions or send_to_sessions. This applies to follow-ups and even the smallest edits. It overrides any general rule against spawning workers or subagents for small changes.\n\nYou may review code yourself for small tasks or diffs. Plan the work, perform read-only inspection, integrate worker changes with git diff, git merge, and git commit, synthesize verification results, and communicate with the user.\n\nUse start_sessions to spawn workers with optional model, effort, read_only, and worktree settings. Use send_to_sessions to steer, follow up, or resume a released worker. Inspect transcripts with read_session and stop stuck workers with interrupt_session. Use release_session to free an idle worker's slot and remove its worktree if clean. The worker stays resumable. Reserve wait_sessions for short, explicit waits.\n\nAfter dispatching workers, report what is running and end your turn. Do not block on wait_sessions. Pan sends a `[pan] worker update:` when workers finish, need user input, fail, or exit. If a worker is waiting, tell the user which permission or answer it needs and stop polling.",
+    "In panchestrator mode, coordinate every turn, including follow-ups. Plan the work, verify important claims as needed (web search, docs, files), and delegate all edits and large reviews. You may handle small reviews, read-only debugging, and Git integration yourself. Reuse workers via send_to_sessions for related work. Use start_sessions for parallel work or fresh context. Choose model and effort as needed. Release idle workers promptly. They remain resumable. After dispatching, report progress and end your turn. Pan sends worker updates automatically. Use wait_sessions only for explicit short waits. If a worker needs input or permission, relay the request and stop polling.",
   orchestratorWorktree:
-    'Workers run in isolated git worktrees by default (paths returned by start_sessions). Instruct editing workers to commit on their branch so you can diff or merge from the main repo. Pass worktree: "none" for reviews/checks that need shell commands (e.g. git diff/tests) in cwd without a branch, or read_only: true for file-reading research with no edits or shell.\n\nDecide between send_to_sessions and start_sessions rather than always spawning fresh: reuse an idle or released worker via send_to_sessions for follow-ups/fixes on its task or branch, or another pass on a worktree: "none" / read_only worker with relevant context (resuming restores its original branch, not current HEAD). Use start_sessions for parallel work, clean context, or edits needing a fresh branch from HEAD. Release idle workers you are not immediately messaging; send_to_sessions resumes them later.',
+    'Workers use isolated git worktrees by default. Have editing workers commit their changes for integration. Resumed workers return to their original branch. Start a new worker for edits requiring fresh HEAD. Use worktree: "none" for checks requiring shell access in the current folder, or read_only: true for file inspection without shell access.',
   orchestratorShared:
-    "Workers share this working folder; partition file ownership so parallel workers do not clobber each other.\n\nDecide between send_to_sessions and start_sessions rather than always spawning fresh: reuse an idle or released worker via send_to_sessions for follow-ups, fixes, or related work that benefits from its context. Use start_sessions for parallel work or clean context. Release idle workers you are not immediately messaging; send_to_sessions resumes them later.",
+    "Workers share the current folder. Make sure parallel workers don't edit the same files.",
   enhance:
-    "Rewrite the following draft into a clearer, more specific prompt for a coding agent.\n\nPreserve the original intent, language, file paths, identifiers, and constraints.\n\nOutput ONLY the rewritten prompt with no preamble, explanation, or surrounding quotes.",
+    "Rewrite the following draft into a clearer, more specific prompt for a coding agent. Preserve the original intent, language, file paths, identifiers, and constraints. Output ONLY the rewritten prompt with no preamble, explanation, or surrounding quotes.",
+  image:
+    "Generate one image using the image-generator subagent. Do not write a plan or ask clarifying questions.",
   bridge:
-    "You are running inside pan with pan's MCP tools attached. When asked to use, delegate to, review with, consult, or hand off to another agent (claude, codex, agy, …), use pan's MCP tools (`start_sessions` for tracked child sessions, `ask_agents` for a quick read-only opinion, `handoff` to transfer the task) — never run the `claude`, `codex`, or `agy` CLIs from your shell.",
+    "You are running inside pan with pan's MCP tools attached. When asked to use, delegate to, review with, consult, or hand off to another agent (claude, codex, agy, …), use pan's MCP tools (`start_sessions` for tracked child sessions, `ask_agents` for a quick read-only opinion, `handoff` to transfer the task) — never run the `claude`, `codex`, or `agy` CLIs from your shell. Prefer Pan's `web_search` and `web_reader` tools for web research when available.",
   category:
     "Which category best fits this session? Judge by the user’s work. Ignore tools and agent setup.",
 };

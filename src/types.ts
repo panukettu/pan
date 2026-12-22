@@ -1008,6 +1008,10 @@ export interface InstructionsConfig {
   handoff: string;
   /** the `handoff` task when none is given */
   handoffTask: string;
+  /** how the handyman summarizes older turns that exceed handoffChars */
+  handoffSummary: string;
+  /** system instructions for child sessions, including read-only workers */
+  worker: string;
   /** coordinator instructions added to the system prompt on start, handoff, and resume */
   orchestrator: string;
   /** added to `orchestrator` when workers run in worktrees */
@@ -1018,7 +1022,9 @@ export interface InstructionsConfig {
   enhance: string;
   /** the question curate's classifier answers, choosing among the categories (or none) for a session */
   category: string;
-  /** MCP tool guidance. An empty string leaves any coordinator instructions in place. */
+  /** how Agy generates an image before Pan adds the brief and output path */
+  image: string;
+  /** MCP tool guidance. An empty string leaves coordinator and worker instructions in place. */
   bridge: string;
 }
 

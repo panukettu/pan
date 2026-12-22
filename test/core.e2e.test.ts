@@ -338,6 +338,7 @@ describe("pan core over the websocket API", () => {
 
   test("handoff from a child session keeps the source's parent", async () => {
     const parent = await startOne("plan it");
+    expect(world.opened.at(-1)?.systemPrompt).toBe("use pan");
     const child = await client.start({
       agents: [{ profile: "codex" }],
       cwd: "/work",
@@ -347,6 +348,7 @@ describe("pan core over the websocket API", () => {
     const childId = child.sessions[0]?.id ?? "";
     const target = await client.handoff({ from: childId, to: "agy", instruction: "go on" });
     expect(target.parentId).toBe(parent);
+    expect(world.opened.at(-1)?.systemPrompt).toBe(`use pan\n\n${config.instructions.worker}`);
   });
 
   test("handoff defaults to 192k chars, skips handyman when fitting, summarizes omitted overflow via handyman, and falls back on handyman failure", async () => {
@@ -428,8 +430,9 @@ describe("pan core over the websocket API", () => {
         { id: "a2", kind: "assistant", text: "RECENT REPLY: updated refresh.ts", at: 4 },
       ],
     });
+    const instructions = { ...INSTRUCTIONS_DEFAULTS, handoffSummary: "Summarize past decisions." };
     const core = new Pan({
-      config: testConfig(home, { handoffChars: 200 }),
+      config: testConfig(home, { handoffChars: 200, instructions }),
       drivers: fakes.drivers,
     });
     try {
@@ -443,7 +446,7 @@ describe("pan core over the websocket API", () => {
       // Overflows handoffChars -> handyman summarizes omitted older prefix, recent tail stays verbatim
       await core.handoff({ from: "codex:long", to: "agy", instruction: "FAST continue" });
       expect(handymanPrompts).toHaveLength(1);
-      expect(handymanPrompts[0]).toContain("Summarize ONLY");
+      expect(handymanPrompts[0]).toStartWith(instructions.handoffSummary);
       expect(handymanPrompts[0]).toContain("ORIGINAL GOAL: migrate auth to OAuth2");
       expect(handymanPrompts[0]).not.toContain("RECENT TURN: fix token refresh edge case");
       expect(fakes.world.opened.find((o) => o.ephemeral)?.cwd).toBe(tmpdir());
@@ -488,7 +491,7 @@ describe("pan core over the websocket API", () => {
       ["codex", true],
       ["agy", true],
     ]);
-    expect(results[0]?.text).toContain("codex heard: Another coding agent wants");
+    expect(results[0]?.text).toContain("codex heard: Give your independent advice");
     const asks = world.opened.slice(-2);
     expect(
       asks.every(
@@ -1220,6 +1223,7 @@ describe("pan core over the websocket API", () => {
     };
     const agyConfig = {
       ...testConfig(home),
+      instructions: { ...INSTRUCTIONS_DEFAULTS, image: "Use a watercolor style." },
       img: { provider: "agy" as const, model: "x", dir: outDir, aspectRatio: "16:9" },
     };
     const core = new Pan({ config: agyConfig, drivers: fakes.drivers });
@@ -1237,7 +1241,8 @@ describe("pan core over the websocket API", () => {
         bridge: null,
         cwd: outDir,
       });
-      expect(prompts[0]).toContain("image-generator");
+      expect(prompts[0]).toStartWith(agyConfig.instructions.image);
+      expect(prompts[0]).toContain("Brief: red boat");
       expect(prompts[0]).toContain("16:9");
       expect([...fakes.world.alive]).toEqual([]);
       expect(await core.sessions()).toEqual([]);

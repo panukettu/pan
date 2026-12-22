@@ -198,7 +198,7 @@ const result = await client.start({
     "model": "claude-sonnet-5-5"
   },
   "instructions": {
-    "curator": "Name this coding session in at most 6 words, plain text, no quotes or punctuation. Reply with ONLY the short name."
+    "curator": "Name the session using at most 5 lowercase, dash-separated words. Output the name on the first line without quotes or preamble."
   },
   "profiles": [
     { "id": "claude-pk", "provider": "claude", "config": "~/.claude-pk" },
@@ -231,13 +231,15 @@ const result = await client.start({
 - `handyman`: utility model defaults (`profile`, optional `model`, optional `effort`; default `{ "profile": "claude", "model": "claude-sonnet-5-5" }`) used ephemerally by `curate`, `enhance`, and handoff overflow summaries. Choosing the profile’s default model in either settings panel stores `"model": null`. Omitting `model` restores the built-in Claude model.
 - `instructions`: the static prompt text pan sends to agents; pan adds the dynamic parts (context, limits, the question) around it. Every key defaults as in `schemas/config.schema.json`.
   - `curator` sets how the handyman names sessions from metadata and up to 4000 characters of recent user messages. The first line becomes the name. At levels 1 and 2, the handyman can propose a new label on a final `category: NAME` line when no existing category fits.
-  - `ask` supplies system instructions for the initial answer to `ask` or `consult`, including `ask_agents`. Pan omits them on resume after `keep(id)`. These agents have full permissions. The default instructions ask them to avoid changes. Set `ask` to `""` to omit that guidance.
+  - `ask` supplies system instructions for the initial answer to `ask` or `consult`, including `ask_agents`. Pan omits them on resume after `keep(id)`. These agents have full permissions. The default instructions allow temporary files under `/tmp` and prohibit all other state changes. Set `ask` to `""` to omit that guidance.
   - `consult` opens the user turn before the source transcript. `consultQuestion` supplies the default question. With `context: false`, the user turn contains only the supplied question.
-  - `handoff`, `handoffTask`: opens a handoff prompt; the task used when none is given.
-  - `orchestrator`, `orchestratorWorktree`, `orchestratorShared` define the coordinator role and worker guidance that Pan adds to the system prompt alongside `instructions.bridge` on start, handoff, and resume. By default the coordinator may review small tasks or diffs and delegates all edits, debugging, and larger reviews to workers.
+  - `handoff` introduces the previous conversation. `handoffTask` supplies the task when none is given. `handoffSummary` tells the handyman how to summarize older turns that exceed `handoffChars`.
+  - `worker` gives child sessions instructions on start, handoff, and resume. This includes read-only workers without the MCP bridge. Set it to `""` to omit worker guidance.
+  - `orchestrator`, `orchestratorWorktree`, `orchestratorShared` define the coordinator role and worker guidance that Pan adds to the system prompt alongside `instructions.bridge` on start, handoff, and resume. By default the coordinator delegates all edits and large reviews to workers. It can handle small reviews, read-only debugging, and Git integration itself.
   - `enhance`: how `enhance` rewrites a draft.
   - `category` sets the classifier’s question. Curator adds the selected level’s guidance. At levels 1 and 2, the classifier’s choice of an existing label takes precedence over a new proposal.
-  - `bridge` supplies general MCP tool guidance for bridged sessions. An empty string disables this guidance while retaining coordinator instructions.
+  - `image` tells Agy how to generate images. Pan adds the brief, optional aspect ratio, and output path. OpenRouter receives the original prompt directly.
+  - `bridge` guides bridged sessions on delegation and web research. By default it asks agents to prefer Pan's `web_search` and `web_reader` when available. An empty string disables this guidance while retaining coordinator and worker instructions.
 - Claude `config`: sets a Claude profile's Claude Code config directory (login, settings, sessions), passed as `CLAUDE_CONFIG_DIR` unless it matches the default (`$CLAUDE_CONFIG_DIR` or `~/.claude`). Without it, a profile with `ANTHROPIC_BASE_URL` gets `~/.pan/profiles/<id>`, and any other uses the default. pan lists sessions from every Claude profile's dir under the first profile using that dir; each dir is an account with its own usage row (the default dir's row is `claude`).
 
 Pan sends system instructions through Claude's and Agy's system prompts or Codex's developer instructions. Agy hosts without system prompt support receive a hidden `<pan-bridge>` note on the first non-slash turn after opening or resuming.
