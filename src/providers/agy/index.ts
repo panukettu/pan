@@ -3,7 +3,14 @@ import type { ListSessionsResponse } from "@agentclientprotocol/sdk";
 import { profileEnv } from "../../core/config.ts";
 import { run } from "../../core/proc.ts";
 import { stripBridgePreview } from "../../shared/bridge.ts";
-import type { Driver, NativeSession, Profile, UsageReport, UsageWindow } from "../../types.ts";
+import type {
+  Driver,
+  NativeListMode,
+  NativeSession,
+  Profile,
+  UsageReport,
+  UsageWindow,
+} from "../../types.ts";
 import { AGY_SUMMARIES, listSummaries, runningConversations } from "./busy.ts";
 import { AgyHistory } from "./history.ts";
 import { type AcpHost, AgyHost } from "./host.ts";
@@ -119,6 +126,11 @@ function appHost(options: AgyDriverOptions, profile: Profile) {
   return options.host ? options.host(env) : AgyHost.forApp(env);
 }
 
+async function listConversations(host: AcpHost, summaries?: string, mode?: NativeListMode) {
+  const saved = listSummaries(summaries);
+  return saved ?? (mode === "storeOnly" ? [] : listSessions(host, runningConversations(summaries)));
+}
+
 export function agyDriver(options: AgyDriverOptions = {}): Driver {
   const makeHost = options.host ?? ((env) => new AgyHost(env));
   const hosts = new Map<string, AcpHost>();
@@ -132,9 +144,7 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
   const history = new AgyHistory(defaultHost);
   return {
     provider: "agy",
-    list: async () =>
-      listSummaries(options.summaries) ??
-      listSessions(defaultHost, runningConversations(options.summaries)),
+    list: async (mode) => listConversations(defaultHost, options.summaries, mode),
     history: async (nativeId, cwd) => history.read(nativeId, cwd),
     search: async (search) =>
       Promise.resolve(searchSummaries(options.summaries ?? AGY_SUMMARIES, search)),

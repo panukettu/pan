@@ -2,6 +2,7 @@ import { profileEnv } from "../../core/config.ts";
 import type {
   Driver,
   Item,
+  NativeListMode,
   NativeSearch,
   NativeSession,
   Profile,
@@ -189,14 +190,16 @@ class CodexHosts {
     return host;
   }
 
-  private async listHome(home: string, profile: Profile) {
-    const threads = listStoredThreads(home) ?? (await listThreads(this.hostFor(profile)));
+  private async listHome(home: string, profile: Profile, mode: NativeListMode) {
+    const threads =
+      listStoredThreads(home) ??
+      (mode === "storeOnly" ? [] : await listThreads(this.hostFor(profile)));
     return { threads, profile };
   }
 
-  async list() {
+  async list(mode: NativeListMode = "withFallback") {
     const lists = await Promise.allSettled(
-      [...this.homes].map(async ([home, profile]) => this.listHome(home, profile)),
+      [...this.homes].map(async ([home, profile]) => this.listHome(home, profile, mode)),
     );
     this.owners.clear();
     return lists.flatMap((list) => {
@@ -238,7 +241,7 @@ export function codexDriver(options: CodexDriverOptions = {}): ProfileDriver {
   const cachedUsage = new Map<string, UsageReport>();
   return {
     provider: "codex",
-    list: async () => hosts.list(),
+    list: async (mode) => hosts.list(mode),
     history: async (nativeId, _cwd, profile) => hosts.history(nativeId, profile),
     search: async (search) => hosts.search(search),
     open: async (opts, sink) => {

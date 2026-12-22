@@ -14,6 +14,7 @@ import { serve } from "../src/server/server.ts";
 import { locateHit } from "../src/shared/transcript-search.ts";
 import type { Item, SessionInfo, TranscriptHit } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { fakeCli } from "./fakes/harness.ts";
 
 const CLAUDE_AT = Date.parse("2026-12-03T10:00:00.000Z");
 const CODEX_AT = Date.parse("2026-12-02T10:00:00.000Z");
@@ -181,6 +182,46 @@ test("one search reads Claude, Codex and Agy stores without starting their CLIs"
   expect(hits[3]).toMatchObject({ title: "Flag audit", at: CODEX_AT, cwd: "/work/api" });
   expect(hits[5]?.excerpt).toBe("Se luetaan käynnistyksessä — the kettle flag lives in boot.ts.");
   await pan.dispose();
+});
+
+test("missing indexes start provider CLIs only for normal listing, never for transcript search", async () => {
+  const codex = fakeCli("codex");
+  const agy = fakeCli("agy");
+  const codexPid = path.join(codex.root, "pid");
+  const agyPid = path.join(agy.root, "pid");
+  const pan = new Pan({
+    config: testConfig(tempHome()),
+    drivers: {
+      claude: claudeDriver([claudeStore()]),
+      codex: codexDriver({
+        codexHome: codex.root,
+        profiles: [
+          { id: "codex", provider: "codex", env: { FAKE_PID_FILE: codexPid, FAKE_INIT: "fail" } },
+        ],
+      }),
+      agy: agyDriver({
+        summaries: path.join(agy.root, "missing.db"),
+        profile: { id: "agy", provider: "agy", env: { FAKE_PID_FILE: agyPid, FAKE_INIT: "fail" } },
+      }),
+    },
+  });
+  try {
+    const hits = await pan.searchTranscripts({ query: "kettle flag" });
+    expect(hits.map(matched)).toEqual(["Kettle Flag", "kettle flag", "kettle flag"]);
+    expect([await Bun.file(codexPid).exists(), await Bun.file(agyPid).exists()]).toEqual([
+      false,
+      false,
+    ]);
+    await pan.sessions();
+    expect([await Bun.file(codexPid).exists(), await Bun.file(agyPid).exists()]).toEqual([
+      true,
+      true,
+    ]);
+  } finally {
+    await pan.dispose();
+    agy.remove();
+    codex.remove();
+  }
 });
 
 test("search narrows by provider, folder and limit, folds case beyond ASCII, and refuses one letter", async () => {

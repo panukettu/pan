@@ -46,6 +46,7 @@ import type {
   McpRelayConfig,
   McpServerStatus,
   McpServersPatch,
+  NativeListMode,
   NativeSession,
   OpenOptions,
   OrchestrateRequest,
@@ -802,8 +803,8 @@ export class Pan implements PanClient {
     return () => this.listeners.delete(listener);
   }
 
-  private async allSessionInfos(provider?: ProviderId) {
-    const native = await this.nativeSessions(provider);
+  private async allSessionInfos(provider?: ProviderId, mode?: NativeListMode) {
+    const native = await this.nativeSessions(provider, mode);
     const merged = new Map(native.map((s) => [s.id, s]));
     for (const live of this.live.values()) {
       const title = live.info.title || (merged.get(live.info.id)?.title ?? "");
@@ -819,12 +820,8 @@ export class Pan implements PanClient {
   }
 
   async searchTranscripts(query: TranscriptQuery) {
-    const { provider, cwd } = query;
-    const sessions = await this.sessions({
-      limit: Number.MAX_SAFE_INTEGER,
-      ...(provider ? { provider } : {}),
-      ...(cwd ? { cwd } : {}),
-    });
+    const all = await this.allSessionInfos(query.provider, "storeOnly");
+    const sessions = all.filter((session) => matches(session, query));
     return searchTranscripts(
       {
         sessions,
@@ -1800,10 +1797,13 @@ export class Pan implements PanClient {
     this.providerLoads.clear();
   }
 
-  private async nativeSessions(provider?: ProviderId) {
+  private async nativeSessions(provider?: ProviderId, mode?: NativeListMode) {
     const fresh = this.listCache && Date.now() - this.listCache.at <= LIST_TTL_MS;
     if (fresh && this.listCache) {
       return this.listCache.list;
+    }
+    if (mode === "storeOnly") {
+      return this.loadNative(mode, provider);
     }
     if (provider) {
       return this.loadProviderCoalesced(provider);
@@ -1816,7 +1816,7 @@ export class Pan implements PanClient {
     if (running) {
       return running;
     }
-    const load = this.loadProvider(this.drivers[provider], this.store.allMeta(), this.memory());
+    const load = this.loadNative("withFallback", provider);
     this.providerLoads.set(provider, load);
     try {
       return await load;
@@ -1828,7 +1828,7 @@ export class Pan implements PanClient {
   }
 
   private async loadNativeCached() {
-    const entry = { at: Date.now(), list: this.loadNative() };
+    const entry = { at: Date.now(), list: this.loadNative("withFallback") };
     this.listCache = entry;
     try {
       return await entry.list;
@@ -1840,19 +1840,25 @@ export class Pan implements PanClient {
     }
   }
 
-  private async loadProvider(driver: Driver, meta: Map<string, MetaFields>, memory: Memory) {
-    const sessions = await orEmpty(async () => driver.list());
+  private async loadProvider(
+    driver: Driver,
+    meta: Map<string, MetaFields>,
+    memory: Memory,
+    mode: NativeListMode,
+  ) {
+    const sessions = await orEmpty(async () => driver.list(mode));
     return sessions.map((s) => {
       const found = meta.get(`${driver.provider}:${s.nativeId}`) ?? this.ownerMeta(s);
       return nativeInfo(driver.provider, s, found, memory);
     });
   }
 
-  private async loadNative() {
+  private async loadNative(mode: NativeListMode, provider?: ProviderId) {
     const meta = this.store.allMeta();
     const memory = this.memory();
+    const drivers = provider ? [this.drivers[provider]] : Object.values(this.drivers);
     const lists = await Promise.all(
-      Object.values(this.drivers).map(async (driver) => this.loadProvider(driver, meta, memory)),
+      drivers.map(async (driver) => this.loadProvider(driver, meta, memory, mode)),
     );
     return lists.flat();
   }

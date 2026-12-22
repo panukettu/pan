@@ -91,9 +91,7 @@ function logReadFailure(file: string, error: unknown) {
   }
   loggedFailures.add(file);
   const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(
-    `pan: failed reading codex state db ${file}, falling back to RPC: ${message}\n`,
-  );
+  process.stderr.write(`pan: failed reading codex state db ${file}: ${message}\n`);
 }
 
 /** Threads listed directly from codex's SQLite index; null when unavailable so callers fall back to RPC. */

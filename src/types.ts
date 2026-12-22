@@ -943,9 +943,11 @@ export interface Handle {
   close: () => Promise<void>;
 }
 
+export type NativeListMode = "storeOnly" | "withFallback";
+
 export interface Driver {
   provider: ProviderId;
-  list: () => Promise<NativeSession[]>;
+  list: (mode?: NativeListMode) => Promise<NativeSession[]>;
   history: (nativeId: string, cwd: string) => Promise<Item[]>;
   /** reads the provider's store directly, without starting its CLI */
   search: (search: NativeSearch) => Promise<NativeMatch[]>;
