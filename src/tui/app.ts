@@ -21,6 +21,7 @@ import {
   ScrollBoxRenderable,
   type Selection,
   type StyledText,
+  SyntaxStyle,
   TextareaRenderable,
   TextRenderable,
 } from "@opentui/core";
@@ -28,6 +29,7 @@ import {
 import { cells, clipCells, splitCells } from "../native/cells.ts";
 import {
   afterSend,
+  attachmentRanges,
   EMPTY_DRAFT,
   prepareSend,
   syncAttachments,
@@ -633,12 +635,31 @@ function cutStart(typed: string, kept: string, caret: number) {
   return Math.min(same, kept.length - (typed.length - caret) + 1);
 }
 
+/** Native highlights omit the newline cells counted by cursor offsets. */
+function highlightOffset(composer: TextareaRenderable, index: number) {
+  const { editBuffer } = composer;
+  const offset = editBuffer.stringIndexToCellOffset(index);
+  const position = editBuffer.offsetToPosition(offset);
+  if (!position) {
+    throw new Error("Attachment outside composer buffer");
+  }
+  return offset - position.row;
+}
+
+function attachmentStyles(ctx: RenderContext) {
+  const syntax = SyntaxStyle.create(ctx.nativeScene);
+  const image = syntax.registerStyle("image", { fg: TONE.cyan.color });
+  const file = syntax.registerStyle("file", { fg: TONE.yellow.color });
+  return { syntax, image, file };
+}
+
 /** The pan terminal UI: one PanClient, rendered with OpenTUI. */
 export class TuiApp {
   /** rows the list drew, which clicks map back to */
   private listRows = 0;
   private logPress: MouseEvent | null = null;
   private readonly client: PanClient;
+  private readonly tags: ReturnType<typeof attachmentStyles>;
   private readonly files = new MentionFiles();
   private cycle: MentionCycle | null = null;
   private draftTimer: ReturnType<typeof setTimeout> | undefined;
@@ -693,6 +714,7 @@ export class TuiApp {
     this.status = programStatus(this.state, "idle");
     const { composerStyle, panLocation, listRefreshMs, assistantBorder } = init;
     this.local = { composerStyle, panLocation, listRefreshMs, assistantBorder };
+    this.tags = attachmentStyles(contextOf(renderer));
     this.w = layout(renderer, frameOf(composerStyle), panLocation);
     this.wirePanes();
     this.wireComposer();
@@ -720,6 +742,7 @@ export class TuiApp {
   /** The composer's handlers; a click on it or a line of its frame writes there. */
   private wireComposer() {
     const { w } = this;
+    w.composer.syntaxStyle = this.tags.syntax;
     w.composer.onContentChange = () => this.typedDraft(w.composer.plainText);
     w.composer.onCursorChange = () => this.updateMentions();
     w.composer.onSubmit = () => this.guard(this.submit());
@@ -1991,9 +2014,26 @@ export class TuiApp {
   private setDraft(value: string | SavedDraft) {
     const draft = typeof value === "string" ? syncAttachments(this.state.draft, value) : value;
     this.onDraft(draft, false);
-    this.w.composer.setText(draft.text);
+    this.writeDraft(draft);
     this.w.composer.gotoBufferEnd();
     this.updateMentions();
+  }
+
+  private writeDraft(draft: SavedDraft) {
+    this.w.composer.setText(draft.text);
+    this.highlightAttachments(draft);
+  }
+
+  private highlightAttachments(draft: SavedDraft) {
+    const { composer } = this.w;
+    composer.clearAllHighlights();
+    for (const range of attachmentRanges(draft)) {
+      composer.addHighlightByCharRange({
+        start: highlightOffset(composer, range.start),
+        end: highlightOffset(composer, range.end),
+        styleId: this.tags[range.kind],
+      });
+    }
   }
 
   private syncDraft() {
@@ -2010,6 +2050,8 @@ export class TuiApp {
       const caret = this.caret();
       this.setDraft(next);
       this.placeCaret(next.text, cutStart(text, next.text, caret));
+    } else {
+      this.highlightAttachments(next);
     }
     this.updateMentions();
   }
@@ -2945,7 +2987,7 @@ export class TuiApp {
     this.w = { ...w, ...composerWidgets(input), pan: panLocation };
     this.local = { ...this.local, composerStyle, panLocation };
     this.wireComposer();
-    this.w.composer.setText(this.state.draft.text);
+    this.writeDraft(this.state.draft);
   }
 
   private async apply(pending: Promise<CommandResult>) {
@@ -3417,10 +3459,15 @@ export class TuiApp {
     this.cancelPendingMove();
     this.clearRedraw();
     this.emit({ type: "close" });
+    this.destroyRenderer();
+    this.closed?.();
+  }
+
+  private destroyRenderer() {
     if (!this.renderer.isDestroyed) {
       this.renderer.destroy();
     }
-    this.closed?.();
+    this.tags.syntax.destroy();
   }
 }
 

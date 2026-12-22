@@ -384,20 +384,39 @@ test("compact keeps the workspace, worktree branch and draft readable together",
     await page.keyboard.press("Meta+,");
     await page.getByRole("button", { name: "compact", exact: true }).click();
     await page.keyboard.press("Escape");
+    await enter(page, "PERMIT");
+    await page.getByRole("button", { name: "interrupt", exact: true }).waitFor();
     await input(page).fill("check the branch");
     expect(await folder.innerText()).toBe("pan");
     expect(await folder.getAttribute("title")).toBe(cwd);
     expect(await branch.innerText()).toContain("codex/12-12/02-23");
     expect(await branch.getAttribute("title")).toContain("pan/main/codex/12-12/02-23");
-    for (const width of [1152, 900, 810]) {
+    for (const width of [1440, 1152, 900, 810]) {
       await page.setViewportSize({ width, height: 680 });
-      expect((await input(page).boundingBox())!.width).toBeGreaterThan(180);
-      expect(
-        await page
-          .locator(".location .trim")
-          .evaluateAll((labels) => labels.every((el) => el.scrollWidth <= el.clientWidth + 1)),
-      ).toBe(true);
+      const footer = (await page.locator(".compose").boundingBox())!;
+      const chevron = (await page.locator(".chevron").boundingBox())!;
+      const draft = (await input(page).boundingBox())!;
+      const send = (await page.locator(".compose .send").boundingBox())!;
+      expect(send).toMatchObject({ width: 32, height: 32 });
+      expect(send.y + send.height).toBeLessThanOrEqual(draft.y);
+      expect(send.x + send.width).toBeCloseTo(footer.x + footer.width, 0);
+      expect(chevron.x).toBeCloseTo(footer.x, 0);
+      expect(chevron.y).toBeCloseTo(draft.y, 0);
+      expect(draft.x - chevron.x - chevron.width).toBeWithin(0, 12);
+      expect(draft.x + draft.width).toBeCloseTo(footer.x + footer.width, 0);
+      for (const selector of [".tools", ".mode", ".command > .tool"]) {
+        const box = (await page.locator(`.compose ${selector}`).boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(draft.y);
+        expect(box.x + box.width).toBeLessThanOrEqual(send.x);
+        expect(box.y + box.height / 2).toBeCloseTo(send.y + 16, 0);
+      }
+      const metadata = page.locator(".location .trim, .location .telemetry");
+      const overflow = await metadata.evaluateAll((items) =>
+        items.map((el) => el.scrollWidth - el.clientWidth),
+      );
+      expect(Math.max(...overflow)).toBeLessThanOrEqual(1);
     }
+    expect((await branch.boundingBox())!.y).toBeCloseTo((await folder.boundingBox())!.y, 0);
   });
 }, 15000);
 
@@ -498,6 +517,7 @@ test("mentions use the selected folder and draft tokens survive a reload", async
     await page.locator("aside .row").first().click();
     await page.getByText("script.ts", { exact: true }).waitFor();
     expect(await box.inputValue()).toBe("read @src/desk.ts [File #1: script.ts]");
+    expect(await page.locator(".entry mark").isVisible()).toBe(true);
     await box.press("Enter");
     await page.getByText("codex heard: read @src/desk.ts /tmp/script.ts").waitFor();
     await page
@@ -533,6 +553,43 @@ test("vector images attach as files and quoted pasted paths attach whole", async
     await pasteText(page, "'/Users/me/My Shots/board one.png'");
     await page.getByText("board one.png", { exact: true }).waitFor();
     expect(await box.inputValue()).toBe("[File #1: logo.svg] [Image #1: board one.png]");
+    const tags = page.locator(".entry mark");
+    const colors = await tags.evaluateAll((elements) =>
+      elements.map((tag) => getComputedStyle(tag).color),
+    );
+    expect(await tags.allTextContents()).toEqual([
+      "[File #1: logo.svg]",
+      "[Image #1: board one.png]",
+    ]);
+    expect(colors[0]).not.toBe(colors[1]);
+    await box.press("End");
+    await box.press("Backspace");
+    expect(await tags.allTextContents()).toEqual(["[File #1: logo.svg]"]);
+    expect(await box.inputValue()).toBe("[File #1: logo.svg]");
+  });
+}, 15000);
+
+test("wrapped attachment labels stay aligned with the editable draft when scrolled", async () => {
+  await withDesk(async (page) => {
+    const box = input(page);
+    await box.fill("Long draft with some text that wraps. ".repeat(65));
+    await pasteText(page, "/tmp/a.png");
+    await pasteText(page, "'/tmp/notes [Image #1: a.png].txt'");
+    const tags = page.locator(".entry mark");
+    await tags.nth(1).waitFor();
+    expect(await tags.allTextContents()).toEqual([
+      "[Image #1: a.png]",
+      "[File #1: notes [Image #1: a.png].txt]",
+    ]);
+    await box.press("End");
+    await box.pressSequentially(" done");
+    const draft = await box.inputValue();
+    expect(draft).toEndWith(".txt] done");
+    const scroll = await box.evaluate((node) => node.scrollTop);
+    expect(scroll).toBeGreaterThan(0);
+    const mirror = page.locator(".draft-mirror");
+    await until(async () => (await mirror.evaluate((node) => node.scrollTop)) === scroll);
+    expect(await mirror.innerText()).toBe(draft);
   });
 }, 15000);
 

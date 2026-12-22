@@ -1,6 +1,12 @@
 import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { EMPTY_DRAFT, removeAttachment, syncAttachments } from "../src/shared/drafts.ts";
+import {
+  attachmentRanges,
+  EMPTY_DRAFT,
+  removeAttachment,
+  type SavedDraft,
+  syncAttachments,
+} from "../src/shared/drafts.ts";
 import { useAction } from "./actions.ts";
 import { useStore } from "./composer-draft.ts";
 import { Attachments, Glyph, HistorySearch, Review, Suggestions } from "./composer-extras.tsx";
@@ -190,28 +196,55 @@ function placeholder(c: Composer) {
   return detail ? "reply…" : "what’s cooking?";
 }
 
+function draftContents(entry: SavedDraft) {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const { start, end, kind } of attachmentRanges(entry)) {
+    parts.push(entry.text.slice(cursor, start));
+    parts.push(
+      <mark key={start} data-kind={kind}>
+        {entry.text.slice(start, end)}
+      </mark>,
+    );
+    cursor = end;
+  }
+  parts.push(entry.text.slice(cursor));
+  return parts;
+}
+
 function Input({ c }: { c: Composer }) {
   const { entry, refs, rows, active } = c;
+  const mirror = useRef<HTMLDivElement>(null);
   return (
-    <textarea
-      ref={refs.input}
-      rows={1}
-      placeholder={placeholder(c)}
-      aria-label="message"
-      aria-activedescendant={rows.length ? `${SUGGESTIONS_ID}-${active}` : undefined}
-      aria-controls={rows.length ? SUGGESTIONS_ID : undefined}
-      spellCheck={!isCommand(entry.text)}
-      value={entry.text}
-      readOnly={c.desk.sending()}
-      onChange={(event) => {
-        typeText(c, event.target);
-        c.setRecall(NO_RECALL);
-        c.setReview(null);
-      }}
-      onSelect={(event) => c.setCursor(event.currentTarget.selectionStart)}
-      onPaste={(event) => paste(c, event)}
-      onKeyDown={(event) => keyDown(c, event)}
-    />
+    <div className="entry">
+      <div className="draft-mirror" ref={mirror} aria-hidden="true">
+        {draftContents(entry)}
+      </div>
+      <textarea
+        ref={refs.input}
+        rows={1}
+        placeholder={placeholder(c)}
+        aria-label="message"
+        aria-activedescendant={rows.length ? `${SUGGESTIONS_ID}-${active}` : undefined}
+        aria-controls={rows.length ? SUGGESTIONS_ID : undefined}
+        spellCheck={!isCommand(entry.text)}
+        value={entry.text}
+        readOnly={c.desk.sending()}
+        onScroll={(event) => {
+          if (mirror.current) {
+            mirror.current.scrollTop = event.currentTarget.scrollTop;
+          }
+        }}
+        onChange={(event) => {
+          typeText(c, event.target);
+          c.setRecall(NO_RECALL);
+          c.setReview(null);
+        }}
+        onSelect={(event) => c.setCursor(event.currentTarget.selectionStart)}
+        onPaste={(event) => paste(c, event)}
+        onKeyDown={(event) => keyDown(c, event)}
+      />
+    </div>
   );
 }
 
@@ -301,9 +334,7 @@ function Command({ c }: { c: Composer }) {
       <span className="chevron" aria-hidden="true">
         {shell ? "$" : "❯"}
       </span>
-      <div className="entry" data-draft={c.entry.text}>
-        <Input c={c} />
-      </div>
+      <Input c={c} />
       <Tools c={c} />
       {readOnly(c) ? (
         <span className="locked">read only</span>

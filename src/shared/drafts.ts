@@ -43,6 +43,23 @@ function markers({ text, attachments }: SavedDraft) {
   });
 }
 
+export function attachmentRanges(draft: SavedDraft) {
+  const attached = markers(draft);
+  if (!attached.length) {
+    return [];
+  }
+  const ranges = [];
+  let end = 0;
+  for (const { index: start } of draft.text.matchAll(HEADER)) {
+    const item = attached.find(({ marker }) => draft.text.startsWith(marker, start));
+    if (item && start >= end) {
+      end = start + item.marker.length;
+      ranges.push({ start, end, kind: item.attachment.kind });
+    }
+  }
+  return ranges;
+}
+
 export function addAttachment(draft: SavedDraft, attachment: DraftAttachment): SavedDraft {
   if (draft.attachments.some((item) => item.path === attachment.path)) {
     return draft;

@@ -842,7 +842,7 @@ button.error {
   min-width: 0;
   flex: 1;
 }
-.entry::after,
+.draft-mirror,
 .entry textarea {
   grid-area: 1 / 1;
   min-width: 0;
@@ -855,11 +855,29 @@ button.error {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.entry::after {
-  box-sizing: border-box;
-  content: attr(data-draft) " ";
+.draft-mirror {
+  pointer-events: none;
+  overflow: auto;
   visibility: hidden;
-  overflow: hidden;
+}
+.draft-mirror::after {
+  content: "\200b";
+}
+.draft-mirror:has(mark) {
+  visibility: visible;
+}
+.draft-mirror mark {
+  color: var(--path);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.draft-mirror mark[data-kind="image"] {
+  color: var(--blue);
+}
+.draft-mirror:has(mark) + textarea {
+  color: transparent;
 }
 .entry textarea {
   position: absolute;

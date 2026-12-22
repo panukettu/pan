@@ -1530,6 +1530,7 @@ describe("keys", () => {
       (f) => composerRow(f).includes("review [Image #1: persist.png]"),
       "restored draft",
     );
+    expect(spanColor(restored, "[Image #1: persist.png]")).toEqual(TONE.cyan.color);
     restored.t.mockInput.pressTab();
     restored.t.mockInput.pressEnter();
     await restored.until((f) => f.includes("codex heard: review"), "restored message");
@@ -1621,6 +1622,33 @@ describe("keys", () => {
     await r.until((f) => f.includes("codex heard") && emptyComposer(f), "the image sent");
     input.pressArrow("up");
     await r.until((f) => composerRow(f).includes("!cat '"), "the quoted command recalled");
+  });
+
+  test("only attached prompt tags are colored across lines and edits", async () => {
+    const r = await rig(130, { composerStyle: "docked" });
+    const input = r.t.mockInput;
+    const image = nodePath.join(r.home, "写真.png");
+    const file = nodePath.join(r.home, "notes.txt");
+    await Bun.write(image, "png");
+    await Bun.write(file, "notes");
+    input.pressTab();
+    await input.pasteBracketedText("plain [Image #1: fake.png]\n日本 ");
+    await input.pasteBracketedText(image + " " + file);
+    await r.until((f) => f.includes("[File #1: notes.txt]"), "mixed attachments");
+    expect(rowSpan(r, "写真.png")).toMatchObject({
+      text: "[Image #2: 写真.png]",
+      fg: TONE.cyan.color,
+    });
+    expect(rowSpan(r, "notes.txt")).toMatchObject({
+      text: "[File #1: notes.txt]",
+      fg: TONE.yellow.color,
+    });
+    expect(spanColor(r, "plain [Image #1: fake.png]")).toBeDefined();
+    input.pressBackspace();
+    await input.typeText(" done");
+    await r.until((f) => f.includes("done") && !f.includes("notes.txt"), "file replaced");
+    expect(spanColor(r, "[Image #2: 写真.png]")).toEqual(TONE.cyan.color);
+    expect(spanColor(r, "done")).toEqual(spanColor(r, "plain"));
   });
 
   test("ctrl+v and pasted images add tokens and backspace removes the last token", async () => {
