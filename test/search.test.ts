@@ -334,8 +334,10 @@ test("an agent searches transcripts over MCP and reads the conversation around a
   expect(await callTool(pan, "search_transcripts", { query: "no such phrase" })).toBe(
     "No messages contain that text.",
   );
-  const tail = await callTool(pan, "read_session", { session_id: "claude:c1", max_chars: 120 });
+  const read = { session_id: "claude:c1", max_chars: 120 };
+  const tail = await callTool(pan, "read_session", read);
   expect(tail).not.toContain("read too early");
+  expect(await callTool(pan, "read_session", { ...read, around: null })).toBe(tail);
   const around = await callTool(pan, "read_session", {
     session_id: "claude:c1",
     max_chars: 400,
@@ -518,6 +520,27 @@ test("read_session centers long messages on the original match, including flatte
     const slice = await callTool(pan, "read_session", { ...args, max_chars });
     expect(slice.length).toBeLessThanOrEqual(max_chars);
   }
+  await pan.dispose();
+});
+
+test("search_transcripts treats null options as omitted", async () => {
+  const pan = nativePan();
+  const query = "kettle flag";
+  const hits = await callTool(pan, "search_transcripts", { query });
+  expect(hits).toContain("agy:g1");
+  for (const option of ["cwd", "limit", "provider"]) {
+    expect(await callTool(pan, "search_transcripts", { query, [option]: null })).toBe(hits);
+  }
+  await pan.dispose();
+});
+
+test("search_transcripts rejects an unknown provider", async () => {
+  const pan = nativePan();
+  const result = await callTool(pan, "search_transcripts", {
+    query: "kettle flag",
+    provider: "bad",
+  });
+  expect(result).toBe("provider must be claude, codex or agy");
   await pan.dispose();
 });
 

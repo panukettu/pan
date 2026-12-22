@@ -10,7 +10,7 @@ function hitLines({ sessionId, kind, at, cwd, title, excerpt }: TranscriptHit) {
 }
 
 function providerOf(value: unknown) {
-  if (value === undefined) {
+  if (value === undefined || value === null) {
     return {};
   }
   if (typeof value !== "string" || !isProvider(value)) {
@@ -47,7 +47,7 @@ function aroundPattern(value: unknown) {
 
 /** Match a one-line search excerpt against the original text to keep its actual character offsets. */
 export function readTranscript(items: Item[], maxChars: number, around: unknown) {
-  if (around === undefined) {
+  if (around === undefined || around === null) {
     return renderTail(items, maxChars);
   }
   const pattern = aroundPattern(around);
