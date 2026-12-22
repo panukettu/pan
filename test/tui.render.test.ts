@@ -3603,6 +3603,43 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   );
 });
 
+test("/settings r retries unknown provider support after startup fails with polling off", async () => {
+  let probes = 0;
+  let reads = 0;
+  const r = await rig(120, {
+    listRefreshMs: 0,
+    ready: (f) => f.includes("host info unavailable"),
+    wrap: (client) => {
+      const info = client.hostInfo.bind(client);
+      client.hostInfo = async () => {
+        probes += 1;
+        if (probes === 1) throw new Error("host info unavailable");
+        return info();
+      };
+      client.providerStatus = async () => {
+        reads += 1;
+        return [{ provider: "codex", installed: true, version: "2.7.0", profiles: [] }];
+      };
+      client.updateProvider = async () => {
+        throw new Error("unexpected update");
+      };
+      return client;
+    },
+  });
+  const keys = r.t.mockInput;
+  keys.pressKey("/");
+  await keys.typeText("settings mcp");
+  keys.pressEnter();
+  await r.until((f) => f.includes("tab providers"), "MCP settings");
+  keys.pressTab();
+  const pending = await r.until((f) => f.includes("checking provider support"), "unknown support");
+  expect(pending).toContain("r retry");
+  keys.pressKey("r");
+  await r.until((f) => f.includes("2.7.0"), "provider status after retry");
+  expect(probes).toBe(2);
+  expect(reads).toBe(1);
+});
+
 test("/settings slash hint mentions provider updates", async () => {
   const r = await rig(140);
   r.t.mockInput.pressKey("/");

@@ -247,7 +247,7 @@ export class ProviderSettings {
     if (unavailable) {
       rows.push(TONE.yellow.fg(unavailable));
     } else if (this.supported === undefined) {
-      rows.push(TONE.cream.fg("checking provider support…"));
+      rows.push(TONE.cream.fg("checking provider support… · r retry"));
     } else if (!this.supported) {
       rows.push(TONE.yellow.fg("host does not support provider updates"));
     } else {

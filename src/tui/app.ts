@@ -2974,6 +2974,9 @@ export class TuiApp {
       return this.retry();
     }
     if (!this.blocked()) {
+      if (pressed === "r" && this.providers.supported === undefined) {
+        return this.readHostInfo();
+      }
       this.scheduleRedraw();
       await (pressed === "r"
         ? this.providers.load(this.client, "refresh")
