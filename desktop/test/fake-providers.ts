@@ -5,12 +5,19 @@ import type {
   SessionModel,
 } from "../../src/client/client.ts";
 
+/** A call waiting for the test; `settle` with a message rejects it. */
+export interface HeldCall {
+  call: string;
+  settle: (error?: string) => void;
+}
+
 export interface ProviderWorld {
   statuses: ProviderStatus[];
   latest: Partial<Record<ProviderId, string>>;
   supported: boolean;
-  /** calls wait while set */
-  hold: boolean;
+  /** calls wait in `held` while set */
+  manual: boolean;
+  held: HeldCall[];
   /** calls throw this while set */
   fail: string;
   log: string[];
@@ -19,6 +26,12 @@ export interface ProviderWorld {
 const CLAUDE_MODELS: SessionModel[] = [
   { name: "opus", label: "Fake Opus", id: "fake-opus-1", efforts: ["low", "high"] },
   { name: "haiku", label: "Fake Haiku", id: "fake-haiku-1", efforts: [] },
+  {
+    name: "sonnet",
+    label: "sonnet",
+    id: "claude-sonnet-5-5-20261222-extended-context-preview",
+    efforts: [],
+  },
 ];
 
 function gatewayModel(index: number): SessionModel {
@@ -48,19 +61,23 @@ export function providerWorld(changes: Partial<ProviderWorld> = {}): ProviderWor
     ],
     latest: { claude: "2.2.0" },
     supported: true,
-    hold: false,
+    manual: false,
+    held: [],
     fail: "",
     log: [],
     ...changes,
   };
 }
 
-async function settle(world: ProviderWorld) {
-  while (world.hold) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  if (world.fail) {
-    throw new Error(world.fail);
+async function settle(world: ProviderWorld, call: string) {
+  world.log.push(call);
+  const error = world.manual
+    ? await new Promise<string>((resolve) => {
+        world.held.push({ call, settle: (reason = "") => resolve(reason) });
+      })
+    : world.fail;
+  if (error) {
+    throw new Error(error);
   }
 }
 
@@ -74,13 +91,12 @@ export function fakeProviders(world: ProviderWorld) {
       ],
     }),
     status: async () => {
-      world.log.push("status");
-      await settle(world);
-      return structuredClone(world.statuses);
+      const snapshot = structuredClone(world.statuses);
+      await settle(world, "status");
+      return snapshot;
     },
     update: async (provider: ProviderId) => {
-      world.log.push(`update ${provider}`);
-      await settle(world);
+      await settle(world, `update ${provider}`);
       const status = world.statuses.find((entry) => entry.provider === provider)!;
       status.version = world.latest[provider] ?? status.version;
       return structuredClone(status);

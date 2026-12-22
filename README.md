@@ -104,6 +104,8 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 | `o` / `O`                           | native CLI / Rex pane                               |
 | `q`                                 | quit                                                |
 
+In `/settings`, `tab` cycles General, MCP and Providers. Providers lists each CLI's version and models on the connected host. `↑`/`↓` select a CLI, `u` or `enter` updates it on that host, and `r` refreshes.
+
 Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITOR`, including over SSH. The file stays on the laptop. Each action accepts one shortcut, a list of shortcuts, or `""` to disable it. Omitted actions keep their [defaults](src/tui/default-keybindings.json). Plain letters are case-sensitive and stay available for typing in the composer. `?` or `/help` shows active keys and reports invalid or conflicting bindings.
 
 ## Desktop

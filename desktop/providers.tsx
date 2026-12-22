@@ -1,82 +1,30 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 
 import type { ProviderId, ProviderStatus, SessionModel } from "../src/client/client.ts";
 import type { Workspace } from "./desk.ts";
+import type { ProviderView } from "./provider-updates.ts";
 
 interface Props {
   desk: Workspace;
 }
 
-type Action = "load" | ProviderId;
 type Profile = ProviderStatus["profiles"][number];
-
-interface Outcome {
-  action: Action;
-  text: string;
-  failed: boolean;
-}
 
 const PREVIEW = 8;
 
-function failure(action: Action, error: unknown): Outcome {
-  return { action, text: error instanceof Error ? error.message : String(error), failed: true };
-}
-
-function textOf(outcome: Outcome | null, action: Action, failed: boolean) {
-  return outcome?.action === action && outcome.failed === failed ? outcome.text : "";
-}
-
-function versionChange(before: string | null, after: string | null) {
-  if (!before || !after) {
-    return "update finished";
-  }
-  return before === after ? "version unchanged" : `${before} → ${after}`;
-}
-
-function replaced(list: ProviderStatus[] | null, next: ProviderStatus) {
-  return list?.map((status) => (status.provider === next.provider ? next : status)) ?? null;
-}
-
-async function readStatuses(
-  desk: Workspace,
-  setStatuses: (list: ProviderStatus[]) => void,
-  setOutcome: (outcome: Outcome | null) => void,
-) {
-  try {
-    setStatuses(await desk.api.providerStatus());
-    setOutcome(null);
-  } catch (error) {
-    setOutcome(failure("load", error));
-  }
+function resultOf({ result }: ProviderView, provider: ProviderId, failed: boolean) {
+  return result?.provider === provider && result.failed === failed ? result.text : "";
 }
 
 function useProviders(desk: Workspace, enabled: boolean) {
-  const [statuses, setStatuses] = useState<ProviderStatus[] | null>(null);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [action, setAction] = useState<Action | null>(null);
+  const { providers } = desk;
+  const view = useSyncExternalStore(providers.subscribe, providers.snapshot);
   useEffect(() => {
     if (enabled) {
-      void readStatuses(desk, setStatuses, setOutcome);
+      void providers.read();
     }
-  }, [desk, enabled]);
-  const refresh = async () => {
-    setAction("load");
-    await readStatuses(desk, setStatuses, setOutcome);
-    setAction(null);
-  };
-  const update = async ({ provider, version }: ProviderStatus) => {
-    setAction(provider);
-    setOutcome(null);
-    try {
-      const next = await desk.api.updateProvider(provider);
-      setStatuses((list) => replaced(list, next));
-      setOutcome({ action: provider, text: versionChange(version, next.version), failed: false });
-    } catch (error) {
-      setOutcome(failure(provider, error));
-    }
-    setAction(null);
-  };
-  return { statuses, outcome, action, refresh, update };
+  }, [providers, enabled]);
+  return { ...view, refresh: providers.read, update: providers.update };
 }
 
 type ProviderState = ReturnType<typeof useProviders>;
@@ -91,7 +39,7 @@ interface View {
 }
 
 function flagsOf(state: ProviderState, enabled: boolean) {
-  const loading = enabled && !state.statuses && state.outcome?.action !== "load";
+  const loading = enabled && !state.statuses && !state.loadError;
   const busy = loading || state.action !== null;
   return { loading, busy, disabled: busy || !enabled };
 }
@@ -111,12 +59,19 @@ function countLabel(matched: number, total: number) {
   return `${total} ${total === 1 ? "model" : "models"}`;
 }
 
-function Model({ model }: { model: SessionModel }) {
-  const label = model.label || model.name;
+function Model({ model: { name, label, id } }: { model: SessionModel }) {
+  const shown = label || name;
+  const detail = [shown !== name && name, id !== name && id].filter(Boolean).join(" · ");
   return (
     <li>
-      <span className="trim">{label}</span>
-      {label !== model.name && <small className="trim">{model.name}</small>}
+      <span className="trim" title={shown}>
+        {shown}
+      </span>
+      {detail && (
+        <small className="trim" title={detail}>
+          {detail}
+        </small>
+      )}
     </li>
   );
 }
@@ -209,7 +164,7 @@ function ProviderHead({ status, state, target, disabled }: RowProps) {
       <span className={installed ? "provider-version" : "provider-version missing"}>
         {versionLabel(status)}
       </span>
-      <span role="status">{textOf(state.outcome, provider, false)}</span>
+      <span role="status">{resultOf(state, provider, false)}</span>
       {installed && (
         <Act
           label={`update ${provider} on ${target}`}
@@ -228,7 +183,7 @@ function ProviderRow(props: RowProps) {
   return (
     <div role="group" aria-label={provider} className="provider">
       <ProviderHead {...props} />
-      <Alert text={textOf(props.state.outcome, provider, true)} />
+      <Alert text={resultOf(props.state, provider, true)} />
       {!profiles.length && <p className="providers-note">no profiles</p>}
       {profiles.map((profile) => (
         <ProfileModels key={profile.id} profile={profile} query={props.query} />
@@ -238,10 +193,10 @@ function ProviderRow(props: RowProps) {
 }
 
 function ProviderList(view: View) {
-  const { statuses, outcome } = view.state;
+  const { statuses, loadError } = view.state;
   return (
     <>
-      <Alert text={textOf(outcome, "load", true)} />
+      <Alert text={loadError} />
       {view.loading && <p className="providers-note">loading…</p>}
       {statuses?.length === 0 && <p className="providers-note">no providers</p>}
       {statuses?.map((status) => (
