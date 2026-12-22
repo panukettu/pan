@@ -391,12 +391,24 @@ async function branchDeletable(tree: Worktree) {
   return !(await hasCommits(tree)) || (await isMerged(tree.repo, tree.base, tree.branch));
 }
 
+/** Records the tip of a branch about to be deleted: null when it held no commits beyond its base. */
+export type KeepHead = (tree: Worktree, head: string | null) => void;
+
+async function committedTip(tree: Worktree) {
+  if (!(await hasCommits(tree))) {
+    return null;
+  }
+  const tip = await git(tree.repo, ["rev-parse", "--verify", `refs/heads/${tree.branch}^{commit}`]);
+  return tip.ok ? tip.out : null;
+}
+
 /** Removes the worktree, and its branch when that has no unmerged commits beyond the base. */
-export async function removeWorktree(tree: Worktree) {
+export async function removeWorktree(tree: Worktree, keepHead: KeepHead) {
   if (existsSync(tree.path)) {
     await gitOrThrow(tree.repo, ["worktree", "remove", "--force", tree.path]);
   }
   if ((await branchExists(tree.repo, tree.branch)) && (await branchDeletable(tree))) {
+    keepHead(tree, await committedTip(tree));
     await gitOrThrow(tree.repo, ["branch", "-D", tree.branch]);
   }
 }
@@ -407,12 +419,12 @@ async function isClean(path: string) {
 }
 
 /** `removeWorktree`, unless it has uncommitted changes or untracked files (ignored ones go with it). */
-export async function removeCleanWorktree(tree: Worktree) {
+export async function removeCleanWorktree(tree: Worktree, keepHead: KeepHead) {
   if (!existsSync(tree.path)) {
     return;
   }
   if (await isClean(tree.path)) {
-    await removeWorktree(tree);
+    await removeWorktree(tree, keepHead);
   }
 }
 
@@ -439,7 +451,7 @@ export async function restoreWorktree(tree: Worktree, home: string): Promise<Wor
   return tree;
 }
 
-async function pruneOne(tree: Worktree): Promise<"removed" | "kept" | "skip"> {
+async function pruneOne(tree: Worktree, keepHead: KeepHead): Promise<"removed" | "kept" | "skip"> {
   if (!tree.branch.startsWith("pan/")) {
     return "skip";
   }
@@ -454,7 +466,7 @@ async function pruneOne(tree: Worktree): Promise<"removed" | "kept" | "skip"> {
   if (hasBranch && !(await branchDeletable(tree))) {
     return "kept";
   }
-  await removeWorktree(tree);
+  await removeWorktree(tree, keepHead);
   return "removed";
 }
 
@@ -468,9 +480,9 @@ function uniqueByPath(trees: Worktree[]) {
   return [...seen.values()];
 }
 
-async function safePruneOne(tree: Worktree): Promise<"removed" | "kept" | "skip"> {
+async function safePruneOne(tree: Worktree, keepHead: KeepHead) {
   try {
-    return await pruneOne(tree);
+    return await pruneOne(tree, keepHead);
   } catch {
     return "kept";
   }
@@ -487,13 +499,14 @@ async function pruneRepoMetadata(trees: Worktree[]) {
 export async function pruneWorktrees(
   trees: Worktree[],
   isInUse: (tree: Worktree) => boolean,
+  keepHead: KeepHead,
 ): Promise<PruneResult> {
   const removed: string[] = [];
   let kept = 0;
   const active = uniqueByPath(trees).filter((tree) => !isInUse(tree));
   await pruneRepoMetadata(active);
   for (const tree of active) {
-    const outcome = await safePruneOne(tree);
+    const outcome = await safePruneOne(tree, keepHead);
     if (outcome === "removed") {
       removed.push(tree.branch);
     } else if (outcome === "kept") {

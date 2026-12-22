@@ -74,7 +74,7 @@ function Entry({ entry, browser }: EntryProps) {
     <button
       type="button"
       title={entry.name}
-      aria-pressed={selected?.path === path}
+      aria-pressed={selected?.kind === "file" && selected.path === path}
       onClick={() => (entry.directory ? enter(path) : select({ path, kind: "file" }))}
     >
       <Icon name={entry.directory ? "folder" : "file"} size={16} />
@@ -196,7 +196,7 @@ function Preview(props: PreviewProps) {
         <button type="button" aria-label="back to list" onClick={close}>
           <Icon name="back" size={16} />
         </button>
-        <span className="trim" title={name}>
+        <span className={target.kind === "commit" ? "trim subject" : "trim"} title={name}>
           {name}
         </span>
         {target.kind !== "file" && <small>{target.kind}</small>}
@@ -230,34 +230,54 @@ function Breadcrumb({ folder, enter, cwd }: BrowserProps) {
 }
 
 interface TreeProps extends BrowserProps {
+  tab: Tab;
   changes?: FileChange[] | null;
   review?: BranchReview | null;
   error: string;
 }
 
 function List(props: TreeProps) {
-  const { changes, review } = props;
-  if (review) {
-    return <Branch {...props} review={review} />;
+  const { tab, changes, review } = props;
+  if (tab === "branch") {
+    return review && <Branch {...props} review={review} />;
   }
-  return changes ? (
-    <Changes {...props} changes={changes} />
-  ) : (
-    <Directory key={props.folder} {...props} />
-  );
+  if (tab === "changes") {
+    return changes && <Changes {...props} changes={changes} />;
+  }
+  return <Directory key={props.folder} {...props} />;
+}
+
+function Heading(props: TreeProps) {
+  const { tab, review, folder } = props;
+  if (tab === "branch") {
+    return review && <BranchHeading review={review} />;
+  }
+  return <Breadcrumb {...props} folder={tab === "files" ? folder : ""} />;
+}
+
+function inReview(target: BranchTarget, review?: BranchReview | null) {
+  const listed = target.kind === "commit" ? review?.commits : review?.files;
+  return listed?.some((row) => ("id" in row ? row.id : row.path) === target.path) ?? false;
+}
+
+/** Whether what the preview shows is still listed: a refresh may have dropped it. */
+function listed(target: Target, { changes, review }: TreeProps) {
+  if (target.kind === "commit" || target.kind === "branch") {
+    return inReview(target, review);
+  }
+  if (target.kind === "file") {
+    return true;
+  }
+  return changes?.some((change) => change.kind === target.kind && change.path === target.path);
 }
 
 function Tree(props: TreeProps) {
-  const { select, folder, changes, review, error } = props;
-  const selected = currentSelection(props.selected, changes);
+  const { select, error } = props;
+  const selected = props.selected && listed(props.selected, props) ? props.selected : null;
   return (
     <div className="file-body">
       <div className="file-tree">
-        {review ? (
-          <BranchHeading review={review} />
-        ) : (
-          <Breadcrumb {...props} folder={changes ? "" : folder} />
-        )}
+        <Heading {...props} />
         <div className="file-list">
           {error && <p>{error}</p>}
           <List {...props} />
@@ -275,15 +295,6 @@ function Tree(props: TreeProps) {
   );
 }
 
-function currentSelection(target: Target | null, changes: FileChange[] | null | undefined) {
-  if (!target || !kinds.some((kind) => kind === target.kind)) {
-    return target;
-  }
-  return changes?.some((change) => change.kind === target.kind && change.path === target.path)
-    ? target
-    : null;
-}
-
 async function readReview({ desk, session }: Root) {
   const reviewed = session && desk.snapshot().host?.capabilities.includes("branchReview");
   return reviewed ? desk.api.branchReview(session) : null;
@@ -292,7 +303,8 @@ async function readReview({ desk, session }: Root) {
 interface Reads {
   changes?: FileChange[] | null;
   review?: BranchReview | null;
-  error: string;
+  /** each tab's failed read, shown on that tab only */
+  errors: Record<Tab, string>;
   /** until the branch is read: it decides the first tab */
   loading: boolean;
 }
@@ -304,18 +316,27 @@ function useReads(root: Root): Reads {
   return {
     changes: changes.data,
     review: branch.data,
-    error: changes.error,
+    errors: { files: "", changes: changes.error, branch: branch.error },
     loading: branch.data === undefined && !branch.error,
   };
 }
 
-/** The picked tab while it has something to show; a removed worktree leaves its branch to look at. */
-function shownTab(picked: Tab | null, { changes, review }: Reads): Tab {
-  const available = { files: true, changes: Boolean(changes), branch: Boolean(review) };
-  if (picked && available[picked]) {
+/** Tabs with something to show; a removed worktree leaves only its branch. */
+function available({ changes, review, errors }: Reads): Record<Tab, boolean> {
+  return {
+    files: review?.checkedOut !== false,
+    changes: Boolean(changes || errors.changes),
+    branch: Boolean(review || errors.branch),
+  };
+}
+
+/** The picked tab while it has something to show, else the first that does. */
+function shownTab(picked: Tab | null, reads: Reads): Tab {
+  const tabs = available(reads);
+  if (picked && tabs[picked]) {
     return picked;
   }
-  return review && !review.checkedOut ? "branch" : "files";
+  return tabs.files ? "files" : "branch";
 }
 
 interface TabProps {
@@ -335,13 +356,15 @@ function TabButton({ tab, shown, count, pick }: TabProps) {
 
 type TabBarProps = Reads & Pick<TabProps, "shown" | "pick">;
 
-function TabBar({ changes, review, shown, pick }: TabBarProps) {
+function TabBar(props: TabBarProps) {
+  const { changes, review, shown, pick } = props;
   const tabs = { shown, pick };
+  const shows = available(props);
   return (
     <div className="file-tabs">
-      <TabButton {...tabs} tab="files" />
-      {changes && <TabButton {...tabs} tab="changes" count={changes.length} />}
-      {review && <TabButton {...tabs} tab="branch" count={review.files.length} />}
+      {shows.files && <TabButton {...tabs} tab="files" />}
+      {shows.changes && <TabButton {...tabs} tab="changes" count={changes?.length} />}
+      {shows.branch && <TabButton {...tabs} tab="branch" count={review?.files.length} />}
     </div>
   );
 }
@@ -376,9 +399,10 @@ function BrowserPanel(root: Root) {
         <Tree
           {...root}
           {...browsing}
-          error={reads.error}
-          changes={shown === "changes" ? reads.changes : null}
-          review={shown === "branch" ? reads.review : null}
+          tab={shown}
+          error={reads.errors[shown]}
+          changes={reads.changes}
+          review={reads.review}
         />
       )}
     </>

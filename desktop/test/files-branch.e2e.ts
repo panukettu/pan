@@ -81,5 +81,41 @@ test("review a worker's commits against its starting point, apart from uncommitt
     await openFiles(page);
     await files.getByLabel("branch a.txt").click();
     await files.getByText("+two", { exact: true }).waitFor();
+    expect(await files.getByRole("button", { name: /^(files|changes)/ }).count()).toBe(0);
+  });
+}, 15000);
+
+async function direction(page: Page, text: string) {
+  const subject = page.getByRole("region", { name: "working folder" }).getByText(text);
+  return subject.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).direction));
+}
+
+test("a rewritten branch drops its stale preview, and a failed review shows on its tab only", async () => {
+  await withDesk(async (page, pan) => {
+    const { cwd } = await worker(pan);
+    await page.getByRole("navigation").getByText("title codex").click();
+    const files = await openFiles(page);
+    await files.getByRole("button", { name: "branch · 2" }).click();
+    await files.getByLabel("commit add new").click();
+    await files.getByText("+fresh", { exact: true }).waitFor();
+    expect(await direction(page, "add new")).toEqual(["ltr", "ltr"]);
+
+    git(cwd, "reset", "-q", "--hard", "HEAD~1");
+    await files.getByLabel("refresh files").click();
+    await files.getByRole("button", { name: "branch · 1" }).waitFor();
+    await files.locator(".file-preview").waitFor({ state: "detached" });
+    expect(await files.getByLabel("commit add new").count()).toBe(0);
+
+    const empty = git(cwd, "hash-object", "-t", "tree", "-w", "/dev/null");
+    git(cwd, "reset", "-q", "--hard", git(cwd, "commit-tree", empty, "-m", "unrelated"));
+    await files.getByLabel("refresh files").click();
+    await files.getByText(/shares no history/).waitFor();
+    await files.getByRole("button", { name: "files", exact: true }).click();
+    await files.getByText("draft.txt").waitFor();
+    expect(await files.getByText(/shares no history/).count()).toBe(0);
+    await files.getByRole("button", { name: /^changes/ }).click();
+    await files.getByLabel("untracked draft.txt").waitFor();
+    await files.getByRole("button", { name: "branch", exact: true }).click();
+    await files.getByText(/shares no history/).waitFor();
   });
 }, 15000);

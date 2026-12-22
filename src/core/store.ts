@@ -212,9 +212,10 @@ export class Store {
       ["model", "text"],
       ["effort", "text"],
     ]);
+    this.addColumns("worktrees", [["head_commit", "text"]]);
   }
 
-  private addColumns(table: "sessions" | "seen", specs: [string, string][]) {
+  private addColumns(table: "sessions" | "seen" | "worktrees", specs: [string, string][]) {
     const columns = this.db.query<{ name: string }, []>(`pragma table_info(${table})`).all();
     for (const [name, type] of specs) {
       if (!columns.some((c) => c.name === name)) {
@@ -444,10 +445,30 @@ export class Store {
     return this.db.query<WorktreeRow, []>("select * from worktrees").all().map(toWorktree);
   }
 
+  /** A recreated branch starts over: the tip kept from the deleted one no longer applies. */
   updateWorktreeBase(repo: string, branch: string, baseCommit: string) {
     this.db
-      .query("update worktrees set base_commit = ?3 where repo = ?1 and branch = ?2")
+      .query(
+        "update worktrees set base_commit = ?3, head_commit = null where repo = ?1 and branch = ?2",
+      )
       .run(repo, branch, baseCommit);
+  }
+
+  /** The tip a deleted branch had, for every session that worked on it; null when it held no commits. */
+  updateWorktreeHead(repo: string, branch: string, head: string | null) {
+    this.db
+      .query("update worktrees set head_commit = ?3 where repo = ?1 and branch = ?2")
+      .run(repo, branch, head);
+  }
+
+  /** The tip kept when Pan deleted the session's branch; null while the branch lives or held nothing. */
+  worktreeHead(id: string) {
+    const row = this.db
+      .query<{ head_commit: string | null }, [string]>(
+        "select head_commit from worktrees where id = ?1",
+      )
+      .get(id);
+    return row?.head_commit ?? null;
   }
 
   worktreeBranches() {

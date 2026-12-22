@@ -71,6 +71,7 @@ import {
 } from "./commands.ts";
 import { cleanSelectionText } from "./copy.ts";
 import {
+  checkedOut,
   editorEntry,
   filesKey,
   filesText,
@@ -130,6 +131,7 @@ import {
   applyEvent,
   blockedNotice,
   composerCwd,
+  composerSession,
   finishShell,
   newShell,
   type ShellRun,
@@ -2261,8 +2263,8 @@ export class TuiApp {
     }
     this.closeOutput();
     this.w.composer.blur();
-    const session = this.state.focus === "orchestrate" ? null : this.state.selected;
-    this.updateFiles(openFiles(composerCwd(this.state), session ?? ""));
+    const session = composerSession(this.state)?.id ?? "";
+    this.updateFiles(openFiles(composerCwd(this.state), session));
   }
 
   private updateFiles(panel: FilesPanel | null) {
@@ -2301,7 +2303,7 @@ export class TuiApp {
       return;
     }
     const name = keyName(key);
-    if (name === "o" && !panel.loading) {
+    if (name === "o" && !panel.loading && checkedOut(panel)) {
       return this.editSelection(panel);
     }
     const size = { width: this.renderer.width - LOG_CHROME, height: this.w.timeline.height };

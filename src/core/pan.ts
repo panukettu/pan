@@ -146,6 +146,7 @@ import {
   pruneWorktrees,
   removeCleanWorktree,
   removeWorktree,
+  type KeepHead,
   restoreWorktree,
   worktreeNotices,
   type WorktreeSpec,
@@ -395,10 +396,13 @@ interface WorktreeBatch extends Omit<WorktreeSpec, "label" | "reserved"> {
   reserved: Set<string>;
 }
 
+/** Fresh branches no session recorded: nothing to keep a review of. */
+const keepNothing: KeepHead = () => undefined;
+
 async function removeAll(trees: Worktree[]) {
   for (const tree of trees) {
     try {
-      await removeWorktree(tree);
+      await removeWorktree(tree, keepNothing);
     } catch (error) {
       process.stderr.write(`pan: worktree ${tree.path} left behind: ${errorText(error)}\n`);
     }
@@ -1317,7 +1321,7 @@ export class Pan implements PanClient {
     const tree = this.store.worktree(live.info.id);
     const clean = forceClean || this.config.worktreeCleanup === "delete" || rootId !== null;
     if (tree && clean && !this.inUse(tree)) {
-      await this.withWorktreeLock(async () => removeCleanWorktree(tree));
+      await this.withWorktreeLock(async () => removeCleanWorktree(tree, this.keepHead));
     }
   }
 
@@ -1621,9 +1625,14 @@ export class Pan implements PanClient {
   readonly gitStatus = gitStatus;
   readonly resolveDir = resolveDir;
 
+  /** Keeps a deleted branch reviewable by the sessions that worked on it. */
+  private readonly keepHead: KeepHead = (tree, head) => {
+    this.store.updateWorktreeHead(tree.repo, tree.branch, head);
+  };
+
   async branchReview(id: string) {
     const tree = this.store.worktree(id);
-    return tree ? branchReview(tree) : null;
+    return tree ? branchReview({ tree, kept: this.store.worktreeHead(id) }) : null;
   }
 
   async branchDiff(req: BranchDiffRequest) {
@@ -1631,7 +1640,7 @@ export class Pan implements PanClient {
     if (!tree) {
       throw new Error(`no worktree: ${req.id}`);
     }
-    return branchDiff(tree, req);
+    return branchDiff({ tree, kept: this.store.worktreeHead(req.id) }, req);
   }
 
   async shell(req: ShellRequest) {
@@ -1707,7 +1716,7 @@ export class Pan implements PanClient {
 
   async pruneWorktrees(): Promise<PruneResult> {
     return this.withWorktreeLock(async () =>
-      pruneWorktrees(this.store.allWorktrees(), (tree) => this.inUse(tree)),
+      pruneWorktrees(this.store.allWorktrees(), (tree) => this.inUse(tree), this.keepHead),
     );
   }
 
@@ -2115,7 +2124,7 @@ export class Pan implements PanClient {
       live = await this.open({ ...spec, cwd: tree.cwd });
       this.store.putWorktree(live.info.id, tree);
     } catch (error) {
-      await this.withWorktreeLock(async () => removeWorktree(tree));
+      await this.withWorktreeLock(async () => removeWorktree(tree, this.keepHead));
       throw error;
     }
     await emitWorktreeNotices(live, tree);

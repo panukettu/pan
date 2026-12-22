@@ -13,6 +13,7 @@ import {
 } from "../shared/format.ts";
 import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.ts";
 import { coordinatorLabel, type Row, widthOf } from "./bars.ts";
+import { checkedOut } from "./files.ts";
 import type { Command } from "./keybindings.ts";
 import type { Layout } from "./layout.ts";
 import {
@@ -599,7 +600,8 @@ function statusSegments(state: TuiState): Segment[] {
 /** The key hints of the focus at the line's right end, the most useful kept on a narrow line. */
 export function hintSegments(state: TuiState): Segment[] {
   const keys = KEYS[state.search?.mode ?? modeOf(state)].map((h) => activeHint(state, h));
-  const hints = state.files && !state.remote ? [...keys, "o editor"] : keys;
+  const editable = state.files && !state.remote && checkedOut(state.files);
+  const hints = editable ? [...keys, "o editor"] : keys;
   return hints.filter(Boolean).map((h, i): Segment => ({
     chunks: hintChunks(h),
     rank: hintRank(i),

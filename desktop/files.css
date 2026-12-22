@@ -48,7 +48,8 @@
   direction: rtl;
   unicode-bidi: plaintext;
 }
-.file-list .subject {
+.file-list .subject,
+.file-heading .subject {
   direction: ltr;
 }
 .file-list small {

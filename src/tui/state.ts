@@ -967,12 +967,17 @@ export function finishShell(state: TuiState, id: string, result: ShellResult) {
   }
 }
 
+/** The selected session the composer writes to; none while orchestrating or on a category. */
+export function composerSession(state: TuiState) {
+  if (state.focus === "orchestrate") {
+    return undefined;
+  }
+  return state.sessions.find((s) => s.id === state.selected);
+}
+
 /** The composer's folder: the selected session's, else (and while orchestrating) where new sessions start. */
 export function composerCwd(state: TuiState) {
-  if (state.focus === "orchestrate") {
-    return state.cwd;
-  }
-  return state.sessions.find((s) => s.id === state.selected)?.cwd || state.cwd;
+  return composerSession(state)?.cwd || state.cwd;
 }
 
 /** The composer's folder's repository; null outside one or while unknown. */

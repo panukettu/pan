@@ -1,10 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
 import { TuiApp } from "../src/tui/app.ts";
+import type { TuiStore } from "../src/tui/state.ts";
 import { TONE, type Tone } from "../src/tui/theme.ts";
 import { fakePan, tempHome } from "./tui-harness.ts";
 
@@ -63,10 +64,15 @@ async function worker(pan: Rig["pan"], home: string) {
   return { id, cwd, base: git(repo, "rev-parse", "--short=7", "HEAD~1") };
 }
 
-async function rig() {
+const plain: TuiStore = { categorized: false, categories: {}, categoryColors: {} };
+
+async function rig(store = plain) {
   const home = tempHome("tui-branch-");
   const { pan } = fakePan(home);
   const session = await worker(pan, home);
+  const categories = Object.fromEntries(
+    Object.values(store.categories).map((name) => [session.id, name]),
+  );
   const t = await createTestRenderer({ width: 110, height: 28, exitOnCtrlC: false });
   const app = new TuiApp(
     pan,
@@ -76,7 +82,7 @@ async function rig() {
       cwd: home,
       remote: null,
       filter: "",
-      store: { categorized: false, categories: {}, categoryColors: {} },
+      store: { ...store, categories },
       saveConfig: async () => {},
       saveStore: async () => {},
     },
@@ -90,7 +96,7 @@ async function rig() {
   );
   const r = { ...session, home, pan, t, done: app.run() };
   rigs.push(r);
-  await shown(r, "review me");
+  await shown(r, store.categorized ? "work" : "review me");
   return r;
 }
 
@@ -148,6 +154,74 @@ test("Branch reviews a worker's commits against its starting point, apart from u
   await shown(r, "files · 3");
   keys.pressEscape();
   await shown(r, "review me");
+  const reads = spyOn(r.pan, "branchReview");
   keys.pressKey("x", { ctrl: true });
+  const removed = await shown(r, "commits · 2");
+  expect(removed).toContain("Branch · 3");
+  expect(removed).not.toContain("Changes");
+  expect(removed).not.toContain("o editor");
+  keys.pressTab();
   await shown(r, "commits · 2");
+  expect(reads).toHaveBeenCalledTimes(1);
+});
+
+test("a failing review leaves Files and Changes usable and shows its error on Branch", async () => {
+  const r = await rig();
+  const keys = r.t.mockInput;
+  spyOn(r.pan, "branchReview").mockRejectedValue(new Error("review broke"));
+  keys.pressKey("x", { ctrl: true });
+  await shown(r, "draft.txt");
+  keys.pressTab();
+  await shown(r, "untracked · 1");
+  keys.pressTab();
+  await shown(r, "review broke");
+});
+
+test("r refreshes every tab's count, and a branch that is gone leaves no tab behind", async () => {
+  const r = await rig();
+  const keys = r.t.mockInput;
+  keys.pressKey("x", { ctrl: true });
+  const opened = await shown(r, "draft.txt");
+  expect(opened).toContain("Changes · 1");
+  expect(opened).toContain("Branch · 3");
+  await Bun.write(path.join(r.cwd, "more.txt"), "more\n");
+  await commit(r.cwd, "c.txt", "c\n", "add c");
+  keys.pressKey("r");
+  const refreshed = await shown(r, "Branch · 4");
+  expect(refreshed).toContain("Changes · 2");
+  expect(refreshed).toContain("more.txt");
+  keys.pressTab();
+  keys.pressTab();
+  await shown(r, "commits · 3");
+  spyOn(r.pan, "branchReview").mockResolvedValue(null);
+  keys.pressKey("r");
+  const gone = await shown(r, "more.txt");
+  expect(gone).not.toContain("Branch");
+  keys.pressTab();
+  keys.pressTab();
+  expect(await shown(r, "more.txt")).not.toContain("Branch");
+});
+
+test("a commit's preview names its subject from the start", async () => {
+  const r = await rig();
+  const keys = r.t.mockInput;
+  const subject = `Start of a subject ${"that keeps going ".repeat(8)}to its end`;
+  await commit(r.cwd, "c.txt", "c\n", subject);
+  keys.pressKey("x", { ctrl: true });
+  await shown(r, "draft.txt");
+  keys.pressTab();
+  keys.pressTab();
+  await shown(r, "commits · 3");
+  keys.pressEnter();
+  expect(await shown(r, "+c")).toContain("commit · Start of a subject");
+});
+
+test("Files opened on a category reads no branch", async () => {
+  const r = await rig({ categorized: true, categories: { any: "work" }, categoryColors: {} });
+  const keys = r.t.mockInput;
+  const reads = spyOn(r.pan, "branchReview");
+  await shown(r, "work");
+  keys.pressKey("x", { ctrl: true });
+  await shown(r, "Changes");
+  for (const [id] of reads.mock.calls) expect(id).not.toStartWith("category:");
 });

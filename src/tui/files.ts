@@ -3,8 +3,15 @@ import { bold, StyledText, type TextChunk } from "@opentui/core";
 import { cells, clipCells, clipStart, wrapCells } from "../native/cells.ts";
 import { stripTerminalEscapes } from "../shared/ansi.ts";
 import { shortCommit } from "../shared/git.ts";
-import type { BranchReview, FileChange, FolderEntry, PanClient } from "../types.ts";
-import { type BranchEntry, branchName, branchRows } from "./files-branch.ts";
+import type { FileChange, FolderEntry, PanClient } from "../types.ts";
+import {
+  type BranchEntry,
+  type BranchState,
+  branchName,
+  branchRows,
+  readReview,
+  reviewOf,
+} from "./files-branch.ts";
 import { TAB } from "./md.ts";
 import { chunk, clipRow, TONE, type Tone } from "./theme.ts";
 import { windowStart } from "./view.ts";
@@ -27,7 +34,7 @@ interface Preview {
 
 export interface FilesPanel {
   cwd: string;
-  /** the session the folder belongs to; empty without one */
+  /** the session whose worktree branch the Branch tab reviews; empty without one or a host that can't */
   session: string;
   tab: Tab;
   folder: string;
@@ -35,12 +42,12 @@ export interface FilesPanel {
   row: number;
   preview: Preview | null;
   offset: number;
-  loading: "opening" | "list" | "preview" | null;
+  /** `counts` reads the Changes and Branch totals, on opening and on `r` */
+  loading: "opening" | "counts" | "list" | "preview" | null;
   message: string;
-  /** null until the Changes tab has read the folder's Git status */
+  /** null outside a Git repository */
   changes: number | null;
-  /** the session's worktree branch, which the Branch tab reviews; null without one */
-  branch: BranchReview | null;
+  branch: BranchState;
 }
 
 export interface FilesSize {
@@ -114,23 +121,49 @@ function withRows(panel: FilesPanel, rows: ListRow[], empty: string): FilesPanel
   };
 }
 
-async function readBranch(client: PanClient, panel: FilesPanel) {
-  const branch = await client.branchReview(panel.session);
-  return withRows({ ...panel, branch }, branch ? branchRows(branch) : [], "no commits");
+/** A branch gone since the tab opened takes its tab with it. */
+function branchList(panel: FilesPanel): FilesPanel {
+  const { branch } = panel;
+  if (branch === null) {
+    return { ...browse(panel, ""), tab: "files" };
+  }
+  if (typeof branch === "string") {
+    return withRows(panel, [], branch);
+  }
+  return withRows(panel, branchRows(branch), "no commits");
+}
+
+function changesList(panel: FilesPanel, changes: FileChange[] | null) {
+  const counted = { ...panel, changes: changes?.length ?? null };
+  return withRows(counted, changeRows(changes ?? []), changes ? "no changes" : "not a git repo");
 }
 
 async function readList(client: PanClient, panel: FilesPanel) {
   const { cwd, folder } = panel;
   if (panel.tab === "branch") {
-    return readBranch(client, panel);
+    return branchList({ ...panel, branch: await readReview(client, panel.session) });
   }
   if (panel.tab === "files") {
     const entries = await client.listFolder({ cwd, path: folder });
     return withRows(panel, folderRows(entries, folder), "empty folder");
   }
-  const changes = await client.fileChanges(cwd);
-  const counted = { ...panel, changes: changes?.length ?? null };
-  return withRows(counted, changeRows(changes ?? []), changes ? "no changes" : "not a git repo");
+  return changesList(panel, await client.fileChanges(cwd));
+}
+
+/** Both totals, then the shown tab's rows from the same reads; a removed worktree leaves only Branch. */
+async function readCounts(client: PanClient, panel: FilesPanel): Promise<FilesPanel> {
+  const [changes, branch] = await Promise.all([
+    client.fileChanges(panel.cwd),
+    readReview(client, panel.session),
+  ]);
+  const counted = { ...panel, branch, changes: changes?.length ?? null };
+  const tabs = tabsOf(counted);
+  const tab = tabs.includes(panel.tab) ? panel.tab : (tabs[0] ?? "files");
+  const shown = tab === panel.tab ? counted : { ...browse(counted, ""), tab };
+  if (tab === "branch") {
+    return branchList(shown);
+  }
+  return tab === "changes" ? changesList(shown, changes) : { ...shown, loading: "list" };
 }
 
 async function checkHost(client: PanClient, panel: FilesPanel): Promise<FilesPanel | string> {
@@ -138,10 +171,8 @@ async function checkHost(client: PanClient, panel: FilesPanel): Promise<FilesPan
   if (!capabilities.includes("files")) {
     return "host does not support files";
   }
-  const reviewed = panel.session && capabilities.includes("branchReview");
-  const branch = reviewed ? await client.branchReview(panel.session) : null;
-  const tab = branch && !branch.checkedOut ? "branch" : "files";
-  return { ...panel, branch, tab, loading: "list" };
+  const session = capabilities.includes("branchReview") ? panel.session : "";
+  return { ...panel, session, loading: "counts" };
 }
 
 async function previewText(client: PanClient, { cwd, session: id }: FilesPanel, entry: Leaf) {
@@ -160,18 +191,25 @@ async function readPreview(client: PanClient, panel: FilesPanel, { entry }: Prev
   return { ...panel, loading: null, preview: { entry, text } };
 }
 
+async function readStage(client: PanClient, panel: FilesPanel) {
+  if (panel.loading === "opening") {
+    return checkHost(client, panel);
+  }
+  if (panel.loading === "counts") {
+    return readCounts(client, panel);
+  }
+  if (panel.loading === "list" || !panel.preview) {
+    return readList(client, panel);
+  }
+  return readPreview(client, panel, panel.preview);
+}
+
 export async function readFiles(
   client: PanClient,
   panel: FilesPanel,
 ): Promise<FilesPanel | string> {
   try {
-    if (panel.loading === "opening") {
-      return await checkHost(client, panel);
-    }
-    if (panel.loading === "list" || !panel.preview) {
-      return await readList(client, panel);
-    }
-    return await readPreview(client, panel, panel.preview);
+    return await readStage(client, panel);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (panel.loading === "opening") {
@@ -182,8 +220,8 @@ export async function readFiles(
 }
 
 function browse(panel: FilesPanel, folder: string): FilesPanel {
-  const { cwd, session, tab, branch } = panel;
-  return { ...openFiles(cwd, session), tab, branch, folder, loading: "list" };
+  const { cwd, session, tab, branch, changes } = panel;
+  return { ...openFiles(cwd, session), tab, branch, changes, folder, loading: "list" };
 }
 
 function enter(panel: FilesPanel): FilesPanel {
@@ -207,8 +245,16 @@ function back(panel: FilesPanel, key: string): FilesPanel | null {
   return null;
 }
 
-function tabsOf({ branch }: FilesPanel): Tab[] {
-  return branch ? ["files", "changes", "branch"] : ["files", "changes"];
+/** False once the session's worktree is removed: there is no folder to browse or edit. */
+export function checkedOut({ branch }: FilesPanel) {
+  return reviewOf(branch)?.checkedOut !== false;
+}
+
+function tabsOf(panel: FilesPanel): Tab[] {
+  if (panel.branch === null) {
+    return ["files", "changes"];
+  }
+  return checkedOut(panel) ? ["files", "changes", "branch"] : ["branch"];
 }
 
 function clamp(index: number, limit: number) {
@@ -249,10 +295,10 @@ function navigate(panel: FilesPanel, key: string, size: FilesSize): FilesPanel {
   if (key === "tab") {
     const tabs = tabsOf(panel);
     const tab = tabs[(tabs.indexOf(panel.tab) + 1) % tabs.length] ?? "files";
-    return { ...browse(panel, panel.folder), tab };
+    return tab === panel.tab ? panel : { ...browse(panel, panel.folder), tab };
   }
   if (key === "r") {
-    return { ...panel, loading: "list", message: "" };
+    return { ...panel, loading: "counts", message: "" };
   }
   if (["right", "return", "kpenter", "linefeed"].includes(key)) {
     return enter(panel);
@@ -311,7 +357,8 @@ function tabLabel({ changes, branch }: FilesPanel, tab: Tab) {
   if (tab === "changes") {
     return changes === null ? "Changes" : `Changes · ${changes}`;
   }
-  return `Branch · ${branch?.files.length ?? 0}`;
+  const review = reviewOf(branch);
+  return review ? `Branch · ${review.files.length}` : "Branch";
 }
 
 function location(panel: FilesPanel) {
@@ -320,8 +367,9 @@ function location(panel: FilesPanel) {
     const { entry } = preview;
     return `${entry.kind} · ${entry.kind === "commit" ? entry.name : entry.path}`;
   }
-  if (tab === "branch" && branch) {
-    return branchName(branch);
+  const review = reviewOf(branch);
+  if (tab === "branch" && review) {
+    return branchName(review);
   }
   const root = panel.cwd.split("/").filter(Boolean).at(-1) ?? "/";
   return tab === "files" && folder ? `${root}/${folder}` : root;
@@ -330,12 +378,13 @@ function location(panel: FilesPanel) {
 function title(panel: FilesPanel, width: number) {
   const labels = tabsOf(panel).map((tab) => ({ tab, text: tabLabel(panel, tab) }));
   const used = labels.reduce((sum, { text }) => sum + cells(text) + 2, 0);
+  const clip = panel.preview?.entry.kind === "commit" ? clipCells : clipStart;
   return [
     ...labels.flatMap(({ tab, text }) => [
       tab === panel.tab ? bold(TONE.accent.fg(text)) : TONE.subtle.fg(text),
       chunk("  "),
     ]),
-    TONE.cream.fg(clipStart(singleLine(location(panel)), width - used)),
+    TONE.cream.fg(clip(singleLine(location(panel)), width - used)),
   ];
 }
 
