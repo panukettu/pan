@@ -114,7 +114,8 @@ import { mapConcurrent, raceTimeout } from "./proc.ts";
 import {
   type ContextSource,
   consultPrompt,
-  categoryQuestion,
+  categoryPlan,
+  type CategoryPlan,
   curatePrompt,
   curateState,
   deliveryMessage,
@@ -292,7 +293,7 @@ function driversOf({ drivers, config }: PanOptions): Record<ProviderId, Driver> 
 interface CategoryPick {
   session: SessionInfo;
   items: Item[];
-  categories: string[] | null;
+  plan: CategoryPlan | null;
   proposed: string | null;
 }
 
@@ -1065,10 +1066,11 @@ export class Pan implements PanClient {
     const matched = req.ids
       ? all.filter((s) => req.ids?.includes(s.id))
       : this.matchCurate(raw, all);
-    const categories = this.classifier ? (req.categories ?? null) : null;
+    const plan =
+      this.classifier && req.categories ? categoryPlan(this.config, req.categories) : null;
     const skip = new Set(req.skipCategoryIds);
     const entries = await mapConcurrent(matched, CURATE_CONCURRENCY, async (s) =>
-      this.curateOne(s, skip.has(s.id) ? null : categories),
+      this.curateOne(s, skip.has(s.id) ? null : plan),
     );
     return { entries };
   }
@@ -1095,19 +1097,24 @@ export class Pan implements PanClient {
     return parsed.limit === null ? hits : newestTrees(hits, parsed.limit);
   }
 
-  private async curateOne(session: SessionInfo, categories: string[] | null): Promise<CurateEntry> {
+  private async curateOne(session: SessionInfo, plan: CategoryPlan | null): Promise<CurateEntry> {
     const failed = { id: session.id, name: null, category: null };
     try {
       const { items } = await this.detail(session.id);
-      const instructions = this.config.instructions.curator;
-      const prompt = curatePrompt({ session, items, instructions, categories });
+      const categoryPrompt = plan?.prompt ?? null;
+      const prompt = curatePrompt({
+        session,
+        items,
+        instructions: this.config.instructions.curator,
+        categoryPrompt,
+      });
       const reply = await this.runHandyman(prompt, homedir());
-      const { name, category: proposed } = parseCurated(reply, categories !== null);
+      const { name, category: proposed } = parseCurated(reply, categoryPrompt !== null);
       if (!name) {
         return { ...failed, error: "empty name from handyman" };
       }
       await this.rename({ id: session.id, name });
-      return await this.categorized({ session: { ...session, name }, items, categories, proposed });
+      return await this.categorized({ session: { ...session, name }, items, plan, proposed });
     } catch (error) {
       return { ...failed, error: errorText(error) };
     }
@@ -1123,21 +1130,19 @@ export class Pan implements PanClient {
     }
   }
 
-  /**
-   * The classifier's pick among the categories wins; when it finds none fits, or there are none yet, the handyman's
-   * new category stands if it is new.
-   */
-  private async pickCategory({ session, items, categories, proposed }: CategoryPick) {
-    if (!this.classifier || !categories?.length) {
+  private async pickCategory({ session, items, plan, proposed }: CategoryPick) {
+    if (!this.classifier || !plan?.names.length) {
       return newCategory(proposed, []);
     }
     const { answers } = await this.classifier.classify({
       state: curateState(session, items),
-      questions: { category: categoryQuestion(this.config.instructions, categories) },
+      questions: { category: plan.question },
     });
     const answer = answers["category"];
-    const picked = answer?.type === "choice" && categories.includes(answer.choice);
-    return picked ? answer.choice : newCategory(proposed, categories);
+    if (answer?.type === "choice" && plan.names.includes(answer.choice)) {
+      return answer.choice;
+    }
+    return plan.prompt === null ? "others" : newCategory(proposed, plan.names);
   }
 
   async classify(req: ClassifyRequest) {

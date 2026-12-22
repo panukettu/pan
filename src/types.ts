@@ -332,7 +332,7 @@ export interface CurateRequest {
   /** the sessions, as `/filter` matches them (`all`: every unarchived one); ignored when `ids` is given */
   filter: string;
   ids?: string[];
-  /** names the classifier chooses from; given (and the classifier set up), the handyman also names a new category for when none fits */
+  /** enables filing with the classifier. Levels 1 and 2 use these existing labels and allow new ones */
   categories?: string[];
   /** session IDs to name only, skipping category prompt and classifier */
   skipCategoryIds?: string[];
@@ -341,7 +341,7 @@ export interface CurateRequest {
 export interface CurateEntry {
   id: string;
   name: string | null;
-  /** the classifier's pick among the categories or the handyman's new one; null without both categories and a classifier, when the classifier failed, or when no new one was named */
+  /** the chosen label, or null when filing was skipped, failed or found no match */
   category: string | null;
   error: string | null;
 }
@@ -1048,6 +1048,7 @@ export interface Config {
   consultChars: number;
   /** the TypeSafe model `classify` and curate's category pick run on */
   classifierModel: string;
+  categorizationLevel: 0 | 1 | 2;
   worktree: WorktreeMode;
   worktreeCleanup: WorktreeCleanup;
   /** extra browser origins the server accepts besides loopback, e.g. `views://` (a bare `scheme://` matches any) */
@@ -1070,7 +1071,13 @@ export type LocalSettings = Pick<
 /** Those the host applies as it runs; a nested key is written `parent.key`. */
 export type HostSettings = Pick<
   Config,
-  "worktree" | "worktreeCleanup" | "permissions" | "askProfile" | "handoffChars" | "consultChars"
+  | "worktree"
+  | "worktreeCleanup"
+  | "permissions"
+  | "askProfile"
+  | "handoffChars"
+  | "consultChars"
+  | "categorizationLevel"
 > & {
   "img.provider": ImgProvider;
   /** null: no fixed aspect ratio */

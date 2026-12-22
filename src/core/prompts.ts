@@ -1,9 +1,11 @@
 import nodePath from "node:path";
 
+import { panWorktreeFolder } from "../shared/format.ts";
 import { renderTranscript, sliceDetached, sliceEnd } from "../shared/text.ts";
 import type {
   AskResult,
   ClassifyQuestion,
+  Config,
   InstructionsConfig,
   Item,
   SessionInfo,
@@ -136,29 +138,60 @@ export interface CurateSpec {
   items: Item[];
   /** `instructions.curator` */
   instructions: string;
-  /** the existing categories the new one must differ from; null asks for no category */
-  categories: string[] | null;
+  categoryPrompt: string | null;
 }
 
-function categoryAsk(categories: string[]) {
-  const ask = `Then, on its own last line, write "category: <name>": a short new category (1-3 words) for this session.`;
-  return categories.length > 0
-    ? `${ask} Make it unlike ${categories.join(", ")}; it is used only when none of those fits.`
-    : ask;
+export interface CategoryPlan {
+  names: string[];
+  prompt: string | null;
+  question: ClassifyQuestion;
 }
 
-export function curatePrompt({ session, items, instructions, categories }: CurateSpec) {
+const SCOPE = [
+  "Choose work for professional tasks, personal for private projects and errands, or others when unclear.",
+  "Group by project. Use the repository or project name from the folder and messages, preserving its spelling and hyphens. Keep all features, tasks and worktrees of one project together.",
+  "Group by recurring topic such as authentication, deployment or testing. Use a reusable label across projects. Avoid individual bugs and tasks.",
+] as const;
+
+export function categoryPlan(config: Config, categories: string[]): CategoryPlan {
+  const level = config.categorizationLevel;
+  const scope = SCOPE[level];
+  const instructions = `${config.instructions.category} ${scope}`;
+  const names = level === 0 ? ["work", "personal", "others"] : categories;
+  const criteria = Object.fromEntries([
+    ...names.map((name) => [name, null]),
+    ...(level === 0 ? [] : [[NO_CATEGORY, "none of these fits at the requested level"]]),
+  ]);
+  const prompt = level === 0 ? null : categoryPrompt(scope, categories);
+  return { names, prompt, question: { type: "choice", instructions, criteria } };
+}
+
+function categoryPrompt(scope: string, categories: string[]) {
+  const format =
+    'After the short name, add a final line "category: <name>" with a short label (1-3 words).';
+  const ask = `${format} ${scope}`;
+  if (!categories.length) {
+    return ask;
+  }
+  return `${ask} This label is used only if none of these fits: ${JSON.stringify(categories)}.`;
+}
+
+function curateFolder(cwd: string) {
+  return panWorktreeFolder(cwd) ?? (nodePath.basename(cwd) || cwd);
+}
+
+export function curatePrompt({ session, items, instructions, categoryPrompt }: CurateSpec) {
   const meta = [
     `Title: ${session.title || "(none)"}`,
     `Current name: ${session.name ?? "(none)"}`,
-    `Folder: ${nodePath.basename(session.cwd) || session.cwd}`,
+    `Folder: ${curateFolder(session.cwd)}`,
     `Last message: ${session.lastMessage || "(none)"}`,
   ].join("\n");
   const asked = items.filter((item) => item.kind === "user");
   const tail = renderTranscript(asked, CURATE_TRANSCRIPT_CHARS);
   return [
     instructions,
-    ...(categories ? [categoryAsk(categories)] : []),
+    ...(categoryPrompt ? [categoryPrompt] : []),
     meta,
     ...(tail ? [`<user_messages>\n${tail}\n</user_messages>`] : []),
   ].join("\n\n");
@@ -188,18 +221,9 @@ export function curateState(session: SessionInfo, items: Item[]) {
   return {
     title: session.title,
     name: session.name,
-    folder: nodePath.basename(session.cwd) || session.cwd,
+    folder: curateFolder(session.cwd),
     userMessages: latestUserTexts(items, CURATE_TRANSCRIPT_CHARS),
   };
-}
-
-/** `instructions.category` as a choice among `categories`, or none of them. */
-export function categoryQuestion(inst: InstructionsConfig, categories: string[]): ClassifyQuestion {
-  const criteria = Object.fromEntries([
-    ...categories.map((name) => [name, null]),
-    [NO_CATEGORY, "none of these fits"],
-  ]);
-  return { type: "choice", instructions: inst.category, criteria };
 }
 
 export function enhancePrompt(inst: InstructionsConfig, draft: string) {

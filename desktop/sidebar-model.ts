@@ -1,4 +1,5 @@
 import type { CurateEntry, Group, SessionInfo } from "../src/client/client.ts";
+import type { Categories } from "../src/shared/categories.ts";
 import {
   descendantsOf,
   filterChange,
@@ -25,12 +26,8 @@ export const tints = [
 ] as const;
 export type Tint = (typeof tints)[number];
 
-/** Desktop-only list prefs, kept per host in localStorage. */
-export interface Shelf {
-  colors: Record<string, Tint>;
+export interface Shelf extends Categories {
   categorized: boolean;
-  /** root session id → its category; a category exists while a session is in it */
-  categories: Record<string, string>;
   /** the filter the list starts with */
   filter: string;
 }
@@ -65,7 +62,7 @@ export interface Listing {
   shown: number;
 }
 
-const empty: Shelf = { categorized: false, categories: {}, colors: {}, filter: "" };
+const empty: Shelf = { categorized: false, categories: {}, categoryColors: {}, filter: "" };
 
 export function shelfKey(remote: string) {
   return `pan.sidebar.${remote || "local"}`;
@@ -74,14 +71,19 @@ export function shelfKey(remote: string) {
 export function readShelf(remote: string): Shelf {
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(shelfKey(remote)) ?? "null");
-    return raw && typeof raw === "object" ? { ...empty, ...raw } : empty;
+    if (!raw || typeof raw !== "object") {
+      return empty;
+    }
+    const saved = { ...empty, colors: {}, ...raw };
+    return { ...saved, categoryColors: saved.colors };
   } catch {
     return empty;
   }
 }
 
 export function writeShelf(remote: string, shelf: Shelf) {
-  localStorage.setItem(shelfKey(remote), JSON.stringify(shelf));
+  const { categorized, filter } = shelf;
+  localStorage.setItem(shelfKey(remote), JSON.stringify({ categorized, filter }));
 }
 
 export const categoryNames = (shelf: Shelf) => [...new Set(Object.values(shelf.categories))];
@@ -234,7 +236,7 @@ export function fileUnder(
   const added = name ? roots.map((id) => [id, name]) : [];
   const categories = Object.fromEntries([...kept, ...added]);
   const names = new Set(Object.values(categories));
-  const colors = Object.entries(shelf.colors).filter(([key]) => names.has(key));
+  const colors = Object.entries(shelf.categoryColors).filter(([key]) => names.has(key));
   if (name && color && !categoryNames(shelf).includes(name)) {
     colors.push([name, color]);
   }
@@ -242,7 +244,7 @@ export function fileUnder(
     shelf: {
       ...shelf,
       categories,
-      colors: Object.fromEntries(colors),
+      categoryColors: Object.fromEntries(colors),
       categorized: Boolean(name) || shelf.categorized,
     },
     count: roots.length,
@@ -254,20 +256,22 @@ export function renameCategory(shelf: Shelf, from: string, to: string): Shelf {
   const categories = Object.fromEntries(
     Object.entries(shelf.categories).map(([id, name]) => [id, name === from ? to : name]),
   );
-  const colors = Object.fromEntries(Object.entries(shelf.colors).filter(([key]) => key !== from));
-  const color = shelf.colors[from];
+  const colors = Object.fromEntries(
+    Object.entries(shelf.categoryColors).filter(([key]) => key !== from),
+  );
+  const color = shelf.categoryColors[from];
   if (
     color &&
-    Object.hasOwn(shelf.colors, from) &&
+    Object.hasOwn(shelf.categoryColors, from) &&
     (from === to || !categoryNames(shelf).includes(to))
   ) {
-    return { ...shelf, categories, colors: { ...colors, [to]: color } };
+    return { ...shelf, categories, categoryColors: { ...colors, [to]: color } };
   }
-  return { ...shelf, categories, colors };
+  return { ...shelf, categories, categoryColors: colors };
 }
 
 export function tint(shelf: Shelf, name: string) {
-  return tints.find((color) => color === shelf.colors[name]) ?? "slate";
+  return tints.find((color) => color === shelf.categoryColors[name]) ?? "slate";
 }
 
 export function skipCategoryIds(shelf: Shelf, sessions: SessionInfo[]) {

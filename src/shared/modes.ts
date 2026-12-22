@@ -11,6 +11,7 @@ import type {
 } from "../types.ts";
 
 const PROVIDERS: readonly ProviderId[] = ["claude", "codex", "agy"];
+export const CATEGORIZATION_LEVELS = [0, 1, 2] as const;
 export const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
 export const WEB_PROVIDERS: readonly WebProvider[] = ["exa", "zai"];
 export const IMG_ASPECT_RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"] as const;

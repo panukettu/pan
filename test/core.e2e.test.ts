@@ -1530,7 +1530,7 @@ describe("pan core over the websocket API", () => {
         nativeId: "s1",
         title: "initial auth debug",
         lastMessage: "found token expiry bug",
-        cwd: "/nonexistent/removed-worktree/app",
+        cwd: "/nonexistent/worktrees/pan/main-codex-22-12-10-25/src",
         updatedAt: now,
         model: null,
         effort: null,
@@ -1662,13 +1662,14 @@ describe("pan core over the websocket API", () => {
       ]);
       expect(asked[0]?.state).toMatchObject({
         name: "OAuth refresh",
+        folder: "pan/src",
         userMessages: ["debug oauth token refresh"],
       });
       expect(asked[0]?.questions).toEqual({
         category: {
           type: "choice",
-          instructions: INSTRUCTIONS_DEFAULTS.category,
-          criteria: { auth: null, billing: null, "(none)": "none of these fits" },
+          instructions: expect.stringContaining("project"),
+          criteria: { auth: null, billing: null, "(none)": expect.any(String) },
         },
       });
       pick = "(none)";
@@ -1681,9 +1682,9 @@ describe("pan core over the websocket API", () => {
       ).toBeNull();
       proposal = "sessions";
       const prompt = fakes.world.sent.at(-3)?.text ?? "";
-      expect(prompt).toContain(
-        "a short new category (1-3 words) for this session. Make it unlike auth, billing",
-      );
+      expect(prompt).toContain("project");
+      expect(prompt).toContain("Folder: pan/src");
+      expect(prompt).not.toContain("Make it unlike");
       pick = "down";
       expect((await core.curate(categorize)).entries).toEqual([
         {
@@ -1706,6 +1707,24 @@ describe("pan core over the websocket API", () => {
       expect(prompt).toContain("debug oauth token refresh\n</user_messages>");
       expect(prompt).not.toContain("working dir");
       expect(prompt).not.toContain("worktree chatter");
+
+      await core.settings({ categorizationLevel: 0 });
+      pick = "personal";
+      expect((await core.curate({ ...categorize, categories: [] })).entries[0]?.category).toBe(
+        "personal",
+      );
+      expect(asked.at(-1)?.questions).toMatchObject({
+        category: { criteria: { work: null, personal: null, others: null } },
+      });
+      expect(fakes.world.sent.at(-1)?.text).not.toContain("category: <name>");
+      pick = "billing";
+      expect((await core.curate(categorize)).entries[0]?.category).toBe("others");
+      await core.settings({ categorizationLevel: 2 });
+      expect((await core.curate(categorize)).entries[0]?.category).toBe("billing");
+      expect(asked.at(-1)?.questions).toMatchObject({
+        category: { instructions: expect.stringContaining("topic") },
+      });
+      expect(fakes.world.sent.at(-1)?.text).toContain("topic");
 
       const rewritten = await core.enhance({ draft: "fix auth", cwd: "/repo/app" });
       expect(rewritten).toBe("Fix the OAuth token refresh bug in src/auth.ts");

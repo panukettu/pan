@@ -232,6 +232,7 @@ describe("/settings steps", () => {
     askProfile: "claude",
     handoffChars: 48_000,
     consultChars: 192_000,
+    categorizationLevel: 1,
     "img.provider": "agy",
     "img.aspectRatio": null,
     "web.provider": "exa",

@@ -1,6 +1,7 @@
 import { chromium, type Page } from "playwright-core";
 
 import { Pan } from "../../src/core/pan.ts";
+import { categoryStore } from "../../src/native/categories.ts";
 import { serve } from "../../src/server/server.ts";
 import { fakeDrivers, tempHome, testConfig } from "../../test/fake-driver.ts";
 import config from "../electrobun.config.ts";
@@ -46,7 +47,8 @@ export async function pressMacOpt(
   }, init);
 }
 
-export async function serveView(keys: ReturnType<typeof keyStore>) {
+export async function serveView(keys: ReturnType<typeof keyStore>, home = tempHome()) {
+  const categories = await categoryStore(home);
   const assets = Object.fromEntries(
     Object.keys(config.build.copy).map((file) => [
       file === "index.html" ? "/" : "/" + file,
@@ -64,6 +66,10 @@ export async function serveView(keys: ReturnType<typeof keyStore>) {
     port: 0,
     routes: {
       ...assets,
+      "/categories": {
+        GET: () => Response.json(categories()),
+        POST: async (request) => Response.json(categories(await request.json())),
+      },
       "/keys": {
         GET: async () => Response.json(await keys.read()),
         POST: async (request) => {
@@ -96,7 +102,7 @@ export async function withDesk(
     }),
   });
   let daemon = serve(pan, 0, { token: "desktop-test" });
-  const server = await serveView(keyStore(tempHome()));
+  const server = await serveView(keyStore(tempHome()), pan.config.home);
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const page = await browser.newPage({ viewport: { width: 1152, height: 768 } });

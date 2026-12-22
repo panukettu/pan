@@ -2,7 +2,13 @@ import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { cells, clipCells } from "../native/cells.ts";
 import { COMPOSER_STYLES, PAN_LOCATIONS } from "../shared/modes.ts";
-import { counts, HOST_ROWS, LIST_REFRESHES, dependentSettings } from "../shared/settings.ts";
+import {
+  counts,
+  settingLabel,
+  HOST_ROWS,
+  LIST_REFRESHES,
+  dependentSettings,
+} from "../shared/settings.ts";
 import type { McpServerStatus, ModelCatalogMap, Settings } from "../types.ts";
 import { mcpSettingsText } from "./settings-mcp.ts";
 import { TONE, chunk } from "./theme.ts";
@@ -33,7 +39,6 @@ interface SettingRow<K extends keyof Settings> {
 
 type AnyRow = { [K in keyof Settings]: SettingRow<K> }[keyof Settings];
 
-const DEFAULT = "default";
 /** The laptop's own: the TUI applies them, this machine's config file keeps them. */
 const LOCAL_ROWS: AnyRow[] = [
   { key: "composerStyle", choices: () => COMPOSER_STYLES, about: "the composer's layout" },
@@ -117,15 +122,12 @@ export function steppedSetting(panel: SettingsPanel, delta: number): Partial<Set
   return { ...patch, ...dependentSettings(panel, patch) };
 }
 
-/** A value as the panel shows it; null is the default. */
-function shownValue(value: Settings[keyof Settings]) {
-  return value === null ? DEFAULT : String(value);
-}
-
 /** Cells for the widest value any row shows, picked. */
 function valueCells(panel: SettingsPanel) {
-  const shown = ROWS.flatMap((r) => [...r.choices(panel), panel.values[r.key]]);
-  return Math.max(...shown.map((value) => cells(shownValue(value)))) + 6;
+  const widths = ROWS.flatMap((r) =>
+    [...r.choices(panel), panel.values[r.key]].map((value) => cells(settingLabel(r.key, value))),
+  );
+  return Math.max(...widths) + 6;
 }
 
 /** `text` padded with spaces to `width` cells. */
@@ -179,7 +181,7 @@ function keyCell({ row, picked }: RowView) {
 
 function rowChunks(view: RowView): TextChunk[] {
   const { row, panel, picked } = view;
-  const value = shownValue(panel.values[row.key]);
+  const value = settingLabel(row.key, panel.values[row.key]);
   const shown = padCells(picked ? `‹ ${value} ›` : `  ${value}`, valueCells(panel));
   const accent = strong(TONE.accent.fg);
   return lineOf(
@@ -194,7 +196,7 @@ function rowChunks(view: RowView): TextChunk[] {
 
 function fixedChunks(view: RowView, alias: string): TextChunk[] {
   const { row, panel, picked } = view;
-  const value = padCells(`  ${shownValue(panel.values[row.key])}`, valueCells(panel));
+  const value = padCells(`  ${settingLabel(row.key, panel.values[row.key])}`, valueCells(panel));
   return lineOf(
     [
       { text: keyCell(view), paint: picked ? strong(TONE.subtle.fg) : TONE.subtle.fg },

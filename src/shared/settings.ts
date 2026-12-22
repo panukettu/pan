@@ -1,5 +1,6 @@
-import type { HostSettings, ModelCatalogMap } from "../types.ts";
+import type { HostSettings, ModelCatalogMap, Settings } from "../types.ts";
 import {
+  CATEGORIZATION_LEVELS,
   IMG_ASPECT_RATIOS,
   IMG_PROVIDERS,
   PERMISSION_MODES,
@@ -23,6 +24,15 @@ interface HostSetting<K extends keyof HostSettings> {
 export type HostRow = { [K in keyof HostSettings]: HostSetting<K> }[keyof HostSettings];
 
 const DEFAULT = "default";
+const LEVEL_NAMES = ["fewer", "projects", "topics"];
+
+export function settingLabel(key: keyof Settings, value: Settings[keyof Settings]) {
+  if (key === "categorizationLevel" && typeof value === "number") {
+    return LEVEL_NAMES[value] ?? String(value);
+  }
+  return value === null ? DEFAULT : String(value);
+}
+
 export const LIST_REFRESHES = [0, 5000, 10_000, 30_000, 60_000];
 const TRANSCRIPT_CHARS = [24_000, 48_000, 96_000, 192_000, 384_000];
 const MAX_AGENTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
@@ -132,6 +142,11 @@ export const HOST_ROWS: HostRow[] = [
     about: "a panchestrator's workers share the folder, or each get a worktree",
   },
   ...modelRows("handyman"),
+  {
+    key: "categorizationLevel",
+    choices: () => CATEGORIZATION_LEVELS,
+    about: "how curate groups sessions",
+  },
 ];
 
 /** A profile change resets its model and effort. A model change drops an incompatible effort. */

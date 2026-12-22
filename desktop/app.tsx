@@ -185,14 +185,14 @@ function Problem({ desk }: Pick<ContentProps, "desk">) {
 
 function sidebarProps({ desk, controls }: Omit<ContentProps, "theme">) {
   const state = desk.snapshot();
-  const { sessions, selected, remote } = state;
+  const { sessions, selected, shelf } = state;
   return {
     desk,
     run: controls.run,
     bindings: controls.bindings,
     sessions,
     selected,
-    remote,
+    shelf,
     pending: state.pending,
     marked: state.marked,
     groups: state.groups,

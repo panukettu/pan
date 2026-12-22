@@ -1,9 +1,8 @@
-import path from "node:path";
-
 import { loadConfig } from "../core/config.ts";
+import { clientHome } from "../native/categories.ts";
 import { saveConfig } from "../native/preferences.ts";
 import { connectRemote } from "../native/remote.ts";
-import type { TuiInit, TuiStore } from "../tui/state.ts";
+import type { TuiInit } from "../tui/state.ts";
 import type { Config, ConfigPatch, PanClient } from "../types.ts";
 import { ensureHost, SELF } from "./daemon.ts";
 
@@ -47,8 +46,8 @@ function tuiPreferences(config: Config) {
 
 async function remoteTui(host: string, config: Config) {
   const { runTui } = await import("../tui/app.ts");
-  const { loadTuiStore, saveTuiStore } = await import("../tui/persist.ts");
-  const home = path.join(config.home, "remote", `host-${encodeURIComponent(host)}`);
+  const { tuiPersistence } = await import("../tui/persist.ts");
+  const home = clientHome(config.home, host);
   const client = await connectRemote(host);
   try {
     const { homeDir, username, permissions, panchestrator } = await remoteHostInfo(client, host);
@@ -59,8 +58,7 @@ async function remoteTui(host: string, config: Config) {
       panchestrator,
       ...tuiPreferences(config),
       saveConfig: async (patch) => saveConfig(config.home, laptopPatch(patch)),
-      store: await loadTuiStore(home),
-      saveStore: async (store) => saveTuiStore(home, store),
+      ...(await tuiPersistence(home)),
     };
     await runTui(client, init, SELF);
   } finally {
@@ -74,7 +72,7 @@ export async function runTerminal(host?: string) {
     return remoteTui(host, config);
   }
   const { runTui } = await import("../tui/app.ts");
-  const { loadTuiStore, saveTuiStore } = await import("../tui/persist.ts");
+  const { tuiPersistence } = await import("../tui/persist.ts");
   const client = await ensureHost(config);
   try {
     const { permissions, home, panchestrator } = config;
@@ -85,8 +83,7 @@ export async function runTerminal(host?: string) {
       panchestrator,
       ...tuiPreferences(config),
       saveConfig: save,
-      store: await loadTuiStore(home),
-      saveStore: async (store: TuiStore) => saveTuiStore(home, store),
+      ...(await tuiPersistence(home)),
     };
     await runTui(client, init, SELF);
   } finally {

@@ -19,6 +19,7 @@ export function testConfig(home: string): Config {
     port: 0,
     bridge: false,
     permissions: "ask",
+    categorizationLevel: 1,
     askProfile: "codex",
     listRefreshMs: 10_000,
     composerStyle: "classic",

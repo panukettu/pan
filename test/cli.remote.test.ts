@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { PermanentConnectError } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
+import { categoryStore } from "../src/native/categories.ts";
 import { connectRemote } from "../src/native/remote.ts";
 import { serve } from "../src/server/server.ts";
 import { VERSION } from "../src/shared/version.ts";
@@ -439,6 +440,9 @@ test("remote TUI starts in the host home and saves only laptop preferences", asy
     assistantBorder: false,
   });
   expect(await store.json()).toEqual({ categorized: true, categories: { local: "laptop" } });
+  const remote = await categoryStore(path.join(home, "remote", `host-${ALIAS}`));
+  expect(remote().categories).toEqual({ secret: "private" });
+  expect(existsSync(path.join(home, "categories.db"))).toBe(false);
   await stopped(ssh, 1);
 });
 
@@ -513,7 +517,7 @@ mock.module("./src/tui/app.ts", () => ({
     console.log(JSON.stringify(init));
     await init.saveConfig({composerStyle: "docked", panLocation: "left", assistantBorder: false, worktree: "worktree", worktreeCleanup: "delete"});
     await init.saveConfig({filter: null});
-    await init.saveStore({categorized: true, categories: {secret: "private"}});
+    await init.saveStore({...init.store, categorized: true, categories: {secret: "private"}});
   }
 }));
 const { main } = await import("./src/cli/commands.ts");

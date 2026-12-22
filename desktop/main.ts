@@ -16,6 +16,7 @@ import {
   type DaemonInfo,
   type McpServersPatch,
 } from "../src/client/client.ts";
+import { categoryStore, clientHome } from "../src/native/categories.ts";
 import { saveConfig } from "../src/native/preferences.ts";
 import { connectRemote } from "../src/native/remote.ts";
 import { wire } from "../src/shared/wire.ts";
@@ -33,6 +34,7 @@ import { rememberFrame, windowFrame } from "./window-frame.ts";
 const home = process.env["PAN_HOME"] ?? path.join(homedir(), ".pan");
 const remote = process.env["PAN_DESKTOP_HOST"] ?? "";
 const keys = keyStore(home);
+const categories = await categoryStore(clientHome(home, remote));
 const desktop: DesktopConnection = new DesktopConnection(
   async () => (remote ? connectRemote(remote) : connectLocal(endpoint)),
   (event) => rpc.send.event(event),
@@ -156,6 +158,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
     requests: {
       connect: desktop.connect,
       profiles: async () => current().profiles(),
+      categories,
       readKeys: keys.read,
       saveKeys: keys.save,
       folder,

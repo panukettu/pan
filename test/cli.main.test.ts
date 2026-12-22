@@ -113,6 +113,7 @@ describe("pan CLI", () => {
     expect(shown.stderr).toBe(`${file} (missing)\n`);
     expect(JSON.parse(shown.stdout)).toMatchObject({
       askProfile: "codex",
+      categorizationLevel: 1,
       listRefreshMs: 10000,
       sessionBackgrounds: {
         category: "#392a1b",
@@ -139,6 +140,16 @@ describe("pan CLI", () => {
       img: { provider: "openrouter", model: expect.any(String) },
     });
     expect(JSON.parse((await cli(["config"], home)).stdout)).toEqual(saved);
+  });
+
+  test("`config` only accepts numeric categorization levels 0, 1 and 2", async () => {
+    const home = tempHome();
+    for (const categorizationLevel of [3, "1", null]) {
+      await Bun.write(path.join(home, "config.json"), JSON.stringify({ categorizationLevel }));
+      const shown = await cli(["config"], home);
+      expect(shown.code).not.toBe(0);
+      expect(shown.stderr).toContain("categorizationLevel");
+    }
   });
 
   test("`config` rejects malformed session backgrounds before syncing defaults", async () => {

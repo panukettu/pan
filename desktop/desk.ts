@@ -12,8 +12,10 @@ import type {
   StartRequest,
   AnswerRequest,
 } from "../src/client/client.ts";
+import { categoryPatch, type CategoryPatch } from "../src/shared/categories.ts";
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
 import type { DesktopApi } from "./bridge.ts";
+import { readShelf, writeShelf, type Shelf } from "./sidebar-model.ts";
 import { Transcripts, update } from "./transcripts.ts";
 
 type PatchMode = "now" | "microtask" | "throttle";
@@ -39,6 +41,7 @@ function pruneHistory(stack: string[], ids: Set<string>, selected: string) {
 }
 
 interface State {
+  shelf: Shelf;
   latencyMs: number | null;
   refreshMs: number;
   settingsBusy: boolean;
@@ -117,6 +120,7 @@ function apply(state: State, event: PanEvent): Partial<State> {
 function initialState(cwd: string, remote: string, refreshMs: number): State {
   return {
     latencyMs: null,
+    shelf: readShelf(remote),
     sessions: [],
     host: null,
     hostSettings: null,
@@ -151,11 +155,45 @@ export class Desk {
   private trail: string[] = [];
   private forward: string[] = [];
   private changes: PanEvent[] | null = null;
+  private initialCategories: CategoryPatch | undefined;
   readonly api: DesktopApi;
   constructor(api: DesktopApi, cwd: string, remote: string, refreshMs: number) {
     this.api = api;
     this.state = initialState(cwd, remote, refreshMs);
+    const saved = categoryPatch({ categories: {}, categoryColors: {} }, this.state.shelf);
+    if (saved) {
+      this.initialCategories = { ...saved, importOnly: true };
+    }
   }
+  latestShelf = () => this.state.shelf;
+
+  updateShelf = (change: (shelf: Shelf) => Shelf) => {
+    const before = this.state.shelf;
+    const shelf = change(before);
+    this.patch({ shelf });
+    writeShelf(this.state.remote, shelf);
+    const patch = categoryPatch(before, shelf);
+    if (patch) {
+      void this.syncShelf(patch);
+    }
+  };
+
+  private async syncShelf(patch?: CategoryPatch) {
+    const { shelf, remote } = this.state;
+    try {
+      const shared = await this.api.categories(patch);
+      if (this.state.shelf === shelf) {
+        this.patch({ shelf: { ...shelf, ...shared } });
+      }
+      if (patch?.importOnly) {
+        writeShelf(remote, this.state.shelf);
+        this.initialCategories = undefined;
+      }
+    } catch (error) {
+      this.report(error);
+    }
+  }
+
   mark = (marked: string[]) => this.patch({ marked });
   setCwd = (cwd: string) => this.patch({ cwd });
 
@@ -282,6 +320,7 @@ export class Desk {
       this.api.sessions({ limit: Number.MAX_SAFE_INTEGER }),
       this.api.groups(),
       this.api.pending(),
+      this.syncShelf(this.initialCategories),
     ]);
     return { sessions, groups, pending, latencyMs: await this.api.hostLatency() };
   }

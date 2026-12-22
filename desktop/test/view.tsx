@@ -90,6 +90,10 @@ createRoot(document.querySelector("#root")!).render(
   <App
     api={{
       ...client,
+      categories: async (patch) => {
+        const opts = patch ? { method: "POST", body: JSON.stringify(patch) } : {};
+        return (await fetch("/categories", opts)).json();
+      },
       hostLatency: async () => client.latencyMs(),
       connect: connectProfiles,
       saveAttachment: async ({ name }) => "/tmp/" + name,

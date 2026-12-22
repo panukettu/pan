@@ -334,6 +334,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     port: 0,
     bridge: true,
     permissions: "ask",
+    categorizationLevel: 1,
     askProfile: "codex",
     listRefreshMs: 10_000,
     composerStyle: "classic",

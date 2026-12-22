@@ -479,6 +479,7 @@ test("host defaults update the composer and reset dependent panchestrator choice
     };
     await dialog.getByLabel("default permissions").selectOption("auto");
     await dialog.getByLabel("consult characters").selectOption("48000");
+    await dialog.getByLabel("categorization level").selectOption({ label: "fewer" });
     await dialog.getByLabel("panchestrator profile").selectOption("claude");
     await dialog.getByLabel("panchestrator model").selectOption("opal");
     await dialog.getByLabel("panchestrator effort").selectOption("high");
@@ -499,6 +500,7 @@ test("host defaults update the composer and reset dependent panchestrator choice
     );
     expect(await pan.settings()).toMatchObject({
       consultChars: 48000,
+      categorizationLevel: 0,
       "panchestrator.model": null,
       "panchestrator.effort": null,
     });
@@ -907,6 +909,7 @@ test("host settings update local components, remote hosts hide updates", async (
     await updates.getByText("core updated · restart daemon").waitFor();
     await updates.getByText("core 0.23.0 → 0.24.0").waitFor({ state: "hidden" });
     await updates.getByRole("button", { name: "restart to update" }).click();
+    await updates.getByText("up to date", { exact: true }).waitFor();
     expect(await page.evaluate(() => window.updates.log)).toEqual([
       "update core",
       "download",

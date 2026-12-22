@@ -25,7 +25,7 @@ import {
 
 export type Snap = Pick<
   ReturnType<Workspace["snapshot"]>,
-  "sessions" | "selected" | "pending" | "groups" | "marked" | "remote"
+  "sessions" | "selected" | "pending" | "groups" | "marked" | "shelf"
 >;
 
 export interface Derived {
@@ -256,7 +256,7 @@ export function setTint(ctx: Ctx, name: string, color: Tint, id?: string) {
   ctx.update((shelf) => ({
     ...shelf,
     categorized: true,
-    colors: { ...shelf.colors, [name]: color },
+    categoryColors: { ...shelf.categoryColors, [name]: color },
   }));
   revealFolders(ctx, [name], id);
   ctx.notify(`${name} · ${color}`);

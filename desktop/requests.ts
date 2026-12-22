@@ -44,6 +44,7 @@ function actions(request: Requests) {
 export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"> {
   return {
     ...actions(request),
+    categories: async (patch) => request.categories(patch, patch ? noDeadline : undefined),
     connect: async () => request.connect(undefined, { maxRequestTime: 60_000 }),
     profiles: async () => request.profiles(),
     sessions: async (query) => request.sessions(query),

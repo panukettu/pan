@@ -5,6 +5,7 @@ import nodePath from "node:path";
 import { isJson, type Json, jsonText, withSchema } from "../shared/config.ts";
 import { isEnvRef } from "../shared/env.ts";
 import {
+  CATEGORIZATION_LEVELS,
   COMPOSER_STYLES,
   IMG_PROVIDERS,
   PAN_LOCATIONS,
@@ -164,6 +165,7 @@ const DEFAULTS = {
   handoffChars: 192_000,
   consultChars: 192_000,
   classifierModel: "jev-latest",
+  categorizationLevel: 1,
   worktree: "none",
   worktreeCleanup: "keep",
   composerStyle: "classic",
@@ -227,7 +229,7 @@ export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
   bridge:
     "You are running inside pan with pan's MCP tools attached. When asked to use, delegate to, review with, consult, or hand off to another agent (claude, codex, agy, …), use pan's MCP tools (`start_sessions` for tracked child sessions, `ask_agents` for a quick read-only opinion, `handoff` to transfer the task) — never run the `claude`, `codex`, or `agy` CLIs from your shell.",
   category:
-    "Which category is this coding conversation about? Judge by what the user is asking for and working on, not by the folder, the tools or the agent setup. Pick none when no category clearly fits.",
+    "Which category best fits this session? Judge by the user’s work. Ignore tools and agent setup.",
 };
 
 /** Defaults pan records in `defaults.json`; when they change, the config file gets the new and changed ones. */
@@ -341,6 +343,7 @@ async function readConfigFile(home: string): Promise<ConfigFile> {
 
 /** Keys whose value is one of a few names. */
 const CHOICES: [keyof Settings, readonly unknown[]][] = [
+  ["categorizationLevel", CATEGORIZATION_LEVELS],
   ["composerStyle", COMPOSER_STYLES],
   ["panLocation", PAN_LOCATIONS],
   ["assistantBorder", [true, false]],
@@ -543,6 +546,7 @@ export function hostSettings(config: Config): HostSettings {
     askProfile,
     handoffChars,
     consultChars,
+    categorizationLevel: config.categorizationLevel,
     "img.provider": config.img.provider,
     "img.aspectRatio": config.img.aspectRatio ?? null,
     "web.provider": config.web.provider,
@@ -573,6 +577,7 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
     askProfile,
     handoffChars,
     consultChars,
+    categorizationLevel: settings.categorizationLevel,
     img: {
       ...imgBase,
       provider: settings["img.provider"],

@@ -178,6 +178,7 @@ import {
   stepTrail,
   visit,
   categoryOf,
+  categoryMaps,
   storeOf,
   toggleCategoryMarks,
 } from "./state.ts";
@@ -657,7 +658,7 @@ export class TuiApp {
   private unsubscribe: (() => void) | null = null;
   private readonly terminal: Terminal;
   /** the config file and the categories' store */
-  private readonly host: Pick<TuiInit, "home" | "saveConfig" | "saveStore">;
+  private readonly host: Pick<TuiInit, "home" | "saveConfig" | "saveStore" | "refreshCategories">;
   private listPoll: ReturnType<typeof setInterval> | null = null;
   private quitting: Promise<void> | null = null;
   private launching = false;
@@ -974,10 +975,23 @@ export class TuiApp {
     }
     this.keepOrphanedDraft(sessions);
     setSessions(this.state, sessions);
+    this.refreshCategories();
     if (this.selectionGone(sessions)) {
       await this.select(visibleSessions(this.state)[0]?.id ?? null);
     }
     this.scheduleRedraw();
+  }
+
+  private refreshCategories() {
+    const shared = this.host.refreshCategories?.();
+    if (!shared) {
+      return;
+    }
+    const { selected, categories } = this.state;
+    Object.assign(this.state, categoryMaps(shared));
+    if (selected && categories.get(selected) !== this.state.categories.get(selected)) {
+      expandAncestors(this.state, selected);
+    }
   }
 
   /**

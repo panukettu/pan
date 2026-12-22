@@ -15,7 +15,7 @@ import {
 } from "../src/shared/drafts.ts";
 import { footerStats } from "../src/shared/format.ts";
 import { applyMention, fileMatches, mentionAt, MentionFiles } from "../src/shared/mentions.ts";
-import { loadTuiStore, saveTuiStore } from "../src/tui/persist.ts";
+import { tuiPersistence } from "../src/tui/persist.ts";
 
 const shot = {
   kind: "image",
@@ -83,8 +83,9 @@ test("only nonempty drafts persist, without previews, and a restored attachment 
   const cwd = await mkdtemp(path.join(tmpdir(), "pan-drafts-"));
   try {
     const drafts = savedDrafts({ a: addAttachment(EMPTY_DRAFT, shot), b: EMPTY_DRAFT });
-    await saveTuiStore(cwd, { categorized: false, categories: {}, categoryColors: {}, drafts });
-    const store = await loadTuiStore(cwd);
+    const tui = await tuiPersistence(cwd);
+    await tui.saveStore({ ...tui.store, drafts });
+    const { store } = await tuiPersistence(cwd);
     expect(Object.keys(store.drafts!)).toEqual(["a"]);
     expect(JSON.stringify(store)).not.toContain("base64");
     expect(prepareSend(store.drafts!["a"]!).images).toEqual([shot.path]);

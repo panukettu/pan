@@ -5,7 +5,6 @@ import {
   useEffectEvent,
   useLayoutEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 
@@ -21,10 +20,8 @@ import {
   ancestors,
   filtered,
   listing,
-  readShelf,
   sectioned,
   visibleGroups,
-  writeShelf,
   type ListView,
   type Shelf,
 } from "./sidebar-model.ts";
@@ -43,21 +40,6 @@ function useNow() {
     return () => clearInterval(timer);
   }, []);
   return now;
-}
-
-function useShelf(remote: string) {
-  const [shelf, setShelf] = useState(() => readShelf(remote));
-  const ref = useRef(shelf);
-  const update = useCallback(
-    (change: (shelf: Shelf) => Shelf) => {
-      ref.current = change(ref.current);
-      writeShelf(remote, ref.current);
-      setShelf(ref.current);
-    },
-    [remote],
-  );
-  const latest = useCallback(() => ref.current, []);
-  return { shelf, update, latest };
 }
 
 function useOpen() {
@@ -184,7 +166,7 @@ function useArchiveMarks({ desk, derived, snap, view }: Ctx) {
 function useSidebar(snap: SidebarProps): Ctx {
   const { desk, onSelect, bindings, sessions, groups, pending } = snap;
   const now = useNow();
-  const { shelf, update, latest } = useShelf(snap.remote);
+  const { shelf } = snap;
   const ui = useUi(shelf.filter.trim());
   const { open, toggle, reveal } = useOpen();
   const { view, filter } = editingView(ui, sessions, now);
@@ -198,8 +180,8 @@ function useSidebar(snap: SidebarProps): Ctx {
     desk,
     snap,
     shelf,
-    latest,
-    update,
+    latest: desk.latestShelf,
+    update: desk.updateShelf,
     open,
     toggle,
     reveal,

@@ -1,6 +1,7 @@
 import type { RPCSchema } from "electrobun";
 
 import type { PanApi, PanClient, PanEvent, PendingPrompt } from "../src/client/client.ts";
+import type { Categories, CategoryPatch } from "../src/shared/categories.ts";
 import type { Command, KeyFile, SaveKeys } from "./keys.ts";
 import type { UpdateSnapshot, UpdateTarget } from "./updater.ts";
 
@@ -22,6 +23,7 @@ export const appIcons = [
 export type AppIcon = (typeof appIcons)[number]["id"];
 
 interface Native {
+  categories: (patch?: CategoryPatch) => Promise<Categories>;
   hostLatency: () => Promise<number | null>;
   connect: PanApi["profiles"];
   saveAttachment: (image: Attachment) => Promise<string>;

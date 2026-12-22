@@ -1,3 +1,4 @@
+import type { Categories } from "../shared/categories.ts";
 import { EMPTY_DRAFT, savedDrafts, type SavedDraft } from "../shared/drafts.ts";
 import {
   descendantsOf,
@@ -223,12 +224,9 @@ export interface TuiState {
   categoryColors: Map<string, CategoryColor>;
 }
 
-/** What the TUI keeps between runs in `tui.json`. */
-export interface TuiStore {
+export interface TuiStore extends Categories {
   drafts?: Record<string, SavedDraft>;
   categorized: boolean;
-  categories: Record<string, string>;
-  categoryColors: Record<string, string>;
 }
 
 type TuiStart = Pick<
@@ -244,6 +242,7 @@ export type TuiInit = TuiStart &
     /** writes keys to the config file: the filter the TUI starts with (null drops it), `/settings`' values */
     saveConfig: (patch: ConfigPatch) => Promise<void>;
     saveStore: (store: TuiStore) => Promise<void>;
+    refreshCategories?: () => Categories;
   };
 
 function initialCollections() {
@@ -320,14 +319,20 @@ export function initialState({
 }
 
 function fromStore(store: TuiStore) {
+  return {
+    ...categoryMaps(store),
+    drafts: new Map(Object.entries(store.drafts ?? {})),
+    categorized: store.categorized,
+  };
+}
+
+export function categoryMaps(store: Categories) {
   const names = new Set(Object.values(store.categories));
   const colors = Object.entries(store.categoryColors).flatMap(([name, color]) =>
     isCategoryColor(color) && names.has(name) ? [[name, color] as const] : [],
   );
   return {
-    drafts: new Map(Object.entries(store.drafts ?? {})),
     categories: new Map(Object.entries(store.categories)),
-    categorized: store.categorized,
     categoryColors: new Map(colors),
   };
 }

@@ -10,7 +10,8 @@ import { PROVIDER_COLOR } from "../src/shared/format.ts";
 import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { TuiApp } from "../src/tui/app.ts";
 import { MASCOT_SLOT, MASCOT_WIDTH } from "../src/tui/mascot.ts";
-import type { TuiStore } from "../src/tui/state.ts";
+import { tuiPersistence } from "../src/tui/persist.ts";
+import type { TuiInit, TuiStore } from "../src/tui/state.ts";
 import { TONE } from "../src/tui/theme.ts";
 import type {
   Config,
@@ -54,6 +55,7 @@ interface Rig {
 
 interface RigOptions {
   store?: TuiStore;
+  refreshCategories?: TuiInit["refreshCategories"];
   nativeId?: string;
   height?: number;
   wrap?: (client: PanClient) => PanClient;
@@ -220,6 +222,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       saveConfig,
       store: options.store ?? { categorized: false, categories: {}, categoryColors: {} },
       saveStore,
+      ...(options.refreshCategories && { refreshCategories: options.refreshCategories }),
     },
     terminal,
   );
@@ -2802,6 +2805,38 @@ describe("transcript", () => {
     expect(typed).toContain("enter send");
   });
 
+  test("a list refresh shows a category changed by another client and keeps the selected session visible", async () => {
+    const home = tempHome();
+    try {
+      await Bun.write(
+        nodePath.join(home, "tui.json"),
+        JSON.stringify({
+          categorized: true,
+          categories: { "codex:one": "original" },
+          categoryColors: { original: "red" },
+        }),
+      );
+      const tui = await tuiPersistence(home);
+      const r = await rig(100, { ...tui, nativeId: "one", ready: (f) => f.includes("1 original") });
+      r.t.mockInput.pressKey("-");
+      await r.until((f) => f.includes("▾1 original"), "original assignment");
+      r.t.mockInput.pressKey("j");
+      await r.until((f) => /▌.*└─/u.test(f), "session selected");
+      const other = await tuiPersistence(home);
+      await other.saveStore({
+        ...other.store,
+        categories: { "codex:one": "new" },
+        categoryColors: {},
+      });
+      r.t.mockInput.pressKey("r");
+      const refreshed = await r.until((f) => f.includes("▾1 new"), "new category expanded");
+      expect(refreshed).toMatch(/▌.*└─/u);
+      expect(refreshed).not.toContain("1 original");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("c lists categories: /category files the selection, `-` opens it, /rename renames it, all kept for the next run", async () => {
     const stores: TuiStore[] = [];
     const r = await rig(100, {
@@ -3398,11 +3433,13 @@ test("/settings rows for the host's defaults take effect in the running host and
   await pickSetting(r, 1, "zai");
   await pickSetting(r, 4, "ask");
   await pickSetting(r, 1, "5");
+  await pickSetting(r, 5, "topics");
   expect(r.pan.config).toMatchObject({
     permissions: "auto",
     askProfile: "agy",
     handoffChars: 24_000,
     consultChars: 48_000,
+    categorizationLevel: 2,
     img: { provider: "agy", model: "x", aspectRatio: "1:1" },
     web: { provider: "zai" },
     panchestrator: { profile: "claude", permissions: "ask", maxAgents: 5, worktree: "worktree" },
@@ -3418,6 +3455,7 @@ test("/settings rows for the host's defaults take effect in the running host and
     { "web.provider": "zai" },
     { "panchestrator.permissions": "ask" },
     { "panchestrator.maxAgents": 5 },
+    { categorizationLevel: 2 },
   ]);
   r.t.mockInput.pressEscape();
   await r.until((f) => !f.includes("panchestrator.worktree"), "the panel closed");
@@ -3469,7 +3507,7 @@ test("/settings applies handyman choices to the next enhancement and drops incom
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("settings · ↑↓"), "the panel");
-  for (let i = 0; i < 3; i++) r.t.mockInput.pressArrow("up");
+  for (let i = 0; i < 4; i++) r.t.mockInput.pressArrow("up");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => /handyman\.profile +‹ codex ›/u.test(f), "the handyman profile");
   r.t.mockInput.pressArrow("down");

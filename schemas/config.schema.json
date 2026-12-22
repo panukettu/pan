@@ -45,6 +45,11 @@
       "default": 192000,
       "description": "Most characters of a session's transcript a handoff carries verbatim to the next agent; earlier overflow is summarized via handyman."
     },
+    "categorizationLevel": {
+      "enum": [0, 1, 2],
+      "default": 1,
+      "description": "Curator groups sessions by broad area (0, work/personal/others), project (1) or recurring topic (2)."
+    },
     "classifierModel": {
       "type": "string",
       "minLength": 1,
@@ -318,7 +323,7 @@
           "type": "string",
           "minLength": 1,
           "default": "Name this coding session in at most 6 words, plain text, no quotes or punctuation. Reply with ONLY the short name.",
-          "description": "How curate (/curate, opt+0, `pan curate`) names a session. The reply's first line is the name; with a classifier, the TUI also asks for a `category: NAME` line naming a new category, used when none of the existing ones fits."
+          "description": "How curate (/curate, opt+0, `pan curate`) names a session. The reply's first line is the name; at levels 1 and 2, desktop and TUI also request a category suggestion when the classifier is configured."
         },
         "ask": {
           "type": "string",
@@ -381,8 +386,8 @@
         "category": {
           "type": "string",
           "minLength": 1,
-          "default": "Which category is this coding conversation about? Judge by what the user is asking for and working on, not by the folder, the tools or the agent setup. Pick none when no category clearly fits.",
-          "description": "The question curate's classifier answers, choosing among the categories (or none) for a session."
+          "default": "Which category best fits this session? Judge by the user’s work. Ignore tools and agent setup.",
+          "description": "Curator adds the selected categorization level to this classifier question."
         }
       }
     },

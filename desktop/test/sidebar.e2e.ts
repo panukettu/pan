@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 
 import type { Pan } from "../../src/core/pan.ts";
+import { tuiPersistence } from "../../src/tui/persist.ts";
 import { withDesk } from "./harness.ts";
 
 async function seed(pan: Pan) {
@@ -133,6 +134,67 @@ test("bare /rename edits the session inline, Escape restores row focus and F2 ed
     expect(await page.getByRole("searchbox").evaluate((el) => el === document.activeElement)).toBe(
       true,
     );
+  });
+}, 15000);
+
+test("desktop and TUI share assignments and colors without overwriting each other's edits", async () => {
+  await withDesk(async (page, pan) => {
+    const { parent, solo } = await seed(pan);
+    const tui = await tuiPersistence(pan.config.home);
+    await row(page, "solo work").click();
+    await command(page, "/category garden");
+    await row(page, "garden · 1").waitFor();
+    await command(page, "/color cyan");
+    await page.reload();
+    await row(page, "garden · 1").waitFor();
+    await tui.saveStore({
+      ...tui.store,
+      categories: { [parent.id]: "studio" },
+      categoryColors: { studio: "red" },
+      drafts: { [solo.id]: { text: "private draft", attachments: [] } },
+    });
+    await page.getByLabel("refresh sessions", { exact: true }).click();
+    expect(await row(page, "studio · 1").getAttribute("data-tint")).toBe("red");
+    expect(tui.refreshCategories()).toMatchObject({
+      categories: { [solo.id]: "garden", [parent.id]: "studio" },
+      categoryColors: { garden: "cyan", studio: "red" },
+    });
+    await row(page, "studio · 1").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "uncategorize" }).click();
+    await row(page, "root work").waitFor();
+    await page.reload();
+    await row(page, "garden · 1").waitFor();
+    const restarted = await tuiPersistence(pan.config.home);
+    expect(restarted.store).toEqual({
+      categorized: false,
+      categories: { [solo.id]: "garden" },
+      categoryColors: { garden: "cyan" },
+      drafts: { [solo.id]: { text: "private draft", attachments: [] } },
+    });
+  });
+}, 15000);
+
+test("desktop imports its existing categories once and keeps shared assignments on conflict", async () => {
+  await withDesk(async (page, pan) => {
+    const { parent, solo } = await seed(pan);
+    const tui = await tuiPersistence(pan.config.home);
+    await tui.saveStore({ ...tui.store, categories: { [parent.id]: "studio" } });
+    await page.evaluate(
+      (shelf) => localStorage.setItem("pan.sidebar.local", JSON.stringify(shelf)),
+      {
+        categorized: true,
+        categories: { [parent.id]: "old", [solo.id]: "garden" },
+        colors: { garden: "green" },
+      },
+    );
+    await page.reload();
+    await row(page, "studio · 1").waitFor();
+    expect(await row(page, "garden · 1").getAttribute("data-tint")).toBe("green");
+    const shared = tui.refreshCategories();
+    await tui.saveStore({ ...tui.store, ...shared, categories: {}, categoryColors: {} });
+    await page.reload();
+    await row(page, "solo work").waitFor();
+    expect(await row(page, "garden · 1").count()).toBe(0);
   });
 }, 15000);
 

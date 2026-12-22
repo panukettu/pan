@@ -3,6 +3,7 @@ import { Fragment, useEffect, useId, useState, useTransition } from "react";
 import type { UsageReport, ModelCatalogMap, HostSettings } from "../src/client/client.ts";
 import {
   HOST_ROWS,
+  settingLabel,
   dependentSettings,
   type HostPanel,
   type HostRow,
@@ -49,6 +50,7 @@ const names: Record<keyof HostSettings, string> = {
   askProfile: "ask profile",
   handoffChars: "handoff characters",
   consultChars: "consult characters",
+  categorizationLevel: "categorization level",
   "img.provider": "image provider",
   "img.aspectRatio": "image aspect ratio",
   "web.provider": "web search provider",
@@ -74,6 +76,9 @@ function modelLabel(
 }
 
 function optionLabel(panel: HostPanel, key: keyof HostSettings, option: string | number | null) {
+  if (key === "categorizationLevel") {
+    return settingLabel(key, option);
+  }
   if (typeof option === "number") {
     return option.toLocaleString();
   }
