@@ -36,6 +36,7 @@ import {
   transcriptLines,
   usageLines,
 } from "./output.ts";
+import { updateAgents } from "./update-agents.ts";
 import {
   defaultSettingsPath,
   type VscodeAction,
@@ -1153,13 +1154,16 @@ export const COMMANDS: Record<string, Command> = {
   version,
   update: {
     group: "info",
-    args: "[core|desktop]",
-    about: "update installed components or install a specific component",
+    args: "[core|desktop|agents]",
+    about: "update installed Pan components, install core or desktop, or update agent CLIs",
     noConfig: true,
     run: async (args) => {
       const [target] = args;
+      if (target === "agents" && args.length === 1) {
+        return updateAgents();
+      }
       if (args.length > 1 || (target !== undefined && target !== "core" && target !== "desktop")) {
-        throw new UsageError("expected core or desktop");
+        throw new UsageError("expected core, desktop or agents");
       }
       await update(target);
     },

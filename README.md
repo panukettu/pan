@@ -8,8 +8,11 @@ View, group and steer sessions, with cross-agent handoffs and usage, from a TUI,
 ```sh
 curl -fsSL https://2p.gs/pan.sh | bash                     # pan (core + TUI) → ~/.pan/bin
 curl -fsSL https://2p.gs/pan.sh | bash -s -- --desktop     # pan + desktop app
-pan update [core|desktop]                                  # refresh all or one component
+pan update [core|desktop]                                  # refresh installed Pan components or select one
+pan update agents                                          # update agent CLIs on PATH
 ```
+
+`pan update agents` runs `codex update`, `agy update` and `claude update` locally. It skips missing CLIs and shows before and after versions when available. If an update fails, Pan finishes the others and exits with status 1.
 
 Needs [Bun](https://bun.sh) and signed-in `claude`, `codex`, `agy`. pan drives ToS-compliant vendor interfaces:
 
