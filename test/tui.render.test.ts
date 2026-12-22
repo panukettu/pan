@@ -3603,8 +3603,71 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   );
 });
 
-test("/settings mcp lists servers, switches tabs, and removes custom entries live", async () => {
-  const r = await rig(120, { height: 34 });
+test("/settings r retries unknown provider support after startup fails with polling off", async () => {
+  let probes = 0;
+  let reads = 0;
+  const r = await rig(120, {
+    listRefreshMs: 0,
+    ready: (f) => f.includes("host info unavailable"),
+    wrap: (client) => {
+      const info = client.hostInfo.bind(client);
+      client.hostInfo = async () => {
+        probes += 1;
+        if (probes === 1) throw new Error("host info unavailable");
+        return info();
+      };
+      client.providerStatus = async () => {
+        reads += 1;
+        return [{ provider: "codex", installed: true, version: "2.7.0", profiles: [] }];
+      };
+      client.updateProvider = async () => {
+        throw new Error("unexpected update");
+      };
+      return client;
+    },
+  });
+  const keys = r.t.mockInput;
+  keys.pressKey("/");
+  await keys.typeText("settings mcp");
+  keys.pressEnter();
+  await r.until((f) => f.includes("tab providers"), "MCP settings");
+  keys.pressTab();
+  const pending = await r.until((f) => f.includes("checking provider support"), "unknown support");
+  expect(pending).toContain("r retry");
+  keys.pressKey("r");
+  await r.until((f) => f.includes("2.7.0"), "provider status after retry");
+  expect(probes).toBe(2);
+  expect(reads).toBe(1);
+});
+
+test("/settings slash hint mentions provider updates", async () => {
+  const r = await rig(140);
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("sett");
+  const hint = await r.until((f) => f.includes("/settings"), "settings command");
+  expect(hint).toContain("update provider CLIs");
+});
+
+function unsupportedProviders(client: PanClient, requests: string[]) {
+  const read = client.hostInfo.bind(client);
+  client.hostInfo = async () => ({ ...(await read()), capabilities: [] });
+  client.providerStatus = async () => {
+    requests.push("status");
+    return [];
+  };
+  client.updateProvider = async (id) => {
+    requests.push(id);
+    throw new Error("unsupported");
+  };
+  return client;
+}
+
+test("/settings mcp cycles through unsupported Providers and still edits servers", async () => {
+  const requests: string[] = [];
+  const r = await rig(120, {
+    height: 34,
+    wrap: (client) => unsupportedProviders(client, requests),
+  });
   await r.pan.mcpServers({
     docs: {
       type: "http",
@@ -3621,8 +3684,19 @@ test("/settings mcp lists servers, switches tabs, and removes custom entries liv
     "mcp pane rendered",
   );
   expect(mcpFrame).toContain("https://docs.example.com/mcp");
+  expect(mcpFrame).toContain("tab providers");
+  r.t.mockInput.pressTab();
+  const unsupported = await r.until(
+    (f) => f.includes("does not support provider updates"),
+    "unsupported host",
+  );
+  expect(unsupported).toContain("providers · local");
+  expect(unsupported).not.toContain("←→ scroll");
+  r.t.mockInput.pressKey("r");
+  r.t.mockInput.pressKey("u");
   r.t.mockInput.pressTab();
   await r.until((f) => f.includes("composerStyle"), "switched to general tab");
+  expect(requests).toEqual([]);
   r.t.mockInput.pressTab();
   await r.until((f) => f.includes("settings · mcp"), "switched back to mcp tab");
   r.t.mockInput.pressKey("d");

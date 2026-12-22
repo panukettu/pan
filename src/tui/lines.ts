@@ -366,6 +366,7 @@ type Mode =
   | "timeline"
   | "files"
   | "preview"
+  | "providers"
   | "rename";
 type Hint = string | [Command, string];
 
@@ -408,6 +409,7 @@ const KEYS: Record<Mode, Hint[]> = {
     ["prompt.history", "history"],
   ],
   files: ["tab switch", "enter open", "← back", "r refresh", "esc close"],
+  providers: ["esc close", "tab general"],
   preview: ["esc back", "↑↓ scroll", "pgup/pgdn page", "r refresh", "tab switch"],
   timeline: [
     ["timeline.toggle", "toggle"],
@@ -599,7 +601,9 @@ function statusSegments(state: TuiState): Segment[] {
 
 /** The key hints of the focus at the line's right end, the most useful kept on a narrow line. */
 export function hintSegments(state: TuiState): Segment[] {
-  const keys = KEYS[state.search?.mode ?? modeOf(state)].map((h) => activeHint(state, h));
+  const mode =
+    state.settings?.tab === "providers" ? "providers" : (state.search?.mode ?? modeOf(state));
+  const keys = KEYS[mode].map((h) => activeHint(state, h));
   const editable = state.files && !state.remote && checkedOut(state.files);
   const hints = editable ? [...keys, "o editor"] : keys;
   return hints.filter(Boolean).map((h, i): Segment => ({

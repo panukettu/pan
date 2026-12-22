@@ -22,6 +22,7 @@ test("slow reads expire but long operations and writes can still finish", async 
   const api = desktopRequests(rpc.request);
   const calls = await Promise.allSettled([
     api.sessions(),
+    api.providerStatus(),
     api.settings(),
     api.amphetamine(),
     api.settings({ permissions: "full" }),
@@ -30,9 +31,10 @@ test("slow reads expire but long operations and writes can still finish", async 
     api.shell({ cwd: "/", command: "pwd" }),
     api.keep("kept"),
     api.pruneWorktrees(),
+    api.updateProvider("codex"),
   ]);
-  for (const read of calls.slice(0, 3)) {
+  for (const read of calls.slice(0, 4)) {
     expect(read).toMatchObject({ status: "rejected", reason: new Error("RPC request timed out.") });
   }
-  expect(calls.slice(3).map((call) => call.status)).toEqual(Array(6).fill("fulfilled"));
+  expect(calls.slice(4).map((call) => call.status)).toEqual(Array(7).fill("fulfilled"));
 });

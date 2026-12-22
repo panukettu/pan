@@ -18,6 +18,7 @@ import { categoryPatch, type CategoryPatch } from "../src/shared/categories.ts";
 import { deliveryOptions } from "../src/shared/followups.ts";
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
 import type { DesktopApi } from "./bridge.ts";
+import { ProviderUpdates } from "./provider-updates.ts";
 import { readShelf, writeShelf, type Shelf } from "./sidebar-model.ts";
 import { Transcripts, update } from "./transcripts.ts";
 
@@ -172,8 +173,10 @@ export class Desk {
   private changes: PanEvent[] | null = null;
   private initialCategories: CategoryPatch | undefined;
   readonly api: DesktopApi;
+  readonly providers: ProviderUpdates;
   constructor(api: DesktopApi, cwd: string, remote: string, refreshMs: number) {
     this.api = api;
+    this.providers = new ProviderUpdates(api);
     this.state = initialState(cwd, remote, refreshMs);
     const saved = categoryPatch({ categories: {}, categoryColors: {} }, this.state.shelf);
     if (saved) {

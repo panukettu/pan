@@ -11,7 +11,7 @@ const CURSOR = "› ";
 const INDENT = "  ";
 const NOTE_MIN = 6;
 const MCP_TITLE =
-  "settings · mcp · ↑↓ pick · a add · e edit · d delete/reset · r refresh · tab general · esc closes";
+  "settings · mcp · ↑↓ pick · tab providers · a add · e edit · d delete/reset · r refresh · esc closes";
 
 type Paint = (text: string) => TextChunk;
 
@@ -109,7 +109,7 @@ export function mcpSettingsText(
   width: number,
 ) {
   const titleText = host
-    ? `settings · mcp · ↑↓ pick · tab general · esc closes · read-only on ${host}`
+    ? `settings · mcp · ↑↓ pick · tab providers · esc closes · read-only on ${host}`
     : MCP_TITLE;
   const title = lineOf([{ text: titleText, paint: strong(TONE.cream.fg) }], width);
   if (servers.length === 0) {

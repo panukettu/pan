@@ -104,6 +104,8 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 | `o` / `O`                           | native CLI / Rex pane                               |
 | `q`                                 | quit                                                |
 
+In `/settings`, `tab` cycles General, MCP and Providers. Providers lists each CLI's version and models on the connected host. `↑`/`↓` select a CLI, `u` or `enter` updates it on that host, and `r` refreshes.
+
 Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITOR`, including over SSH. The file stays on the laptop. Each action accepts one shortcut, a list of shortcuts, or `""` to disable it. Omitted actions keep their [defaults](src/tui/default-keybindings.json). Plain letters are case-sensitive and stay available for typing in the composer. `?` or `/help` shows active keys and reports invalid or conflicting bindings.
 
 ## Desktop
@@ -123,11 +125,13 @@ Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITO
 | `Cmd+F` / `Opt+T` / `Cmd+E`     | find, timeline, expand steps         |
 | `Opt+Cmd+F` / `/search`         | search all sessions' messages        |
 | `Cmd+Shift+C`                   | copy last reply                      |
-| `Cmd+,`                         | settings, host and keybindings       |
+| `Cmd+,`                         | settings, host, providers, keys      |
 
 `Cmd+[` / `Cmd+]`, `Hyper+A` / `Hyper+D` and mouse buttons 4 / 5 go back / forward. `Hyper` = `Ctrl+Opt+Cmd+Shift`.
 
 Remap in `~/.pan/desktop/keybindings.json` ([defaults](desktop/default-keybindings.json)).
+
+**Settings → Providers** shows each agent CLI's installed version on the connected host, local or SSH, and the models each profile last reported. **Update** runs that CLI's own updater on that host, one at a time, and reports a version change only when the version it reads afterwards differs.
 
 ## MCP tools
 

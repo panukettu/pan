@@ -23,7 +23,7 @@ export const COMMANDS = {
   },
   settings: {
     usage: "[mcp]",
-    about: "inspect and change host, TUI and MCP server settings",
+    about: "change TUI, host and MCP settings or update provider CLIs",
   },
   help: { usage: "", about: "all keys and commands" },
 } as const;

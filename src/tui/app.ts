@@ -36,10 +36,11 @@ import {
   type SavedDraft,
 } from "../shared/drafts.ts";
 import { editorArgv, terminalEnv } from "../shared/env.ts";
-import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
+import { DeliveryUnknownError, errorText, NotSentError } from "../shared/errors.ts";
 import { applyMention, fileMatches, mentionAt, MentionFiles } from "../shared/mentions.ts";
 import { nextPermissionMode } from "../shared/modes.ts";
 import { panchestratorWith } from "../shared/panchestrator.ts";
+import { versionChange } from "../shared/providers.ts";
 import { wire } from "../shared/wire.ts";
 import type {
   HostSettings,
@@ -50,6 +51,7 @@ import type {
   PanEvent,
   PanLocation,
   PendingPrompt,
+  ProviderStatus,
   SessionInfo,
   Settings,
   TerminalCommand,
@@ -116,6 +118,7 @@ import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { Search, type SearchMode, searchPane } from "./search.ts";
 import { sessionAt } from "./session-links.ts";
 import { mcpEditTemplate, parseMcpEdit } from "./settings-mcp.ts";
+import type { ProvidersPanel } from "./settings-providers.ts";
 import {
   type SettingsPanel,
   movedPanel,
@@ -979,6 +982,7 @@ export class TuiApp {
     this.state.syncing = false;
     if (loaded && this.state.connection === "open") {
       this.guard(this.reloadTranscript());
+      this.guard(this.loadProviders());
     }
     this.scheduleRedraw();
   }
@@ -1082,6 +1086,11 @@ export class TuiApp {
   /** A remote host's panchestrator defaults; the cwd stays the TUI's. */
   private async readHostInfo() {
     const host = await this.client.hostInfo();
+    const supported = host.capabilities.includes("providerUpdates");
+    if (supported !== this.state.providers.supported) {
+      this.patchProviders({ supported });
+      this.guard(this.loadProviders());
+    }
     this.state.filesEnabled = host.capabilities.includes("files");
     this.state.followupsEnabled = host.capabilities.includes("followups");
     if (this.state.remote) {
@@ -2921,9 +2930,13 @@ export class TuiApp {
   private async onSettingsKey(key: KeyEvent, panel: SettingsPanel) {
     key.preventDefault();
     const pressed = keyName(key);
+    if (panel.tab === "providers" && (key.ctrl || key.meta)) {
+      return;
+    }
     const shared: Actions = {
-      tab: () => {
+      tab: async () => {
         this.state.settings = switchedTab(panel);
+        await this.loadProviders();
       },
       up: () => this.pickSetting(panel, -1),
       k: () => this.pickSetting(panel, -1),
@@ -2937,7 +2950,76 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
+  private patchProviders(changes: Partial<ProvidersPanel>) {
+    this.state.providers = { ...this.state.providers, ...changes };
+    this.scheduleRedraw();
+  }
+
+  private async loadProviders() {
+    const { supported, busy } = this.state.providers;
+    const shown = this.state.settings?.tab === "providers" && hostReady(this.state);
+    if (!shown || !supported || busy) {
+      return;
+    }
+    this.patchProviders({ busy: "loading providers…" });
+    try {
+      this.patchProviders({ statuses: await this.client.providerStatus(), loadError: "" });
+    } catch (error) {
+      this.patchProviders({ loadError: `provider status failed · ${errorText(error)}` });
+    }
+    this.patchProviders({ busy: "" });
+  }
+
+  private async refreshProviders() {
+    if (this.state.connection === "disconnected") {
+      return this.retry();
+    }
+    const { supported, busy } = this.state.providers;
+    if (this.blocked() || busy) {
+      return;
+    }
+    this.patchProviders({ result: null });
+    await (supported === null ? this.readHostInfo() : this.loadProviders());
+  }
+
+  private async updateProvider() {
+    const { statuses, row, busy } = this.state.providers;
+    const picked = statuses[row];
+    if (!picked?.installed || busy || this.blocked()) {
+      return;
+    }
+    this.patchProviders({ busy: `updating ${picked.provider}…`, result: null });
+    this.patchProviders({ ...(await this.runUpdate(picked)), busy: "" });
+  }
+
+  private async runUpdate({ provider, version }: ProviderStatus): Promise<Partial<ProvidersPanel>> {
+    try {
+      const next = await this.client.updateProvider(provider);
+      const { statuses } = this.state.providers;
+      return {
+        statuses: statuses.map((status) => (status.provider === provider ? next : status)),
+        result: { text: `${provider} · ${versionChange(version, next.version)}`, failed: false },
+      };
+    } catch (error) {
+      const text = `${provider} update failed · ${errorText(error)}`;
+      return { result: { text, failed: true } };
+    }
+  }
+
   private tabSettingAction(panel: SettingsPanel, pressed: string) {
+    if (panel.tab === "providers") {
+      const page = this.renderer.height / 2;
+      const providerActions: Actions = {
+        u: async () => this.updateProvider(),
+        return: async () => this.updateProvider(),
+        r: async () => this.refreshProviders(),
+        pageup: () => this.w.scroll.scrollBy(-page),
+        pagedown: () => this.w.scroll.scrollBy(page),
+        home: () => this.w.scroll.scrollTo(0),
+        end: () => this.toBottom(),
+      };
+      return providerActions[pressed];
+    }
     if (panel.tab === "mcp") {
       const mcpActions: Actions = {
         a: async () => this.editMcpServer(panel, false),
@@ -2969,8 +3051,12 @@ export class TuiApp {
   }
 
   private updateMcpList(panel: SettingsPanel, mcpServers: McpServerStatus[]) {
-    const mcpRow = Math.min(panel.mcpRow ?? 0, Math.max(0, mcpServers.length - 1));
-    this.state.settings = { ...panel, mcpServers, mcpRow };
+    const { settings } = this.state;
+    if (!settings || settings.mcpServers !== panel.mcpServers) {
+      return;
+    }
+    const mcpRow = Math.min(settings.mcpRow ?? 0, Math.max(0, mcpServers.length - 1));
+    this.state.settings = { ...settings, mcpServers, mcpRow };
   }
 
   private async refreshMcpServers(panel: SettingsPanel) {
@@ -3048,6 +3134,12 @@ export class TuiApp {
 
   /** The cursor `delta` rows on; a null panel closes it. */
   private pickSetting(panel: SettingsPanel | null, delta: number) {
+    if (panel?.tab === "providers") {
+      const { statuses, row } = this.state.providers;
+      const count = Math.max(1, statuses.length);
+      this.patchProviders({ row: (row + delta + count) % count });
+      return;
+    }
     this.state.settings = panel && movedPanel(panel, delta);
   }
 
@@ -3415,7 +3507,7 @@ export class TuiApp {
     if (!panel || height <= 0) {
       return;
     }
-    const line = pickedLine(panel);
+    const line = pickedLine(panel, this.state.providers);
     if (line < top) {
       this.w.scroll.scrollTo(line < height ? 0 : line);
     } else if (line >= top + height) {

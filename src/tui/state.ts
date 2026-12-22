@@ -36,6 +36,7 @@ import type {
 import type { FilesPanel } from "./files.ts";
 import { keybindings, type Keybindings } from "./keybindings.ts";
 import type { Search } from "./search.ts";
+import { type ProvidersPanel, providersPanel } from "./settings-providers.ts";
 import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
 import { type CategoryColor, isCategoryColor, sessionTones } from "./theme.ts";
@@ -171,6 +172,8 @@ export interface TuiState {
   output: Output | null;
   /** the `/settings` panel, shown in the transcript's place while open */
   settings: SettingsPanel | null;
+  /** outlives the panel, so an update can finish while it is closed */
+  providers: ProvidersPanel;
   files: FilesPanel | null;
   /** the composer's text */
   draft: SavedDraft;
@@ -249,6 +252,16 @@ export type TuiInit = TuiStart &
     refreshCategories?: () => Categories;
   };
 
+function initialOrchestration() {
+  return {
+    orchestrateProfile: null,
+    orchestrateAllowedProfiles: null,
+    orchestratePick: null,
+    orchestratePermissions: null,
+    orchestrateMaxAgents: null,
+  };
+}
+
 function initialCollections() {
   return {
     bindings: keybindings(),
@@ -273,16 +286,13 @@ function initialCollections() {
     unconfirmed: new Set<string>(),
     orchestrateDraft: EMPTY_DRAFT,
     unownedDraft: EMPTY_DRAFT,
-    orchestrateProfile: null,
-    orchestrateAllowedProfiles: null,
-    orchestratePick: null,
-    orchestratePermissions: null,
-    orchestrateMaxAgents: null,
+    ...initialOrchestration(),
     handymanBusy: 0,
     enhanced: null,
     sessionGit: null,
     shell: null,
     files: null,
+    providers: providersPanel(),
   };
 }
 

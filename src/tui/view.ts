@@ -37,6 +37,7 @@ import { chrome, keepCopy, softBreak } from "./copy.ts";
 import type { Columns, Layout } from "./layout.ts";
 import { type WrappedRow, markdownWrappedRows, userWrappedRows } from "./md.ts";
 import type { Span } from "./search.ts";
+import { providersText } from "./settings-providers.ts";
 import { settingsText } from "./settings.ts";
 import { HELP_KEYS } from "./slash.ts";
 import {
@@ -859,6 +860,7 @@ export function transcriptKey(state: TuiState, width: number): unknown[] {
     category === null ? null : categoryText(state, category),
     state.output,
     state.settings,
+    state.providers,
     state.timelinePanel,
     width,
     id,
@@ -891,6 +893,9 @@ function outputText({ text, raw }: Output) {
 
 /** The selected session's transcript, `width` cells wide, or the panel or output shown instead. */
 export function transcript(state: TuiState, width: number) {
+  if (state.settings?.tab === "providers") {
+    return providersText(state.providers, state.settings.host, width);
+  }
   if (state.settings !== null) {
     return settingsText(state.settings, width);
   }

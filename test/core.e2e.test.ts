@@ -117,6 +117,7 @@ describe("host defaults and paths over the websocket API", () => {
         "followups",
         "bootstrap",
         "transcriptSearch",
+        "providerUpdates",
       ],
       homeDir: homedir(),
       username: userInfo().username,

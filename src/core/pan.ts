@@ -56,6 +56,7 @@ import type {
   PermissionMode,
   Profile,
   ProviderId,
+  ProviderStatus,
   BootstrapRequest,
   PruneResult,
   QueueUpdate,
@@ -137,6 +138,7 @@ import {
   stripOrchestratorItem,
   withFiles,
 } from "./prompts.ts";
+import { PROVIDER_CLIS, providerVersion, updateOnHost } from "./provider-updates.ts";
 import { searchTranscripts } from "./search.ts";
 import { Shell } from "./shell.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
@@ -765,6 +767,8 @@ export class Pan implements PanClient {
   private readonly shells = new Map<string, ActiveShell>();
   private readonly board: UsageBoard;
   private readonly modelCatalog: ModelCatalog;
+  private readonly providerShutdown = new AbortController();
+  private readonly updatingProviders = new Map<ProviderId, Promise<ProviderStatus>>();
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
   private readonly classifier: Classifier | null;
@@ -1593,6 +1597,43 @@ export class Pan implements PanClient {
     return this.board.all(refresh);
   }
 
+  private async readProvider(provider: ProviderId): Promise<ProviderStatus> {
+    this.refuseDisposed();
+    const bin = Bun.which(provider);
+    const version = bin ? await providerVersion(bin) : null;
+    const profiles = this.config.profiles
+      .filter((profile) => profile.provider === provider)
+      .map(({ id }) => ({ id, models: this.modelCatalog.get(id) }));
+    return { provider, installed: Boolean(bin), version, profiles };
+  }
+
+  async providerStatus() {
+    this.refuseDisposed();
+    return Promise.all(PROVIDER_CLIS.map(async (provider) => this.readProvider(provider)));
+  }
+
+  async updateProvider(provider: ProviderId) {
+    this.refuseDisposed();
+    if (!isProvider(provider)) {
+      throw new Error("invalid provider");
+    }
+    if (this.updatingProviders.has(provider)) {
+      throw new Error(`${provider} update already running`);
+    }
+    const update = this.runProviderUpdate(provider);
+    this.updatingProviders.set(provider, update);
+    try {
+      return await update;
+    } finally {
+      this.updatingProviders.delete(provider);
+    }
+  }
+
+  private async runProviderUpdate(provider: ProviderId) {
+    await updateOnHost(provider, this.providerShutdown.signal);
+    return this.readProvider(provider);
+  }
+
   async profiles() {
     return Promise.resolve(this.config.profiles.map(maskedProfile));
   }
@@ -1671,6 +1712,7 @@ export class Pan implements PanClient {
         "followups",
         "bootstrap",
         "transcriptSearch",
+        "providerUpdates",
       ],
       homeDir: homedir(),
       username: userInfo().username,
@@ -1745,7 +1787,8 @@ export class Pan implements PanClient {
     this.disposed = true;
     closeQueues(this.live.values());
     this.reviews.cancel();
-    await this.stopShells();
+    this.providerShutdown.abort();
+    await Promise.all([this.stopShells(), Promise.allSettled(this.updatingProviders.values())]);
     this.notifier.dispose();
     await Promise.allSettled([this.awake.disable(), this.web.dispose(), this.relays.dispose()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));

@@ -72,6 +72,8 @@ export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"
     hostInfo: async () => request.hostInfo(),
     groups: async () => request.groups(),
     catalog: async () => request.catalog(),
+    providerStatus: async () => request.providerStatus(),
+    updateProvider: async (provider) => request.updateProvider(provider, noDeadline),
     pending: async () => request.pending(),
     version: async () => request.version(),
     checkUpdates: async () => request.checkUpdates(undefined, { maxRequestTime: 60_000 }),

@@ -11,9 +11,16 @@ import {
 } from "../shared/settings.ts";
 import type { McpServerStatus, ModelCatalogMap, Settings } from "../types.ts";
 import { mcpSettingsText } from "./settings-mcp.ts";
+import type { ProvidersPanel } from "./settings-providers.ts";
 import { TONE, chunk } from "./theme.ts";
 
-export type SettingsTab = "general" | "mcp";
+export type SettingsTab = "general" | "mcp" | "providers";
+
+const NEXT_TAB: Record<SettingsTab, SettingsTab> = {
+  general: "mcp",
+  mcp: "providers",
+  providers: "general",
+};
 
 /** The `/settings` panel: the values it shows, the row its cursor is on, the profiles a profile row cycles through. */
 export interface SettingsPanel {
@@ -26,7 +33,7 @@ export interface SettingsPanel {
   /** configured MCP servers from the host */
   mcpServers?: McpServerStatus[];
   mcpRow?: number;
-  /** a remote host's alias: its rows are shown, never changed or saved from the TUI */
+  /** a remote host's alias: its defaults and MCP servers are read-only */
   host: string | null;
 }
 
@@ -76,7 +83,7 @@ export function onHostRow(panel: SettingsPanel) {
 }
 
 export function switchedTab(panel: SettingsPanel): SettingsPanel {
-  return { ...panel, tab: panel.tab === "mcp" ? "general" : "mcp" };
+  return { ...panel, tab: NEXT_TAB[panel.tab ?? "general"] };
 }
 
 export function selectedMcpServer(panel: SettingsPanel): McpServerStatus | null {
@@ -248,7 +255,10 @@ export function settingsText(panel: SettingsPanel, width: number) {
 }
 
 /** The line the picked row is drawn on. */
-export function pickedLine({ tab, row, mcpRow, host }: SettingsPanel) {
+export function pickedLine({ tab, row, mcpRow, host }: SettingsPanel, providers: ProvidersPanel) {
+  if (tab === "providers") {
+    return TITLE_LINES + providers.row;
+  }
   if (tab === "mcp") {
     return TITLE_LINES + (mcpRow ?? 0);
   }

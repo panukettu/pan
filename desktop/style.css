@@ -1159,10 +1159,14 @@ dialog[open] {
   background: none;
 }
 .settings {
-  width: min(440px, calc(100vw - 72px));
+  display: flex;
+  flex-direction: column;
+  width: min(480px, calc(100vw - 72px));
+  max-height: calc(100dvh - 108px);
 }
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   background: var(--side);
   padding: 4px;
@@ -1176,7 +1180,8 @@ dialog[open] {
   color: var(--dim);
 }
 .tabs button {
-  flex: 1;
+  flex: 1 1 auto;
+  padding: 0 8px;
 }
 .tabs [aria-pressed="true"] {
   background: var(--tint);
@@ -1364,6 +1369,116 @@ dialog[open] {
 .mcp-empty {
   color: var(--dim);
   font-size: max(11px, 0.875rem);
+}
+.providers {
+  margin-top: 12px;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 3px 3px;
+  scrollbar-width: thin;
+  font-size: max(11px, 0.875rem);
+}
+.providers-head,
+.provider-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.providers-head,
+.providers-note,
+.provider-version,
+.provider-profile :is(p, small) {
+  color: var(--dim);
+}
+.providers-head .trim {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+.providers-head input {
+  flex: 0 1 17ch;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--side);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.providers-head input:focus {
+  border-color: color-mix(in srgb, var(--mint) 45%, transparent);
+}
+.providers button {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--ink);
+}
+.providers button:disabled {
+  opacity: 0.55;
+}
+.providers-note {
+  margin-top: 10px;
+}
+.provider {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.provider-head {
+  min-height: 28px;
+}
+.provider-head h3 {
+  margin: 0;
+  font-size: max(11px, 0.9375rem);
+}
+.provider-version,
+.provider-profile li {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.provider-version {
+  font-variant-numeric: tabular-nums;
+}
+.provider-version.missing {
+  color: var(--path);
+}
+.provider-head [role="status"] {
+  margin-left: auto;
+  color: var(--mint);
+}
+.provider .error {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.provider-profile {
+  margin-top: 8px;
+}
+.provider-profile :is(p, li) {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.provider-profile p span:last-child {
+  flex-shrink: 0;
+}
+.provider-profile ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0 0 0 10px;
+  border-left: 1px solid var(--line);
+}
+.provider-profile li {
+  line-height: 1.6;
+}
+.provider-profile li > span:has(+ small) {
+  flex: 0 0 auto;
+  max-width: 55%;
+}
+.provider-profile button {
+  margin-top: 6px;
 }
 dialog::backdrop {
   background: #0009;
