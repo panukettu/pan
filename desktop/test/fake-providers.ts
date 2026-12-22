@@ -25,7 +25,7 @@ export interface ProviderWorld {
 
 const CLAUDE_MODELS: SessionModel[] = [
   { name: "opus", label: "Fake Opus", id: "fake-opus-1", efforts: ["low", "high"] },
-  { name: "haiku", label: "Fake Haiku", id: "fake-haiku-1", efforts: [] },
+  { name: "haiku", label: "fake-haiku-1", id: "fake-haiku-1", efforts: [] },
   {
     name: "sonnet",
     label: "sonnet",

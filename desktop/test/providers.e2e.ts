@@ -91,7 +91,7 @@ test("providers lists each CLI's version and each profile's models within the se
     const own = claude.getByRole("list", { name: "claude models" });
     await own.getByText("Fake Opus").waitFor();
     await own.getByText("opus · fake-opus-1", { exact: true }).waitFor();
-    await own.getByText("haiku · fake-haiku-1", { exact: true }).waitFor();
+    expect(await own.getByRole("listitem").nth(1).innerText()).toBe("fake-haiku-1\nhaiku");
     const long = "claude-sonnet-5-5-20261222-extended-context-preview";
     expect(await own.getByRole("listitem").nth(2).innerText()).toBe(`sonnet\n${long}`);
     const gateway = claude.getByRole("list", { name: "gateway models" });
@@ -322,6 +322,20 @@ test("an update spanning a reconnect keeps its error, is not retried and blocks 
     expect((await calls(page)).filter((call) => call.startsWith("update"))).toEqual([
       "update claude",
     ]);
+
+    await update.click();
+    await held(page, 4);
+    const dialog = page.getByRole("dialog", { name: "settings" });
+    await dialog.getByRole("button", { name: "host", exact: true }).click();
+    await dialog.getByRole("button", { name: "providers", exact: true }).click();
+    await page.evaluate(() => {
+      window.providers.supported = false;
+    });
+    await reconnect(page, restart);
+    await panel.getByText("local host cannot report providers").waitFor();
+    await settle(page, 3);
+    await page.evaluate(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect((await calls(page)).filter((call) => call === "status")).toHaveLength(3);
   });
 }, 15000);
 
@@ -342,7 +356,6 @@ test("a read from before a reconnect never replaces a newer one", async () => {
     await claude.getByText("2.3.0", { exact: true }).waitFor();
     expect(await disabled(refresh)).toBe("false");
     await settle(page, 0);
-    await settle(page, 0, "stale failure");
     await page.evaluate(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(await claude.getByText("2.3.0", { exact: true }).isVisible()).toBe(true);
     expect(await panel.getByRole("alert").count()).toBe(0);

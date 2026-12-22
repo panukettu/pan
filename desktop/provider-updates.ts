@@ -38,12 +38,14 @@ export class ProviderUpdates {
   private view: ProviderView = { statuses: null, action: null, loadError: "", result: null };
   private readonly listeners = new Set<() => void>();
   private readonly api: Api;
+  private readonly ready: () => boolean;
   private reads = 0;
   /** a read asked for while an update ran */
   private deferred = false;
 
-  constructor(api: Api) {
+  constructor(api: Api, ready: () => boolean) {
     this.api = api;
+    this.ready = ready;
   }
 
   snapshot = () => this.view;
@@ -84,6 +86,12 @@ export class ProviderUpdates {
     }
   };
 
+  private async readIfReady() {
+    if (this.ready()) {
+      await this.read();
+    }
+  }
+
   update = async ({ provider, version }: ProviderStatus) => {
     if (this.view.action !== null) {
       return;
@@ -102,7 +110,7 @@ export class ProviderUpdates {
     this.patch({ action: null });
     if (this.deferred) {
       this.deferred = false;
-      await this.read();
+      await this.readIfReady();
     }
   };
 }

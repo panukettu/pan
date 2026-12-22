@@ -61,7 +61,9 @@ function countLabel(matched: number, total: number) {
 
 function Model({ model: { name, label, id } }: { model: SessionModel }) {
   const shown = label || name;
-  const detail = [shown !== name && name, id !== name && id].filter(Boolean).join(" · ");
+  const detail = [shown !== name && name, id !== name && id !== shown && id]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <li>
       <span className="trim" title={shown}>

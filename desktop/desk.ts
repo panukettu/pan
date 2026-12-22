@@ -176,7 +176,12 @@ export class Desk {
   readonly providers: ProviderUpdates;
   constructor(api: DesktopApi, cwd: string, remote: string, refreshMs: number) {
     this.api = api;
-    this.providers = new ProviderUpdates(api);
+    this.providers = new ProviderUpdates(
+      api,
+      () =>
+        this.state.connection === "connected" &&
+        Boolean(this.state.host?.capabilities.includes("providerUpdates")),
+    );
     this.state = initialState(cwd, remote, refreshMs);
     const saved = categoryPatch({ categories: {}, categoryColors: {} }, this.state.shelf);
     if (saved) {
