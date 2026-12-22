@@ -1951,7 +1951,7 @@ export class Pan implements PanClient {
   }
 
   async bootstrap(input: BootstrapRequest, owner?: AppOwner) {
-    return this.reviews.handle(this.config.home, input, owner);
+    return await this.reviews.handle(this.config.home, input, owner);
   }
 
   async pruneWorktrees(): Promise<PruneResult> {

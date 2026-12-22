@@ -70,13 +70,13 @@ async function call(
   }
   const args = parameters(params);
   if (method === "bootstrap") {
-    return pan.bootstrap(wire(args[0]), owner);
+    return await pan.bootstrap(wire(args[0]), owner);
   }
   if (method === "start") {
-    return start(pan, wire(args[0]), owner);
+    return await start(pan, wire(args[0]), owner);
   }
   if (method === "interrupt") {
-    return pan.interrupt(wire(args[0]), wire(args[1]), owner?.signal);
+    return await pan.interrupt(wire(args[0]), wire(args[1]), owner?.signal);
   }
   const fn = wire<(...a: unknown[]) => Promise<unknown>>(pan[method]);
   const scoped = ["send", "updateQueue", "detail", "release", "answer"].includes(method);
