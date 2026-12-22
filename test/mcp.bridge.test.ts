@@ -9,6 +9,7 @@ import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 const home = tempHome();
 const { world, drivers } = fakeDrivers();
 const daemonToken = "bridge-test-token";
+const mcpToken = "provider-bridge-token";
 let port = 0;
 const config = testConfig(home);
 const pan = new Pan({
@@ -16,11 +17,11 @@ const pan = new Pan({
   drivers,
   bridge: (sessionToken) => ({
     url: `http://127.0.0.1:${port}/mcp`,
-    headers: { authorization: `Bearer ${daemonToken}`, "x-pan-session": sessionToken },
+    headers: { authorization: `Bearer ${mcpToken}`, "x-pan-session": sessionToken },
     instructions: config.instructions.bridge,
   }),
 });
-const server = serve(pan, 0, { token: daemonToken, mcp: mcpHttpHandler(pan) });
+const server = serve(pan, 0, { token: daemonToken, mcpToken, mcp: mcpHttpHandler(pan) });
 port = server.port ?? 0;
 
 afterAll(async () => {
@@ -85,6 +86,9 @@ describe("MCP Streamable HTTP bridge", () => {
 
     const list = await sseReply(await mcpPost(headers, { id: 2, method: "tools/list" }));
     expect(list.result.tools?.map((t) => t.name)).toContain("handoff");
+    expect(list.result.tools?.map((t) => t.name)).not.toContain("bootstrap");
+    const upgrade = await fetch(`http://127.0.0.1:${port}/ws`, { headers });
+    expect(upgrade.status).toBe(401);
 
     const call = await sseReply(
       await mcpPost(headers, {

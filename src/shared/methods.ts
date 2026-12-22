@@ -43,6 +43,7 @@ const METHOD_SET = {
   amphetamine: true,
   settings: true,
   pruneWorktrees: true,
+  bootstrap: true,
   catalog: true,
   classify: true,
   webSearch: true,

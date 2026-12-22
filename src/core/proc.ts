@@ -37,6 +37,22 @@ export async function raceTimeout<T>(
   }
 }
 
+export const DETACHED = process.platform !== "win32";
+
+export function terminate(proc: Subprocess, signal: NodeJS.Signals) {
+  if (DETACHED) {
+    try {
+      process.kill(-proc.pid, signal);
+      return;
+    } catch {
+      // The process group may already be gone.
+    }
+  }
+  if (proc.exitCode === null && proc.signalCode === null) {
+    proc.kill(signal);
+  }
+}
+
 function hasExited(proc: Subprocess) {
   return proc.exitCode !== null || proc.signalCode !== null;
 }

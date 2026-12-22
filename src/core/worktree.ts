@@ -4,7 +4,12 @@ import nodePath from "node:path";
 import { twoDigits } from "../shared/format.ts";
 import type { PruneResult, Worktree } from "../types.ts";
 import { initializeCheckout, prepareDestination } from "./bootstrap-run.ts";
-import { approvedBootstrap } from "./bootstrap.ts";
+import {
+  approvedBootstrap,
+  beginSetup,
+  clearSetupMarker,
+  incompleteCheckout,
+} from "./bootstrap.ts";
 import { mapConcurrent } from "./proc.ts";
 
 /** Where and for whom a new session's worktree is made. */
@@ -139,28 +144,62 @@ export async function fetchBase(cwd: string) {
 
 type CheckoutBranch = "new" | "existing";
 
+async function removeFailedCheckout({ repo, path, branch }: Worktree, added: boolean) {
+  if (!existsSync(nodePath.join(path, ".git"))) {
+    if (added && existsSync(path)) {
+      return false;
+    }
+    const pruned = await git(repo, ["worktree", "prune"]);
+    return pruned.ok;
+  }
+  if (!added) {
+    const current = await git(path, ["symbolic-ref", "-q", "HEAD"]);
+    if (!current.ok || current.out !== `refs/heads/${branch}`) {
+      return false;
+    }
+  }
+  const removed = await git(repo, ["worktree", "remove", "--force", path]);
+  return removed.ok && !existsSync(path);
+}
+
 async function rollbackCheckout(
-  { repo, path, branch, baseCommit }: Worktree,
+  tree: Worktree,
   mode: CheckoutBranch,
   added: boolean,
+  cause: unknown,
 ) {
-  const ref = `refs/heads/${branch}`;
-  if (existsSync(nodePath.join(path, ".git"))) {
-    const current = await git(path, ["symbolic-ref", "-q", "HEAD"]);
-    if (added || (current.ok && current.out === ref)) {
-      await git(repo, ["worktree", "remove", "--force", path]);
-    }
-  } else {
-    await git(repo, ["worktree", "prune"]);
+  const message = cause instanceof Error ? cause.message : "Worktree creation failed";
+  if (!(await removeFailedCheckout(tree, added)) || !(await checkoutGone(tree))) {
+    throw new Error(
+      `${message}. Worktree cleanup failed at ${JSON.stringify(tree.path)}. Inspect it before retrying.`,
+      { cause },
+    );
   }
   if (mode === "new") {
-    await git(repo, ["update-ref", "-d", ref, baseCommit]);
+    const ref = `refs/heads/${tree.branch}`;
+    const removed = await git(tree.repo, ["update-ref", "-d", ref, tree.baseCommit]);
+    if (!removed.ok) {
+      throw new Error(
+        `${message}. Worktree branch cleanup failed for ${JSON.stringify(tree.branch)}. Inspect it before retrying.`,
+        { cause },
+      );
+    }
   }
+}
+
+async function checkoutGone({ repo, branch, path }: Worktree) {
+  const list = await git(repo, ["worktree", "list", "--porcelain", "-z"]);
+  const fields = list.out.split("\0");
+  return (
+    list.ok &&
+    !fields.includes(`branch refs/heads/${branch}`) &&
+    !fields.includes(`worktree ${path}`)
+  );
 }
 
 async function prepareCheckout(tree: Worktree, home: string, mode: CheckoutBranch) {
   const { repo, branch, baseCommit } = tree;
-  const setup = await approvedBootstrap(home, repo);
+  const setup = approvedBootstrap(home, repo);
   if (setup) {
     prepareDestination(home, tree);
   }
@@ -170,16 +209,25 @@ async function prepareCheckout(tree: Worktree, home: string, mode: CheckoutBranc
   return setup;
 }
 
+async function addCheckout(tree: Worktree, home: string, hasSetup: boolean) {
+  if (hasSetup) {
+    beginSetup(home, tree.path);
+  }
+  await gitOrThrow(tree.repo, ["worktree", "add", "-q", tree.path, tree.branch]);
+}
+
 async function checkout(tree: Worktree, home: string, mode: CheckoutBranch) {
   const setup = await prepareCheckout(tree, home, mode);
   let added = false;
   try {
-    await gitOrThrow(tree.repo, ["worktree", "add", "-q", tree.path, tree.branch]);
+    await addCheckout(tree, home, Boolean(setup));
     added = true;
     await initializeCheckout(tree, setup);
+    clearSetupMarker(home, tree.path);
     return tree;
   } catch (error) {
-    await rollbackCheckout(tree, mode, added);
+    await rollbackCheckout(tree, mode, added, error);
+    clearSetupMarker(home, tree.path);
     throw error;
   }
 }
@@ -381,6 +429,11 @@ export async function restoreWorktree(tree: Worktree, home: string): Promise<Wor
       return checkout({ ...tree, baseCommit: await restoreCommit(tree) }, home, "new");
     }
     return checkout(tree, home, "existing");
+  }
+  if (incompleteCheckout(home, tree.path)) {
+    throw new Error(
+      `Worktree setup is incomplete at ${JSON.stringify(tree.path)}. Inspect and remove the failed checkout before retrying.`,
+    );
   }
   mkdirSync(tree.cwd, { recursive: true });
   return tree;

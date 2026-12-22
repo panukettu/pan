@@ -232,6 +232,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
       catalog: async () => current().catalog(),
       pending: async () => current().pending(),
       pruneWorktrees: async () => current().pruneWorktrees(),
+      bootstrap: async (request) => current().bootstrap(request),
       version: async () => current().version(),
       interrupt: async (args) => current().interrupt(...args),
     },

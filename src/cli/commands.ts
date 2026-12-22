@@ -1138,7 +1138,7 @@ export const COMMANDS: Record<string, Command> = {
   bootstrap: {
     group: "info",
     args: "[--revoke]",
-    about: "review and approve this project's .pan-worktree.json or revoke approval",
+    about: "review this project's entry in $PAN_HOME/bootstrap.json or revoke approval",
     noConfig: true,
     run: async (argv) => {
       const { values, positionals } = parse(argv, { revoke: { type: "boolean" } });

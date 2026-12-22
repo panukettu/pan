@@ -9,6 +9,7 @@ import {
   type HostRow,
 } from "../src/shared/settings.ts";
 import { type Component, DESKTOP_VERSION } from "../src/shared/version.ts";
+import { BootstrapSettings } from "./bootstrap.tsx";
 import type { Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
 import type { UpdateSnapshot, UpdateTarget } from "./updater.ts";
@@ -251,6 +252,7 @@ function Defaults({ desk, panel, report }: DefaultsProps) {
     <Fragment key={row.key}>
       {row.key.endsWith(".profile") && <h3>{row.key.split(".")[0]}</h3>}
       <Field row={row} panel={panel} disabled={disabled} save={save} />
+      {row.key === "worktreeCleanup" && <BootstrapSettings desk={desk} />}
     </Fragment>
   ));
 }

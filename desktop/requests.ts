@@ -37,6 +37,7 @@ function actions(request: Requests) {
     webSearch: async (input) => request.webSearch(input, noDeadline),
     webReader: async (input) => request.webReader(input, noDeadline),
     pruneWorktrees: async () => request.pruneWorktrees(undefined, noDeadline),
+    bootstrap: async (input) => request.bootstrap(input, noDeadline),
     applyUpdate: async (input) => request.applyUpdate(input, noDeadline),
     interrupt: async (...args) => request.interrupt(args, noDeadline),
   } satisfies Partial<DesktopApi>;

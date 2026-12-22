@@ -5,12 +5,12 @@ import type { Subprocess } from "bun";
 import { EscapeFilter } from "../shared/ansi.ts";
 import { headlessEnv } from "../shared/env.ts";
 import type { ShellRequest, ShellResult } from "../types.ts";
+import { DETACHED, terminate } from "./proc.ts";
 
 const CAPTURE_BYTES = 256 * 1024;
 const FLUSH_BYTES = 16 * 1024;
 const FLUSH_MS = 60;
 const KILL_MS = 300;
-const DETACHED = process.platform !== "win32";
 
 type ShellProcess = Subprocess<"ignore", "pipe", "pipe">;
 type Pipe = "stdout" | "stderr";
@@ -34,20 +34,6 @@ function spawn({ command, cwd }: ShellRequest) {
     stderr: "pipe",
     detached: DETACHED,
   });
-}
-
-function terminate(proc: ShellProcess, signal: NodeJS.Signals) {
-  if (DETACHED) {
-    try {
-      process.kill(-proc.pid, signal);
-      return;
-    } catch {
-      // The process group may already be gone.
-    }
-  }
-  if (proc.exitCode === null && proc.signalCode === null) {
-    proc.kill(signal);
-  }
 }
 
 function groupExists(pid: number) {

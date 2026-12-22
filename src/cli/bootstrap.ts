@@ -1,8 +1,12 @@
 import { createInterface } from "node:readline/promises";
 
-import { BOOTSTRAP_FILE, readBootstrap, setBootstrapApproval } from "../core/bootstrap.ts";
+import {
+  bootstrapProject,
+  bootstrapRoot,
+  BootstrapRequiredError,
+  revokeBootstrap,
+} from "../core/bootstrap.ts";
 import { panHome } from "../core/config.ts";
-import { run } from "../core/proc.ts";
 import { out } from "./watch.ts";
 
 async function confirmSetup() {
@@ -15,38 +19,40 @@ async function confirmSetup() {
   }
 }
 
-async function projectRoot() {
-  const { code, stdout } = await run(["git", "rev-parse", "--show-toplevel"]);
-  if (code !== 0) {
-    throw new Error("Run pan bootstrap inside the source Git project");
+async function review(home: string) {
+  const project = await bootstrapProject(home, process.cwd());
+  const { repo, path, setup } = project;
+  if (!setup.copy.length && !setup.commands.length) {
+    throw new Error(
+      `Add a project entry to ${path}, for example\n${JSON.stringify({ [repo]: { copy: [".env.local"], commands: [["bun", "install"]] } }, null, 2)}`,
+    );
   }
-  return stdout.replace(/\n$/u, "");
-}
-
-async function review(repo: string) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     throw new Error("Review worktree setup in an interactive terminal");
   }
-  const setup = await readBootstrap(repo);
-  if (!setup) {
-    throw new Error(
-      `No worktree setup. Add copy or commands to ${BOOTSTRAP_FILE} in the project root.`,
-    );
-  }
-  out(`Worktree setup for ${JSON.stringify(repo)}`);
+  const review = new BootstrapRequiredError(project);
+  out(`Worktree setup for ${JSON.stringify(repo)} in ${path}`);
   out(JSON.stringify(setup, null, 2));
   out(
     "Copied files are visible to agents. Commands run as you and can execute code in future checkouts.",
   );
-  return (await confirmSetup()) ? setup : null;
+  return review;
 }
 
 export async function reviewBootstrap(revoke: boolean) {
-  const repo = await projectRoot();
-  const setup = revoke ? null : await review(repo);
-  setBootstrapApproval(panHome(), repo, setup);
-  if (!revoke && !setup) {
+  const home = panHome();
+  if (revoke) {
+    revokeBootstrap(home, await bootstrapRoot(process.cwd()));
+    out("Worktree setup approval revoked");
+    return;
+  }
+  const request = await review(home);
+  if (!(await confirmSetup())) {
+    revokeBootstrap(home, request.project.repo);
     throw new Error("Worktree setup declined");
   }
-  out(revoke ? "Worktree setup approval revoked" : "Worktree setup approved");
+  if (!request.approve(home)) {
+    throw new Error("Setup changed. Run pan bootstrap again.");
+  }
+  out("Worktree setup approved");
 }

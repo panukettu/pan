@@ -391,7 +391,7 @@ export async function runWorkflow(
   }
   try {
     const launch = parseWorkflow(desk, request);
-    log.start(launch, launch.flow === "shell" ? restore : undefined);
+    log.start(launch, launch.flow === "shell" || launch.flow === "handoff" ? restore : undefined);
     return true;
   } catch (error) {
     desk.report(error);

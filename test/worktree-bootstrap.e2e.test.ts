@@ -2,7 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
+import { connect } from "../src/client/client.ts";
+import { initializeCheckout } from "../src/core/bootstrap-run.ts";
 import { Pan } from "../src/core/pan.ts";
+import { serve } from "../src/server/server.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const cli = [process.execPath, path.resolve(import.meta.dir, "../src/cli/cli.ts"), "bootstrap"];
@@ -37,8 +40,9 @@ async function project(home = tempHome(), name = "repo") {
   await Bun.write(path.join(repo, ".gitignore"), "/local/\n/ready\n");
   git(repo, "add", ".gitignore");
   git(repo, "commit", "-qm", "base");
-  const config = path.join(repo, ".pan-worktree.json");
-  await Bun.write(config, JSON.stringify(setup));
+  const config = path.join(home, "bootstrap.json");
+  const existing = (await Bun.file(config).exists()) ? await Bun.file(config).json() : {};
+  await Bun.write(config, JSON.stringify({ ...existing, [repo]: setup }));
   await Bun.write(path.join(repo, "local/key"), secret);
   const { world, drivers } = fakeDrivers();
   const pan = new Pan({
@@ -50,10 +54,14 @@ async function project(home = tempHome(), name = "repo") {
     }),
   });
   hosts.push(pan);
-  return { repo, home, cwd, config, pan, world };
+  return { repo, home, cwd, config, pan, world, drivers };
 }
 
 type Project = Awaited<ReturnType<typeof project>>;
+
+function configure(p: Project, value: unknown) {
+  return Bun.write(p.config, JSON.stringify({ [p.repo]: value }));
+}
 
 function start({ pan, cwd }: Project) {
   return pan.start({ agents: [{ profile: "codex" }], cwd, text: "FAST" });
@@ -95,6 +103,7 @@ test("unapproved and denied setup blocks even full-permission starts without cre
   expect(noninteractive.stderr.toString()).toContain("terminal");
   const screen = await review(p, "no");
   expect(screen).toContain(p.repo);
+  expect(screen).toContain(p.config);
   expect(screen).toContain("local/key");
   expect(screen).toContain("echo done >> ready");
   await expect(start(p)).rejects.toThrow("pan bootstrap");
@@ -126,18 +135,15 @@ test("approval is specific to the source repo, file list and command arguments, 
   await expect(start(other)).rejects.toThrow("pan bootstrap");
   const spaced = await project(p.home, "repo ");
   await expect(start(spaced)).rejects.toThrow("pan bootstrap");
-  await Bun.write(p.config, JSON.stringify({ ...setup, copy: [] }));
+  await configure(p, { ...setup, copy: [] });
   await expect(start(p)).rejects.toThrow("pan bootstrap");
-  await Bun.write(
-    p.config,
-    JSON.stringify({
-      ...setup,
-      commands: [
-        ["cp", "local/key", "ready"],
-        ["sh", "-c", "echo changed >> ready"],
-      ],
-    }),
-  );
+  await configure(p, {
+    ...setup,
+    commands: [
+      ["cp", "local/key", "ready"],
+      ["sh", "-c", "echo changed >> ready"],
+    ],
+  });
   await expect(start(p)).rejects.toThrow("pan bootstrap");
   await review(p);
   const revoke = Bun.spawnSync([...cli, "--revoke"], {
@@ -158,10 +164,7 @@ test("changed setup blocks restore, failed setup preserves the saved branch and 
   const branch = git(root, "branch", "--show-current");
   await p.pan.release(session!.id);
   expect(existsSync(root)).toBe(false);
-  await Bun.write(
-    p.config,
-    JSON.stringify({ ...setup, commands: [["sh", "-c", "cat local/key >&2; exit 7"]] }),
-  );
+  await configure(p, { ...setup, commands: [["sh", "-c", "cat local/key >&2; exit 7"]] });
   const message = { ids: [session!.id], text: "FAST" };
   await expect(p.pan.send(message)).rejects.toThrow("pan bootstrap");
   await review(p);
@@ -171,7 +174,7 @@ test("changed setup blocks restore, failed setup preserves the saved branch and 
   expect(existsSync(root)).toBe(false);
   expect(git(p.repo, "rev-parse", branch)).toBe(saved);
   expect(git(p.repo, "worktree", "list").split("\n")).toHaveLength(1);
-  await Bun.write(p.config, JSON.stringify(setup));
+  await configure(p, setup);
   await expect(p.pan.send(message)).rejects.toThrow("pan bootstrap");
   await review(p);
   await p.pan.send(message);
@@ -182,10 +185,7 @@ test("changed setup blocks restore, failed setup preserves the saved branch and 
 test("setup failures on creation stop later commands and remove the new branch and checkout", async () => {
   const p = await project();
   const marker = path.join(p.home, "ran");
-  await Bun.write(
-    p.config,
-    JSON.stringify({ commands: [["git", "switch", "--detach"], ["false"], ["touch", marker]] }),
-  );
+  await configure(p, { commands: [["git", "switch", "--detach"], ["false"], ["touch", marker]] });
   await review(p);
   await expect(start(p)).rejects.toThrow("command 2 failed");
   expect(existsSync(marker)).toBe(false);
@@ -203,7 +203,7 @@ test("unsafe paths, malformed setup and repository-supplied approval fail closed
     "dir\\key",
     "./key",
   ]) {
-    await Bun.write(p.config, JSON.stringify({ copy: [copy] }));
+    await configure(p, { copy: [copy] });
     await expect(start(p)).rejects.toThrow("copy");
   }
   for (const invalid of [
@@ -211,11 +211,11 @@ test("unsafe paths, malformed setup and repository-supplied approval fail closed
     { commands: ["echo unsafe"] },
     { ...setup, approved: true },
   ]) {
-    await Bun.write(p.config, JSON.stringify(invalid));
-    await expect(start(p)).rejects.toThrow(".pan-worktree.json");
+    await configure(p, invalid);
+    await expect(start(p)).rejects.toThrow("bootstrap.json");
   }
   await Bun.write(p.config, "{bad-json-" + secret);
-  await expect(start(p)).rejects.toEqual(new Error("Cannot read .pan-worktree.json as JSON"));
+  await expect(start(p)).rejects.toEqual(new Error("Cannot read bootstrap.json as JSON"));
   rmSync(p.config);
   symlinkSync(path.join(p.repo, "local/key"), p.config);
   await expect(start(p)).rejects.toThrow("regular file");
@@ -267,7 +267,189 @@ test("keeping a checkout does not rerun setup or overwrite local edits on resume
   await Bun.write(path.join(root, "ready"), "edited");
   await p.pan.release(session!.id);
   expect(existsSync(root)).toBe(true);
-  await Bun.write(p.config, JSON.stringify({ commands: [["false"]] }));
+  await configure(p, { commands: [["false"]] });
   await p.pan.send({ ids: [session!.id], text: "FAST" });
   expect(await Bun.file(path.join(root, "ready")).text()).toBe("edited");
+});
+
+test("only the exact host bootstrap.json project entry applies, ignoring repository instructions", async () => {
+  const p = await project();
+  await Bun.write(path.join(p.repo, ".pan-worktree.json"), JSON.stringify(setup));
+  await Bun.write(
+    path.join(p.home, "bootstrap.json"),
+    JSON.stringify({ [p.repo + "-other"]: setup }),
+  );
+  const [session] = (await start(p)).sessions;
+  expect(existsSync(path.join(session!.cwd, "../ready"))).toBe(false);
+  expect(existsSync(path.join(session!.cwd, "../local/key"))).toBe(false);
+});
+
+test("unsafe approval storage fails before prompting or creating directories and unused storage cannot break launches", async () => {
+  const p = await project();
+  const dir = path.join(p.home, "bootstrap");
+  symlinkSync(path.join(p.home, "missing"), dir);
+  await expect(start(p)).rejects.toThrow("approval storage");
+  rmSync(dir);
+  await Bun.write(dir, "occupied");
+  await expect(start(p)).rejects.toThrow("approval storage");
+  await configure(p, {});
+  expect((await start(p)).sessions).toHaveLength(1);
+  const local = path.join(p.repo, "home");
+  await Bun.write(path.join(local, "bootstrap.json"), JSON.stringify({ [p.repo]: setup }));
+  const pan = new Pan({
+    drivers: fakeDrivers().drivers,
+    config: testConfig(local, { worktree: "worktree" }),
+  });
+  hosts.push(pan);
+  await expect(
+    pan.start({ agents: [{ profile: "codex" }], cwd: p.repo, text: "FAST" }),
+  ).rejects.toThrow("outside the project");
+  expect(existsSync(path.join(local, "bootstrap"))).toBe(false);
+});
+
+for (const sabotage of [
+  ["git", "worktree", "lock", "."],
+  ["rm", ".git"],
+]) {
+  test(
+    "a failed restore cannot reuse a checkout left behind by " + sabotage.join(" "),
+    async () => {
+      const p = await project();
+      await review(p);
+      const [session] = (await start(p)).sessions;
+      const root = path.dirname(session!.cwd);
+      const branch = git(root, "branch", "--show-current");
+      await p.pan.release(session!.id);
+      expect(existsSync(root)).toBe(false);
+      await configure(p, { commands: [["touch", "must-preserve"], sabotage, ["false"]] });
+      await review(p);
+      const message = { ids: [session!.id], text: "FAST retry" };
+      await expect(p.pan.send(message)).rejects.toThrow("cleanup failed");
+      expect(git(p.repo, "branch", "--list", branch)).toContain(branch);
+      expect(existsSync(path.join(root, "must-preserve"))).toBe(true);
+      await configure(p, {});
+      await p.pan.dispose();
+      hosts.splice(hosts.indexOf(p.pan), 1);
+      const restarted = new Pan({ config: testConfig(p.home), drivers: p.drivers });
+      hosts.push(restarted);
+      await restarted.pruneWorktrees();
+      await expect(restarted.send(message)).rejects.toThrow("incomplete");
+      expect(p.world.opened).toHaveLength(1);
+      expect(existsSync(path.join(root, "must-preserve"))).toBe(true);
+    },
+  );
+}
+
+test.skipIf(process.platform === "win32")(
+  "a timed out setup stops its subprocess group and identifies the step",
+  async () => {
+    const p = await project();
+    const tree = {
+      repo: p.repo,
+      path: p.repo,
+      cwd: p.cwd,
+      base: "main",
+      branch: "worker",
+      baseCommit: git(p.repo, "rev-parse", "HEAD"),
+    };
+    const commands = [["sh", "-c", "(sleep 0.6 && touch survived) & echo started > started; wait"]];
+    await expect(initializeCheckout(tree, { copy: [], commands }, 150)).rejects.toThrow(
+      "command 1 timed out",
+    );
+    expect(existsSync(path.join(p.repo, "started"))).toBe(true);
+    await Bun.sleep(700);
+    expect(existsSync(path.join(p.repo, "survived"))).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "failed commands cannot leave a background process writing after rollback",
+  async () => {
+    const p = await project();
+    const marker = path.join(p.home, "leaked");
+    await configure(p, {
+      commands: [["sh", "-c", '(sleep 0.4 && touch "$1") & exit 3', "sh", marker]],
+    });
+    await review(p);
+    await expect(start(p)).rejects.toThrow("exit code 3");
+    await Bun.sleep(550);
+    expect(existsSync(marker)).toBe(false);
+  },
+);
+
+test("only registered clients see a live review, disconnect cancels it without blocking unrelated worktrees", async () => {
+  const p = await project();
+  const server = serve(p.pan, 0, { token: "bootstrap-test" });
+  const endpoint = { url: `ws://127.0.0.1:${server.port}/ws`, token: "bootstrap-test" };
+  const reviewer = await connect(endpoint);
+  const observer = await connect(endpoint);
+  try {
+    const seen: string[] = [];
+    observer.subscribe((event) => seen.push(event.type));
+    const requested = new Promise<string>((resolve) => {
+      reviewer.subscribe((event) => {
+        if (event.type === "bootstrap") resolve(event.id);
+      });
+    });
+    await reviewer.bootstrap({ action: "watch" });
+    const result = start(p);
+    const id = await requested;
+    await expect(observer.bootstrap({ action: "approve", id })).rejects.toThrow("expired");
+    const other = await project();
+    rmSync(other.config);
+    const independent = await p.pan.start({
+      cwd: other.repo,
+      agents: [{ profile: "claude" }],
+      text: "FAST",
+    });
+    expect(independent.sessions).toHaveLength(1);
+    expect(seen).not.toContain("bootstrap");
+    reviewer.close();
+    await expect(result).rejects.toThrow("cancelled");
+    await observer.bootstrap({ action: "watch" });
+    await expect(observer.bootstrap({ action: "approve", id })).rejects.toThrow("expired");
+    expect(p.world.opened).toHaveLength(1);
+  } finally {
+    observer.close();
+    reviewer.close();
+    await server.stop(true);
+  }
+});
+
+test("failed setup preserves a newly created branch still registered at a moved checkout", async () => {
+  const p = await project();
+  const moved = path.join(p.home, "moved");
+  await configure(p, { commands: [["git", "worktree", "move", ".", moved], ["false"]] });
+  await review(p);
+  await expect(start(p)).rejects.toThrow("cleanup failed");
+  const branch = git(moved, "branch", "--show-current");
+  expect(git(p.repo, "branch", "--list", branch)).toContain(branch);
+  expect(git(moved, "rev-parse", "HEAD")).toBe(git(p.repo, "rev-parse", "HEAD"));
+});
+
+test("approval storage cannot be the project checkout itself", async () => {
+  const p = await project(tempHome(), "bootstrap");
+  await expect(start(p)).rejects.toThrow("outside the project");
+});
+
+test("failed rollback reports a locked new branch and leaves it intact", async () => {
+  const p = await project();
+  const lockBranch =
+    'touch "$(git rev-parse --git-common-dir)/$(git symbolic-ref HEAD).lock"; exit 1';
+  await configure(p, { commands: [["sh", "-c", lockBranch]] });
+  await review(p);
+  await expect(start(p)).rejects.toThrow("branch cleanup failed");
+  expect(git(p.repo, "branch", "--list", "pan/*")).toContain("pan/main/codex");
+  expect(git(p.repo, "worktree", "list").split("\n")).toHaveLength(1);
+});
+
+test("CLI shows the host file and canonical project key to configure a new project", async () => {
+  const p = await project();
+  rmSync(p.config);
+  const info = Bun.spawnSync(cli, { cwd: p.cwd, env: { ...process.env, PAN_HOME: p.home } });
+  const output = info.stderr.toString();
+  expect(output).toContain(p.config);
+  expect(output).toContain(JSON.stringify(p.repo));
+  expect(output).toContain("commands");
+  expect(existsSync(path.join(p.home, "bootstrap"))).toBe(false);
 });

@@ -12,12 +12,13 @@ import { lockLaunch, removeDaemonInfo, writeDaemonInfo } from "./daemon.ts";
  */
 export function startHost(config: Config) {
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+  const mcpToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
   let { port } = config;
   const pan = new Pan({
     config,
     bridge: (sessionToken) => ({
       url: `http://127.0.0.1:${port}/mcp`,
-      headers: { authorization: `Bearer ${token}`, "x-pan-session": sessionToken },
+      headers: { authorization: `Bearer ${mcpToken}`, "x-pan-session": sessionToken },
       instructions: config.instructions.bridge,
     }),
   });
@@ -26,6 +27,7 @@ export function startHost(config: Config) {
   const server = serve(pan, config.port, {
     token,
     ahpToken,
+    mcpToken,
     mcp: mcpHttpHandler(pan, { clientTools: ahp.clientTools }),
     ahp,
   });

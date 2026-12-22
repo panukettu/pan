@@ -54,6 +54,7 @@ import type {
   PermissionMode,
   Profile,
   ProviderId,
+  BootstrapRequest,
   PruneResult,
   QueueUpdate,
   ResolveDirRequest,
@@ -74,6 +75,8 @@ import type {
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
 import { AppBinding, type AppOwner } from "./app-mcp.ts";
+import { BootstrapReviews } from "./bootstrap-reviews.ts";
+import { BootstrapRequiredError, incompleteCheckout } from "./bootstrap.ts";
 import { branchDiff, branchReview } from "./branch-review.ts";
 import { type Classifier, envClassifier } from "./classify.ts";
 import {
@@ -417,6 +420,9 @@ async function createWorktrees(batch: WorktreeBatch, profiles: Profile[]) {
     }
   } catch (error) {
     await removeAll(trees.filter((t) => t !== null));
+    if (trees.length && error instanceof BootstrapRequiredError) {
+      throw new Error(error.message, { cause: error });
+    }
     throw error;
   }
   return trees;
@@ -748,6 +754,7 @@ export class Pan implements PanClient {
   private readonly turnConsults = new Map<string, Set<AbortController>>();
   /** per calling session id: in-flight `wait_sessions` calls (woken by `send`, suppress push dupes) */
   private readonly activeWaits = new Map<string, Set<ActiveWait>>();
+  private readonly reviews = new BootstrapReviews();
   private readonly restoring = new Set<string>();
   private readonly notifier: WorkerNotifier;
   private readonly listeners = new Set<Listener>();
@@ -1299,6 +1306,7 @@ export class Pan implements PanClient {
   private inUse(tree: Worktree) {
     return (
       this.restoring.has(tree.path) ||
+      incompleteCheckout(this.config.home, tree.path) ||
       [...this.live.values()].some((l) => isInsideDir(tree.path, l.info.cwd))
     );
   }
@@ -1633,7 +1641,7 @@ export class Pan implements PanClient {
     const { permissions, panchestrator } = this.config;
     return {
       protocol: HOST_PROTOCOL,
-      capabilities: ["files", "appMcp", "branchReview", "followups"],
+      capabilities: ["files", "appMcp", "branchReview", "followups", "bootstrap"],
       homeDir: homedir(),
       username: userInfo().username,
       permissions,
@@ -1665,6 +1673,10 @@ export class Pan implements PanClient {
 
   async catalog() {
     return Promise.resolve(this.modelCatalog.all());
+  }
+
+  async bootstrap(input: BootstrapRequest, owner?: AppOwner) {
+    return this.reviews.handle(this.config.home, input, owner);
   }
 
   async pruneWorktrees(): Promise<PruneResult> {
@@ -1702,6 +1714,7 @@ export class Pan implements PanClient {
   async dispose() {
     this.disposed = true;
     closeQueues(this.live.values());
+    this.reviews.cancel();
     for (const shell of this.shells.values()) {
       shell.cancel();
     }
@@ -2023,9 +2036,7 @@ export class Pan implements PanClient {
     if (!tree) {
       return undefined;
     }
-    const updated = await this.withWorktreeLock(async () =>
-      restoreWorktree(tree, this.config.home),
-    );
+    const updated = await this.withCheckout(async () => restoreWorktree(tree, this.config.home));
     if (updated.baseCommit !== tree.baseCommit) {
       this.store.updateWorktreeBase(tree.repo, tree.branch, updated.baseCommit);
     }
@@ -2038,12 +2049,16 @@ export class Pan implements PanClient {
       return [];
     }
     await fetchBase(cwd);
-    return this.withWorktreeLock(async () =>
+    return this.withCheckout(async () =>
       createWorktrees(
         { cwd, home: this.config.home, at: new Date(), reserved: this.store.worktreeBranches() },
         profiles,
       ),
     );
+  }
+
+  private async withCheckout<T>(fn: () => Promise<T>) {
+    return this.reviews.checkout(this.config.home, async () => this.withWorktreeLock(fn));
   }
 
   private async withWorktreeLock<T>(fn: () => Promise<T>): Promise<T> {

@@ -257,19 +257,27 @@ Pan sends system instructions through Claude's and Agy's system prompts or Codex
 
 ## Worktree bootstrap
 
-To prepare new worktrees, put `.pan-worktree.json` in the root of the source Git checkout. You can keep it local. Both fields are optional.
+Pan reads `$PAN_HOME/bootstrap.json` (default `~/.pan/bootstrap.json`) on the host that creates the worktree. Each key is the absolute, canonical root of one source Git checkout. Pan ignores setup files in the repository. There is no global setup.
 
 ```json
 {
-  "copy": [".env.local", "config/dev.local.json"],
-  "commands": [["bun", "install", "--frozen-lockfile"]]
+  "/Users/me/project": {
+    "copy": [".env.local", "config/dev.local.json"],
+    "commands": [["bun", "install", "--frozen-lockfile"]]
+  }
 }
 ```
 
-Run `pan bootstrap` from that checkout or a subdirectory, in a terminal on the Pan host with the same `PAN_HOME`. Review the project path, files and command arguments, then enter `yes`. This saves approval without running anything. Answering no or running `pan bootstrap --revoke` clears the project's approval.
+- **Desktop** — Choose the project's launch folder and open **Settings → Host → Worktree setup**. Check the host, checkout and file paths. Edit just that project's JSON value and choose **Save setup**. On a remote connection this edits the remote host's file. Saving grants no approval.
+- **CLI** — Run `pan bootstrap` in the source checkout or a subdirectory on that host with the same `PAN_HOME`. For an unconfigured project it prints the file path and an example entry. After editing the file, run it again and enter `yes` at the terminal to approve without running setup. Declining here or running `pan bootstrap --revoke` clears the project's approval.
 
-Pan checks approval before each new checkout, including a resume or handoff after cleanup. If approval is missing or the file list, command order or arguments change, Pan stops before opening the session. Review again with `pan bootstrap` and retry. Agent permission modes cannot approve setup. Pan stores a fingerprint under `$PAN_HOME/bootstrap/` outside the project. Removing the manifest disables setup. Existing worktrees and sessions running in place skip setup.
+Pan checks before creating a worktree or restoring one after cleanup, including worker sessions and handoffs. A connected desktop shows the project, files and command arguments for any unapproved setup. **Approve** continues the pending operation. **Cancel** or Escape stops it and preserves the draft. A change to the file list, command order or arguments requires fresh approval, even during review. Without a reviewer, Pan stops and points to the CLI. Automatic agent permission modes cannot approve setup.
 
-- `copy` lists individual regular files relative to the source root. Pan copies their current contents to the same paths in the new worktree with owner-only permissions. Paths cannot traverse symlinks, enter `.git`, contain `.` or `..` components, or overwrite existing files. Agents can read these copies. Ignore private files and generated output in Git to avoid committing them and to allow clean worktree removal.
-- `commands` lists argument arrays. Pan runs them in order at the worktree root after copying files, even when the session starts in a subdirectory. Pan passes arguments directly without shell expansion. Commands run as your user with the host environment. Only approve projects you trust. Approval covers the listed paths and commands. Copied data, scripts and dependencies used by those commands can change across checkouts without another prompt.
-- Keep secrets out of command arguments, which appear during review. Pan discards command output and reports the failed step by number. If a copy fails, a command fails or a command exceeds five minutes, Pan stops setup and removes the failed checkout. A saved branch survives for retry. Pan cannot undo effects outside the checkout.
+Keep `PAN_HOME` private and outside the project. Pan stores the approved fingerprint separately under `$PAN_HOME/bootstrap/`. Remove the project entry or empty both lists to disable setup. Existing worktrees and sessions running in place skip setup.
+
+- `copy` lists individual regular files relative to the source root. Pan copies their current contents to the same paths with owner-only permissions. Paths cannot traverse symlinks, enter `.git`, contain `.` or `..` components, or overwrite files. Agents can read these copies. Ignore private files and generated output in Git to avoid committing them and to allow clean worktree removal.
+- `commands` lists argument arrays. Pan runs them in order at the worktree root after copying files, without shell expansion. Commands run as your user with the host environment. Only approve projects you trust. Copied data, project scripts and dependencies can change across checkouts without another prompt. Keep secrets out of arguments, which appear during review.
+- Both lists are optional. Pan discards command output and reports failures by step number. Each command has five minutes. Pan stops remaining processes in the command's group on POSIX and can stop only the direct child on Windows. Commands that start a new process group can escape cleanup.
+- On failure Pan stops before opening the session and asks Git to remove the failed checkout. A saved branch survives for retry. If cleanup fails, inspect the reported path and preserve any work before removing the failed checkout with Git. Pan blocks reuse of an incomplete checkout across restarts. It cannot undo effects outside the checkout.
+
+Hosts advertising the `bootstrap` capability accept `bootstrap({action: "watch"})` over an authenticated WebSocket. Only registered sockets receive live `{type: "bootstrap", id, project}` reviews and can answer with `bootstrap({action: "approve" | "cancel", id})`. A null project closes the review. Reviews expire after five minutes or when the last reviewer disconnects. They stay out of event history. `bootstrap({action: "edit", cwd, json?})` reads or saves one project's setup. The agent bridge receives a separate bearer token limited to `/mcp` and exposes no setup or approval tool.

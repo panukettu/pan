@@ -3,8 +3,8 @@ import { open } from "node:fs/promises";
 import path from "node:path";
 
 import { headlessEnv } from "../shared/env.ts";
-import type { Worktree } from "../types.ts";
-import type { Bootstrap } from "./bootstrap.ts";
+import type { BootstrapSetup, Worktree } from "../types.ts";
+import { DETACHED, terminate } from "./proc.ts";
 
 function directory(root: string, relative: string, create: boolean) {
   let dir = root;
@@ -36,22 +36,34 @@ async function copyFile(tree: Worktree, relative: string) {
   await output.writeFile(input.createReadStream({ autoClose: false }));
 }
 
-async function runCommand(cwd: string, argv: string[], number: number) {
-  let code: number;
+function spawnCommand(cwd: string, argv: string[], number: number) {
   try {
-    const child = Bun.spawn(argv, {
+    return Bun.spawn(argv, {
       cwd,
       env: headlessEnv(process.env),
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
-      timeout: 300_000,
-      killSignal: "SIGKILL",
+      detached: DETACHED,
     });
-    code = await child.exited;
   } catch {
     throw new Error(`Worktree setup command ${number} failed to start`);
   }
+}
+
+async function runCommand(cwd: string, argv: string[], number: number, timeoutMs: number) {
+  const child = spawnCommand(cwd, argv, number);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    terminate(child, "SIGKILL");
+  }, timeoutMs);
+  const code = await child.exited;
+  clearTimeout(timer);
+  if (timedOut) {
+    throw new Error(`Worktree setup command ${number} timed out`);
+  }
+  terminate(child, "SIGKILL");
   if (code !== 0) {
     throw new Error(`Worktree setup command ${number} failed with exit code ${code}`);
   }
@@ -65,7 +77,11 @@ export function prepareDestination(home: string, tree: Worktree) {
   }
 }
 
-export async function initializeCheckout(tree: Worktree, setup: Bootstrap | null) {
+export async function initializeCheckout(
+  tree: Worktree,
+  setup: BootstrapSetup | null,
+  timeoutMs = 300_000,
+) {
   if (!setup) {
     mkdirSync(tree.cwd, { recursive: true });
     return;
@@ -81,6 +97,6 @@ export async function initializeCheckout(tree: Worktree, setup: Bootstrap | null
     }
   }
   for (const [i, argv] of setup.commands.entries()) {
-    await runCommand(tree.path, argv, i + 1);
+    await runCommand(tree.path, argv, i + 1, timeoutMs);
   }
 }

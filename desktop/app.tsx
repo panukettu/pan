@@ -10,6 +10,7 @@ import {
 
 import type { SessionState } from "../src/client/client.ts";
 import { dispatch } from "./actions.ts";
+import { BootstrapReviews } from "./bootstrap.tsx";
 import { samePrompt, type DesktopApi, type PromptTarget, type Waiting } from "./bridge.ts";
 import { SessionPane, type Project } from "./composer.tsx";
 import { useControls, type Controls } from "./controls.ts";
@@ -229,6 +230,7 @@ export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
         </main>
         <ToolPanels desk={desk} />
         {controls.panel && <Panels {...panels} panel={controls.panel} />}
+        <BootstrapReviews desk={desk} />
       </div>
     </LinkHost>
   );

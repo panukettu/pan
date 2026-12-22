@@ -19,7 +19,7 @@ afterAll(async () => {
 });
 
 function gitEnv(cwd: string, env: Record<string, string>, ...args: string[]) {
-  const run = Bun.spawnSync(["git", "-C", cwd, ...args], {
+  const run = Bun.spawnSync(["git", "-c", "commit.gpgsign=false", "-C", cwd, ...args], {
     stderr: "pipe",
     env: { ...process.env, ...env },
   });
@@ -545,7 +545,7 @@ test("a failed checkout hook keeps its new commit and leaves no registered workt
   const hook = path.join(repo, ".git", "hooks", "post-checkout");
   await Bun.write(
     hook,
-    "#!/bin/sh\ngit -c user.name=t -c user.email=t@t commit -q --allow-empty -m saved\nexit 1\n",
+    "#!/bin/sh\ngit -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -q --allow-empty -m saved\nexit 1\n",
   );
   chmodSync(hook, 0o755);
   git(repo, "config", "core.hooksPath", path.dirname(hook));

@@ -1,0 +1,184 @@
+import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+
+import type { BootstrapProject } from "../src/client/client.ts";
+import type { Workspace } from "./desk.ts";
+
+interface Props {
+  desk: Workspace;
+}
+
+interface Review {
+  id: string;
+  project: BootstrapProject;
+}
+
+interface SetupLocation {
+  project: BootstrapProject;
+  remote: string;
+}
+
+function Location({ project, remote }: SetupLocation) {
+  return (
+    <div className="setup-location">
+      <strong>{remote || "Local host"}</strong>
+      <bdi dir="ltr">{project.repo}</bdi>
+      <bdi dir="ltr">{project.path}</bdi>
+    </div>
+  );
+}
+
+function useReviewAnswer(desk: Workspace, id: string) {
+  const [busy, start] = useTransition();
+  const answer = (action: "approve" | "cancel") =>
+    start(async () => {
+      try {
+        await desk.api.bootstrap({ action, id });
+      } catch (error) {
+        desk.report(error);
+      }
+    });
+  return { busy, answer };
+}
+
+function ReviewDialog({ desk, id, project }: Props & Review) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const { busy, answer } = useReviewAnswer(desk, id);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    node?.showModal();
+    return () => node?.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label="Worktree setup"
+      className="setup-review"
+      onCancel={(event) => {
+        event.preventDefault();
+        answer("cancel");
+      }}
+    >
+      <header>Worktree setup</header>
+      <Location project={project} remote={desk.snapshot().remote} />
+      <pre>{JSON.stringify(project.setup, null, 2)}</pre>
+      <p>
+        Agents can read copied files. Commands run as your user in this and future checkouts,
+        including when project scripts change.
+      </p>
+      <footer>
+        <button type="button" disabled={busy} onClick={() => answer("cancel")}>
+          Cancel
+        </button>
+        <button type="button" disabled={busy} onClick={() => answer("approve")}>
+          Approve
+        </button>
+      </footer>
+    </dialog>
+  );
+}
+
+export function BootstrapReviews({ desk }: Props) {
+  const [queue, setQueue] = useState<Review[]>([]);
+  useEffect(
+    () =>
+      desk.api.subscribe((event) => {
+        if (event.type === "connection" && event.state !== "open") {
+          setQueue([]);
+        }
+        if (event.type === "bootstrap") {
+          const { id, project } = event;
+          setQueue((all) => {
+            const rest = all.filter((item) => item.id !== id);
+            return project ? [...rest, { id, project }] : rest;
+          });
+        }
+      }),
+    [desk],
+  );
+  const [first] = queue;
+  return first ? <ReviewDialog key={first.id} desk={desk} {...first} /> : null;
+}
+
+interface EditorProps extends Props {
+  project: BootstrapProject;
+}
+
+function useSetupEditor({ desk, project }: EditorProps) {
+  const [json, setJson] = useState(() => JSON.stringify(project.setup, null, 2));
+  const [status, setStatus] = useState("");
+  const [busy, start] = useTransition();
+  const save = () =>
+    start(async () => {
+      try {
+        await desk.api.bootstrap({ action: "edit", cwd: project.repo, json });
+        setStatus("Setup saved");
+      } catch (error) {
+        setStatus(String(error));
+      }
+    });
+  return { busy, json, setJson, status, setStatus, save };
+}
+
+function SetupEditor({ desk, project }: EditorProps) {
+  const { busy, json, setJson, status, setStatus, save } = useSetupEditor({ desk, project });
+  return (
+    <div className="editor setup-editor">
+      <Location project={project} remote={desk.snapshot().remote} />
+      <p>
+        List files relative to the project root and commands as argument arrays. Saving requires
+        separate approval before setup runs.
+      </p>
+      <code>{'{"copy":[".env.local"],"commands":[["bun","install"]]}'}</code>
+      <textarea
+        aria-label="Project setup JSON"
+        spellCheck={false}
+        value={json}
+        disabled={busy}
+        onChange={(event) => {
+          setJson(event.target.value);
+          setStatus("");
+        }}
+      />
+      <footer>
+        <span role="status">{status}</span>
+        <button type="button" disabled={busy} onClick={save}>
+          Save setup
+        </button>
+      </footer>
+    </div>
+  );
+}
+
+export function BootstrapSettings({ desk }: Props) {
+  const [project, setProject] = useState<BootstrapProject | null>(null);
+  const [busy, start] = useTransition();
+  const [problem, setProblem] = useState("");
+  const { cwd, connection, host } = desk.snapshot();
+  const open = () =>
+    start(async () => {
+      try {
+        setProblem("");
+        setProject(project ? null : await desk.api.bootstrap({ action: "edit", cwd }));
+      } catch (error) {
+        setProblem(String(error));
+      }
+    });
+  if (!host?.capabilities.includes("bootstrap")) {
+    return null;
+  }
+  return (
+    <>
+      <button
+        className="setup-toggle"
+        type="button"
+        aria-expanded={Boolean(project)}
+        disabled={busy || connection !== "connected"}
+        onClick={open}
+      >
+        Worktree setup
+      </button>
+      {problem && <p role="alert">{problem}</p>}
+      {project && <SetupEditor desk={desk} project={project} />}
+    </>
+  );
+}

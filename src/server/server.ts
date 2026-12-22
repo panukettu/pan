@@ -55,6 +55,10 @@ async function start(pan: Pan, req: StartRequest, owner?: AppOwner) {
   return pan.start(req, undefined, owner);
 }
 
+function parameters(params: unknown): unknown[] {
+  return Array.isArray(params) ? params : [];
+}
+
 async function call(
   pan: Pan,
   method: unknown,
@@ -64,7 +68,10 @@ async function call(
   if (!isMethod(method)) {
     throw new Error(`unknown method ${String(method)}`);
   }
-  const args: unknown[] = Array.isArray(params) ? params : [];
+  const args = parameters(params);
+  if (method === "bootstrap") {
+    return pan.bootstrap(wire(args[0]), owner);
+  }
   if (method === "start") {
     return start(pan, wire(args[0]), owner);
   }
@@ -174,8 +181,12 @@ async function route(host: Host, request: Request, server: Upgrader) {
   return panRoute(host, request, server, url);
 }
 
+function bridgeAuthorized(host: Host, request: Request, url: URL) {
+  return url.pathname === "/mcp" && Boolean(host.mcpToken && authorized(request, host.mcpToken));
+}
+
 async function panRoute(host: Host, request: Request, server: Upgrader, url: URL) {
-  if (!authorized(request, host.token)) {
+  if (!authorized(request, host.token) && !bridgeAuthorized(host, request, url)) {
     return new Response("unauthorized", { status: 401 });
   }
   if (url.pathname === "/ws") {

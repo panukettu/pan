@@ -282,9 +282,17 @@ export class Desk {
     await this.resync(true);
   };
 
+  private async connectHost() {
+    const host = await this.api.hostInfo();
+    if (host.capabilities.includes("bootstrap")) {
+      await this.api.bootstrap({ action: "watch" });
+    }
+    return host;
+  }
+
   private async synchronize(epoch: number) {
     const [host, hostSettings, version, awake] = await Promise.all([
-      this.api.hostInfo(),
+      this.connectHost(),
       this.api.settings(),
       this.api.version(),
       this.api.amphetamine(),

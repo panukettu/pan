@@ -1,14 +1,19 @@
-import { lstatSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
-import { isJson } from "../shared/config.ts";
+import { isJson, jsonText, type Json } from "../shared/config.ts";
+import type { BootstrapProject, BootstrapSetup } from "../types.ts";
+import { run } from "./proc.ts";
 
-export const BOOTSTRAP_FILE = ".pan-worktree.json";
-
-export interface Bootstrap {
-  copy: string[];
-  commands: string[][];
-}
+const BOOTSTRAP_FILE = "bootstrap.json";
 
 function printable(value: unknown): value is string {
   return typeof value === "string" && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);
@@ -32,7 +37,7 @@ function copyPaths(value: unknown): string[] {
   return value;
 }
 
-function parseSetup(raw: unknown): Bootstrap {
+function parseSetup(raw: unknown): BootstrapSetup {
   if (!isJson(raw) || Object.keys(raw).some((key) => key !== "copy" && key !== "commands")) {
     throw new Error(`${BOOTSTRAP_FILE} accepts only copy and commands`);
   }
@@ -43,67 +48,148 @@ function parseSetup(raw: unknown): Bootstrap {
   return { copy: copyPaths(copy), commands };
 }
 
-export async function readBootstrap(repo: string) {
-  const file = path.join(repo, BOOTSTRAP_FILE);
-  const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (!stat) {
-    return null;
-  }
-  if (!stat.isFile()) {
-    throw new Error(`${BOOTSTRAP_FILE} must be a regular file`);
-  }
-  let raw: unknown;
-  try {
-    raw = await Bun.file(file).json();
-  } catch {
-    throw new Error(`Cannot read ${BOOTSTRAP_FILE} as JSON`);
-  }
-  const setup = parseSetup(raw);
-  return setup.copy.length || setup.commands.length ? setup : null;
-}
-
 function digest(value: unknown) {
   return new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
 function approvalPath(home: string, repo: string) {
-  const project = realpathSync(repo);
-  const dir = path.join(home, "bootstrap");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const relative = path.relative(project, realpathSync(dir));
-  if (!lstatSync(dir).isDirectory() || !(relative === ".." || relative.startsWith("../"))) {
+  const dir = path.join(realpathSync(home), "bootstrap");
+  const relative = path.relative(repo, dir);
+  if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
     throw new Error("Bootstrap approvals require a private PAN_HOME outside the project");
   }
-  return path.join(dir, digest(project));
+  const file = path.join(dir, digest(repo));
+  const folder = lstatSync(dir, { throwIfNoEntry: false });
+  if (folder && !folder.isDirectory()) {
+    throw new Error("Unsafe bootstrap approval storage. Expected a directory without symlinks.");
+  }
+  const entry = lstatSync(file, { throwIfNoEntry: false });
+  if (entry && !entry.isFile()) {
+    throw new Error("Unsafe bootstrap approval storage. Expected a regular approval file.");
+  }
+  return file;
 }
 
-function fingerprint(repo: string, setup: Bootstrap) {
+function marker(home: string, checkout: string) {
+  return path.join(home, `.incomplete-worktree-${digest(checkout)}`);
+}
+
+export function incompleteCheckout(home: string, checkout: string) {
+  return Boolean(lstatSync(marker(home, checkout), { throwIfNoEntry: false }));
+}
+
+export function beginSetup(home: string, checkout: string) {
+  writePrivate(marker(home, checkout), "");
+}
+
+export function clearSetupMarker(home: string, checkout: string) {
+  if (incompleteCheckout(home, checkout)) {
+    rmSync(marker(home, checkout));
+  }
+}
+
+function fingerprint({ repo, setup }: BootstrapProject) {
   const { dev, ino } = lstatSync(path.join(repo, ".git"), { bigint: true });
   return digest([realpathSync(repo), String(dev), String(ino), setup]);
 }
 
-export function setBootstrapApproval(home: string, repo: string, setup: Bootstrap | null) {
-  const file = approvalPath(home, repo);
-  if (!setup) {
-    rmSync(file, { force: true });
-    return;
-  }
+function writePrivate(file: string, data: string) {
   const temp = `${file}.${crypto.randomUUID()}`;
-  writeFileSync(temp, fingerprint(repo, setup), { flag: "wx", mode: 0o600 });
+  writeFileSync(temp, data, { flag: "wx", mode: 0o600 });
   renameSync(temp, file);
 }
 
-export async function approvedBootstrap(home: string, repo: string) {
-  const setup = await readBootstrap(repo);
-  if (!setup) {
+function parse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Cannot read ${BOOTSTRAP_FILE} as JSON`);
+  }
+}
+
+function projects(file: string): Json {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) {
+    return {};
+  }
+  if (!stat.isFile()) {
+    throw new Error(`${file} must be a regular file`);
+  }
+  const raw = parse(readFileSync(file, "utf8"));
+  if (!isJson(raw) || !Object.keys(raw).every((key) => path.isAbsolute(key))) {
+    throw new Error(`${file} must map absolute Git checkout paths to setup objects`);
+  }
+  return raw;
+}
+
+function readProject(home: string, repo: string, json?: string): BootstrapProject {
+  const file = path.resolve(home, BOOTSTRAP_FILE);
+  const all = projects(file);
+  if (json !== undefined) {
+    approvalPath(home, repo);
+    all[repo] = parseSetup(parse(json));
+    writePrivate(file, jsonText(all));
+  }
+  const setup = parseSetup(Object.hasOwn(all, repo) ? all[repo] : {});
+  return { repo, path: file, setup };
+}
+
+export async function bootstrapRoot(cwd: string) {
+  const { code, stdout } = await run(["git", "rev-parse", "--show-toplevel"], { cwd });
+  if (code !== 0) {
+    throw new Error("Choose a folder inside the source Git checkout");
+  }
+  return realpathSync(stdout.replace(/\n$/u, ""));
+}
+
+export async function bootstrapProject(home: string, cwd: string, json?: string) {
+  const repo = await bootstrapRoot(cwd);
+  const project = readProject(home, repo, json);
+  if (project.setup.copy.length || project.setup.commands.length) {
+    approvalPath(home, repo);
+  }
+  return project;
+}
+
+export function revokeBootstrap(home: string, repo: string) {
+  rmSync(approvalPath(home, repo), { force: true });
+}
+
+export class BootstrapRequiredError extends Error {
+  readonly project: BootstrapProject;
+  readonly key: string;
+
+  constructor(project: BootstrapProject) {
+    super(
+      `Worktree setup needs approval. Run pan bootstrap in ${JSON.stringify(project.repo)} on the host, then retry.`,
+    );
+    this.name = "BootstrapRequiredError";
+    this.project = project;
+    this.key = fingerprint(project);
+  }
+
+  approve(home: string) {
+    const { repo } = this.project;
+    if (fingerprint(readProject(home, repo)) !== this.key) {
+      return false;
+    }
+    const file = approvalPath(home, repo);
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writePrivate(file, this.key);
+    return true;
+  }
+}
+
+export function approvedBootstrap(home: string, repo: string) {
+  const project = readProject(home, realpathSync(repo));
+  const { setup } = project;
+  if (!setup.copy.length && !setup.commands.length) {
     return null;
   }
-  const file = approvalPath(home, repo);
-  const regular = lstatSync(file, { throwIfNoEntry: false })?.isFile();
-  if (!regular || (await Bun.file(file).text()) !== fingerprint(repo, setup)) {
-    throw new Error(
-      `Worktree setup needs approval. Run pan bootstrap in ${JSON.stringify(repo)} on the host, then retry.`,
-    );
+  const file = approvalPath(home, project.repo);
+  const regular = lstatSync(file, { throwIfNoEntry: false });
+  if (!regular || readFileSync(file, "utf8") !== fingerprint(project)) {
+    throw new BootstrapRequiredError(project);
   }
   return setup;
 }

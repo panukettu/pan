@@ -221,7 +221,24 @@ export interface AmphetamineState {
 
 export type PromptOutcome = "allowed" | "denied" | "cancelled";
 
+export interface BootstrapSetup {
+  copy: string[];
+  commands: string[][];
+}
+
+export interface BootstrapProject {
+  repo: string;
+  path: string;
+  setup: BootstrapSetup;
+}
+
+export type BootstrapRequest =
+  | { action: "watch" }
+  | { action: "approve" | "cancel"; id: string }
+  | { action: "edit"; cwd: string; json?: string };
+
 export type PanEvent =
+  | { type: "bootstrap"; id: string; project: BootstrapProject | null }
   | { type: "shell"; id: string; chunk: string }
   | { type: "session"; session: SessionInfo }
   | { type: "followups"; sessionId: string; followups: Followups }
@@ -633,6 +650,7 @@ export interface PanApi {
   settings: (patch?: Partial<HostSettings>) => Promise<HostSettings>;
   /** removes clean, unused pan worktrees and branches already merged into their base */
   pruneWorktrees: () => Promise<PruneResult>;
+  bootstrap: (request: BootstrapRequest) => Promise<BootstrapProject | null>;
   /** the models each profile offered when it last ran */
   catalog: () => Promise<ModelCatalogMap>;
   /** typed answers about a state from TypeSafe's Jev (needs `TYPESAFE_API_KEY`) */
@@ -760,6 +778,7 @@ export interface ServeOptions {
   heartbeatMs?: number;
   /** optional Streamable HTTP MCP handler mounted at `/mcp` */
   mcp?: McpHandler;
+  mcpToken?: string;
 }
 
 /** Position in the server's event stream: `epoch` changes when the core restarts, `seq` counts its events. */

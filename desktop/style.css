@@ -1723,3 +1723,56 @@ dialog header {
   left: 22px;
   width: 28px;
 }
+
+.setup-toggle {
+  color: var(--mint);
+  padding: 8px 0;
+}
+.setup-location {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.setup-location strong,
+.setup-location bdi:last-child,
+.setup-editor p,
+.setup-review p {
+  color: var(--dim);
+  font-size: 0.875rem;
+}
+.setup-editor {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.setup-editor textarea {
+  height: 160px;
+}
+.setup-review {
+  width: 520px;
+}
+.setup-review pre {
+  padding: 12px;
+  border-radius: 8px;
+  max-height: 42vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--side);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.setup-review footer {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+.setup-review button {
+  padding: 8px 14px;
+}
+.setup-review button:last-child {
+  background: var(--mint);
+  color: var(--base);
+}
