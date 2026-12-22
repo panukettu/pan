@@ -26,6 +26,7 @@ import {
   paste,
   pickSuggestion,
   running,
+  sendTitle,
   submit,
   typeText,
 } from "./composer-logic.ts";
@@ -318,7 +319,7 @@ function SendButton({ c }: { c: Composer }) {
         className="send"
         disabled={!canSend(c)}
         aria-label="send"
-        title={running(c) && !isCommand(c.entry.text) ? "Queue follow-up" : "Send"}
+        title={sendTitle(c)}
         aria-busy={desk.sending()}
         onClick={() => void submit(c)}
       >

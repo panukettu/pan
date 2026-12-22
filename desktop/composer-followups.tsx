@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import type { Followups, QueuedMessage, QueueUpdate } from "../src/client/client.ts";
-import { canSend, isCommand, readOnly, running, submit } from "./composer-logic.ts";
+import { canSend, followupsOf, isCommand, readOnly, running, submit } from "./composer-logic.ts";
 import type { Composer } from "./composer-types.ts";
 import type { Workspace } from "./desk.ts";
 
@@ -135,15 +135,13 @@ function Heading({ c, queue, id, busy }: QueueProps) {
 }
 
 export function FollowupTray({ c }: { c: Composer }) {
-  const { detail, marked } = c.desk.snapshot();
+  const { detail } = c.desk.snapshot();
+  const queue = followupsOf(c);
   const busy = running(c) && !isCommand(c.entry.text);
-  if (!detail?.followups || marked.length || readOnly(c)) {
+  if (!detail || !queue || readOnly(c)) {
     return null;
   }
-  const {
-    session: { id },
-    followups: queue,
-  } = detail;
+  const { id } = detail.session;
   if (!busy && !queue.messages.length) {
     return null;
   }

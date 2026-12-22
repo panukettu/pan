@@ -6,6 +6,7 @@ import { agyDriver } from "../providers/agy/index.ts";
 import { claudeDriver } from "../providers/claude/index.ts";
 import { codexDriver, type ProfileDriver } from "../providers/codex/index.ts";
 import { maskedMcpServers, maskedProfile, unmaskRelay } from "../shared/env.ts";
+import { errorText } from "../shared/errors.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
 import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
 import { questionsOf } from "../shared/questions.ts";
@@ -387,10 +388,6 @@ function inputOf({ text, images }: Input): Input {
   return { text, ...(images ? { images } : {}) };
 }
 
-function errorText(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** A `WorktreeSpec` for every profile of one `start`: each new branch joins `reserved`. */
 interface WorktreeBatch extends Omit<WorktreeSpec, "label" | "reserved"> {
   reserved: Set<string>;
@@ -465,7 +462,7 @@ function closeQueues(sessions: Iterable<LiveSession>) {
 
 async function interruptOne(live: LiveSession) {
   const { handle } = live;
-  if (!handle) {
+  if (!handle || live.preparing) {
     return;
   }
   live.app?.interrupt();
@@ -483,7 +480,7 @@ async function interruptOne(live: LiveSession) {
 /** Sends the prompt and waits for the turn it starts; resolves to that turn's error. */
 async function replyOf(live: LiveSession, input: Input) {
   const done = live.nextTurnEnd();
-  await live.send(input);
+  await live.start(input);
   return done;
 }
 
@@ -1002,6 +999,7 @@ export class Pan implements PanClient {
         } else {
           await this.deliver(live, input, callerId, steer);
         }
+        this.wakeWaits(live.info.id);
       }),
     );
     const failed = results.flatMap((r, i) =>
@@ -1026,7 +1024,6 @@ export class Pan implements PanClient {
     }
     this.markSender(live, callerId);
     await live.send(input, steer);
-    this.wakeWaits(live.info.id);
   }
 
   private async checkFollowup(live: LiveSession, app: AppBinding, input: Input) {
@@ -1063,7 +1060,7 @@ export class Pan implements PanClient {
 
   private interruptibleDescendants(rootId: string) {
     return attachedDescendants(rootId, this.live, this.store).filter(
-      (child) => child.info.state === "running" || child.info.state === "waiting",
+      (child) => child.isInFlight() || child.info.state === "waiting",
     );
   }
 
@@ -1343,7 +1340,7 @@ export class Pan implements PanClient {
     const live = await this.openHandoffReserved(source, target, req.permissions);
     try {
       const [git, summary] = await this.handoffExtras(source);
-      await live.send({
+      await live.start({
         text: handoffPrompt(
           this.config.instructions,
           { ...source, git, summary },
@@ -1409,7 +1406,7 @@ export class Pan implements PanClient {
     this.initOrchestratorHandoffMeta(live, source.session, policy);
     try {
       const prompt = await this.orchestratorHandoffPrompt(live, source, instruction);
-      await live.send({ text: prompt });
+      await live.start({ text: prompt });
       this.transferWorkers(source.session.id, live.info.id);
       return live.info;
     } catch (error) {
@@ -2459,7 +2456,7 @@ export class Pan implements PanClient {
     }
     this.checkRoot(orchestratorRoot(live.info.parentId, this.live, this.store));
     live.owesParent = live.info.parentId !== null;
-    await live.send(inputOf(req));
+    await live.start(inputOf(req));
   }
 
   /** Start = open + first turn: a session whose first turn failed is released and reported as an error. */
@@ -2686,7 +2683,7 @@ export class Pan implements PanClient {
       if (spec.effort) {
         await live.handle?.configure({ effort: spec.effort });
       }
-      await live.send({ text: req.text, ...(req.images ? { images: req.images } : {}) });
+      await live.start({ text: req.text, ...(req.images ? { images: req.images } : {}) });
       return live.info;
     } catch (error) {
       this.policies.delete(live.info.id);

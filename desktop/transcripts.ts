@@ -9,7 +9,11 @@ function upsert(items: Item[], next: Item) {
 export function update(detail: SessionDetail, event: PanEvent): SessionDetail {
   const { session, prompts } = detail;
   if (event.type === "session" && event.session.id === session.id) {
-    return { ...detail, session: event.session };
+    const next = { ...detail, session: event.session };
+    if (!event.session.attached) {
+      delete next.followups;
+    }
+    return next;
   }
   if (event.type === "prompt" && event.prompt.sessionId === session.id) {
     return {

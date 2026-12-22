@@ -10,7 +10,8 @@ export function deliveryOptions(enabled: boolean, delivery: Delivery) {
 
 export function queuedLabel(message: QueuedMessage, index: number) {
   const count = message.images?.length ?? 0;
-  const images = count ? `[${count} image${count === 1 ? "" : "s"}] ` : "";
+  const unit = count === 1 ? "image" : "images";
+  const images = count ? `[${count} ${unit}] ` : "";
   return `${index + 1}. ${images}${message.text.replaceAll(/\s+/gu, " ")}`;
 }
 

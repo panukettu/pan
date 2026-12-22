@@ -4054,8 +4054,36 @@ test("the composer shows queued follow-ups and edits by position before delivery
     await r.until((f) => f.includes(shown), shown);
   }
   expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT"]);
+  keys.pressKey(" ", { meta: true });
+  const marked = await r.until((f) => f.includes("1 marked"), "mark the session");
+  expect(marked).not.toContain("1. updated");
+  keys.pressKey(" ", { meta: true });
+  await r.until((f) => f.includes("1. updated"), "show the selected queue again");
   await keys.typeText("/1");
   keys.pressEnter();
   await r.until((f) => f.includes("codex heard: updated"), "edited reply");
   expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT", "updated"]);
+});
+
+test("a host without follow-ups keeps a draft while approval is pending", async () => {
+  const r = await rig(115, {
+    wrap: (client) => {
+      const read = client.hostInfo.bind(client);
+      client.hostInfo = async () => ({ ...(await read()), capabilities: ["files"] });
+      return client;
+    },
+  });
+  const keys = r.t.mockInput;
+  keys.pressTab();
+  await keys.typeText("PERMIT");
+  keys.pressEnter();
+  await r.until((f) => f.includes("rm -rf build"), "approval");
+  await keys.typeText("later");
+  keys.pressEnter();
+  const frame = await r.until(
+    (f) => f.includes("answer the pending prompt") || r.world.sent.length > 1,
+    "submission result",
+  );
+  expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT"]);
+  expect(composerRow(frame)).toContain("later");
 });

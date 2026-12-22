@@ -1,3 +1,4 @@
+import { errorText } from "../shared/errors.ts";
 import { clip } from "../shared/text.ts";
 import type {
   AnswerRequest,
@@ -66,7 +67,9 @@ export class LiveSession {
   private readonly emit: Emit;
   private ready = false;
   private running = false;
-  private startingTurn = false;
+  private pendingStarts = 0;
+  private turnsEnded = 0;
+  private initial: boolean;
   private interrupting = false;
   private turnError: string | null = null;
   private onUsage: ((event: Extract<DriverEvent, { type: "usage" }>) => void) | null = null;
@@ -74,6 +77,7 @@ export class LiveSession {
   constructor(info: SessionInfo, emit: Emit, app?: AppBinding) {
     this.app = app;
     this.info = info;
+    this.initial = !info.nativeId;
     this.emit = emit;
   }
 
@@ -93,7 +97,7 @@ export class LiveSession {
       this.upsert(item);
     }
     this.ready = true;
-    this.setState("idle");
+    this.setState(this.initial ? "starting" : "idle");
     this.followups.publish();
   }
 
@@ -118,23 +122,49 @@ export class LiveSession {
     return replyFromItems(this.items);
   }
 
-  /** Send `input` and track an idle send until the turn starts/ends or the send fails. */
+  get preparing() {
+    return this.initial;
+  }
+
+  async start(input: Input) {
+    if (this.interrupting) {
+      throw new Error("interrupted before first turn");
+    }
+    this.initial = false;
+    await this.send(input);
+  }
+
   async send(input: Input, steer = false) {
     this.app?.checkLive();
     const starting = !steer && !this.running;
     if (starting) {
-      this.startingTurn = true;
+      this.pendingStarts += 1;
     }
     try {
       await this.dispatch(input, steer);
     } catch (error) {
-      const failure = this.app ? new Error("app MCP provider send failed") : error;
+      this.rejectSend(starting, error);
+    } finally {
       if (starting) {
-        this.startingTurn = false;
-        this.interrupting = false;
-        this.followups.pause(String(failure));
+        this.finishSend();
       }
-      throw failure;
+    }
+  }
+
+  private rejectSend(starting: boolean, error: unknown): never {
+    const failure = this.app ? new Error("app MCP provider send failed") : error;
+    if (starting && this.pendingStarts === 1 && !this.running) {
+      this.followups.pause(errorText(failure));
+    }
+    throw failure;
+  }
+
+  private finishSend() {
+    this.pendingStarts -= 1;
+    if (!this.isInFlight() && this.handle) {
+      this.interrupting = false;
+      this.publishInfo();
+      this.followups.drain();
     }
   }
 
@@ -142,7 +172,15 @@ export class LiveSession {
     if (!this.handle) {
       throw new Error("session is not attached");
     }
-    return steer && this.handle.steer ? this.handle.steer(input) : this.handle.send(input);
+    if (steer && this.handle.steer) {
+      return this.handle.steer(input);
+    }
+    const ended = this.turnsEnded;
+    await this.handle.send(input);
+    // Providers can acknowledge input before turn/start or after turn/end.
+    if (this.turnsEnded === ended && this.info.attached) {
+      this.running = true;
+    }
   }
 
   async answer({ promptId, optionId, text }: AnswerRequest) {
@@ -161,11 +199,11 @@ export class LiveSession {
   }
 
   canSteer() {
-    return this.isInFlight() && !this.interrupting && Boolean(this.handle?.steer);
+    return this.running && !this.interrupting && Boolean(this.handle?.steer);
   }
 
   isInFlight() {
-    return this.startingTurn || this.running;
+    return this.info.attached && (this.initial || this.pendingStarts > 0 || this.running);
   }
 
   lastError() {
@@ -227,6 +265,9 @@ export class LiveSession {
       this.onResolved(event.promptId, event.outcome);
     }
     if (event.type === "turn") {
+      if (event.interrupted) {
+        this.requestInterrupt();
+      }
       this.onTurn(event.phase, event.error);
     }
     if (event.type === "meta") {
@@ -264,9 +305,10 @@ export class LiveSession {
   }
 
   private finishTurn(error: string | null) {
+    this.turnsEnded += 1;
     this.dropPrompts();
     const reason = this.interrupting ? "interrupted" : error;
-    this.interrupting = false;
+    this.interrupting &&= this.pendingStarts > 0;
     if (reason) {
       this.followups.pause(reason);
     }
@@ -277,7 +319,6 @@ export class LiveSession {
       this.finishTurn(error);
     }
     this.running = phase === "started";
-    this.startingTurn = false;
     this.turnError = phase === "started" ? null : error;
     this.publish({ type: "turn", sessionId: this.info.id, phase, error });
     if (phase === "started") {
@@ -330,7 +371,7 @@ export class LiveSession {
   private dropHandle() {
     this.handle = null;
     this.owesParent &&= this.isInFlight();
-    this.startingTurn = false;
+    this.initial = false;
   }
 
   private flushWaiters(reason: string | null) {

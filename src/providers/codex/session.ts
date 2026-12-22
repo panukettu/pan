@@ -237,6 +237,7 @@ export class CodexSession implements Handle {
   private readonly host: CodexHost;
   private readonly sink: DriverSink;
   private readonly waiting = new Map<string, Waiting>();
+  private readonly userItems = new Set<string>();
   private turnId: string | null = null;
   private pending: ReturnType<typeof pendingTurn> | null = null;
   private model = "";
@@ -346,12 +347,11 @@ export class CodexSession implements Handle {
     if (this.turnId === expectedTurnId) {
       this.clearAsyncQuestions();
     }
-    this.sink({ type: "item", item: textItem("user", input.text) });
   }
 
   async send(input: Input) {
     this.clearAsyncQuestions();
-    await this.turn(input.text, toUserInput(input));
+    await this.turn(toUserInput(input));
   }
 
   /** `compact` compacts the thread; a skill runs as a turn that names it, as the Codex TUI's `$skill` does. */
@@ -366,7 +366,7 @@ export class CodexSession implements Handle {
     }
     const text = `$${name} ${args}`.trim();
     const item: UserInput = { type: "skill", name, path: skill.path };
-    await this.turn(text, [...toUserInput({ text }), item]);
+    await this.turn([...toUserInput({ text }), item]);
   }
 
   async interrupt() {
@@ -471,7 +471,7 @@ export class CodexSession implements Handle {
     this.waiting.delete(promptId);
     this.sink({ type: "prompt_resolved", promptId });
     const replyText = formatAsyncAnswers(questions, answers);
-    await this.turn(replyText, toUserInput({ text: replyText }));
+    await this.turn(toUserInput({ text: replyText }));
   }
 
   private clearAsyncQuestions() {
@@ -533,10 +533,8 @@ export class CodexSession implements Handle {
     }
   }
 
-  /** The user's line, then a turn; a steer when one is running. */
-  private async turn(text: string, input: UserInput[]) {
+  private async turn(input: UserInput[]) {
     const params = { threadId: this.nativeId, input };
-    this.sink({ type: "item", item: textItem("user", text) });
     if (this.turnId) {
       await this.host.request("turn/steer", { ...params, expectedTurnId: this.turnId });
       return;
@@ -601,8 +599,14 @@ export class CodexSession implements Handle {
   }
 
   private onItemNotification(item: ThreadItem, completed: boolean) {
+    if (item.type === "userMessage") {
+      if (this.userItems.has(item.id)) {
+        return;
+      }
+      this.userItems.add(item.id);
+    }
     const mapped = mapItem(item);
-    if (mapped && mapped.kind !== "user") {
+    if (mapped) {
       this.sink({ type: "item", item: mapped });
     }
     if (completed) {
@@ -700,14 +704,16 @@ export class CodexSession implements Handle {
   }
 
   private onTurnCompleted(turn: Turn) {
-    const failure = turn.status === "failed" || turn.status === "interrupted" ? turn.status : null;
-    const error = turn.error?.message ?? failure;
+    const interrupted = turn.status === "interrupted";
+    const failure = turn.status === "failed" ? "failed" : null;
+    const error = interrupted ? null : turn.error?.message || failure;
+    this.userItems.clear();
     this.setTurn(null);
     this.clearAsyncQuestions();
     if (error) {
       this.sink({ type: "item", item: notice(error, "error") });
     }
-    this.sink({ type: "turn", phase: "ended", error });
+    this.sink({ type: "turn", phase: "ended", error, interrupted });
   }
 
   /** Shows the request's prompt (its next question for requestUserInput); declines what has none. */

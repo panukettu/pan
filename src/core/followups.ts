@@ -1,3 +1,4 @@
+import { errorText } from "../shared/errors.ts";
 import type { Followups, Input, QueuedMessage, QueueUpdate } from "../types.ts";
 
 type Deliver = (input: Input) => Promise<void>;
@@ -128,7 +129,7 @@ export class FollowupQueue {
   }
 
   private failed(queued: Entry | undefined, error: unknown) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = errorText(error);
     if (!queued) {
       this.pause(reason);
       throw error;

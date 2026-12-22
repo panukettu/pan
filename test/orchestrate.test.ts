@@ -1338,3 +1338,72 @@ test("releasing an orchestrator stops a worker still opening before its first pr
     await pan.dispose();
   }
 });
+
+for (const delivery of ["queue", "steer"] as const) {
+  test(`${delivery} wakes wait_sessions on enqueue while the orchestrator keeps its turn`, async () => {
+    const { pan, world, handle } = rig({
+      panchestrator: { profile: "claude", maxAgents: 4, worktree: "none" },
+    });
+    try {
+      const root = await pan.orchestrate({ cwd: "/work", text: "PERMIT boss" });
+      const token = tokenOf(world);
+      const worker = await startOne(pan, "SLOW job", root.id);
+      const waiting = callTool(handle, token, "wait_sessions", {
+        session_ids: [worker],
+        timeout_sec: 2,
+      });
+      await Bun.sleep(20);
+      await pan.send({ ids: [root.id], text: "next", delivery });
+      const result = await waiting;
+      expect(result.text).toContain("interrupted by incoming message");
+      expect(result.text).toContain("running");
+      const detail = await pan.detail(root.id);
+      expect(detail.prompts).toHaveLength(1);
+      expect(detail.followups?.messages.map((m) => m.text)).toEqual(["next"]);
+      expect(world.sent.map((m) => m.text)).toEqual(["PERMIT boss", "SLOW job"]);
+    } finally {
+      await pan.dispose();
+    }
+  });
+}
+
+test("cascade interrupts a worker still configuring its first prompt", async () => {
+  const { pan, drivers, world } = rig();
+  const { open } = drivers.codex;
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let configured!: () => void;
+  const configuring = new Promise<void>((resolve) => {
+    configured = resolve;
+  });
+  drivers.codex.open = async (options, sink) => {
+    const handle = await open(options, sink);
+    handle.configure = async () => {
+      configured();
+      await gate;
+    };
+    return handle;
+  };
+  try {
+    const root = await pan.orchestrate({ cwd: "/work", text: "FAST root" });
+    const starting = pan.start({
+      agents: [{ profile: "codex", model: "worker-model" }],
+      cwd: "/work",
+      text: "initial worker",
+      worktree: "none",
+      parentId: root.id,
+    });
+    await configuring;
+    await pan.interrupt(root.id, { cascade: true });
+    resume();
+    const result = await starting;
+    expect(result.sessions).toEqual([]);
+    expect(result.errors.join(" ")).toContain("interrupt");
+    expect(world.sent.map((m) => m.text)).toEqual(["FAST root"]);
+  } finally {
+    resume();
+    await pan.dispose();
+  }
+});

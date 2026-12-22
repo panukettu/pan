@@ -34,11 +34,35 @@ export function readOnly(c: Composer) {
 }
 
 function canWrite(c: Composer) {
-  const { marked } = c.desk.snapshot();
-  if (isCommand(c.entry.text) || marked.length) {
+  const { marked, pending, host, detail } = c.desk.snapshot();
+  if (isCommand(c.entry.text)) {
     return true;
   }
-  return !readOnly(c);
+  if (!host?.capabilities.includes("followups")) {
+    const waiting = marked.length
+      ? pending.some((p) => marked.includes(p.sessionId))
+      : detail?.prompts.length;
+    if (waiting) {
+      return false;
+    }
+  }
+  return Boolean(marked.length) || !readOnly(c);
+}
+
+export function followupsOf(c: Composer) {
+  const { host, detail, marked } = c.desk.snapshot();
+  if (!marked.length && host?.capabilities.includes("followups")) {
+    return detail?.followups;
+  }
+  return undefined;
+}
+
+export function sendTitle(c: Composer) {
+  const queue = followupsOf(c);
+  if (!queue || isCommand(c.entry.text)) {
+    return "Send";
+  }
+  return running(c) || queue.messages.length ? "Queue follow-up" : "Send";
 }
 
 function hasTarget(c: Composer) {

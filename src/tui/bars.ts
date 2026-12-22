@@ -530,7 +530,7 @@ function composerHints(state: TuiState, width: number, spare: number, active: nu
 
 function queueRows(state: TuiState, width: number): Row[] {
   const queue = state.timelines.get(state.selected ?? "")?.followups;
-  if (!queue?.messages.length || state.focus === "orchestrate") {
+  if (!queue?.messages.length || state.marked.size || state.focus === "orchestrate") {
     return [];
   }
   const status = queue.paused ? `paused · /queue resume · ${queue.paused}` : "/queue";

@@ -517,7 +517,7 @@ export interface OrchestratorPolicy {
 }
 
 export interface InterruptOptions {
-  /** also interrupt running/waiting descendants when the target is an orchestrator (default false) */
+  /** also interrupt attached descendants that are starting, running or waiting when the target is an orchestrator (default false) */
   cascade?: boolean;
 }
 
@@ -878,7 +878,7 @@ export type DriverEvent =
   | { type: "delta"; itemId: string; text: string }
   | { type: "prompt"; prompt: Omit<PendingPrompt, "sessionId"> }
   | { type: "prompt_resolved"; promptId: string; outcome?: PromptOutcome }
-  | { type: "turn"; phase: "started" | "ended"; error: string | null }
+  | { type: "turn"; phase: "started" | "ended"; error: string | null; interrupted?: boolean }
   | {
       type: "meta";
       title?: string;

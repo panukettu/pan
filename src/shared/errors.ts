@@ -1,3 +1,7 @@
+export function errorText(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export class PermanentConnectError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);

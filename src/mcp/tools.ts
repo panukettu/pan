@@ -521,7 +521,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "wait_sessions",
     description:
-      "Wait for one or more sessions to finish their current turn (or stop for a user prompt / exit). Pan sends you the results of sessions you started once your turn ends, so prefer ending your turn; wait here only when you need a result within this turn.",
+      "Wait for one or more sessions to finish their current turn (or stop for a user prompt / exit). A message sent or queued for you ends the wait early. Pan sends you the results of sessions you started once your turn ends, so wait here only when you need a result within this turn.",
     inputSchema: {
       type: "object",
       properties: {
@@ -543,7 +543,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "interrupt_session",
     description:
-      "Interrupt a running session's current turn without closing its process. Pass cascade: true on an orchestrator to also interrupt its running/waiting descendants.",
+      "Interrupt the current turn or cancel startup before the first prompt. On an orchestrator, cascade also interrupts attached descendants that are starting, running or waiting.",
     inputSchema: {
       type: "object",
       properties: {
@@ -551,7 +551,7 @@ export const TOOLS: ToolDef[] = [
         cascade: {
           type: "boolean",
           description:
-            "Also interrupt running/waiting descendants (orchestrators only; default false).",
+            "Include attached descendants that are starting, running or waiting (orchestrators only, default false).",
         },
       },
       required: ["session_id"],

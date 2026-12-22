@@ -4,7 +4,7 @@ import { connect } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
 import { serve } from "../src/server/server.ts";
 import type { PanClient, PanEvent } from "../src/types.ts";
-import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { fakeDrivers, pauseOpen, tempHome, testConfig } from "./fake-driver.ts";
 import { until } from "./fakes/harness.ts";
 
 const { world, drivers } = fakeDrivers();
@@ -192,9 +192,13 @@ test("a process exit discards waiting work before the saved session is reopened"
   expect((await client.detail(id)).followups?.messages).toEqual([]);
 });
 
-test("concurrent submissions can queue and edit while the first send awaits provider acceptance", async () => {
+function gatedSend() {
   const { drivers, world } = fakeDrivers();
   const { open } = drivers.claude;
+  let entered!: () => void;
+  const received = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
   let proceed!: () => void;
   const gate = new Promise<void>((resolve) => {
     proceed = resolve;
@@ -202,13 +206,22 @@ test("concurrent submissions can queue and edit while the first send awaits prov
   drivers.claude.open = async (opts, sink) => {
     const handle = await open(opts, sink);
     const send = handle.send.bind(handle);
+    handle.interrupt = async () => {};
     handle.send = async (input) => {
-      if (input.text === "FAST blocked") await gate;
+      if (input.text === "FAST blocked") {
+        entered();
+        await gate;
+      }
       await send(input);
     };
     return handle;
   };
   const core = new Pan({ config: testConfig(tempHome()), drivers });
+  return { core, world, received, proceed };
+}
+
+test("concurrent submissions can queue and edit while the first send awaits provider acceptance", async () => {
+  const { core, world, proceed } = gatedSend();
   try {
     const { sessions } = await core.start({
       agents: [{ profile: "claude" }],
@@ -243,4 +256,126 @@ test("a standalone prompt holds queued work until the provider resolves it", asy
   sink({ type: "prompt_resolved", promptId: "p" });
   await until(() => sent(id).length === 2);
   expect(sent(id)).toEqual(["FAST initial", "FAST next"]);
+});
+
+test("a follow-up during group startup waits for the selected agent's first prompt", async () => {
+  const gate = pauseOpen(drivers.agy);
+  let id = "";
+  const off = pan.subscribe((e) => {
+    if (e.type === "session" && e.session.provider === "codex") id = e.session.id;
+  });
+  const starting = pan.start({
+    agents: [{ profile: "codex" }, { profile: "agy" }],
+    cwd: "/work",
+    text: "FAST initial",
+  });
+  try {
+    await gate.opening;
+    await until(() => Boolean(id));
+    await queue(id, "FAST later");
+    expect(sent(id)).toEqual([]);
+    expect((await client.detail(id)).session.state).toBe("starting");
+    gate.resume();
+    await starting;
+    await until(() => sent(id).length === 2);
+    expect(sent(id)).toEqual(["FAST initial", "FAST later"]);
+  } finally {
+    off();
+    gate.resume();
+    await starting;
+  }
+});
+
+async function blockedDirectSend() {
+  const { core, world, received, proceed } = gatedSend();
+  const { sessions } = await core.start({
+    agents: [{ profile: "claude" }],
+    cwd: "/work",
+    text: "FAST first",
+  });
+  const id = sessions[0]!.id;
+  const blocked = core.send({ ids: [id], text: "FAST blocked" });
+  await received;
+  return { core, world, proceed, blocked, id };
+}
+
+test("a rejected direct send preserves the interrupt on another starting turn", async () => {
+  const { core, world, proceed, blocked, id } = await blockedDirectSend();
+  try {
+    await core.interrupt(id);
+    await expect(core.send({ ids: [id], text: "BADSEND" })).rejects.toThrow("send failed");
+    await core.send({ ids: [id], text: "FAST later", delivery: "queue" });
+    expect(world.sent.map((s) => s.text)).toEqual(["FAST first"]);
+    proceed();
+    await blocked;
+    expect((await core.detail(id)).followups?.paused).toBe("interrupted");
+  } finally {
+    proceed();
+    await core.dispose();
+  }
+});
+
+test("a fast parallel turn cannot drain the queue ahead of an earlier unaccepted send", async () => {
+  const { core, world, proceed, blocked, id } = await blockedDirectSend();
+  try {
+    await core.send({ ids: [id], text: "FAST later", delivery: "queue" });
+    await core.send({ ids: [id], text: "FAST parallel" });
+    expect(world.sent.map((s) => s.text)).toEqual(["FAST first", "FAST parallel"]);
+    proceed();
+    await blocked;
+    await until(() => world.sent.length === 4);
+    expect(world.sent.map((s) => s.text).slice(-2)).toEqual(["FAST blocked", "FAST later"]);
+  } finally {
+    proceed();
+    await core.dispose();
+  }
+});
+
+test("a failed direct send pauses waiting follow-ups with the provider's error message", async () => {
+  const { core, world, proceed, blocked, id } = await blockedDirectSend();
+  try {
+    await core.send({ ids: [id], text: "later", delivery: "queue" });
+    world.failNextSend.add(id);
+    proceed();
+    await expect(blocked).rejects.toThrow("send failed");
+    expect((await core.detail(id)).followups?.paused).toBe("send failed");
+    expect(world.sent.map((s) => s.text)).toEqual(["FAST first"]);
+  } finally {
+    proceed();
+    await core.dispose();
+  }
+});
+
+test("accepting the initial input before the provider reports turn start keeps follow-ups queued", async () => {
+  const { drivers, world } = fakeDrivers();
+  const { open } = drivers.claude;
+  let begin!: () => Promise<void>;
+  drivers.claude.open = async (opts, sink) => {
+    const handle = await open(opts, sink);
+    const send = handle.send.bind(handle);
+    handle.send = async (input) => {
+      if (input.text === "FAST first") {
+        begin = async () => send(input);
+        return;
+      }
+      await send(input);
+    };
+    return handle;
+  };
+  const core = new Pan({ config: testConfig(tempHome()), drivers });
+  try {
+    const { sessions } = await core.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "FAST first",
+    });
+    const ids = [sessions[0]!.id];
+    await core.send({ ids, text: "FAST later", delivery: "queue" });
+    expect(world.sent).toHaveLength(0);
+    await begin();
+    await until(() => world.sent.length === 2);
+    expect(world.sent.map((s) => s.text)).toEqual(["FAST first", "FAST later"]);
+  } finally {
+    await core.dispose();
+  }
 });

@@ -18,6 +18,8 @@ let turn = 0;
 let thread: Json = {};
 let onSteer: ((text: string) => void) | null = null;
 let lateSteer: Json | null = null;
+let refused = false;
+let userSeq = 0;
 const settings = { model: "gpt-fake", effort: "high", approval: "", sandbox: "" };
 
 const SKILLS = [
@@ -137,9 +139,37 @@ function compact() {
   notify("turn/completed", { turn: { id: `turn-${turn}`, error: null } });
 }
 
+function userMessage(content: Json[]) {
+  const item = { type: "userMessage", id: `u-${++userSeq}`, content };
+  notify("item/started", { item });
+  notify("item/completed", { item });
+}
+
+function askAsync(text: string) {
+  const questions = text === "ASK-ASYNC" ? ASYNC_QUESTIONS : [ASYNC_QUESTIONS[0]];
+  const item = {
+    type: "agentMessage",
+    id: `async-${turn}`,
+    text: "Which color?\n- red\n- blue",
+    delivery: "async",
+    questions,
+  };
+  notify("item/completed", { item });
+  onSteer = (steered) => {
+    onSteer = null;
+    if (steered === "interrupted" || steered === "failed") {
+      return notify("turn/completed", {
+        turn: { id: `turn-${turn}`, status: steered, error: null },
+      });
+    }
+    say(`steered: ${steered}`);
+  };
+}
+
 function onTurn(input: Json[]) {
   turn += 1;
   notify("turn/started", { turn: { id: `turn-${turn}` } });
+  userMessage(input);
   const text = input[0]?.["text"];
   const skill = input.find((i) => i["type"] === "skill");
   if (skill) {
@@ -165,19 +195,7 @@ function onTurn(input: Json[]) {
     );
   }
   if (text === "ASK-ASYNC" || text === "ASK-ASYNC-ONE") {
-    const questions = text === "ASK-ASYNC" ? ASYNC_QUESTIONS : [ASYNC_QUESTIONS[0]];
-    const item = {
-      type: "agentMessage",
-      id: `async-${turn}`,
-      text: "Which color?\n- red\n- blue",
-      delivery: "async",
-      questions,
-    };
-    notify("item/completed", { item });
-    onSteer = (steered) => {
-      onSteer = null;
-      say(`steered: ${steered}`);
-    };
+    askAsync(text);
     return undefined;
   }
   if (text === "SETTINGS") {
@@ -265,10 +283,30 @@ function status(message: Json) {
   out({ id: message["id"], result: { data, nextCursor } });
 }
 
-async function onRequest(message: Json) {
+function handleTurn(message: Json) {
+  if (
+    message["method"] === "turn/start" &&
+    message["params"].input[0]?.text === "REFUSE-ONCE" &&
+    !refused
+  ) {
+    refused = true;
+    out({ id: message["id"], error: { code: -1, message: "refused start" } });
+    return true;
+  }
+  if (message["method"] === "turn/steer") {
+    userMessage(message["params"].input);
+  }
   if (message["method"] === "turn/steer" && message["params"].input[0]?.text === "LATE-ACK") {
     lateSteer = { id: message["id"], result: {} };
-    return onSteer?.("LATE-ACK");
+    onSteer?.("LATE-ACK");
+    return true;
+  }
+  return false;
+}
+
+async function onRequest(message: Json) {
+  if (handleTurn(message)) {
+    return;
   }
   if (message["method"] === "initialize" && env["FAKE_INIT"] === "fail") {
     return out({ id: message["id"], error: { message: "initialize refused" } });

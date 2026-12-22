@@ -32,12 +32,31 @@ test("the desktop edits and reorders queued messages while approval is pending",
     await queue.getByText("FAST edited").waitFor();
     expect(world.sent.map((s) => s.text)).toEqual(["PERMIT"]);
     await page.getByRole("button", { name: "interrupt", exact: true }).click();
+    await page.getByRole("button", { name: "interrupt", exact: true }).waitFor({ state: "hidden" });
+    const send = page.getByRole("button", { name: "send", exact: true });
+    expect(await send.getAttribute("title")).toBe("Queue follow-up");
     await queue.getByRole("button", { name: "Resume" }).click();
     await page.getByText("codex heard: first", { exact: true }).waitFor();
     expect(world.sent.map((s) => s.text)).toEqual(["PERMIT", "FAST edited", "first"]);
     expect(await queue.count()).toBe(0);
   }, drivers);
 }, 15000);
+
+test("a host without follow-ups leaves a pending approval in control of the composer", async () => {
+  await withDesk(async (page, pan) => {
+    const host = await pan.hostInfo();
+    pan.hostInfo = async () => ({ ...host, capabilities: ["files"] });
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("PERMIT");
+    await input.press("Enter");
+    await page.getByText("rm -rf build", { exact: false }).first().waitFor();
+    await input.fill("later");
+    expect(await page.getByRole("button", { name: "send", exact: true }).isDisabled()).toBe(true);
+    expect(await page.getByRole("region", { name: "Follow-ups" }).count()).toBe(0);
+  });
+});
 
 async function attachImage(box: Locator, text: string) {
   await box.fill(text);
@@ -90,3 +109,26 @@ test("Steer sends images to the current Codex turn and Enter delivers images on 
     cli.remove();
   }
 }, 15000);
+
+test("detach clears a cached queue even without a separate empty queue event", async () => {
+  await withDesk(async (page, pan) => {
+    const read = pan.detail.bind(pan);
+    let id = "";
+    pan.detail = async (...args) => {
+      const detail = await read(...args);
+      if (detail.followups) {
+        id = detail.session.id;
+        detail.followups.messages.push({ id: "old", text: "cached message" });
+      }
+      return detail;
+    };
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("PERMIT");
+    await input.press("Enter");
+    const queue = page.getByRole("region", { name: "Follow-ups" });
+    await queue.getByText("cached message").waitFor();
+    await pan.release(id);
+    await page.getByRole("button", { name: "interrupt", exact: true }).waitFor({ state: "hidden" });
+    expect(await queue.count()).toBe(0);
+  });
+});

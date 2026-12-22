@@ -309,3 +309,82 @@ test("a late steering acknowledgement leaves the next queued turn's question ope
     await pan.dispose();
   }
 });
+
+async function waitingCodex(pan: ReturnType<typeof panOn>, next: string) {
+  let waiting = false;
+  pan.subscribe((e) => {
+    if (e.type === "prompt") waiting = true;
+  });
+  const { id } = await afterFirstTurn(pan, "codex", "hello");
+  await pan.send({ ids: [id], text: "ASK-ASYNC-ONE" });
+  await until(() => waiting);
+  await pan.send({ ids: [id], text: next, delivery: "queue" });
+  return id;
+}
+
+test("late steer ACK keeps accepted user items in provider order and preserves the last reply", async () => {
+  const pan = panOn(codexDriver());
+  const users: string[] = [];
+  pan.subscribe((e) => {
+    if (e.type === "item" && e.item.kind === "user") users.push(e.item.text);
+  });
+  try {
+    const id = await waitingCodex(pan, "next");
+    await pan.send({ ids: [id], text: "LATE-ACK", delivery: "steer" });
+    const result = await pan.wait({ ids: [id], timeoutSec: 1 });
+    expect(result.entries[0]?.reply).toBe("heard: next");
+    const detail = await pan.detail(id);
+    expect(detail.items.slice(-4).map((i) => "text" in i && i.text)).toEqual([
+      "LATE-ACK",
+      "steered: LATE-ACK",
+      "next",
+      "heard: next",
+    ]);
+    expect(users).toEqual(["hello", "ASK-ASYNC-ONE", "LATE-ACK", "next"]);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("rejected queued starts leave no phantom message and retry publishes it once", async () => {
+  const pan = panOn(codexDriver());
+  const users: string[] = [];
+  let paused = "";
+  pan.subscribe((e) => {
+    if (e.type === "item" && e.item.kind === "user") users.push(e.item.text);
+    if (e.type === "followups" && e.followups.messages.length) paused = e.followups.paused ?? "";
+  });
+  try {
+    const id = await waitingCodex(pan, "REFUSE-ONCE");
+    await pan.send({ ids: [id], text: "blue", delivery: "steer" });
+    await until(() => Boolean(paused));
+    expect(paused).toContain("refused start");
+    expect(users).not.toContain("REFUSE-ONCE");
+    expect((await pan.wait({ ids: [id] })).entries[0]?.reply).toBe("steered: blue");
+    await pan.updateQueue({ id, action: "resume" });
+    expect((await pan.wait({ ids: [id] })).entries[0]?.reply).toBe("heard: REFUSE-ONCE");
+    expect(users.filter((text) => text === "REFUSE-ONCE")).toHaveLength(1);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+for (const status of ["interrupted", "failed"]) {
+  test(`Codex reports ${status} without a message and pauses the next turn`, async () => {
+    const pan = panOn(codexDriver());
+    try {
+      const id = await waitingCodex(pan, "later");
+      await pan.send({ ids: [id], text: status, delivery: "steer" });
+      const { entries } = await pan.wait({ ids: [id], timeoutSec: 1 });
+      const detail = await pan.detail(id);
+      expect(detail.followups?.paused).toBe(status);
+      expect(detail.followups?.messages.map((m) => m.text)).toEqual(["later"]);
+      const failed = status === "failed";
+      expect(entries[0]?.state).toBe(failed ? "error" : "idle");
+      expect(entries[0]?.error).toBe(failed ? "failed" : null);
+      expect(detail.items.some((i) => i.kind === "notice" && i.level === "error")).toBe(failed);
+    } finally {
+      await pan.dispose();
+    }
+  });
+}

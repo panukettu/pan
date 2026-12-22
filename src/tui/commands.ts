@@ -773,16 +773,24 @@ export function failureNotice(error: unknown, text = ACTION_FAILURE) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function sendTargets(state: TuiState) {
+  const ids = targets(state);
+  if (ids.length === 0) {
+    throw new Error("no session selected — use /new to start one");
+  }
+  if (!state.followupsEnabled && state.prompts.some((p) => ids.includes(p.sessionId))) {
+    throw new Error("answer the pending prompt first");
+  }
+  return ids;
+}
+
 async function sendPlain(
   client: PanClient,
   state: TuiState,
   text: string,
   delivery: Delivery = "queue",
 ): Promise<CommandResult> {
-  const ids = targets(state);
-  if (ids.length === 0) {
-    throw new Error("no session selected — use /new to start one");
-  }
+  const ids = sendTargets(state);
   const files = attached(state);
   if (!text && !files.images?.length) {
     throw new Error(usage("steer"));
