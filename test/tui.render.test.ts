@@ -3603,8 +3603,26 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   );
 });
 
-test("/settings mcp lists servers, switches tabs, and removes custom entries live", async () => {
-  const r = await rig(120, { height: 34 });
+function unsupportedProviders(client: PanClient, requests: string[]) {
+  const read = client.hostInfo.bind(client);
+  client.hostInfo = async () => ({ ...(await read()), capabilities: [] });
+  client.providerStatus = async () => {
+    requests.push("status");
+    return [];
+  };
+  client.updateProvider = async (id) => {
+    requests.push(id);
+    throw new Error("unsupported");
+  };
+  return client;
+}
+
+test("/settings mcp cycles through unsupported Providers and still edits servers", async () => {
+  const requests: string[] = [];
+  const r = await rig(120, {
+    height: 34,
+    wrap: (client) => unsupportedProviders(client, requests),
+  });
   await r.pan.mcpServers({
     docs: {
       type: "http",
@@ -3621,8 +3639,18 @@ test("/settings mcp lists servers, switches tabs, and removes custom entries liv
     "mcp pane rendered",
   );
   expect(mcpFrame).toContain("https://docs.example.com/mcp");
+  expect(mcpFrame).toContain("tab providers");
+  r.t.mockInput.pressTab();
+  const unsupported = await r.until(
+    (f) => f.includes("does not support provider updates"),
+    "unsupported host",
+  );
+  expect(unsupported).toContain("providers · local");
+  r.t.mockInput.pressKey("r");
+  r.t.mockInput.pressKey("u");
   r.t.mockInput.pressTab();
   await r.until((f) => f.includes("composerStyle"), "switched to general tab");
+  expect(requests).toEqual([]);
   r.t.mockInput.pressTab();
   await r.until((f) => f.includes("settings · mcp"), "switched back to mcp tab");
   r.t.mockInput.pressKey("d");

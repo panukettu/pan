@@ -116,6 +116,7 @@ import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { Search, type SearchMode, searchPane } from "./search.ts";
 import { sessionAt } from "./session-links.ts";
 import { mcpEditTemplate, parseMcpEdit } from "./settings-mcp.ts";
+import { ProviderSettings } from "./settings-providers.ts";
 import {
   type SettingsPanel,
   movedPanel,
@@ -706,6 +707,7 @@ export class TuiApp {
   private submitting = false;
   /** a `/settings` change is on its way to the host and the config file */
   private settingBusy = false;
+  private readonly providers = new ProviderSettings();
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
   private launchGitSeq = 0;
@@ -752,10 +754,19 @@ export class TuiApp {
     listBox.onMouseDown = (event) => this.onListClick(event);
     timeline.onMouseScroll = ({ scroll: wheel }) => {
       if (wheel?.direction === "up" || wheel?.direction === "down") {
-        this.state.timelinePanel?.scroll(wheel.direction === "up" ? -1 : 1);
-        this.drawTimeline();
+        this.scrollPanel(wheel.direction === "up" ? -1 : 1);
       }
     };
+  }
+
+  private scrollPanel(delta: number) {
+    if (this.state.settings?.tab === "providers") {
+      this.providers.scroll(delta);
+      this.scheduleRedraw();
+      return;
+    }
+    this.state.timelinePanel?.scroll(delta);
+    this.drawTimeline();
   }
 
   /** The composer's handlers; a click on it or a line of its frame writes there. */
@@ -1082,6 +1093,7 @@ export class TuiApp {
   /** A remote host's panchestrator defaults; the cwd stays the TUI's. */
   private async readHostInfo() {
     const host = await this.client.hostInfo();
+    this.providers.supported = host.capabilities.includes("providerUpdates");
     this.state.filesEnabled = host.capabilities.includes("files");
     this.state.followupsEnabled = host.capabilities.includes("followups");
     if (this.state.remote) {
@@ -2921,9 +2933,15 @@ export class TuiApp {
   private async onSettingsKey(key: KeyEvent, panel: SettingsPanel) {
     key.preventDefault();
     const pressed = keyName(key);
+    if (panel.tab === "providers" && (key.ctrl || key.meta)) {
+      return;
+    }
     const shared: Actions = {
-      tab: () => {
+      tab: async () => {
         this.state.settings = switchedTab(panel);
+        if (this.state.settings.tab === "providers") {
+          await this.providerAction("r");
+        }
       },
       up: () => this.pickSetting(panel, -1),
       k: () => this.pickSetting(panel, -1),
@@ -2937,7 +2955,22 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
+  private async providerAction(pressed: string) {
+    if (!["r", "return", "kpenter", "linefeed", "u"].includes(pressed)) {
+      return this.providers.navigate(pressed);
+    }
+    if (!this.blocked()) {
+      this.scheduleRedraw();
+      await (pressed === "r"
+        ? this.providers.load(this.client)
+        : this.providers.update(this.client));
+    }
+  }
+
   private tabSettingAction(panel: SettingsPanel, pressed: string) {
+    if (panel.tab === "providers") {
+      return async () => this.providerAction(pressed);
+    }
     if (panel.tab === "mcp") {
       const mcpActions: Actions = {
         a: async () => this.editMcpServer(panel, false),
@@ -2969,8 +3002,12 @@ export class TuiApp {
   }
 
   private updateMcpList(panel: SettingsPanel, mcpServers: McpServerStatus[]) {
-    const mcpRow = Math.min(panel.mcpRow ?? 0, Math.max(0, mcpServers.length - 1));
-    this.state.settings = { ...panel, mcpServers, mcpRow };
+    const { settings } = this.state;
+    if (!settings || settings.mcpServers !== panel.mcpServers) {
+      return;
+    }
+    const mcpRow = Math.min(settings.mcpRow ?? 0, Math.max(0, mcpServers.length - 1));
+    this.state.settings = { ...settings, mcpServers, mcpRow };
   }
 
   private async refreshMcpServers(panel: SettingsPanel) {
@@ -3048,6 +3085,9 @@ export class TuiApp {
 
   /** The cursor `delta` rows on; a null panel closes it. */
   private pickSetting(panel: SettingsPanel | null, delta: number) {
+    if (panel?.tab === "providers") {
+      return this.providers.pick(delta);
+    }
     this.state.settings = panel && movedPanel(panel, delta);
   }
 
@@ -3355,9 +3395,19 @@ export class TuiApp {
   }
 
   private drawTranscript(width: number, rows: number) {
-    const panel = this.state.timelinePanel ?? this.state.files;
+    const { settings, timelinePanel, files } = this.state;
+    const providers = settings?.tab === "providers";
+    const panel = Boolean(timelinePanel || files || providers);
     this.w.scroll.visible = rows > 0 && !panel;
-    this.w.timeline.visible = rows > 0 && panel !== null;
+    this.w.timeline.visible = rows > 0 && panel;
+    if (providers) {
+      this.w.timeline.content = this.providers.render(settings.host, width, rows);
+      return;
+    }
+    this.drawCachedTranscript(width, rows);
+  }
+
+  private drawCachedTranscript(width: number, rows: number) {
     const key = transcriptKey(this.state, width);
     key.push(this.inspectingTranscript() ? rows : 0);
     if (sameKey(key, this.drawn)) {
