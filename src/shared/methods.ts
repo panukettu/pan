@@ -19,6 +19,7 @@ const METHOD_SET = {
   orchestrate: true,
   wait: true,
   send: true,
+  updateQueue: true,
   interrupt: true,
   configure: true,
   rename: true,

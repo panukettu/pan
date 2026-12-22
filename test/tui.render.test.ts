@@ -4036,3 +4036,26 @@ test("F2 edits a list row, Escape cancels, and Enter persists category and sessi
   expect(stores.at(-1)?.categories).toEqual({ [only!.id]: "tools" });
   expect(statusRow(await r.frame())).toContain("enter write");
 });
+
+test("the composer shows queued follow-ups and edits by position before delivery", async () => {
+  const r = await rig(115);
+  const keys = r.t.mockInput;
+  keys.pressTab();
+  for (const [line, shown] of [
+    ["PERMIT", "rm -rf build"],
+    ["first", "1. first"],
+    ["/steer second", "2. second"],
+    ["/queue up 2", "1. second"],
+    ["/queue edit 1 updated", "1. updated"],
+    ["/queue remove 2", "1 queued"],
+  ] as const) {
+    await keys.typeText(line);
+    keys.pressEnter();
+    await r.until((f) => f.includes(shown), shown);
+  }
+  expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT"]);
+  await keys.typeText("/1");
+  keys.pressEnter();
+  await r.until((f) => f.includes("codex heard: updated"), "edited reply");
+  expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT", "updated"]);
+});

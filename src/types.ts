@@ -224,6 +224,7 @@ export type PromptOutcome = "allowed" | "denied" | "cancelled";
 export type PanEvent =
   | { type: "shell"; id: string; chunk: string }
   | { type: "session"; session: SessionInfo }
+  | { type: "followups"; sessionId: string; followups: Followups }
   | { type: "item"; sessionId: string; item: Item }
   | { type: "delta"; sessionId: string; itemId: string; text: string }
   | { type: "prompt"; prompt: PendingPrompt }
@@ -293,7 +294,26 @@ export interface StartResult {
   errors: string[];
 }
 
+export interface QueuedMessage extends Input {
+  id: string;
+}
+
+export interface Followups {
+  canSteer: boolean;
+  messages: QueuedMessage[];
+  paused: string | null;
+}
+
+export type QueueUpdate =
+  | { id: string; action: "resume" }
+  | { id: string; messageId: string; action: "remove" | "up" | "down" }
+  | { id: string; messageId: string; action: "edit"; text: string };
+
+export type Delivery = "queue" | "steer";
+
 export interface SendRequest extends Input {
+  /** Omit for direct provider delivery. */
+  delivery?: Delivery;
   ids: string[];
   /** calling session (`bridge:<token>` or id); a child it messages reports the result back */
   callerId?: string;
@@ -466,6 +486,7 @@ export interface WaitResult {
 }
 
 export interface SessionDetail {
+  followups?: Followups;
   session: SessionInfo;
   items: Item[];
   prompts: PendingPrompt[];
@@ -584,6 +605,7 @@ export interface PanApi {
   orchestrate: (req: OrchestrateRequest) => Promise<SessionInfo>;
   wait: (req: WaitRequest, signal?: AbortSignal) => Promise<WaitResult>;
   send: (req: SendRequest) => Promise<void>;
+  updateQueue: (req: QueueUpdate) => Promise<void>;
   interrupt: (id: string, options?: InterruptOptions) => Promise<void>;
   configure: (req: ConfigureRequest) => Promise<void>;
   rename: (req: RenameRequest) => Promise<void>;
@@ -845,6 +867,7 @@ export interface OpenOptions {
 export interface Handle {
   nativeId: string;
   send: (input: Input) => Promise<void>;
+  steer?: (input: Input) => Promise<void>;
   interrupt: () => Promise<void>;
   configure: (settings: SessionSettings) => Promise<void>;
   /** runs one of the commands the driver reported, as a turn */

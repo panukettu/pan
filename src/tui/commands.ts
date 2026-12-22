@@ -4,6 +4,7 @@ import { userInfo } from "node:os";
 import { prepareSend } from "../shared/drafts.ts";
 import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { filterChange } from "../shared/filter.ts";
+import { deliveryOptions, queueChange, queuedLabel } from "../shared/followups.ts";
 import { amphetamineSetup } from "../shared/format.ts";
 import { isPermissionMode, parseAgent } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
@@ -12,6 +13,7 @@ import type {
   AnswerRequest,
   AskRequest,
   CurateRequest,
+  Delivery,
   HostSettings,
   McpServerStatus,
   ModelCatalogMap,
@@ -637,7 +639,25 @@ const amphetamineCmd: Handler = async (client, state, arg) => {
   return amphetamineResult(next, state.remote?.username ?? userInfo().username);
 };
 
+const queueCmd: Handler = async (client, state, arg) => {
+  if (!state.followupsEnabled) {
+    throw new Error("host does not support follow-ups");
+  }
+  const id = selectedOrThrow(state);
+  const queue = state.timelines.get(id)?.followups;
+  if (arg) {
+    await client.updateQueue(queueChange(id, queue, arg));
+    return {};
+  }
+  const lines = queue?.messages.map(queuedLabel) ?? [];
+  return lines.length
+    ? { output: { text: lines.join("\n"), raw: true } }
+    : { notice: "queue empty" };
+};
+
 const HANDLERS: Record<CommandName, Handler> = {
+  queue: queueCmd,
+  steer: async (client, state, text) => sendPlain(client, state, text, "steer"),
   new: startCmd,
   chestrator: chestratorCmd,
   handoff: handoffCmd,
@@ -748,13 +768,21 @@ export function failureNotice(error: unknown, text = ACTION_FAILURE) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function sendPlain(client: PanClient, state: TuiState, text: string): Promise<CommandResult> {
+async function sendPlain(
+  client: PanClient,
+  state: TuiState,
+  text: string,
+  delivery: Delivery = "queue",
+): Promise<CommandResult> {
   const ids = targets(state);
   if (ids.length === 0) {
     throw new Error("no session selected — use /new to start one");
   }
-  const images = attached(state);
-  await client.send({ ids, text, ...images });
+  const files = attached(state);
+  if (!text && !files.images?.length) {
+    throw new Error(usage("steer"));
+  }
+  await client.send({ ids, text, ...files, ...deliveryOptions(state.followupsEnabled, delivery) });
   return { notice: ids.length > 1 ? `sent to ${ids.length} sessions` : "" };
 }
 

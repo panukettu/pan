@@ -72,7 +72,7 @@ async function call(
     return pan.interrupt(wire(args[0]), wire(args[1]), owner?.signal);
   }
   const fn = wire<(...a: unknown[]) => Promise<unknown>>(pan[method]);
-  const scoped = ["send", "detail", "release", "answer"].includes(method);
+  const scoped = ["send", "updateQueue", "detail", "release", "answer"].includes(method);
   return await fn.apply(pan, scoped ? [args[0], owner?.signal] : args);
 }
 

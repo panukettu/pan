@@ -61,6 +61,14 @@ pan usage                                             # check usages
 
 Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command help: `pan ls --help`.
 
+## Steering and follow-ups
+
+In the desktop and TUI, Enter sends immediately to an idle session. While a turn runs or waits for approval, Enter queues the message for a new turn. Use **Steer** on desktop or `/steer TEXT` in either composer to redirect an active Codex turn. Claude and Antigravity queue the message instead.
+
+Desktop shows edit, move and remove controls above the composer. In the TUI, `/queue` lists the selected session's messages. Use `/queue edit 2 NEW TEXT`, `/queue up 2`, `/queue down 1` or `/queue remove 2`. Editing the text keeps attached images.
+
+Interrupting a turn or encountering an error pauses pending messages. Choose **Resume** or type `/queue resume` to continue. The queue lives on the host while the session is attached. Releasing the session or losing its provider process clears it.
+
 ## TUI
 
 | key / command                       | does                                                |

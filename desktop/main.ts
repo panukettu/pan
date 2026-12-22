@@ -198,6 +198,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
       detail: async (id) => current().detail(id),
       start: async (request) => current().start(request),
       send: async (request) => current().send(request),
+      updateQueue: async (request) => current().updateQueue(request),
       answer: async (request) => current().answer(request),
       resolveDir: async (input) => current().resolveDir(input),
       hostLatency: async () => current().latencyMs(),

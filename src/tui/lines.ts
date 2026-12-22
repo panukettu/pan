@@ -434,7 +434,21 @@ function cancelHint(state: TuiState) {
   return key ? `${key} / esc cancel` : "esc cancel";
 }
 
+function sendHint(state: TuiState) {
+  const session = targetSession(state);
+  if (!session || /^[/!]/u.test(state.draft.text)) {
+    return "enter send";
+  }
+  const queued = state.timelines.get(session.id)?.followups?.messages.length;
+  return queued || session.state === "running" || session.state === "waiting"
+    ? "enter queue"
+    : "enter send";
+}
+
 function activeHint(state: TuiState, hint: Hint) {
+  if (hint === "enter send" && state.followupsEnabled) {
+    return sendHint(state);
+  }
   if (typeof hint === "string") {
     return hint;
   }

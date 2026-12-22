@@ -14,6 +14,7 @@ import type {
   SessionState,
 } from "../types.ts";
 import type { AppBinding } from "./app-mcp.ts";
+import { FollowupQueue } from "./followups.ts";
 import { lastReply as replyFromItems, latestMessage, liveStatus } from "./items.ts";
 
 const TITLE_CHARS = 80;
@@ -47,6 +48,11 @@ export class LiveSession {
   info: SessionInfo;
   readonly app: AppBinding | undefined;
   handle: Handle | null = null;
+  readonly followups = new FollowupQueue({
+    busy: () => this.isInFlight() || this.prompts.size > 0,
+    canSteer: () => Boolean(this.handle?.steer),
+    changed: (followups) => this.publish({ type: "followups", sessionId: this.info.id, followups }),
+  });
   readonly token = crypto.randomUUID();
   /** Whether the parent session gets the result of the work in progress. */
   owesParent = false;
@@ -61,6 +67,7 @@ export class LiveSession {
   private ready = false;
   private running = false;
   private startingTurn = false;
+  private interrupting = false;
   private turnError: string | null = null;
   private onUsage: ((event: Extract<DriverEvent, { type: "usage" }>) => void) | null = null;
 
@@ -87,6 +94,7 @@ export class LiveSession {
     }
     this.ready = true;
     this.setState("idle");
+    this.followups.publish();
   }
 
   timeline() {
@@ -111,23 +119,30 @@ export class LiveSession {
   }
 
   /** Send `input` and track an idle send until the turn starts/ends or the send fails. */
-  async send(input: Input) {
+  async send(input: Input, steer = false) {
     this.app?.checkLive();
-    if (!this.handle) {
-      throw new Error("session is not attached");
-    }
-    const starting = !this.running;
+    const starting = !steer && !this.running;
     if (starting) {
       this.startingTurn = true;
     }
     try {
-      await this.handle.send(input);
+      await this.dispatch(input, steer);
     } catch (error) {
+      const failure = this.app ? new Error("app MCP provider send failed") : error;
       if (starting) {
         this.startingTurn = false;
+        this.interrupting = false;
+        this.followups.pause(String(failure));
       }
-      throw this.app ? new Error("app MCP provider send failed") : error;
+      throw failure;
     }
+  }
+
+  private async dispatch(input: Input, steer: boolean) {
+    if (!this.handle) {
+      throw new Error("session is not attached");
+    }
+    return steer && this.handle.steer ? this.handle.steer(input) : this.handle.send(input);
   }
 
   async answer({ promptId, optionId, text }: AnswerRequest) {
@@ -138,6 +153,15 @@ export class LiveSession {
     } finally {
       this.answering.delete(promptId);
     }
+  }
+
+  requestInterrupt() {
+    this.interrupting = this.isInFlight();
+    this.followups.pause("interrupted");
+  }
+
+  canSteer() {
+    return this.isInFlight() && !this.interrupting && Boolean(this.handle?.steer);
   }
 
   isInFlight() {
@@ -236,11 +260,21 @@ export class LiveSession {
     const afterPrompt = this.running ? "running" : "idle";
     this.setState(this.prompts.size > 0 ? "waiting" : afterPrompt);
     this.publish({ type: "prompt_resolved", sessionId: this.info.id, promptId, outcome });
+    queueMicrotask(() => this.followups.drain());
+  }
+
+  private finishTurn(error: string | null) {
+    this.dropPrompts();
+    const reason = this.interrupting ? "interrupted" : error;
+    this.interrupting = false;
+    if (reason) {
+      this.followups.pause(reason);
+    }
   }
 
   private onTurn(phase: "started" | "ended", error: string | null) {
     if (phase === "ended") {
-      this.dropPrompts();
+      this.finishTurn(error);
     }
     this.running = phase === "started";
     this.startingTurn = false;
@@ -251,6 +285,7 @@ export class LiveSession {
     }
     this.setState(error ? "error" : "idle");
     this.flushWaiters(error);
+    queueMicrotask(() => this.followups.drain());
     return undefined;
   }
 
@@ -278,6 +313,7 @@ export class LiveSession {
     if (!this.info.attached) {
       return;
     }
+    this.followups.close();
     this.dropHandle();
     const reason = error ?? "session process exited";
     this.turnError = error ?? this.turnError;

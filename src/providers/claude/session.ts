@@ -244,6 +244,7 @@ export class ClaudeSession implements Handle {
   private context: ContextUse | null = null;
   private blockIds = new Map<number, string>();
   private requestSeq = 0;
+  private interrupts = 0;
   /** set once the process ends or is closed: no control request gets an answer after it */
   private exited = false;
   /** counts model and effort changes, so a settings read started before one doesn't undo it */
@@ -276,7 +277,11 @@ export class ClaudeSession implements Handle {
   }
 
   async send(input: Input) {
+    const { interrupts } = this;
     const content = await userContent(input);
+    if (interrupts !== this.interrupts) {
+      throw new Error("interrupted");
+    }
     if (this.exited) {
       throw new Error("claude exited");
     }
@@ -290,6 +295,7 @@ export class ClaudeSession implements Handle {
   }
 
   async interrupt() {
+    this.interrupts += 1;
     this.control({ subtype: "interrupt" });
     await Promise.resolve();
   }

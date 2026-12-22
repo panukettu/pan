@@ -1,4 +1,5 @@
 import type {
+  Delivery,
   PanEvent,
   Group,
   PendingPrompt,
@@ -13,6 +14,7 @@ import type {
   AnswerRequest,
 } from "../src/client/client.ts";
 import { categoryPatch, type CategoryPatch } from "../src/shared/categories.ts";
+import { deliveryOptions } from "../src/shared/followups.ts";
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
 import type { DesktopApi } from "./bridge.ts";
 import { readShelf, writeShelf, type Shelf } from "./sidebar-model.ts";
@@ -537,8 +539,9 @@ export class Desk {
     return ids.some((id) => this.state.sending.has(id));
   }
 
-  private async send(ids: string[], { text, images }: StartRequest) {
-    await this.api.send({ ids, text, images });
+  private async send(ids: string[], { text, images }: StartRequest, delivery: Delivery) {
+    const enabled = this.state.host?.capabilities.includes("followups") ?? false;
+    await this.api.send({ ids, text, images, ...deliveryOptions(enabled, delivery) });
     return true;
   }
 
@@ -550,18 +553,18 @@ export class Desk {
     this.patch({ sending });
   }
 
-  launch = async (request: StartRequest) => this.submit(request, true);
-  submit = async (request: StartRequest, launch = false) => {
-    const ids = this.targets(launch);
+  launch = async (request: StartRequest) => this.submit(request, "launch");
+  submit = async (request: StartRequest, mode: "launch" | Delivery = "queue") => {
+    const ids = this.targets(mode === "launch");
     if (this.sending(ids) || this.state.connection !== "connected") {
       return false;
     }
     this.patch({ sending: new Set([...this.state.sending, ...ids]), error: "" });
     try {
-      if (launch || !ids[0]) {
+      if (mode === "launch" || !ids[0]) {
         return await this.start(request);
       }
-      return await this.send(ids, request);
+      return await this.send(ids, request, mode);
     } catch (error) {
       this.report(error);
       return false;

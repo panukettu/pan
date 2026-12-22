@@ -10,6 +10,7 @@ import {
 import { useAction } from "./actions.ts";
 import { useStore } from "./composer-draft.ts";
 import { Attachments, Glyph, HistorySearch, Review, Suggestions } from "./composer-extras.tsx";
+import { FollowupTray } from "./composer-followups.tsx";
 import { useGit } from "./composer-git.ts";
 import { Location } from "./composer-location.tsx";
 import {
@@ -317,6 +318,7 @@ function SendButton({ c }: { c: Composer }) {
         className="send"
         disabled={!canSend(c)}
         aria-label="send"
+        title={running(c) && !isCommand(c.entry.text) ? "Queue follow-up" : "Send"}
         aria-busy={desk.sending()}
         onClick={() => void submit(c)}
       >
@@ -413,6 +415,7 @@ function Tray({ c }: { c: Composer }) {
           }}
         />
       )}
+      <FollowupTray c={c} />
       <TrayLine c={c} />
     </div>
   );

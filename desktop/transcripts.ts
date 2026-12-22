@@ -24,6 +24,9 @@ export function update(detail: SessionDetail, event: PanEvent): SessionDetail {
 }
 function updateSession(detail: SessionDetail, event: PanEvent) {
   const { prompts } = detail;
+  if (event.type === "followups") {
+    return { ...detail, followups: event.followups };
+  }
   if (event.type === "commands") {
     return { ...detail, commands: event.commands };
   }

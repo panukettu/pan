@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { queueChange } from "../src/shared/followups.ts";
 import { applyMention, fileMatches, mentionAt, MentionFiles } from "../src/shared/mentions.ts";
 import { isPermissionMode } from "../src/shared/modes.ts";
 import {
@@ -243,8 +244,35 @@ async function sessionCommand(desk: Workspace, name: string, args: string, force
   return { done: true, notice: `/${name}` };
 }
 
+async function followup(route: Route, head: string, rest: string): Promise<Outcome> {
+  const { desk } = route;
+  if (head === "steer") {
+    if (!rest && !route.request.images?.length) {
+      throw new Error("usage: /steer TEXT");
+    }
+    target(desk);
+    return { done: await desk.submit({ ...route.request, text: rest }, "steer") };
+  }
+  return manageQueue(desk, rest);
+}
+
+async function manageQueue(desk: Workspace, rest: string): Promise<Outcome> {
+  if (!desk.snapshot().host?.capabilities.includes("followups")) {
+    throw new Error("host does not support follow-ups");
+  }
+  const { session, followups } = target(desk);
+  if (!rest) {
+    return { done: true, notice: `${followups?.messages.length ?? 0} queued` };
+  }
+  await desk.api.updateQueue(queueChange(session.id, followups, rest));
+  return { done: true };
+}
+
 async function own(route: Route, head: string, rest: string): Promise<Outcome | null> {
   const { desk } = route;
+  if (head === "steer" || head === "queue") {
+    return followup(route, head, rest);
+  }
   if (head === "model" || head === "effort") {
     if (rest) {
       return setting(desk, head, rest);

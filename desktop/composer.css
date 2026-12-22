@@ -653,3 +653,48 @@ main {
     gap: 2px 6px;
   }
 }
+
+.followups {
+  max-height: min(25vh, 190px);
+  overflow: auto;
+  scrollbar-width: thin;
+  border-top: 1px solid var(--line);
+}
+.queued-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+.queued-line strong {
+  color: var(--mint);
+}
+.queued-line button {
+  padding: 3px 6px;
+  color: var(--ink);
+  border-radius: 5px;
+}
+.queued-line button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--mint);
+}
+.queued-line button:disabled {
+  opacity: 0.4;
+}
+.queued-text,
+.queued-line textarea {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font: inherit;
+}
+.queued-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queued-line textarea {
+  background: var(--hover);
+  padding: 4px;
+  resize: vertical;
+}

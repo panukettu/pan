@@ -10,6 +10,7 @@ function actions(request: Requests) {
   return {
     start: async (input) => request.start(input, noDeadline),
     send: async (input) => request.send(input, noDeadline),
+    updateQueue: async (input) => request.updateQueue(input, noDeadline),
     answer: async (input) => request.answer(input, noDeadline),
     shell: async (input) => request.shell(input, noDeadline),
     cancelShell: async (input) => request.cancelShell(input, noDeadline),

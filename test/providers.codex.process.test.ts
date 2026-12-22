@@ -264,3 +264,48 @@ test("CodexHost stays alive while active, reaps once idle, and respawns on the n
   expect(isAlive(secondPid)).toBe(true);
   await host.dispose();
 });
+
+test("follow-ups leave async questions open, steering reaches the active turn before the next start", async () => {
+  const pan = panOn(codexDriver());
+  const replies: string[] = [];
+  let waiting = false;
+  pan.subscribe((e) => {
+    if (e.type === "prompt") waiting = true;
+    if (e.type === "delta") replies.push(e.text);
+  });
+  try {
+    const { id } = await afterFirstTurn(pan, "codex", "hello");
+    await pan.send({ ids: [id], text: "ASK-ASYNC-ONE" });
+    await until(() => waiting);
+    await pan.send({ ids: [id], text: "later", delivery: "queue" });
+    expect((await pan.detail(id)).prompts).toHaveLength(1);
+    await pan.send({ ids: [id], text: "blue", delivery: "steer" });
+    await until(() => replies.join("").includes("heard: later"));
+    expect(replies.join("")).toContain("steered: blueheard: later");
+    const transcript = (await pan.detail(id)).items.map((item) =>
+      "text" in item ? item.text : "",
+    );
+    expect(transcript.slice(-4)).toEqual(["blue", "steered: blue", "later", "heard: later"]);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("a late steering acknowledgement leaves the next queued turn's question open", async () => {
+  const pan = panOn(codexDriver());
+  let questions = 0;
+  pan.subscribe((e) => {
+    if (e.type === "prompt") questions += 1;
+  });
+  try {
+    const { id } = await afterFirstTurn(pan, "codex", "hello");
+    await pan.send({ ids: [id], text: "ASK-ASYNC-ONE" });
+    await until(() => questions === 1);
+    await pan.send({ ids: [id], text: "ASK-ASYNC-ONE", delivery: "queue" });
+    await pan.send({ ids: [id], text: "LATE-ACK", delivery: "steer" });
+    expect(questions).toBe(2);
+    expect((await pan.detail(id)).prompts).toHaveLength(1);
+  } finally {
+    await pan.dispose();
+  }
+});

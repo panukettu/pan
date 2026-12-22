@@ -1,6 +1,6 @@
 import type { ClipboardEvent, KeyboardEvent } from "react";
 
-import type { PermissionMode, StartRequest } from "../src/client/client.ts";
+import type { Delivery, PermissionMode, StartRequest } from "../src/client/client.ts";
 import {
   addAttachment,
   afterSend,
@@ -34,11 +34,11 @@ export function readOnly(c: Composer) {
 }
 
 function canWrite(c: Composer) {
-  const { detail, marked } = c.desk.snapshot();
+  const { marked } = c.desk.snapshot();
   if (isCommand(c.entry.text) || marked.length) {
     return true;
   }
-  return !readOnly(c) && !detail?.prompts.length;
+  return !readOnly(c);
 }
 
 function hasTarget(c: Composer) {
@@ -87,10 +87,10 @@ export function focusModel(c: Composer) {
   }
 }
 
-async function run(c: Composer) {
+async function run(c: Composer, delivery: Delivery) {
   const sent = request(c);
   if (!isCommand(c.entry.text)) {
-    return { done: await c.desk.submit(sent) };
+    return { done: await c.desk.submit(sent, delivery) };
   }
   return route({
     desk: c.desk,
@@ -109,14 +109,14 @@ function sent(c: Composer, entry: SavedDraft, key: string) {
   c.setReview(null);
 }
 
-export async function submit(c: Composer) {
+export async function submit(c: Composer, delivery: Delivery = "queue") {
   if (!canSend(c)) {
     return;
   }
   const { key, entry } = c;
   c.setSending(true);
   try {
-    const outcome = await run(c);
+    const outcome = await run(c, delivery);
     if (outcome.done) {
       sent(c, entry, key);
     }

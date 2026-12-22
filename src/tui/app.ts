@@ -1064,6 +1064,7 @@ export class TuiApp {
   private async readHostInfo() {
     const host = await this.client.hostInfo();
     this.state.filesEnabled = host.capabilities.includes("files");
+    this.state.followupsEnabled = host.capabilities.includes("followups");
     if (this.state.remote) {
       this.state.panchestrator = host.panchestrator;
     }
@@ -1278,6 +1279,9 @@ export class TuiApp {
       return;
     }
     this.storeOffer(id, fetched.detail);
+    if (fetched.detail.followups) {
+      loading.followups ??= fetched.detail.followups;
+    }
     const live =
       fetched.detail.session.attached ||
       this.state.turns.has(id) ||

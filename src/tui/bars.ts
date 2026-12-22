@@ -1,6 +1,7 @@
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { cells, clipCells, wrapCells } from "../native/cells.ts";
+import { queuedLabel } from "../shared/followups.ts";
 import { PROVIDER_COLOR, modelName } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
 import type { PendingPrompt } from "../types.ts";
@@ -527,6 +528,20 @@ function composerHints(state: TuiState, width: number, spare: number, active: nu
   return slashRows(state, width).slice(0, limit);
 }
 
+function queueRows(state: TuiState, width: number): Row[] {
+  const queue = state.timelines.get(state.selected ?? "")?.followups;
+  if (!queue?.messages.length || state.focus === "orchestrate") {
+    return [];
+  }
+  const status = queue.paused ? `paused · /queue resume · ${queue.paused}` : "/queue";
+  const heading = `${queue.messages.length} queued · ${status}`;
+  const rows = queue.messages.slice(0, 3).map(queuedLabel);
+  return [
+    [TONE.orange.fg(clipCells(heading, width))],
+    ...rows.map((line) => [TONE.subtle.fg(clipCells(line, width))]),
+  ];
+}
+
 export function promptBar(state: TuiState, room: BarRoom) {
   const foot = elsewhereRows(state, room.width);
   const rows = room.rows - foot.length;
@@ -536,13 +551,30 @@ export function promptBar(state: TuiState, room: BarRoom) {
   const hints = composerHints(state, room.width, room.spare - foot.length, active.length);
   // A shell run or an answer waits until dismissed, so it takes the rows the hints leave.
   const block = active.length > 0 ? active : heldBlock(state, room.width, rows - hints.length);
-  const limit = Math.min(room.most, Math.max(room.rows, block.length + hints.length + foot.length));
-  const shown = [...block, ...hints, ...foot].slice(0, limit);
+  const content = [...block, ...hints, ...foot, ...queueRows(state, room.width)];
+  const shown = content.slice(0, room.most);
   const chunks = shown.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));
   return { content: new StyledText(chunks), lines: shown.length };
 }
 
+function followupHint(state: TuiState, id: string) {
+  const session = state.sessions.find((s) => s.id === id);
+  if (session?.state !== "running" && session?.state !== "waiting") {
+    return "";
+  }
+  const steer = state.timelines.get(id)?.followups?.canSteer ? " · /steer TEXT" : "";
+  return `enter queues a follow-up${steer}`;
+}
+
 export function composerPlaceholder(state: TuiState, width: number) {
+  if (
+    state.followupsEnabled &&
+    state.selected &&
+    state.focus === "composer" &&
+    !state.marked.size
+  ) {
+    return clipCells(followupHint(state, state.selected), width);
+  }
   if (state.focus === "orchestrate" || state.selected || state.marked.size > 0) {
     return "";
   }

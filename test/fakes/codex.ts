@@ -17,6 +17,7 @@ let seq = 100;
 let turn = 0;
 let thread: Json = {};
 let onSteer: ((text: string) => void) | null = null;
+let lateSteer: Json | null = null;
 const settings = { model: "gpt-fake", effort: "high", approval: "", sandbox: "" };
 
 const SKILLS = [
@@ -265,6 +266,10 @@ function status(message: Json) {
 }
 
 async function onRequest(message: Json) {
+  if (message["method"] === "turn/steer" && message["params"].input[0]?.text === "LATE-ACK") {
+    lateSteer = { id: message["id"], result: {} };
+    return onSteer?.("LATE-ACK");
+  }
   if (message["method"] === "initialize" && env["FAKE_INIT"] === "fail") {
     return out({ id: message["id"], error: { message: "initialize refused" } });
   }
@@ -290,6 +295,10 @@ async function onRequest(message: Json) {
     Object.assign(settings, approvalPolicy ? { approval: approvalPolicy } : {});
     Object.assign(settings, sandboxPolicy ? { sandbox: sandboxPolicy.type } : {});
     onTurn(message["params"].input);
+    if (lateSteer) {
+      out(lateSteer);
+      lateSteer = null;
+    }
   }
   if (message["method"] === "turn/steer") {
     const text = message["params"].input?.[0]?.["text"] ?? "";

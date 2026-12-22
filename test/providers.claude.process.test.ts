@@ -329,3 +329,16 @@ test("isolated claude profiles accept proxy models outside the CLI's built-in li
     await handle.close();
   }
 });
+
+test("interrupt cancels a Claude message still preparing its content", async () => {
+  const { handle, rec } = await open();
+  try {
+    const pending = handle.send({ text: "do not run" });
+    await handle.interrupt();
+    await expect(pending).rejects.toThrow("interrupted");
+    await handle.send({ text: "fresh" });
+    expect(await rec.reply(1)).toBe("heard: fresh");
+  } finally {
+    await handle.close();
+  }
+});

@@ -55,6 +55,7 @@ import type {
   Profile,
   ProviderId,
   PruneResult,
+  QueueUpdate,
   ResolveDirRequest,
   SendRequest,
   SessionDetail,
@@ -158,6 +159,7 @@ const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>([
   "turn",
   "commands",
   "models",
+  "followups",
 ]);
 const ASK_CANCELLED = "cancelled with the asking turn";
 
@@ -441,6 +443,12 @@ async function abortOf(signal: AbortSignal | undefined): Promise<never> {
       stop();
     }
   });
+}
+
+function closeQueues(sessions: Iterable<LiveSession>) {
+  for (const live of sessions) {
+    live.followups.close();
+  }
 }
 
 async function interruptOne(live: LiveSession) {
@@ -833,6 +841,7 @@ export class Pan implements PanClient {
     return {
       session: live.info,
       items: live.timeline(),
+      followups: live.followups.snapshot(),
       prompts: live.pending(),
       commands: live.commands(),
       models,
@@ -954,12 +963,15 @@ export class Pan implements PanClient {
     const results = await Promise.allSettled(
       req.ids.map(async (id) => {
         const live = await this.ensureLive(id, owner);
-        if (live.app) {
-          await this.checkFollowup(live, live.app, input);
+        const steer = req.delivery === "steer" && live.canSteer();
+        if (req.delivery && !steer) {
+          live.app?.checkText(input.text);
+          await live.followups.submit(input, async (message) =>
+            this.deliver(live, message, callerId),
+          );
+        } else {
+          await this.deliver(live, input, callerId, steer);
         }
-        this.markSender(live, callerId);
-        await live.send(input);
-        this.wakeWaits(live.info.id);
       }),
     );
     const failed = results.flatMap((r, i) =>
@@ -968,6 +980,23 @@ export class Pan implements PanClient {
     if (failed.length > 0) {
       throw new Error(failed.join("\n"));
     }
+  }
+
+  async updateQueue(req: QueueUpdate, owner?: AbortSignal) {
+    const live = this.requireLive(req.id, owner);
+    if (req.action === "edit") {
+      live.app?.checkText(req.text);
+    }
+    live.followups.update(req);
+  }
+
+  private async deliver(live: LiveSession, input: Input, callerId: string | null, steer = false) {
+    if (live.app) {
+      await this.checkFollowup(live, live.app, input);
+    }
+    this.markSender(live, callerId);
+    await live.send(input, steer);
+    this.wakeWaits(live.info.id);
   }
 
   private async checkFollowup(live: LiveSession, app: AppBinding, input: Input) {
@@ -985,10 +1014,12 @@ export class Pan implements PanClient {
 
   async interrupt(id: string, options?: InterruptOptions, owner?: AbortSignal) {
     const live = this.requireLive(id, owner);
+    live.requestInterrupt();
     this.cancelTurn(live.info.id);
     const descendants =
       live.info.orchestrator && options?.cascade ? this.interruptibleDescendants(live.info.id) : [];
     for (const child of descendants) {
+      child.requestInterrupt();
       this.cancelTurn(child.info.id);
     }
     try {
@@ -1232,6 +1263,7 @@ export class Pan implements PanClient {
     if (orchestrator) {
       this.releasing.add(rootId);
       this.pendingChildren.delete(rootId);
+      closeQueues(attachedDescendants(rootId, this.live, this.store));
     }
     try {
       this.cancelTurn(rootId);
@@ -1601,7 +1633,7 @@ export class Pan implements PanClient {
     const { permissions, panchestrator } = this.config;
     return {
       protocol: HOST_PROTOCOL,
-      capabilities: ["files", "appMcp", "branchReview"],
+      capabilities: ["files", "appMcp", "branchReview", "followups"],
       homeDir: homedir(),
       username: userInfo().username,
       permissions,
@@ -1669,6 +1701,7 @@ export class Pan implements PanClient {
 
   async dispose() {
     this.disposed = true;
+    closeQueues(this.live.values());
     for (const shell of this.shells.values()) {
       shell.cancel();
     }
@@ -2357,6 +2390,7 @@ export class Pan implements PanClient {
 
   /** The session stays listed (and leased) until its process is closed; a send meanwhile waits, then resumes it. */
   private async releaseLive(live: LiveSession) {
+    live.followups.close();
     live.app?.close();
     const { id } = live.info;
     const closing = this.closing.get(id) ?? this.closeLive(live);

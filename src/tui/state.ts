@@ -17,6 +17,7 @@ import type {
   ConfigPatch,
   ConnectionState,
   CurateEntry,
+  Followups,
   GitInfo,
   Group,
   Item,
@@ -41,6 +42,7 @@ import { type CategoryColor, isCategoryColor, sessionTones } from "./theme.ts";
 import type { TimelinePanel } from "./timeline.ts";
 
 export interface Timeline {
+  followups?: Followups;
   items: Item[];
   loaded: boolean;
 }
@@ -178,6 +180,7 @@ export interface TuiState {
   /** the mention tab put in the draft, while tab cycles through `mentions` */
   mentionPick: number | null;
   filesEnabled: boolean;
+  followupsEnabled: boolean;
   latencyMs: number | null;
   /** the usage panel, else its summary in the status line */
   usageView: UsageView;
@@ -295,6 +298,7 @@ export function initialState({
     connection: "open",
     connectionReason: "",
     syncing: false,
+    followupsEnabled: false,
     remote,
     notice: "",
     output: null,
@@ -784,6 +788,10 @@ function upsertSession(state: TuiState, session: SessionInfo) {
   state.sessions = [session, ...rest].toSorted((a, b) => b.updatedAt - a.updatedAt);
   if (!session.attached) {
     state.commands.delete(session.id);
+    const timeline = state.timelines.get(session.id);
+    if (timeline) {
+      delete timeline.followups;
+    }
     if (session.id !== state.selected && !state.turns.has(session.id)) {
       state.timelines.delete(session.id);
     }
@@ -857,7 +865,11 @@ export function withSnapshot(loading: Timeline, snapshot: Item[]): Timeline {
   const live = new Map(loading.items.map((i) => [i.id, i]));
   const known = new Set(snapshot.map((i) => i.id));
   const items = snapshot.map((i) => live.get(i.id) ?? i);
-  return { items: [...items, ...loading.items.filter((i) => !known.has(i.id))], loaded: true };
+  return {
+    ...loading,
+    items: [...items, ...loading.items.filter((i) => !known.has(i.id))],
+    loaded: true,
+  };
 }
 
 function markTurn(state: TuiState, sessionId: string, phase: "started" | "ended") {
@@ -1023,6 +1035,12 @@ export function blockedNotice(state: TuiState) {
 }
 
 function applyOffer(state: TuiState, event: PanEvent) {
+  if (event.type === "followups") {
+    const timeline = state.timelines.get(event.sessionId);
+    if (timeline) {
+      timeline.followups = event.followups;
+    }
+  }
   if (event.type === "commands") {
     state.commands.set(event.sessionId, event.commands);
   }

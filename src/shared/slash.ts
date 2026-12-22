@@ -29,6 +29,8 @@ export const SLASH_COMMANDS = {
   consult: { usage: "P1,P2 QUESTION", about: "peer opinions, sent back to the session" },
   ask: { usage: "[P1,P2] QUESTION", about: "ask agents; askProfile unless named" },
   answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
+  steer: { usage: "TEXT", about: "steer the active turn where supported, otherwise queue" },
+  queue: { usage: "[edit N TEXT|up N|down N|remove N|resume]", about: "manage queued follow-ups" },
   timeline: { usage: "", about: "browse the selected session one step per row" },
   copy: { usage: "[N]", about: "copy a reply as Markdown, counting from the latest (1)" },
   model: { usage: "NAME", about: "the selected session's model from its next turn" },

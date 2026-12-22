@@ -40,6 +40,7 @@ import type { ThreadTokenUsage } from "./protocol/v2/ThreadTokenUsage.ts";
 import type { ToolRequestUserInputAnswer } from "./protocol/v2/ToolRequestUserInputAnswer.ts";
 import type { ToolRequestUserInputQuestion } from "./protocol/v2/ToolRequestUserInputQuestion.ts";
 import type { ToolRequestUserInputResponse } from "./protocol/v2/ToolRequestUserInputResponse.ts";
+import type { Turn } from "./protocol/v2/Turn.ts";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import type { UserInput } from "./protocol/v2/UserInput.ts";
@@ -330,6 +331,22 @@ export class CodexSession implements Handle {
     if (active.length !== 1 || !connectedApp(active[0], app)) {
       throw new Error("codex app MCP connection failed");
     }
+  }
+
+  async steer(input: Input) {
+    const expectedTurnId = this.turnId ?? (await this.pending?.id);
+    if (!expectedTurnId || expectedTurnId !== this.turnId) {
+      throw new Error("the turn ended before steering");
+    }
+    await this.host.request("turn/steer", {
+      threadId: this.nativeId,
+      input: toUserInput(input),
+      expectedTurnId,
+    });
+    if (this.turnId === expectedTurnId) {
+      this.clearAsyncQuestions();
+    }
+    this.sink({ type: "item", item: textItem("user", input.text) });
   }
 
   async send(input: Input) {
@@ -623,7 +640,7 @@ export class CodexSession implements Handle {
       this.setTurn(message.params.turn.id);
     }
     if (message.method === "turn/completed") {
-      this.onTurnCompleted(message.params.turn.error?.message ?? null);
+      this.onTurnCompleted(message.params.turn);
     }
     if (message.method === "error" && !message.params.willRetry) {
       this.sink({ type: "item", item: notice(message.params.error.message, "error") });
@@ -682,7 +699,9 @@ export class CodexSession implements Handle {
     this.ask({ kind: "async_question", requestId: item.id, questions, answers: [] });
   }
 
-  private onTurnCompleted(error: string | null) {
+  private onTurnCompleted(turn: Turn) {
+    const failure = turn.status === "failed" || turn.status === "interrupted" ? turn.status : null;
+    const error = turn.error?.message ?? failure;
     this.setTurn(null);
     this.clearAsyncQuestions();
     if (error) {
