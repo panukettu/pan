@@ -204,12 +204,9 @@ class CodexHosts {
         return [];
       }
       const { threads, profile } = list.value;
-      if (profile.id === "codex") {
-        return threads;
-      }
       return threads.map((thread) => {
         this.owners.set(thread.nativeId, profile);
-        return { ...thread, profile: profile.id };
+        return profile.id === "codex" ? thread : { ...thread, profile: profile.id };
       });
     });
   }
@@ -219,8 +216,16 @@ class CodexHosts {
     return readThread(this.hostFor(owner), nativeId);
   }
 
-  search(search: NativeSearch) {
-    return [...this.homes.keys()].flatMap((home) => searchStoredThreads(home, search));
+  async search(search: NativeSearch) {
+    const lists = await Promise.all(
+      [...this.homes].map(async ([home, profile]) => {
+        const nativeIds = search.nativeIds.filter(
+          (id) => (this.owners.get(id) ?? profile) === profile,
+        );
+        return searchStoredThreads(home, { ...search, nativeIds });
+      }),
+    );
+    return lists.flat();
   }
 
   async dispose() {
@@ -235,7 +240,7 @@ export function codexDriver(options: CodexDriverOptions = {}): ProfileDriver {
     provider: "codex",
     list: async () => hosts.list(),
     history: async (nativeId, _cwd, profile) => hosts.history(nativeId, profile),
-    search: async (search) => Promise.resolve(hosts.search(search)),
+    search: async (search) => hosts.search(search),
     open: async (opts, sink) => {
       const session = new CodexSession(hosts.hostFor(opts.profile, Boolean(opts.appMcp)), sink);
       await session.open(opts);

@@ -111,11 +111,18 @@ function stepChunk(pending: string[], decoded: string, onLine: (line: string) =>
 }
 
 /** Stream UTF-8 text chunks as trimmed non-empty lines without O(N²) concat on multi-chunk lines. */
-export async function eachLine(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void) {
+export async function eachLine(
+  stream: ReadableStream<Uint8Array>,
+  onLine: (line: string) => void,
+  done?: () => boolean,
+) {
   const decoder = new TextDecoder();
   let pending: string[] = [];
   for await (const chunk of stream) {
     pending = stepChunk(pending, decoder.decode(chunk, { stream: true }), onLine);
+    if (done?.()) {
+      return;
+    }
   }
   const tail = `${pending.join("")}${decoder.decode()}`.trim();
   if (tail) {

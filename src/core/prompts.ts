@@ -121,13 +121,17 @@ export async function withFiles(text: string, files: string[]) {
 /** Older transcripts stored the coordinator instructions in the first user turn. */
 const ORCHESTRATOR_BLOCK = /^<orchestrator>\n[\s\S]*?\n<\/orchestrator>\s*/u;
 
+export function stripOrchestrator(text: string) {
+  return text.replace(ORCHESTRATOR_BLOCK, "");
+}
+
 export function stripOrchestratorItem(items: Item[]) {
   const index = items.findIndex((i) => i.kind === "user");
   const item = items[index];
   if (item?.kind !== "user") {
     return items;
   }
-  const text = item.text.replace(ORCHESTRATOR_BLOCK, "");
+  const text = stripOrchestrator(item.text);
   return text === item.text ? items : items.with(index, { ...item, text });
 }
 

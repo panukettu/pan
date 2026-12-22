@@ -13,3 +13,13 @@ export function parseJson(line: string): unknown {
     return null;
   }
 }
+
+export function optionalInt(value: unknown, label: string, min: number) {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
+    throw new Error(`${label} must be an integer >= ${min}`);
+  }
+  return value;
+}

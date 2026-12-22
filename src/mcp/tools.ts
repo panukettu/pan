@@ -2,7 +2,7 @@ import path from "node:path";
 
 import { expandAll, isWebProvider, WEB_PROVIDERS } from "../shared/modes.ts";
 import { questionsOf } from "../shared/questions.ts";
-import { wire } from "../shared/wire.ts";
+import { optionalInt, wire } from "../shared/wire.ts";
 import type {
   AskResult,
   ClientToolBridge,
@@ -111,7 +111,7 @@ async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
 async function read(ctx: ToolContext, args: Record<string, unknown>) {
   const maxChars = optionalInt(args["max_chars"], "max_chars", 1) ?? 20_000;
   const detail = await ctx.api.detail(str(args["session_id"]));
-  return readTranscript(detail.items, maxChars, str(args["around"]));
+  return readTranscript(detail.items, maxChars, args["around"]);
 }
 
 async function callerCwd(ctx: ToolContext) {
@@ -303,16 +303,6 @@ function enumOf<T extends string>(
     throw new Error(`unknown ${label} ${JSON.stringify(value)} (${choices.join(", ")})`);
   }
   return found;
-}
-
-function optionalInt(value: unknown, label: string, min: number) {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-  if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
-    throw new Error(`${label} must be an integer >= ${min}`);
-  }
-  return value;
 }
 
 function webProviderOf(value: unknown): WebProvider | undefined {

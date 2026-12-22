@@ -865,6 +865,8 @@ export interface NativeSearch {
   pattern: RegExp;
   text: string;
   nativeIds: string[];
+  /** Sessions whose first user turn can carry a hidden coordinator prompt. */
+  orchestrators?: ReadonlySet<string>;
   /** most messages returned */
   limit: number;
 }

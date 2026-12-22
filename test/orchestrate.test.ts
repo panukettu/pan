@@ -179,10 +179,17 @@ describe("panchestrator core and MCP", () => {
       expect(detached.items[0]).toMatchObject({ text: "FAST ship" });
       expect(detached.session.lastMessage).not.toContain("<orchestrator>");
 
+      expect(await pan.searchTranscripts({ query: "Old instructions" })).toEqual([]);
+      const hits = await pan.searchTranscripts({ query: "FAST ship" });
+      expect(hits[0]?.excerpt).toBe("FAST ship");
+
       const example = "<orchestrator>\nexample\n</orchestrator>\nFAST explain this";
       await pan.send({ ids: [id], text: example });
       const resumed = await pan.detail(id);
       await pan.release(id);
+      expect(await pan.searchTranscripts({ query: "example" })).toContainEqual(
+        expect.objectContaining({ kind: "user", excerpt: expect.stringContaining("example") }),
+      );
       for (const { items } of [resumed, await pan.detail(id)]) {
         expect(items.flatMap((i) => (i.kind === "user" ? [i.text] : []))).toEqual([
           "FAST ship",

@@ -1,4 +1,5 @@
 import { MIN_QUERY, SESSION_HITS, excerptOf, searchPattern } from "../shared/transcript-search.ts";
+import { optionalInt } from "../shared/wire.ts";
 import type {
   Item,
   NativeMatch,
@@ -8,6 +9,7 @@ import type {
   TranscriptHit,
   TranscriptQuery,
 } from "../types.ts";
+import { stripOrchestratorItem } from "./prompts.ts";
 
 const DEFAULT_LIMIT = 40;
 const MAX_LIMIT = 200;
@@ -47,14 +49,15 @@ function liveMatches({ sessions, liveItems }: SearchScope, pattern: RegExp) {
   for (const session of sessions) {
     const items = liveItems(session.id);
     if (items) {
-      found.set(session.id, itemMatches(session.nativeId, items, pattern));
+      const visible = session.orchestrator ? stripOrchestratorItem(items) : items;
+      found.set(session.id, itemMatches(session.nativeId, visible, pattern));
     }
   }
   return found;
 }
 
 function limitOf(query: TranscriptQuery) {
-  return Math.min(MAX_LIMIT, Math.max(1, Math.trunc(query.limit ?? DEFAULT_LIMIT)));
+  return Math.min(MAX_LIMIT, optionalInt(query.limit, "limit", 1) ?? DEFAULT_LIMIT);
 }
 
 function hitsOf(session: SessionInfo, matches: NativeMatch[], pattern: RegExp): TranscriptHit[] {
@@ -83,8 +86,10 @@ async function savedMatches(scope: SearchScope, wanted: Wanted, live: Map<string
   const providers = [...new Set(saved.map((session) => session.provider))];
   const lists = await Promise.all(
     providers.map(async (provider) => {
-      const nativeIds = saved.filter((s) => s.provider === provider).map((s) => s.nativeId);
-      const matches = await scope.saved(provider, { ...wanted, nativeIds });
+      const sessions = saved.filter((s) => s.provider === provider);
+      const nativeIds = sessions.map((s) => s.nativeId);
+      const orchestrators = new Set(sessions.filter((s) => s.orchestrator).map((s) => s.nativeId));
+      const matches = await scope.saved(provider, { ...wanted, nativeIds, orchestrators });
       return matches.map((match) => ({ id: `${provider}:${match.nativeId}`, match }));
     }),
   );

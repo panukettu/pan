@@ -1,8 +1,9 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
+import { openReadOnly } from "../../core/sqlite.ts";
 import { clip } from "../../shared/text.ts";
 import type { NativeSession } from "../../types.ts";
 
@@ -103,7 +104,7 @@ export function listStoredThreads(home: string = codexHome()): NativeSession[] |
   }
   let db: Database | null = null;
   try {
-    db = new Database(file, { readonly: true });
+    db = openReadOnly(file);
     const rows = db.query<StoredThreadRow, []>(LIST_SQL).all().map(storedSession);
     loggedFailures.delete(file);
     return rows;

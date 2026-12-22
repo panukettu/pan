@@ -202,9 +202,9 @@ describe("MCP Streamable HTTP server", () => {
       return replies[0]?.result?.content?.[0]?.text ?? "";
     };
     const tail = await read(20);
-    expect(tail).toStartWith("[… earlier conversation omitted …]\n\n### Assistant\n…");
+    expect(tail).toStartWith("### Assistant\n…");
     expect(tail).toEndWith(" task");
-    expect(tail.length).toBeLessThan(80);
+    expect(tail.length).toBeLessThanOrEqual(20);
     expect(await read(0)).not.toContain("source task");
   });
 

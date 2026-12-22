@@ -1,10 +1,11 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { connect } from "../src/client/client.ts";
 import { Pan } from "../src/core/pan.ts";
+import { openReadOnly } from "../src/core/sqlite.ts";
 import { mcpHttpHandler } from "../src/mcp/server.ts";
 import { agyDriver } from "../src/providers/agy/index.ts";
 import { claudeDriver } from "../src/providers/claude/index.ts";
@@ -299,9 +300,274 @@ test("an agent searches transcripts over MCP and reads the conversation around a
     max_chars: 400,
     around: 'It is read too early. The "kettle flag" loads before config.',
   });
+  expect(around.length).toBeLessThanOrEqual(400);
   expect(around).toContain("### User\nWhy does the Kettle Flag break login?");
   expect(around).toContain("### Assistant\nIt is read too early.");
   expect(around).toContain("[… later conversation omitted …]");
   expect(around).not.toContain("Moved the kettle flag");
+  const all = await callTool(pan, "read_session", { session_id: "claude:c1" });
+  expect(
+    await callTool(pan, "read_session", {
+      session_id: "claude:c1",
+      around: "Moved the kettle flag",
+      max_chars: all.length,
+    }),
+  ).toBe(all);
   await pan.dispose();
+});
+
+function nativeQuery(nativeIds: string[]) {
+  return { nativeIds, pattern: /kettle flag/iu, text: "kettle flag", limit: 40 };
+}
+
+test("Agy searches one-sided chunks and keeps matches across damaged step tables", async () => {
+  const file = agyStore();
+  const db = new Database(file);
+  db.run("DELETE FROM conversations_fts");
+  const insert = db.prepare("INSERT INTO conversations_fts VALUES ('g1', ?, ?, ?, ?, ?)");
+  insert.run(0, "[null]", null, "kettle flag first", null);
+  insert.run(1, null, "[[1,999]]", null, "kettle flag second");
+  insert.run(2, null, null, "kettle flag third", null);
+  db.run(
+    "INSERT INTO conversations_fts VALUES ('other', 0, NULL, NULL, 'kettle flag hidden', NULL)",
+  );
+  db.close();
+  const driver = agyDriver({ summaries: file, host: () => idleAgyHost as never });
+  const found = await driver.search(nativeQuery(["g1"]));
+  expect(found.map((m) => [m.kind, m.text])).toEqual([
+    ["user", "kettle flag first"],
+    ["assistant", "kettle flag second"],
+    ["user", "kettle flag third"],
+  ]);
+  await driver.dispose();
+});
+
+test("idle WAL readers leave no sidecars and live readers see uncheckpointed messages", async () => {
+  const file = agyStore();
+  const driver = agyDriver({ summaries: file, host: () => idleAgyHost as never });
+  const query = nativeQuery(["g1"]);
+  writeFileSync(`${file}-wal`, "");
+  expect(await driver.list()).toHaveLength(1);
+  expect(await driver.search(query)).toHaveLength(2);
+  expect(await Bun.file(`${file}-shm`).exists()).toBe(false);
+  const writer = new Database(file);
+  try {
+    writer.run("PRAGMA wal_autocheckpoint = 0");
+    writer.run(
+      "INSERT INTO conversations_fts VALUES ('g1', 1, NULL, NULL, 'kettle flag live', '')",
+    );
+    expect(Bun.file(`${file}-wal`).size).toBeGreaterThan(0);
+    expect((await driver.search(query)).at(-1)?.text).toBe("kettle flag live");
+  } finally {
+    writer.close();
+    await driver.dispose();
+  }
+});
+
+test("a reader opened beside a live, truncated WAL sees the writer's next commit", () => {
+  const file = agyStore();
+  const writer = new Database(file);
+  writer.run("PRAGMA wal_autocheckpoint = 0");
+  writer.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  expect(Bun.file(`${file}-wal`).size).toBe(0);
+  expect(Bun.file(`${file}-shm`).size).toBeGreaterThan(0);
+  const reader = openReadOnly(file);
+  try {
+    const title = reader.query("SELECT title FROM conversation_summaries");
+    expect(title.get()).toEqual({ title: "Äänikirja" });
+    writer.run("UPDATE conversation_summaries SET title = 'live'");
+    expect(title.get()).toEqual({ title: "live" });
+  } finally {
+    reader.close();
+    writer.close();
+  }
+});
+
+test("a broken Codex home does not discard another profile's hits or broaden the search", async () => {
+  const broken = codexStore();
+  writeFileSync(path.join(broken, "thread_history_1.sqlite"), "broken database");
+  const state = new Database(path.join(broken, "state_5.sqlite"));
+  state.run("UPDATE threads SET id = 'broken'");
+  state.close();
+  const good = codexStore();
+  const history = new Database(path.join(good, "thread_history_1.sqlite"));
+  history.run(
+    "INSERT INTO thread_items SELECT 'broken', turn_id, item_id, item_type, created_at_ms, item_json, rollout_ordinal FROM thread_items",
+  );
+  history.close();
+  const driver = codexDriver({
+    host: noCli,
+    profiles: [
+      { id: "codex", provider: "codex", env: { CODEX_HOME: broken } },
+      { id: "second", provider: "codex", env: { CODEX_HOME: good } },
+    ],
+  });
+  const listed = await driver.list();
+  expect(listed.map((s) => s.nativeId)).toEqual(["broken", "x1"]);
+  const hits = await driver.search(nativeQuery(["broken", "x1"]));
+  expect(hits.map((hit) => hit.nativeId)).toEqual(["x1"]);
+  await driver.dispose();
+});
+
+test("bad Codex rows cannot hide later messages or supply invalid MCP dates", async () => {
+  const home = codexStore();
+  const db = new Database(path.join(home, "thread_history_1.sqlite"));
+  const insert = db.prepare("INSERT INTO thread_items VALUES ('x1', 't', 'bad', ?, ?, ?, -1)");
+  insert.run("userMessage", 1, "kettle flag {");
+  insert.run("userMessage", 1, '{"type":"userMessage","content":[null],"id":"kettle flag"}');
+  insert.run("agentMessage", 1, '{"type":"agentMessage","text":["kettle flag"]}');
+  insert.run("agentMessage", 1e20, '{"type":"agentMessage","text":"kettle flag invalid"}');
+  db.close();
+  const { drivers } = fakeDrivers();
+  drivers.codex = codexDriver({ codexHome: home, host: noCli });
+  const pan = new Pan({ config: testConfig(tempHome()), drivers });
+  expect(await callTool(pan, "search_transcripts", { query: "kettle flag" })).toBe(
+    "codex:x1\tuser\t2026-12-02T10:00:00.000Z\t/work/api\tFlag audit\n  Audit every KETTLE FLAG read",
+  );
+  await pan.dispose();
+});
+
+test("the host can service a timer during a long Codex search", async () => {
+  const driver = codexDriver({ codexHome: codexStore(), host: noCli });
+  const ids = Array.from({ length: 1000 }, (_, i) => `thread-${i}`);
+  let ticked = false;
+  setTimeout(() => {
+    ticked = true;
+  }, 0);
+  expect(await driver.search(nativeQuery([...ids, "x1"]))).toHaveLength(1);
+  expect(ticked).toBe(true);
+  await driver.dispose();
+});
+
+test("one unreadable Claude transcript leaves healthy files in the same batch searchable", async () => {
+  const home = claudeStore();
+  const blocked = path.join(home, "projects", "app", "blocked.jsonl");
+  writeFileSync(blocked, claudeLine("user", "bad", CLAUDE_AT, "kettle flag secret"));
+  const file = Bun.file;
+  const files = spyOn(Bun, "file").mockImplementation((source) => {
+    if (source === blocked) {
+      rmSync(blocked);
+    }
+    return file(String(source));
+  });
+  const driver = claudeDriver([home]);
+  try {
+    const hits = await driver.search(nativeQuery(["blocked", "c1", "deleted"]));
+    expect(hits.map((m) => m.nativeId)).toEqual(["c1", "c1", "c1"]);
+  } finally {
+    files.mockRestore();
+    await driver.dispose();
+  }
+});
+
+test("read_session centers long messages on the original match, including flattened excerpts", async () => {
+  const home = claudeStore();
+  const file = path.join(home, "projects", "app", "c1.jsonl");
+  const text = `${"a\n   b ".repeat(600)}before Hidden\n   phrase after${" c".repeat(900)}`;
+  writeFileSync(file, claudeLine("assistant", "long", CLAUDE_AT, [{ type: "text", text }]));
+  const { drivers } = fakeDrivers();
+  drivers.claude = claudeDriver([home]);
+  const pan = new Pan({ config: testConfig(tempHome()), drivers });
+  const args = { session_id: "claude:c1", around: "…hidden phrase…" };
+  const result = await callTool(pan, "read_session", { ...args, max_chars: 80 });
+  expect(result).toStartWith("### Assistant\n");
+  expect(result).toContain("before Hidden\n   phrase after");
+  expect(result.length).toBeLessThanOrEqual(80);
+  for (const max_chars of [1, 15, 32, 99]) {
+    const slice = await callTool(pan, "read_session", { ...args, max_chars });
+    expect(slice.length).toBeLessThanOrEqual(max_chars);
+  }
+  await pan.dispose();
+});
+
+test("read_session rejects around without searchable text", async () => {
+  const pan = nativePan();
+  for (const around of ["  ", "…", " ... ", " … …  ", ""]) {
+    const result = await callTool(pan, "read_session", { session_id: "claude:c1", around });
+    expect(result).toContain("around must");
+  }
+  await pan.dispose();
+});
+
+test("invalid hit limits are rejected at both the host and MCP boundaries", async () => {
+  const pan = nativePan();
+  const query = "kettle flag";
+  for (const limit of [0, -1, 1.5]) {
+    await expect(pan.searchTranscripts({ query, limit })).rejects.toThrow(
+      "limit must be an integer >= 1",
+    );
+  }
+  for (const limit of [0, -1, 1.5, "2"]) {
+    expect(await callTool(pan, "search_transcripts", { query, limit })).toBe(
+      "limit must be an integer >= 1",
+    );
+  }
+  await pan.dispose();
+});
+
+test("Claude returns the first three visible hits without reading a failing tail", async () => {
+  const home = claudeStore();
+  const file = Bun.file(path.join(home, "projects", "app", "c1.jsonl"));
+  const lines = [
+    "<orchestrator>\nkettle flag hidden\n</orchestrator>\nstart",
+    "kettle flag one",
+    "<orchestrator>\nkettle flag example\n</orchestrator>\nlater",
+    "kettle flag three",
+  ].map((text, i) => claudeLine("user", String(i), CLAUDE_AT + i, text));
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(lines.join("\n") + "\n"));
+      },
+      pull() {
+        throw new Error("unreadable tail");
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  Object.defineProperty(file, "stream", { value: () => stream });
+  const files = spyOn(Bun, "file").mockReturnValue(file);
+  const driver = claudeDriver([home]);
+  try {
+    const query = { ...nativeQuery(["c1"]), orchestrators: new Set(["c1"]) };
+    const hits = await driver.search(query);
+    expect(hits.map((hit) => hit.text)).toEqual([
+      "kettle flag one",
+      expect.stringContaining("kettle flag example"),
+      "kettle flag three",
+    ]);
+  } finally {
+    files.mockRestore();
+    await driver.dispose();
+  }
+});
+
+test("saved Codex and Agy searches remove only the first coordinator prefix before matching", async () => {
+  const codex = codexStore();
+  const agy = agyStore();
+  const prefix = "<orchestrator>\nkettle flag hidden\n</orchestrator>\n";
+  const history = new Database(path.join(codex, "thread_history_1.sqlite"));
+  const task = `${prefix}kettle flag task`;
+  const item = JSON.stringify({
+    type: "userMessage",
+    id: "i1",
+    content: [{ type: "text", text: task }],
+  });
+  history.run("UPDATE thread_items SET item_json = ? WHERE item_id = 'i1'", [item]);
+  history.close();
+  const index = new Database(agy);
+  index.run("UPDATE conversations_fts SET user_body = ?", [task]);
+  index.close();
+  const drivers = [
+    codexDriver({ codexHome: codex, host: noCli }),
+    agyDriver({ summaries: agy, host: () => idleAgyHost as never }),
+  ];
+  for (const driver of drivers) {
+    const id = driver.provider === "agy" ? "g1" : "x1";
+    const query = nativeQuery([id]);
+    expect((await driver.search(query))[0]?.text).toContain("kettle flag hidden");
+    const hits = await driver.search({ ...query, orchestrators: new Set([id]) });
+    expect(hits[0]?.text).toBe("kettle flag task");
+    await driver.dispose();
+  }
 });

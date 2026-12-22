@@ -1,6 +1,6 @@
 import { isProvider } from "../shared/modes.ts";
-import { renderAround, renderTranscript } from "../shared/text.ts";
-import { messagesWith } from "../shared/transcript-search.ts";
+import { renderAround, renderTail } from "../shared/text.ts";
+import { optionalInt } from "../shared/wire.ts";
 import type { Item, TranscriptHit } from "../types.ts";
 import type { ToolContext, ToolDef } from "./tools.ts";
 
@@ -20,26 +20,49 @@ function providerOf(value: unknown) {
 }
 
 async function search(ctx: ToolContext, args: Record<string, unknown>) {
-  const { query, cwd, limit } = args;
+  const { query, cwd } = args;
+  const limit = optionalInt(args["limit"], "limit", 1);
   const hits = await ctx.api.searchTranscripts({
     query: typeof query === "string" ? query : "",
     ...providerOf(args["provider"]),
     ...(typeof cwd === "string" && cwd ? { cwd } : {}),
-    ...(typeof limit === "number" ? { limit } : {}),
+    ...(limit !== undefined ? { limit } : {}),
   });
   return hits.map(hitLines).join("\n") || "No messages contain that text.";
 }
 
-/** The transcript's end, or with `around` the conversation on both sides of the first message holding it. */
-export function readTranscript(items: Item[], maxChars: number, around: string) {
-  if (!around) {
-    return renderTranscript(items, maxChars);
+function aroundPattern(value: unknown) {
+  if (typeof value !== "string" || /^(?:\s|…|\.{3})*$/u.test(value)) {
+    throw new Error("around must contain searchable text");
   }
-  const [message] = messagesWith(items, around);
-  if (!message) {
-    throw new Error("no message in that session contains the `around` text");
+  const phrase = value.trim().replace(/^…|…$/gu, "").trim();
+  return new RegExp(
+    phrase
+      .split(/\s+/u)
+      .map((part) => RegExp.escape(part))
+      .join(String.raw`\s+`),
+    "iu",
+  );
+}
+
+/** Match a one-line search excerpt against the original text to keep its actual character offsets. */
+export function readTranscript(items: Item[], maxChars: number, around: unknown) {
+  if (around === undefined) {
+    return renderTail(items, maxChars);
   }
-  return renderAround(items, items.indexOf(message), maxChars);
+  const pattern = aroundPattern(around);
+  for (const [index, item] of items.entries()) {
+    const match =
+      item.kind === "user" || item.kind === "assistant" ? pattern.exec(item.text) : null;
+    if (match) {
+      return renderAround(
+        items,
+        { index, start: match.index, end: match.index + match[0].length },
+        maxChars,
+      );
+    }
+  }
+  throw new Error("no message in that session contains the `around` text");
 }
 
 export const SEARCH_TOOL: ToolDef = {

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { INSTRUCTIONS_DEFAULTS, SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { toolItem } from "../src/core/items.ts";
+import { stripOrchestratorItem } from "../src/core/prompts.ts";
 import { itemMatches } from "../src/core/search.ts";
 import type {
   Config,
@@ -272,10 +273,12 @@ function fakeDriver(provider: ProviderId, world: FakeWorld): Driver {
     provider,
     list: async () => mine().map(([, v]) => v.session),
     history: async (nativeId) => world.saved.get(`${provider}:${nativeId}`)?.items ?? [],
-    search: async ({ nativeIds, pattern }) =>
-      nativeIds.flatMap((nativeId) =>
-        itemMatches(nativeId, world.saved.get(`${provider}:${nativeId}`)?.items ?? [], pattern),
-      ),
+    search: async ({ nativeIds, pattern, orchestrators }) =>
+      nativeIds.flatMap((nativeId) => {
+        const items = world.saved.get(`${provider}:${nativeId}`)?.items ?? [];
+        const visible = orchestrators?.has(nativeId) ? stripOrchestratorItem(items) : items;
+        return itemMatches(nativeId, visible, pattern);
+      }),
     open: async (opts, sink) => {
       world.opened.push(opts);
       return new FakeHandle(provider, opts, sink, world);

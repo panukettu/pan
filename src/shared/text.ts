@@ -83,26 +83,82 @@ export function renderTranscript(items: Item[], budget: number, summary?: string
   return kept ? `${head}\n\n${kept}` : head;
 }
 
-/** How many `lines` from the first fit `budget`: always the first, cut to it when longer. */
-function fitting(lines: string[], budget: number) {
-  let used = 0;
-  const over = lines.findIndex((line, i) => {
-    used += line.length;
-    return i > 0 && used > budget;
-  });
-  return over === -1 ? lines.length : over;
+interface TranscriptMatch {
+  index: number;
+  start: number;
+  end: number;
 }
 
-/** A transcript around `items[index]`: half the budget for what led to it, the rest from it on. */
-export function renderAround(items: Item[], index: number, budget: number) {
-  const room = Math.ceil(budget / 2);
-  const before = renderTranscript(items.slice(0, index), budget - room);
-  const lines = items.slice(index).map(renderItem).filter(Boolean);
-  const count = fitting(lines, room);
-  const [first = "", ...rest] = lines.slice(0, count);
-  const cut = first.length > room ? `${sliceDetached(first, room)}…` : first;
-  const after = count < lines.length ? "[… later conversation omitted …]" : "";
-  return [before, cut, ...rest, after].filter(Boolean).join("\n\n");
+function centered(line: string, match: TranscriptMatch, budget: number) {
+  if (line.length <= budget) {
+    return line;
+  }
+  const cut = line.indexOf("\n") + 1;
+  const speaker = budget > cut ? line.slice(0, cut) : "";
+  const text = line.slice(cut);
+  const room = budget - speaker.length;
+  const mid = Math.floor((match.start + match.end - room) / 2);
+  const from = Math.max(0, Math.min(mid, text.length - room));
+  const to = from + room;
+  const left = from > 0 && from < match.start ? "…" : "";
+  const right = to < text.length && to > match.end ? "…" : "";
+  return speaker + left + text.slice(from + left.length, to - right.length).toWellFormed() + right;
+}
+
+function omission(earlier: boolean, room: number) {
+  const marker = earlier
+    ? "[… earlier conversation omitted …]"
+    : "[… later conversation omitted …]";
+  return marker.length + 2 <= room ? [marker] : [];
+}
+
+/** Whole neighboring messages, nearest first, with separators counted against the budget. */
+function neighbors(items: Item[], budget: number, earlier: boolean) {
+  const lines = [""];
+  let room = budget;
+  for (const item of earlier ? items.toReversed() : items) {
+    const line = renderItem(item);
+    if (line.length + 2 > room) {
+      lines.push(...omission(earlier, room));
+      break;
+    }
+    if (line) {
+      room -= line.length + 2;
+      lines.push(line);
+    }
+  }
+  return (earlier ? lines.toReversed() : lines).join("\n\n");
+}
+
+export function renderTail(items: Item[], budget: number) {
+  const index = items.findLastIndex((item) => renderItem(item));
+  const last = items[index];
+  if (!last) {
+    return "";
+  }
+  const line = renderItem(last);
+  if (line.length > budget) {
+    return budget <= line.indexOf("\n") + 1 ? sliceEnd(line, budget) : itemEnd(line, budget);
+  }
+  return neighbors(items.slice(0, index), budget - line.length, true) + line;
+}
+
+export function renderAround(items: Item[], match: TranscriptMatch, budget: number) {
+  const item = items[match.index];
+  if (!item) {
+    return "";
+  }
+  const focus = centered(renderItem(item), match, budget);
+  const remaining = budget - focus.length;
+  if (!remaining) {
+    return focus;
+  }
+  const earlier = items.slice(0, match.index);
+  const lead = neighbors(earlier, Math.floor(remaining / 2), true);
+  const after = neighbors(items.slice(match.index + 1), remaining - lead.length, false);
+  const before =
+    after.length < remaining / 2 ? neighbors(earlier, remaining - after.length, true) : lead;
+  return before + focus + after;
 }
 
 function renderItem(item: Item) {
