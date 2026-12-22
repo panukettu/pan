@@ -55,8 +55,15 @@ async function start(pan: Pan, req: StartRequest, owner?: AppOwner) {
   return pan.start(req, undefined, owner);
 }
 
-function parameters(params: unknown): unknown[] {
-  return Array.isArray(params) ? params : [];
+function parameters(method: string, params: unknown): unknown[] {
+  const args: unknown[] = Array.isArray(params) ? params : [];
+  if (method === "updateProvider" && args.length !== 1) {
+    throw new Error("expected one provider");
+  }
+  if (method === "providerStatus" && args.length !== 0) {
+    throw new Error("providerStatus takes no arguments");
+  }
+  return args;
 }
 
 async function call(
@@ -68,7 +75,7 @@ async function call(
   if (!isMethod(method)) {
     throw new Error(`unknown method ${String(method)}`);
   }
-  const args = parameters(params);
+  const args = parameters(method, params);
   if (method === "bootstrap") {
     return pan.bootstrap(wire(args[0]), owner);
   }

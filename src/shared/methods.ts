@@ -38,6 +38,8 @@ const METHOD_SET = {
   img: true,
   usage: true,
   profiles: true,
+  providerStatus: true,
+  updateProvider: true,
   groups: true,
   pending: true,
   terminal: true,

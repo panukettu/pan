@@ -5,6 +5,13 @@ export type PermissionMode = "ask" | "auto" | "full";
 
 export type SessionState = "starting" | "idle" | "running" | "waiting" | "closed" | "error";
 
+export interface ProviderStatus {
+  provider: ProviderId;
+  installed: boolean;
+  version: string | null;
+  profiles: { id: string; models: SessionModel[] }[];
+}
+
 export interface Profile {
   id: string;
   provider: ProviderId;
@@ -672,6 +679,8 @@ export interface PanApi {
   img: (req: ImgRequest) => Promise<ImgResult[]>;
   usage: (refresh?: boolean) => Promise<UsageReport[]>;
   profiles: () => Promise<Profile[]>;
+  providerStatus: () => Promise<ProviderStatus[]>;
+  updateProvider: (provider: ProviderId) => Promise<ProviderStatus>;
   groups: () => Promise<Group[]>;
   pending: () => Promise<PendingPrompt[]>;
   terminal: (id: string) => Promise<TerminalCommand>;
