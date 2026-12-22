@@ -1715,10 +1715,7 @@ export class Pan implements PanClient {
     this.disposed = true;
     closeQueues(this.live.values());
     this.reviews.cancel();
-    for (const shell of this.shells.values()) {
-      shell.cancel();
-    }
-    await Promise.allSettled([...this.shells.values()].map(async (shell) => shell.done));
+    await this.stopShells();
     this.notifier.dispose();
     await Promise.allSettled([this.awake.disable(), this.web.dispose(), this.relays.dispose()]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));
@@ -1726,6 +1723,13 @@ export class Pan implements PanClient {
     await Promise.allSettled(Object.values(this.drivers).map(async (d) => d.dispose()));
     this.store.unclaimAll();
     this.store.close();
+  }
+
+  private async stopShells() {
+    for (const shell of this.shells.values()) {
+      shell.cancel();
+    }
+    await Promise.allSettled([...this.shells.values()].map(async (shell) => shell.done));
   }
 
   private emit(event: PanEvent) {
