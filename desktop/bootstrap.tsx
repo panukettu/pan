@@ -27,35 +27,43 @@ function Location({ project, remote }: SetupLocation) {
   );
 }
 
-function useReviewAnswer(desk: Workspace, id: string) {
-  const [busy, start] = useTransition();
-  const answer = (action: "approve" | "cancel") =>
-    start(async () => {
-      try {
-        await desk.api.bootstrap({ action, id });
-      } catch (error) {
-        desk.report(error);
-      }
-    });
-  return { busy, answer };
-}
-
-function ReviewDialog({ desk, id, project }: Props & Review) {
+function useReviewDialog(desk: Workspace, id: string) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { busy, answer } = useReviewAnswer(desk, id);
+  const sent = useRef(false);
+  const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
     const node = ref.current;
     node?.showModal();
     return () => node?.close();
   }, []);
+  const answer = async (action: "approve" | "cancel") => {
+    if (sent.current) {
+      return;
+    }
+    sent.current = true;
+    setBusy(true);
+    try {
+      await desk.api.bootstrap({ action, id });
+    } catch (error) {
+      sent.current = false;
+      setBusy(false);
+      desk.report(error);
+    }
+  };
+  return { ref, busy, answer };
+}
+
+function ReviewDialog({ desk, id, project }: Props & Review) {
+  const { ref, busy, answer } = useReviewDialog(desk, id);
   return (
     <dialog
       ref={ref}
       aria-label="Worktree setup"
       className="setup-review"
+      closedby={busy ? "none" : "closerequest"}
       onCancel={(event) => {
         event.preventDefault();
-        answer("cancel");
+        void answer("cancel");
       }}
     >
       <header>Worktree setup</header>
@@ -66,10 +74,10 @@ function ReviewDialog({ desk, id, project }: Props & Review) {
         including when project scripts change.
       </p>
       <footer>
-        <button type="button" disabled={busy} onClick={() => answer("cancel")}>
+        <button type="button" disabled={busy} onClick={() => void answer("cancel")}>
           Cancel
         </button>
-        <button type="button" disabled={busy} onClick={() => answer("approve")}>
+        <button type="button" disabled={busy} onClick={() => void answer("approve")}>
           Approve
         </button>
       </footer>

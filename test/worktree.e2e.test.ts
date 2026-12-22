@@ -515,6 +515,21 @@ function checkoutFixture() {
   return { repo, spec, branch, dir };
 }
 
+for (const sameBranch of [false, true]) {
+  test(`a destination in another repo survives a failed add with ${sameBranch ? "the same" : "a different"} branch name`, async () => {
+    const { repo, spec, branch, dir } = checkoutFixture();
+    const other = path.join(spec.home, "other", "repo");
+    makeRepo(other);
+    const foreign = sameBranch ? branch : "other";
+    git(other, "worktree", "add", "-qb", foreign, dir);
+    await Bun.write(path.join(dir, "draft"), "keep");
+    await expect(createWorktree(spec)).rejects.toThrow("git worktree add");
+    expect(git(dir, "branch", "--show-current")).toBe(foreign);
+    expect(await Bun.file(path.join(dir, "draft")).text()).toBe("keep");
+    expect(git(repo, "branch", "--list", "pan/*")).toBe("");
+  });
+}
+
 test("a competing branch created just after the availability check survives a failed checkout", async () => {
   const { repo, spec, branch } = checkoutFixture();
   const wrapper = path.join(spec.home, "git");

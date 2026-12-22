@@ -136,6 +136,40 @@ test("remote desktop reviews a worker request and cannot approve an edit made wh
   });
 }, 15000);
 
+test("repeated Escape during remote approval sends only the first decision", async () => {
+  await withDesk(async (page, pan) => {
+    const root = await repo();
+    await page.goto(page.url() + "&remote=box");
+    await page.getByText("connected", { exact: true }).waitFor();
+    await pan.settings({ worktree: "worktree" });
+    await enterRepo(page, root);
+    await Bun.write(pan.config.home + "/bootstrap.json", JSON.stringify({ [root]: setup }));
+    await submit(page, "FAST remote");
+    const modal = dialog(page);
+    await modal.waitFor();
+    const answers: string[] = [];
+    const bootstrap = pan.bootstrap.bind(pan);
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    pan.bootstrap = async (input, owner) => {
+      answers.push(input.action);
+      await gate;
+      return bootstrap(input, owner);
+    };
+    await modal.getByRole("button", { name: "Approve" }).click();
+    expect(await modal.getByRole("button", { name: "Cancel" }).isDisabled()).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    const visible = await modal.isVisible();
+    resume();
+    await page.getByText("codex heard: FAST remote").waitFor();
+    expect(answers).toEqual(["approve"]);
+    expect(visible).toBe(true);
+  });
+}, 12000);
+
 test("Escape cancels a handoff restore and leaves the slash draft intact", async () => {
   await withDesk(async (page, pan) => {
     const root = await repo();

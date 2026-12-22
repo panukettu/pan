@@ -154,6 +154,37 @@ test("approval is specific to the source repo, file list and command arguments, 
   await expect(start(p)).rejects.toThrow("pan bootstrap");
 });
 
+test("revoking before PAN_HOME exists succeeds without creating it", async () => {
+  const p = await project();
+  const home = path.join(p.home, "unused");
+  const revoke = Bun.spawnSync([...cli, "--revoke"], {
+    cwd: p.cwd,
+    env: { ...process.env, PAN_HOME: home },
+  });
+  expect(revoke.success, revoke.stderr.toString()).toBe(true);
+  expect(existsSync(home)).toBe(false);
+});
+
+test("a saved branch in the source checkout survives failed restore and remains prunable after merge", async () => {
+  const p = await project();
+  await review(p);
+  const [session] = (await start(p)).sessions;
+  const root = path.dirname(session!.cwd);
+  git(root, "commit", "--allow-empty", "-qm", "saved");
+  const branch = git(root, "branch", "--show-current");
+  await p.pan.release(session!.id);
+  git(p.repo, "switch", branch);
+  const draft = path.join(p.repo, "draft");
+  await Bun.write(draft, "keep");
+  const message = { ids: [session!.id], text: "FAST" };
+  await expect(p.pan.send(message)).rejects.toThrow(/^(?!.*cleanup failed).*git worktree add/su);
+  expect(git(p.repo, "branch", "--show-current")).toBe(branch);
+  expect(await Bun.file(draft).text()).toBe("keep");
+  git(p.repo, "switch", "main");
+  git(p.repo, "merge", "--ff-only", branch);
+  expect((await p.pan.pruneWorktrees()).removed).toEqual([branch]);
+});
+
 test("changed setup blocks restore, failed setup preserves the saved branch and hides secrets, retry restores it", async () => {
   const p = await project();
   await review(p);
@@ -427,21 +458,78 @@ test("failed setup preserves a newly created branch still registered at a moved 
   expect(git(moved, "rev-parse", "HEAD")).toBe(git(p.repo, "rev-parse", "HEAD"));
 });
 
+test("a locked detached registration under a symlinked home blocks rollback even when its directory is missing", async () => {
+  const p = await project();
+  const alias = path.join(tempHome(), "alias");
+  symlinkSync(p.home, alias);
+  const pan = new Pan({ config: testConfig(alias, { worktree: "worktree" }), drivers: p.drivers });
+  hosts.push(pan);
+  const moved = path.join(p.home, "moved");
+  await configure(p, {
+    commands: [
+      ["git", "switch", "--detach"],
+      ["git", "worktree", "lock", "."],
+      ["sh", "-c", 'mv "$PWD" "$1"; exit 1', "sh", moved],
+    ],
+  });
+  await review(p);
+  await expect(start({ ...p, pan })).rejects.toThrow("cleanup failed");
+  expect(git(p.repo, "worktree", "list")).toContain("detached HEAD");
+  expect(git(p.repo, "branch", "--list", "pan/*")).toContain("pan/main/codex");
+});
+
+test("a replacement worktree at the failed setup path keeps its uncommitted work", async () => {
+  const p = await project();
+  await review(p);
+  const [session] = (await start(p)).sessions;
+  const root = path.dirname(session!.cwd);
+  await p.pan.release(session!.id);
+  const moved = path.join(p.home, "moved");
+  const replace = [
+    'git worktree move . "$1"',
+    'git -C "$2" worktree add -qb replacement "$PWD"',
+    'echo keep > "$PWD/draft"',
+    "exit 1",
+  ].join(" && ");
+  await configure(p, { commands: [["sh", "-c", replace, "sh", moved, p.repo]] });
+  await review(p);
+  await expect(p.pan.send({ ids: [session!.id], text: "FAST" })).rejects.toThrow("cleanup failed");
+  expect(git(root, "branch", "--show-current")).toBe("replacement");
+  expect(await Bun.file(path.join(root, "draft")).text()).toBe("keep\n");
+});
+
 test("approval storage cannot be the project checkout itself", async () => {
   const p = await project(tempHome(), "bootstrap");
   await expect(start(p)).rejects.toThrow("outside the project");
 });
 
-test("failed rollback reports a locked new branch and leaves it intact", async () => {
-  const p = await project();
-  const lockBranch =
-    'touch "$(git rev-parse --git-common-dir)/$(git symbolic-ref HEAD).lock"; exit 1';
-  await configure(p, { commands: [["sh", "-c", lockBranch]] });
-  await review(p);
-  await expect(start(p)).rejects.toThrow("branch cleanup failed");
-  expect(git(p.repo, "branch", "--list", "pan/*")).toContain("pan/main/codex");
-  expect(git(p.repo, "worktree", "list").split("\n")).toHaveLength(1);
-});
+for (const change of ["lock", "commit"]) {
+  test(`failed restore keeps a new branch after setup runs ${change} but allows later pruning`, async () => {
+    const p = await project();
+    await review(p);
+    const [session] = (await start(p)).sessions;
+    const branch = git(session!.cwd, "branch", "--show-current");
+    await p.pan.release(session!.id);
+    const lockBranch =
+      'touch "$(git rev-parse --git-common-dir)/$(git symbolic-ref HEAD).lock"; exit 1';
+    const commit =
+      "git -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -q --allow-empty -m saved; exit 1";
+    await configure(p, { commands: [["sh", "-c", change === "lock" ? lockBranch : commit]] });
+    await review(p);
+    await expect(p.pan.send({ ids: [session!.id], text: "FAST" })).rejects.toThrow(
+      "branch cleanup failed",
+    );
+    expect(git(p.repo, "branch", "--list", branch)).toContain(branch);
+    expect(git(p.repo, "worktree", "list").split("\n")).toHaveLength(1);
+    if (change === "lock") {
+      rmSync(path.join(p.repo, ".git", "refs", "heads", branch + ".lock"));
+    } else {
+      expect(git(p.repo, "log", "-1", "--format=%s", branch)).toBe("saved");
+      git(p.repo, "merge", "--ff-only", branch);
+    }
+    expect((await p.pan.pruneWorktrees()).removed).toEqual([branch]);
+  });
+}
 
 test("CLI shows the host file and canonical project key to configure a new project", async () => {
   const p = await project();

@@ -152,7 +152,9 @@ export async function bootstrapProject(home: string, cwd: string, json?: string)
 }
 
 export function revokeBootstrap(home: string, repo: string) {
-  rmSync(approvalPath(home, repo), { force: true });
+  if (lstatSync(home, { throwIfNoEntry: false })) {
+    rmSync(approvalPath(home, repo), { force: true });
+  }
 }
 
 export class BootstrapRequiredError extends Error {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, type BigIntStats } from "node:fs";
 import nodePath from "node:path";
 
 import { twoDigits } from "../shared/format.ts";
@@ -144,38 +144,82 @@ export async function fetchBase(cwd: string) {
 
 type CheckoutBranch = "new" | "existing";
 
-async function removeFailedCheckout({ repo, path, branch }: Worktree, added: boolean) {
-  if (!existsSync(nodePath.join(path, ".git"))) {
-    if (added && existsSync(path)) {
-      return false;
-    }
-    const pruned = await git(repo, ["worktree", "prune"]);
-    return pruned.ok;
-  }
-  if (!added) {
-    const current = await git(path, ["symbolic-ref", "-q", "HEAD"]);
-    if (!current.ok || current.out !== `refs/heads/${branch}`) {
-      return false;
-    }
-  }
-  const removed = await git(repo, ["worktree", "remove", "--force", path]);
-  return removed.ok && !existsSync(path);
+interface CheckoutAttempt {
+  home: string;
+  mode: CheckoutBranch;
+  destination: string;
+  checkout: "absent" | "occupied" | BigIntStats;
 }
 
-async function rollbackCheckout(
-  tree: Worktree,
-  mode: CheckoutBranch,
-  added: boolean,
-  cause: unknown,
+interface Registrations {
+  registered: boolean;
+  onBranch: boolean;
+  inUse: boolean;
+}
+
+async function registrations(
+  { repo, branch }: Worktree,
+  destination: string,
+): Promise<Registrations | null> {
+  const list = await git(repo, ["worktree", "list", "--porcelain", "-z"]);
+  if (!list.ok) {
+    return null;
+  }
+  const records = list.out.split("\0\0").map((record) => record.split("\0"));
+  const atPath = records.find(([field]) => field === `worktree ${destination}`);
+  const ref = `branch refs/heads/${branch}`;
+  return {
+    registered: Boolean(atPath),
+    onBranch: atPath?.includes(ref) ?? false,
+    inUse: records.some((record) => record.includes(ref)),
+  };
+}
+
+function ownsCheckout({ checkout, destination }: CheckoutAttempt, onBranch: boolean) {
+  if (typeof checkout === "string") {
+    // A failing post-checkout hook can leave a registered checkout after add exits nonzero.
+    return checkout === "absent" && onBranch && existsSync(destination);
+  }
+  const current = lstatSync(destination, { bigint: true, throwIfNoEntry: false });
+  return !current || (checkout.dev === current.dev && checkout.ino === current.ino);
+}
+
+async function removeFailedCheckout(tree: Worktree, attempt: CheckoutAttempt) {
+  const { destination } = attempt;
+  const state = await registrations(tree, destination);
+  if (!state?.registered || !ownsCheckout(attempt, state.onBranch)) {
+    return state;
+  }
+  const removed = await git(tree.repo, ["worktree", "remove", "--force", destination]);
+  return removed.ok ? registrations(tree, destination) : null;
+}
+
+function checkoutGone(
+  { destination, mode, checkout }: CheckoutAttempt,
+  state: Registrations | null,
 ) {
+  if (!state || state.registered) {
+    return false;
+  }
+  if (state.inUse && (mode === "new" || typeof checkout !== "string")) {
+    return false;
+  }
+  return checkout === "occupied" || !existsSync(destination);
+}
+
+async function rollbackCheckout(tree: Worktree, attempt: CheckoutAttempt, cause: unknown) {
   const message = cause instanceof Error ? cause.message : "Worktree creation failed";
-  if (!(await removeFailedCheckout(tree, added)) || !(await checkoutGone(tree))) {
+  const remaining = await removeFailedCheckout(tree, attempt);
+  if (!checkoutGone(attempt, remaining)) {
     throw new Error(
       `${message}. Worktree cleanup failed at ${JSON.stringify(tree.path)}. Inspect it before retrying.`,
       { cause },
     );
   }
-  if (mode === "new") {
+  if (attempt.checkout !== "occupied") {
+    clearSetupMarker(attempt.home, tree.path);
+  }
+  if (attempt.mode === "new") {
     const ref = `refs/heads/${tree.branch}`;
     const removed = await git(tree.repo, ["update-ref", "-d", ref, tree.baseCommit]);
     if (!removed.ok) {
@@ -187,26 +231,20 @@ async function rollbackCheckout(
   }
 }
 
-async function checkoutGone({ repo, branch, path }: Worktree) {
-  const list = await git(repo, ["worktree", "list", "--porcelain", "-z"]);
-  const fields = list.out.split("\0");
-  return (
-    list.ok &&
-    !fields.includes(`branch refs/heads/${branch}`) &&
-    !fields.includes(`worktree ${path}`)
-  );
-}
-
 async function prepareCheckout(tree: Worktree, home: string, mode: CheckoutBranch) {
   const { repo, branch, baseCommit } = tree;
   const setup = approvedBootstrap(home, repo);
+  const parent = nodePath.dirname(tree.path);
   if (setup) {
     prepareDestination(home, tree);
+  } else {
+    mkdirSync(parent, { recursive: true });
   }
+  const destination = nodePath.join(realpathSync(parent), nodePath.basename(tree.path));
   if (mode === "new") {
     await gitOrThrow(repo, ["branch", branch, baseCommit]);
   }
-  return setup;
+  return { setup, destination };
 }
 
 async function addCheckout(tree: Worktree, home: string, hasSetup: boolean) {
@@ -217,17 +255,21 @@ async function addCheckout(tree: Worktree, home: string, hasSetup: boolean) {
 }
 
 async function checkout(tree: Worktree, home: string, mode: CheckoutBranch) {
-  const setup = await prepareCheckout(tree, home, mode);
-  let added = false;
+  const { setup, destination } = await prepareCheckout(tree, home, mode);
+  const attempt: CheckoutAttempt = {
+    home,
+    mode,
+    destination,
+    checkout: existsSync(destination) ? "occupied" : "absent",
+  };
   try {
     await addCheckout(tree, home, Boolean(setup));
-    added = true;
+    attempt.checkout = lstatSync(destination, { bigint: true });
     await initializeCheckout(tree, setup);
     clearSetupMarker(home, tree.path);
     return tree;
   } catch (error) {
-    await rollbackCheckout(tree, mode, added, error);
-    clearSetupMarker(home, tree.path);
+    await rollbackCheckout(tree, attempt, error);
     throw error;
   }
 }
