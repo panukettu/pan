@@ -23,25 +23,41 @@ async function search(desk: Workspace, query: string): Promise<Found> {
   }
 }
 
+/** The text the user last settled on, and whether a search is under way. */
+interface Scan {
+  wanted: string;
+  running: boolean;
+}
+
+/** One search at a time: text typed meanwhile is searched once it ends, and only the latest. */
+async function settle(desk: Workspace, scan: Scan, show: (found: Found) => void) {
+  if (scan.running) {
+    return;
+  }
+  scan.running = true;
+  const query = scan.wanted;
+  const found = await search(desk, query);
+  scan.running = false;
+  if (query === scan.wanted) {
+    show(found);
+  } else {
+    await settle(desk, scan, show);
+  }
+}
+
 /** The hits of the last search that came back; a query under way keeps the previous ones on screen. */
 function useHits(desk: Workspace, query: string) {
   const [found, setFound] = useState<Found>({ query: "", hits: [], error: "" });
+  const scan = useRef<Scan>({ wanted: "", running: false });
   useEffect(() => {
     if (query.length < MIN_QUERY) {
       return undefined;
     }
-    let current = true;
-    const run = async () => {
-      const next = await search(desk, query);
-      if (current) {
-        setFound(next);
-      }
-    };
-    const timer = setTimeout(() => void run(), DELAY_MS);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
+    const timer = setTimeout(() => {
+      scan.current.wanted = query;
+      void settle(desk, scan.current, setFound);
+    }, DELAY_MS);
+    return () => clearTimeout(timer);
   }, [desk, query]);
   return query.length < MIN_QUERY ? { query, hits: [], error: "" } : found;
 }
@@ -69,7 +85,7 @@ interface ListProps {
   hits: TranscriptHit[];
   selected: number;
   setIndex: (value: number) => void;
-  open: (hit: TranscriptHit) => void;
+  open: (index: number) => void;
 }
 
 function Hits({ hits, selected, setIndex, open }: ListProps) {
@@ -83,7 +99,7 @@ function Hits({ hits, selected, setIndex, open }: ListProps) {
         <button
           type="button"
           role="option"
-          key={`${hit.sessionId}:${hit.at}:${hit.excerpt}`}
+          key={`hit-${index}`}
           id={`hit-${index}`}
           tabIndex={-1}
           ref={selected === index ? active : null}
@@ -94,7 +110,7 @@ function Hits({ hits, selected, setIndex, open }: ListProps) {
               setIndex(index);
             }
           }}
-          onClick={() => open(hit)}
+          onClick={() => open(index)}
         >
           <Mark provider={hit.provider} />
           <b className="trim">{hit.title}</b>
@@ -113,7 +129,7 @@ function navigate(event: React.KeyboardEvent, { hits, selected, setIndex, open }
   }
   if (event.key === "Enter") {
     event.preventDefault();
-    open(hit);
+    open(selected);
   }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
@@ -127,10 +143,25 @@ interface SearchProps {
   close: () => void;
 }
 
+/** Hits before `index` alike in session, speaker, time and excerpt: only their order tells their messages apart. */
+function alikeBefore(hits: TranscriptHit[], index: number) {
+  const hit = hits[index];
+  return hits
+    .slice(0, index)
+    .filter(
+      (other) =>
+        other.sessionId === hit?.sessionId &&
+        other.kind === hit.kind &&
+        other.at === hit.at &&
+        other.excerpt === hit.excerpt,
+    ).length;
+}
+
 /** Shows the hit's session with find at its message. */
-function openHit({ desk, close }: SearchProps, hit: TranscriptHit) {
+function openHit({ desk, close }: SearchProps, hits: TranscriptHit[], index: number) {
+  const hit = hits[index];
   close();
-  if (desk.openHit(hit)) {
+  if (hit && desk.openHit(hit, alikeBefore(hits, index))) {
     dispatch("thread.find");
   }
 }
@@ -141,7 +172,7 @@ export function TranscriptSearch(props: SearchProps) {
   const text = query.trim();
   const { hits, error, query: searched } = useHits(props.desk, text);
   const selected = Math.min(index, hits.length - 1);
-  const list = { hits, selected, setIndex, open: (hit: TranscriptHit) => openHit(props, hit) };
+  const list = { hits, selected, setIndex, open: (at: number) => openHit(props, hits, at) };
   return (
     <>
       <label>

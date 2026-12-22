@@ -151,12 +151,154 @@ test("a hit only the Markdown source holds, in a session older than 300 others, 
   }, seededMarkdown());
 }, 30000);
 
-async function inView(page: Page, text: string) {
-  await page.waitForFunction((wanted) => {
-    const rows = [...document.querySelectorAll(".thread-history article")];
-    const row = rows.find((element) => element.textContent?.includes(wanted));
-    const pane = document.querySelector(".thread-scroll")?.getBoundingClientRect();
-    const box = row?.getBoundingClientRect();
-    return Boolean(pane && box && box.top >= pane.top && box.bottom <= pane.bottom);
-  }, text);
+function chapters(count: number, at: number) {
+  return Array.from({ length: count }, (_, index) =>
+    message(`f${index}`, "assistant", `chapter ${index}\n\n${"x ".repeat(300)}`, at + index + 2),
+  );
+}
+
+async function openHit(page: Page, query: string, nth: number) {
+  await page.keyboard.press("Alt+Meta+KeyF");
+  await page.getByRole("combobox", { name: "search transcripts" }).fill(query);
+  const hits = page.getByRole("listbox", { name: "matching messages" }).getByRole("option");
+  await hits.nth(nth).waitFor();
+  await hits.nth(nth).click();
+}
+
+async function frames(page: Page) {
+  await page.evaluate(async () => {
+    for (let index = 0; index < 4; index++) {
+      await new Promise(requestAnimationFrame);
+    }
+  });
+}
+
+test("a hit in the shown session holds its message through new output; picking it again resets find", async () => {
+  const { world, drivers } = fakeDrivers();
+  const at = Date.now() - 600_000;
+  save(world, "claude:c1", { title: "Login fix", updatedAt: at + 100 }, [
+    message("u", "user", "Why does the Kettle Flag break login?", at),
+    ...chapters(60, at),
+  ]);
+  await withDesk(async (page) => {
+    await openHit(page, "kettle flag", 0);
+    const find = page.getByRole("searchbox", { name: "find in transcript" });
+    await page.getByText("1/1", { exact: true }).waitFor();
+    await find.press("Escape");
+    const composer = page.getByRole("textbox", { name: "message" });
+    await composer.fill("ping kettle flag");
+    await composer.press("Enter");
+    await page.getByText("claude heard: ping kettle flag").waitFor();
+    await inView(page, "claude heard: ping");
+
+    await openHit(page, "kettle flag", 1);
+    expect(await find.inputValue()).toBe("kettle flag");
+    await inView(page, "ping kettle flag");
+    const sink = world.sinks.get("claude:c1")!;
+    sink({ type: "item", item: message("s", "assistant", "STREAMED", Date.now()) });
+    for (let index = 0; index < 6; index++) {
+      sink({ type: "delta", itemId: "s", text: ` ${"y ".repeat(200)}\n\n` });
+      await frames(page);
+    }
+    await page.getByText(/^STREAMED/u).waitFor({ state: "attached" });
+    await frames(page);
+    await inView(page, "ping kettle flag", 200);
+    await page.getByRole("button", { name: "jump to latest" }).waitFor();
+
+    await find.fill("chapter 59");
+    await page.getByText("1/1", { exact: true }).waitFor();
+    await openHit(page, "kettle flag", 1);
+    expect(await find.inputValue()).toBe("kettle flag");
+    await page.getByText("2/3", { exact: true }).waitFor();
+    await inView(page, "ping kettle flag");
+
+    await find.press("Alt+t");
+    await page.getByRole("region", { name: "timeline" }).waitFor();
+    await page.keyboard.press("Meta+f");
+    expect(await find.inputValue()).toBe("");
+    await find.press("Escape");
+    await openHit(page, "kettle flag", 0);
+    expect(await find.inputValue()).toBe("Kettle Flag");
+    await find.press("Meta+f");
+    expect(await find.inputValue()).toBe("");
+  }, drivers);
+}, 30000);
+
+test("hits alike in speaker, time and excerpt open their own messages, oldest first", async () => {
+  const { world, drivers } = fakeDrivers();
+  const at = Date.now() - 600_000;
+  save(world, "agy:g1", { title: "Twins", updatedAt: at }, [
+    message("t1", "assistant", "The kettle flag is set.", at),
+    ...chapters(30, at),
+    message("t2", "assistant", "The kettle flag is set.", at),
+  ]);
+  await withDesk(async (page) => {
+    await openHit(page, "kettle flag", 1);
+    await page.getByRole("heading", { name: "Twins" }).waitFor();
+    await page.getByText("1/2", { exact: true }).waitFor();
+    await openHit(page, "kettle flag", 0);
+    await page.getByText("2/2", { exact: true }).waitFor();
+    await openHit(page, "kettle flag", 1);
+    await page.getByText("1/2", { exact: true }).waitFor();
+  }, drivers);
+}, 20000);
+
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 3000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("condition never held");
+    await Bun.sleep(20);
+  }
+}
+
+test("typing while a search runs searches again only for the latest text", async () => {
+  const { world, drivers } = fakeDrivers();
+  const at = Date.now() - 600_000;
+  save(world, "claude:c1", { title: "Login fix", updatedAt: at }, [
+    message("u", "user", "Why does the Kettle Flag break login?", at),
+  ]);
+  const asked: string[] = [];
+  let release = () => {};
+  const scan = drivers.claude.search;
+  drivers.claude.search = async (wanted) => {
+    asked.push(wanted.text);
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return scan(wanted);
+  };
+  await withDesk(async (page) => {
+    await page.keyboard.press("Alt+Meta+KeyF");
+    const search = page.getByRole("combobox", { name: "search transcripts" });
+    await search.pressSequentially("ke");
+    await until(() => asked.length === 1);
+    await search.pressSequentially("t");
+    await Bun.sleep(400);
+    await search.pressSequentially("tle");
+    await Bun.sleep(400);
+    expect(asked).toEqual(["ke"]);
+    release();
+    await until(() => asked.length === 2);
+    expect(asked).toEqual(["ke", "kettle"]);
+    release();
+    const hits = page.getByRole("listbox", { name: "matching messages" }).getByRole("option");
+    await hits.first().waitFor();
+    expect(await hits.locator("mark").allInnerTexts()).toEqual(["Kettle"]);
+    await Bun.sleep(400);
+    expect(asked).toEqual(["ke", "kettle"]);
+  }, drivers);
+}, 20000);
+
+async function inView(page: Page, text: string, timeout = 4000) {
+  await page.waitForFunction(
+    (wanted) => {
+      const rows = [...document.querySelectorAll(".thread-history article")];
+      const row = rows.find((element) => element.textContent?.includes(wanted));
+      const pane = document.querySelector(".thread-scroll")?.getBoundingClientRect();
+      const box = row?.getBoundingClientRect();
+      return Boolean(pane && box && box.top >= pane.top && box.bottom <= pane.bottom);
+    },
+    text,
+    { timeout },
+  );
 }

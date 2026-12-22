@@ -8,11 +8,11 @@ import {
   useState,
 } from "react";
 
-import type { Item, PendingPrompt, SessionDetail, TranscriptHit } from "../src/client/client.ts";
+import type { Item, PendingPrompt, SessionDetail } from "../src/client/client.ts";
 import { twoDigits } from "../src/shared/format.ts";
 import { locateHit } from "../src/shared/transcript-search.ts";
 import { dispatch, requestVisible, useAction } from "./actions.ts";
-import type { Workspace } from "./desk.ts";
+import type { Opened, Workspace } from "./desk.ts";
 import { focusComposer } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { Mascot, type Mood } from "./mascot.tsx";
@@ -70,8 +70,8 @@ function useClose(mode: Mode, close: () => void) {
   }, [mode, close]);
 }
 
-function initialMode(desk: Workspace, hit: TranscriptHit | null): Mode {
-  if (hit) {
+function initialMode(desk: Workspace, opened: Opened | null): Mode {
+  if (opened) {
     return "find";
   }
   return timelines.has(desk) ? "restoredTimeline" : "transcript";
@@ -80,16 +80,43 @@ function initialMode(desk: Workspace, hit: TranscriptHit | null): Mode {
 /** The search hit this session's transcript opens at: what find starts with, and the message it came from. */
 function useHit(desk: Workspace, { session, items }: SessionDetail) {
   const { found } = desk.snapshot();
-  const hit = found?.sessionId === session.id ? found : null;
-  const row = useMemo(() => (hit ? locateHit(items, hit) : null), [items, hit]);
+  const opened = found?.hit.sessionId === session.id ? found : null;
+  const row = useMemo(
+    () => (opened ? locateHit(items, opened.hit, opened.nth) : null),
+    [items, opened],
+  );
+  const { hit } = opened ?? {};
   const query = hit ? hit.excerpt.slice(hit.start, hit.end) : "";
-  return { hit, find: { key: hit ? `${hit.at}:${hit.excerpt}` : "", query, row } };
+  return { opened, find: { seq: opened?.seq ?? 0, query, row } };
+}
+
+interface FindOpening {
+  session: string;
+  opened: Opened | null;
+  setMode: (mode: Mode) => void;
+}
+
+/** Find opened for a search hit starts at it; opened by hand, it starts empty. */
+function useOpenFind(desk: Workspace, { session, opened, setMode }: FindOpening) {
+  const shown = useRef(opened?.seq ?? 0);
+  return () => {
+    const { found } = desk.snapshot();
+    if (found && found.seq !== shown.current && found.hit.sessionId === session) {
+      shown.current = found.seq;
+    } else {
+      desk.clearFound();
+    }
+    timelines.delete(desk);
+    setMode("find");
+    document.querySelector<HTMLInputElement>(".thread-find input")?.select();
+  };
 }
 
 function useView(desk: Workspace, detail: SessionDetail) {
-  const { hit, find } = useHit(desk, detail);
-  const [mode, setMode] = useState<Mode>(() => initialMode(desk, hit));
+  const { opened, find } = useHit(desk, detail);
+  const [mode, setMode] = useState<Mode>(() => initialMode(desk, opened));
   const timeline = mode === "timeline" || mode === "restoredTimeline";
+  const openFind = useOpenFind(desk, { session: detail.session.id, opened, setMode });
 
   const close = useCallback(() => {
     timelines.delete(desk);
@@ -101,11 +128,10 @@ function useView(desk: Workspace, detail: SessionDetail) {
 
   useAction((id) => {
     if (id === "thread.find") {
-      timelines.delete(desk);
-      setMode("find");
-      document.querySelector<HTMLInputElement>(".thread-find input")?.select();
+      openFind();
     }
     if (id === "thread.timeline") {
+      desk.clearFound();
       if (timeline) {
         close();
       } else {
@@ -150,19 +176,73 @@ function observeSize(node: HTMLElement | null, pin: RefObject<Position | null>, 
   return () => resize.disconnect();
 }
 
-/** A transcript follows its latest output unless it opens at a search hit. */
-function useFollow(items: Item[], sending: boolean, atHit: boolean) {
+interface Hold {
+  opening: number;
+  items: Item[];
+  pane: RefObject<HTMLDivElement | null>;
+  pinnedRef: RefObject<Position | null>;
+  heldRef: RefObject<boolean>;
+  setPaused: (paused: (before: Item[] | null) => Item[] | null) => void;
+}
+
+/** What the user scrolls the transcript with, unlike find centering a match. */
+const USER_SCROLL = ["wheel", "pointerdown", "keydown"] as const;
+
+function releaseOnScroll({ pane, heldRef }: Pick<Hold, "pane" | "heldRef">) {
+  const node = pane.current;
+  if (!node) {
+    return undefined;
+  }
+  const release = () => {
+    heldRef.current = false;
+  };
+  for (const kind of USER_SCROLL) {
+    node.addEventListener(kind, release, { passive: true });
+  }
+  return () => {
+    for (const kind of USER_SCROLL) {
+      node.removeEventListener(kind, release);
+    }
+  };
+}
+
+/**
+ * Each search hit opened (`opening`) lets go of the latest output and holds the transcript there, its own scrolling
+ * to the end included, until the user scrolls or jumps.
+ */
+function useHold({ opening, items, pane, pinnedRef, heldRef, setPaused }: Hold) {
+  const [opened, setOpened] = useState(opening);
+  if (opened !== opening) {
+    setOpened(opening);
+    if (opening) {
+      setPaused((before) => before ?? items);
+    }
+  }
+  useLayoutEffect(() => {
+    if (opening) {
+      pinnedRef.current = null;
+      heldRef.current = true;
+    }
+  }, [opening, pinnedRef, heldRef]);
+  useEffect(() => releaseOnScroll({ pane, heldRef }), [pane, heldRef]);
+}
+
+/** A transcript follows its latest output unless a search hit opens in it. */
+function useFollow(items: Item[], sending: boolean, opening: number) {
   const pane = useRef<HTMLDivElement>(null);
-  const pinnedRef = useRef<Position | null>(atHit ? null : { top: 0, bottom: 0 });
-  const [paused, setPaused] = useState<Item[] | null>(atHit ? items : null);
+  const pinnedRef = useRef<Position | null>(opening ? null : { top: 0, bottom: 0 });
+  const heldRef = useRef(opening > 0);
+  const [paused, setPaused] = useState<Item[] | null>(opening ? items : null);
+  useHold({ opening, items, pane, pinnedRef, heldRef, setPaused });
   const jump = useCallback(() => {
     const node = pane.current;
     if (node) {
+      heldRef.current = false;
       node.scrollTop = node.scrollHeight;
       pinnedRef.current = position(node);
       setPaused(null);
     }
-  }, []);
+  }, [heldRef]);
   useLayoutEffect(() => {
     if (sending) {
       jump();
@@ -175,7 +255,7 @@ function useFollow(items: Item[], sending: boolean, atHit: boolean) {
       return;
     }
     const current = position(node);
-    const live = node.scrollHeight - current.bottom < 24;
+    const live = !heldRef.current && node.scrollHeight - current.bottom < 24;
     pinnedRef.current = live ? current : null;
     setPaused((before) => (live ? null : (before ?? items)));
   };
@@ -313,10 +393,12 @@ interface LogProps extends StatusProps {
   hidden: boolean;
   sending: boolean;
   finding: boolean;
+  /** the search hit opened in this transcript, 0 for none */
+  opening: number;
 }
-function Log({ detail, notice, mood, expanded, hidden, sending, finding }: LogProps) {
+function Log({ detail, notice, mood, expanded, hidden, sending, finding, opening }: LogProps) {
   const { items, session } = detail;
-  const { pane, paused, jump, check, pinnedRef } = useFollow(items, sending, finding);
+  const { pane, paused, jump, check, pinnedRef } = useFollow(items, sending, opening);
   return (
     <div
       className="scroll thread-scroll"
@@ -358,7 +440,7 @@ export function Thread({ detail, mood, desk }: ThreadProps) {
 
   return (
     <Clipboard value={copy}>
-      {mode === "find" && <Find key={find.key} onClose={close} query={find.query} row={find.row} />}
+      {mode === "find" && <Find key={find.seq} onClose={close} query={find.query} row={find.row} />}
       {timeline && (
         <Timeline
           opening={mode === "timeline"}
@@ -374,6 +456,7 @@ export function Thread({ detail, mood, desk }: ThreadProps) {
         expanded={expanded}
         hidden={timeline}
         finding={mode === "find"}
+        opening={find.seq}
         sending={mode === "transcript" && desk.snapshot().sending.has(detail.session.id)}
       />
       {detail.prompts.length > 0 && (

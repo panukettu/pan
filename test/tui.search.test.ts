@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { rmSync } from "node:fs";
 
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
@@ -204,4 +204,85 @@ test("a hit whose text only the Markdown source holds opens at its message, not 
   keys.pressEnter();
   const stepped = await shown(r, (f) => f.includes("Type kettle** flag to find it."));
   expect(rowWith(stepped, "find ›")).toContain("1/2");
+});
+
+/** Agy records no message times: two alike replies can only be told apart by their order. */
+const TWINS: Seed = {
+  provider: "agy",
+  session: { title: "Twins", updatedAt: 9000 },
+  items: [
+    { id: "t1", at: 1000, kind: "assistant", text: "The kettle flag is set." },
+    ...filler(),
+    { id: "t2", at: 1000, kind: "assistant", text: "The kettle flag is set." },
+  ],
+};
+
+test("hits alike in speaker, time and excerpt open their own messages", async () => {
+  const r = await rig([TWINS], "filler reply 59");
+  const keys = r.t.mockInput;
+  keys.pressKey("S");
+  await shown(r, (f) => f.includes("search ›"));
+  await keys.typeText("kettle flag");
+  await shown(r, (f) => f.includes("1/2") && /› Twins/u.test(f));
+  keys.pressArrow("down");
+  await shown(r, (f) => f.includes("2/2") && /› Twins/u.test(f));
+  keys.pressEnter();
+  const second = await shown(r, (f) => f.includes("find ›"));
+  expect(rowWith(second, "find ›")).toContain("1/2");
+
+  keys.pressEscape();
+  await shown(r, (f) => !f.includes("find ›"));
+  keys.pressKey("S");
+  await shown(r, (f) => f.includes("search ›"));
+  await keys.typeText("kettle flag");
+  await shown(r, (f) => f.includes("1/2") && /› Twins/u.test(f));
+  keys.pressEnter();
+  const first = await shown(r, (f) => f.includes("find ›"));
+  expect(rowWith(first, "find ›")).toContain("2/2");
+});
+
+test("/search on a host that cannot search says so at once", async () => {
+  const r = await rig();
+  const info = await r.pan.hostInfo();
+  spyOn(r.pan, "hostInfo").mockImplementation(async () => {
+    await Bun.sleep(150);
+    return { ...info, capabilities: ["files"] };
+  });
+  const keys = r.t.mockInput;
+  keys.pressTab();
+  await keys.typeText("/search");
+  keys.pressEnter();
+  await shown(r, (f) => f.includes("this host cannot search transcripts"));
+});
+
+test("typing while a search runs searches again only for the latest text", async () => {
+  const r = await rig();
+  const asked: string[] = [];
+  let release = () => {};
+  const scan = r.pan.searchTranscripts.bind(r.pan);
+  spyOn(r.pan, "searchTranscripts").mockImplementation(async (query) => {
+    asked.push(query.query);
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return scan(query);
+  });
+  const keys = r.t.mockInput;
+  keys.pressKey("S");
+  await shown(r, (f) => f.includes("search ›"));
+  await keys.typeText("ke");
+  await shown(r, () => asked.length === 1);
+  await keys.typeText("t");
+  await Bun.sleep(300);
+  await keys.typeText("tle");
+  await Bun.sleep(300);
+  expect(asked).toEqual(["ke"]);
+  release();
+  await shown(r, () => asked.length === 2);
+  expect(asked).toEqual(["ke", "kettle"]);
+  release();
+  const listed = await shown(r, (f) => f.includes("1/3"));
+  expect(rowWith(listed, "search ›")).toContain("kettle");
+  await Bun.sleep(300);
+  expect(asked).toEqual(["ke", "kettle"]);
 });

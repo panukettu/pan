@@ -53,7 +53,6 @@ import type {
   SessionInfo,
   Settings,
   TerminalCommand,
-  TranscriptHit,
 } from "../types.ts";
 import { attachPaths, clipboardImage, droppedFiles, shellQuoted } from "./attach.ts";
 import { composerPlaceholder, promptBar, shellBody, shellText, terminalTitle } from "./bars.ts";
@@ -189,7 +188,7 @@ import {
 } from "./state.ts";
 import { TONE, type Tone } from "./theme.ts";
 import { TimelinePanel } from "./timeline.ts";
-import { TranscriptSearch, transcriptHits } from "./transcript-search.ts";
+import { type Picked, TranscriptSearch } from "./transcript-search.ts";
 import {
   groupList,
   hitSpan,
@@ -680,7 +679,7 @@ export class TuiApp {
   private redrawTimer: ReturnType<typeof setTimeout> | null = null;
   private hitsTimer: ReturnType<typeof setTimeout> | undefined;
   /** the search hit whose message find is opened at */
-  private found: TranscriptHit | null = null;
+  private found: Picked | null = null;
   private lastMoveAt = 0;
   private pendingMove: PendingMove | null = null;
   /** counts animation frames while a session runs a turn */
@@ -2346,6 +2345,7 @@ export class TuiApp {
       this.openSearch("search");
     } else {
       this.state.notice = "this host cannot search transcripts";
+      this.scheduleRedraw();
     }
   }
 
@@ -2388,10 +2388,8 @@ export class TuiApp {
   }
 
   private async loadHits(search: TranscriptSearch) {
-    const query = this.w.search.input.value;
-    const hits = await transcriptHits(this.client, query);
-    if (this.state.search === search && this.w.search.input.value === query) {
-      search.show(hits);
+    const settled = await search.load(this.client, this.w.search.input.value);
+    if (settled && this.state.search === search) {
       this.showMatch(search);
     }
   }
@@ -2412,14 +2410,15 @@ export class TuiApp {
   }
 
   /** The hit's session, its transcript in find at the message the hit came from. */
-  private async openHit(hit: TranscriptHit) {
+  private async openHit(picked: Picked) {
+    const { hit } = picked;
     this.setFocus(this.state.focus);
     await this.listSession(hit.sessionId);
     await this.reveal(hit.sessionId);
     this.openSearch("find", hit.excerpt.slice(hit.start, hit.end));
     const { search } = this.state;
     if (search?.mode === "find") {
-      this.found = hit;
+      this.found = picked;
       this.seekFound(search);
       this.showMatch(search);
     }
@@ -2427,10 +2426,10 @@ export class TuiApp {
 
   /** Find stays at the hit's message, however the transcript is redrawn, until the user steps or types. */
   private seekFound(search: Search) {
-    const hit = this.found;
+    const { found } = this;
     const span =
-      hit && this.transcriptLoaded()
-        ? hitSpan(this.state, this.renderer.width - LOG_CHROME, hit)
+      found && this.transcriptLoaded()
+        ? hitSpan(this.state, this.renderer.width - LOG_CHROME, found.hit, found.nth)
         : null;
     if (span) {
       search.seek(span);

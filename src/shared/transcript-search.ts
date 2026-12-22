@@ -55,26 +55,27 @@ export function messagesWith(items: Item[], text: string) {
   return items.filter((item) => isMessage(item) && pattern.test(flat(item.text)));
 }
 
+/** The messages nearest `at`, in transcript order; every one where the hit has no time. */
 function nearest(items: Item[], at: number) {
-  let [best] = items;
-  for (const item of at ? items : []) {
-    if (best && Math.abs(item.at - at) < Math.abs(best.at - at)) {
-      best = item;
-    }
+  if (!at) {
+    return items;
   }
-  return best;
+  const gap = Math.min(...items.map((item) => Math.abs(item.at - at)));
+  return items.filter((item) => Math.abs(item.at - at) === gap);
 }
 
 export type HitPlace = Pick<TranscriptHit, "kind" | "at" | "excerpt" | "start" | "end">;
 
 /**
  * The id of the message a hit came from in `items`: the one of its kind holding its excerpt, nearest its time; a
- * transcript that words it differently falls back to a message with the matched text. Null when none has it.
+ * transcript that words it differently falls back to a message with the matched text. Hits alike in all of that come
+ * from such messages in order: `nth` is how many alike hits come before this one. Null when none has it.
  */
-export function locateHit(items: Item[], hit: HitPlace): string | null {
+export function locateHit(items: Item[], hit: HitPlace, nth = 0): string | null {
   const same = items.filter((item) => item.kind === hit.kind);
   const exact = messagesWith(same, hit.excerpt);
   const found =
     exact.length > 0 ? exact : messagesWith(items, hit.excerpt.slice(hit.start, hit.end));
-  return nearest(found, hit.at)?.id ?? null;
+  const near = nearest(found, hit.at);
+  return (near[nth] ?? near[0])?.id ?? null;
 }

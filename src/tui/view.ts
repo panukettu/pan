@@ -789,11 +789,19 @@ function itemsChunks(items: Item[], view: TranscriptView) {
   return shownEntries(items, view).flatMap((shown) => shown.chunks);
 }
 
-/** Where the message a search hit came from sits in the selected transcript's text, `width` cells wide. */
-export function hitSpan(state: TuiState, width: number, hit: TranscriptHit): Span | null {
+/**
+ * Where the message a search hit came from sits in the selected transcript's text, `width` cells wide; `nth` alike
+ * hits came before it.
+ */
+export function hitSpan(
+  state: TuiState,
+  width: number,
+  hit: TranscriptHit,
+  nth: number,
+): Span | null {
   const id = state.selected ?? "";
   const items = state.timelines.get(id)?.items ?? [];
-  const message = locateHit(items, hit);
+  const message = locateHit(items, hit, nth);
   let from = 0;
   for (const { entry, chunks } of shownEntries(items, transcriptView(state, id, width))) {
     const to = from + chunks.reduce((sum, part) => sum + part.text.length, 0);

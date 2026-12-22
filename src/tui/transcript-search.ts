@@ -14,8 +14,20 @@ const WHO = 10;
 const ROWS = 8;
 
 /** Every session's messages holding `query`; none while it is too short to search. */
-export async function transcriptHits(client: PanApi, query: string) {
+async function transcriptHits(client: PanApi, query: string) {
   return query.trim().length < MIN_QUERY ? [] : client.searchTranscripts({ query });
+}
+
+/** A picked hit and how many hits alike in session, speaker, time and excerpt come before it. */
+export interface Picked {
+  hit: TranscriptHit;
+  nth: number;
+}
+
+function alike(a: TranscriptHit, b: TranscriptHit) {
+  return (
+    a.sessionId === b.sessionId && a.kind === b.kind && a.at === b.at && a.excerpt === b.excerpt
+  );
 }
 
 function hitRow(hit: TranscriptHit, selected: boolean, width: number) {
@@ -40,8 +52,39 @@ export class TranscriptSearch {
   readonly mode = "search";
   private hits: TranscriptHit[] = [];
   private at = 0;
+  /** the text last typed */
+  private wanted = "";
+  private running = false;
 
-  show(hits: TranscriptHit[]) {
+  /**
+   * One search at a time: text typed meanwhile is searched once it ends, and only the latest. False when this call
+   * left the search to one under way.
+   */
+  async load(client: PanApi, query: string): Promise<boolean> {
+    this.wanted = query;
+    if (this.running) {
+      return false;
+    }
+    this.running = true;
+    try {
+      await this.settle(client);
+    } finally {
+      this.running = false;
+    }
+    return true;
+  }
+
+  private async settle(client: PanApi) {
+    const asked = this.wanted;
+    const hits = await transcriptHits(client, asked);
+    if (asked === this.wanted) {
+      this.show(hits);
+    } else {
+      await this.settle(client);
+    }
+  }
+
+  private show(hits: TranscriptHit[]) {
     this.hits = hits;
     this.at = 0;
   }
@@ -53,8 +96,10 @@ export class TranscriptSearch {
     }
   }
 
-  get picked() {
-    return this.hits[this.at];
+  get picked(): Picked | undefined {
+    const hit = this.hits[this.at];
+    const nth = this.hits.slice(0, this.at).filter((other) => hit && alike(other, hit)).length;
+    return hit && { hit, nth };
   }
 
   get counter() {

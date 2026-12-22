@@ -43,6 +43,14 @@ function pruneHistory(stack: string[], ids: Set<string>, selected: string) {
   return kept;
 }
 
+/** A search hit its session's transcript opens at; each opening has its own `seq`. */
+export interface Opened {
+  hit: TranscriptHit;
+  /** how many alike hits came before it in the results */
+  nth: number;
+  seq: number;
+}
+
 interface State {
   shelf: Shelf;
   latencyMs: number | null;
@@ -63,7 +71,7 @@ interface State {
   selected: string;
   detail: SessionDetail | null;
   /** the search hit the selected session's transcript is opened at */
-  found: TranscriptHit | null;
+  found: Opened | null;
   connection: "connecting" | "connected" | "offline" | "reconnecting";
   error: string;
   sending: Set<string>;
@@ -154,6 +162,7 @@ export class Desk {
   private state: State;
   private readonly listeners = new Set<() => void>();
   private selection = 0;
+  private openings = 0;
   private readonly transcripts = new Transcripts();
   private epoch = 0;
 
@@ -418,11 +427,12 @@ export class Desk {
   };
 
   /** Opens a search hit's session at its message; true when that session is already shown. */
-  openHit = (found: TranscriptHit) => {
-    const shown = this.state.selected === found.sessionId;
-    this.patch({ found });
+  openHit = (hit: TranscriptHit, nth: number) => {
+    const shown = this.state.selected === hit.sessionId;
+    this.openings += 1;
+    this.patch({ found: { hit, nth, seq: this.openings } });
     if (!shown) {
-      void this.select(found.sessionId);
+      void this.select(hit.sessionId);
     }
     return shown;
   };
@@ -455,7 +465,7 @@ export class Desk {
         selected,
         detail,
         error: "",
-        found: found?.sessionId === selected ? found : null,
+        found: found?.hit.sessionId === selected ? found : null,
       });
     }
   }
