@@ -4,9 +4,10 @@ import { profileEnv } from "../../core/config.ts";
 import { run } from "../../core/proc.ts";
 import { stripBridgePreview } from "../../shared/bridge.ts";
 import type { Driver, NativeSession, Profile, UsageReport, UsageWindow } from "../../types.ts";
-import { listSummaries, runningConversations } from "./busy.ts";
+import { AGY_SUMMARIES, listSummaries, runningConversations } from "./busy.ts";
 import { AgyHistory } from "./history.ts";
 import { type AcpHost, AgyHost } from "./host.ts";
+import { searchSummaries } from "./search.ts";
 import { AgySession } from "./session.ts";
 
 const AGY_SPANS: Record<string, string> = { weekly: "7d", "five hour": "5h" };
@@ -135,6 +136,8 @@ export function agyDriver(options: AgyDriverOptions = {}): Driver {
       listSummaries(options.summaries) ??
       listSessions(defaultHost, runningConversations(options.summaries)),
     history: async (nativeId, cwd) => history.read(nativeId, cwd),
+    search: async (search) =>
+      Promise.resolve(searchSummaries(options.summaries ?? AGY_SUMMARIES, search)),
     // agy doesn't offer session/delete
     remove: null,
     open: async (opts, sink) => {

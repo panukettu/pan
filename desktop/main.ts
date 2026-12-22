@@ -195,6 +195,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
       discard: desktop.discard,
       project: () => ({ cwd: remote ? "" : (process.env["PAN_PROJECT"] ?? homedir()), remote }),
       sessions: async (query) => current().sessions(query),
+      searchTranscripts: async (query) => current().searchTranscripts(query),
       detail: async (id) => current().detail(id),
       start: async (request) => current().start(request),
       send: async (request) => current().send(request),
@@ -286,6 +287,7 @@ ApplicationMenu.setApplicationMenu([
     submenu: [
       { label: "command palette…", action: "palette.commands" },
       { label: "switch session…", action: "session.switch" },
+      { label: "search transcripts…", action: "session.search" },
       { label: "usage…", action: "view.usage" },
       { label: "host settings…", action: "host.settings" },
       { label: "toggle sidebar", action: "view.toggleSidebar" },

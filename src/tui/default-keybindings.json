@@ -16,6 +16,7 @@
   "session.terminal": "o",
   "session.rex": "O",
   "session.refresh": "r",
+  "session.search": ["S", "opt+s"],
   "session.write": ["enter", "right", "l"],
   "view.focusPrompt": "tab",
   "view.filter": "ctrl+f",

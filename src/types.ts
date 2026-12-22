@@ -272,6 +272,32 @@ export interface SessionQuery {
   search?: string;
 }
 
+/** Text to find in the user and agent messages of listed sessions, whatever its case. */
+export interface TranscriptQuery {
+  query: string;
+  provider?: ProviderId;
+  cwd?: string;
+  /** most hits returned (default 40, at most 200) */
+  limit?: number;
+}
+
+/** A user or agent message that contains a search's text. */
+export interface TranscriptHit {
+  sessionId: string;
+  provider: ProviderId;
+  /** the session's name, else its title */
+  title: string;
+  cwd: string;
+  kind: "user" | "assistant";
+  /** when the message was written; 0 where the provider's store doesn't say */
+  at: number;
+  /** the message around the match, on one line */
+  excerpt: string;
+  /** the match within `excerpt` */
+  start: number;
+  end: number;
+}
+
 /** A profile to start; `all` stands for the three agents. Its first turn runs on the model and effort given. */
 export interface StartAgent {
   profile: string;
@@ -617,6 +643,8 @@ export interface PanApi {
   shell: (req: ShellRequest) => Promise<ShellResult>;
   cancelShell: (id: string) => Promise<boolean>;
   sessions: (query?: SessionQuery) => Promise<SessionInfo[]>;
+  /** messages containing the query, newest session first, a few per session */
+  searchTranscripts: (query: TranscriptQuery) => Promise<TranscriptHit[]>;
   detail: (id: string) => Promise<SessionDetail>;
   start: (req: StartRequest) => Promise<StartResult>;
   orchestrate: (req: OrchestrateRequest) => Promise<SessionInfo>;
@@ -829,6 +857,22 @@ export interface NativeSession {
   parent?: string;
 }
 
+/** What a driver looks for in its saved sessions, newest first. */
+export interface NativeSearch {
+  /** matches the text, whatever its case */
+  pattern: RegExp;
+  text: string;
+  nativeIds: string[];
+  /** most messages returned */
+  limit: number;
+}
+
+/** A saved message that contains a search's text. */
+export interface NativeMatch extends Pick<TranscriptHit, "kind" | "at"> {
+  nativeId: string;
+  text: string;
+}
+
 export type DriverEvent =
   | { type: "item"; item: Item }
   | { type: "delta"; itemId: string; text: string }
@@ -899,6 +943,8 @@ export interface Driver {
   provider: ProviderId;
   list: () => Promise<NativeSession[]>;
   history: (nativeId: string, cwd: string) => Promise<Item[]>;
+  /** reads the provider's store directly, without starting its CLI */
+  search: (search: NativeSearch) => Promise<NativeMatch[]>;
   open: (opts: OpenOptions, sink: DriverSink) => Promise<Handle>;
   usage: (profile: Profile, refresh?: boolean) => Promise<UsageReport>;
   terminal: (nativeId: string, profile: Profile) => string[];

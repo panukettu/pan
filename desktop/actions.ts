@@ -30,6 +30,7 @@ const commands = new Map<string, Command>([
   ["category", "session.category"],
   ["curate", "session.curate"],
   ["filter", "view.filter"],
+  ["search", "session.search"],
   ["timeline", "thread.timeline"],
   ["copy", "thread.copy"],
   ["settings", "settings.open"],

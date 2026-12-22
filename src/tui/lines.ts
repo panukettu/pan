@@ -361,6 +361,7 @@ type Mode =
   | "workers"
   | "history"
   | "find"
+  | "search"
   | "timeline"
   | "files"
   | "preview"
@@ -417,6 +418,7 @@ const KEYS: Record<Mode, Hint[]> = {
   ],
   history: ["enter edit", "esc cancel", "↑↓ matches", ["prompt.history", "older"]],
   find: ["enter older", "esc cancel", "↑↓ matches"],
+  search: ["enter open", "esc cancel", "↑↓ matches"],
   orchestrate: [
     "enter launch",
     "tab allow",

@@ -30,6 +30,7 @@ export type Panel =
   | "settings.keybindings"
   | "settings.theme"
   | "session.switch"
+  | "session.search"
   | "palette.commands";
 export type Run = (command: Command) => void;
 const narrow = matchMedia("(max-width:760px)");
@@ -227,7 +228,7 @@ export function useControls(desk: Workspace, keys: KeyStore) {
   const focus = useSelection(desk, panel, setPanel, setVisible);
   const run = useRun({ desk, focus, overlay, setPanel, setVisible });
   const showSidebar = useCallback(() => flushSync(() => setVisible(true)), []);
-  usePanelActions(setPanel, setVisible);
+  usePanelActions(desk, setPanel, setVisible);
   useKeys(run, shortcuts.bindings, overlay, focus);
   return {
     visible,
@@ -254,6 +255,7 @@ function isPanel(id: Command): id is Panel {
     "settings.keybindings",
     "settings.theme",
     "session.switch",
+    "session.search",
     "palette.commands",
     "view.usage",
     "host.settings",
@@ -290,9 +292,23 @@ function useRun({ desk, focus, overlay, setPanel, setVisible }: Actions): Run {
 
 export type Controls = ReturnType<typeof useControls>;
 
-function usePanelActions(setPanel: Actions["setPanel"], setVisible: Actions["setVisible"]) {
+type PanelActions = Pick<Actions, "setPanel" | "setVisible">;
+
+function canOpen(desk: Workspace, id: Panel) {
+  if (id !== "session.search" || desk.snapshot().host?.capabilities.includes("transcriptSearch")) {
+    return true;
+  }
+  desk.report("this host cannot search transcripts");
+  return false;
+}
+
+function usePanelActions(
+  desk: Workspace,
+  setPanel: PanelActions["setPanel"],
+  setVisible: PanelActions["setVisible"],
+) {
   useAction((id) => {
-    if (isPanel(id)) {
+    if (isPanel(id) && canOpen(desk, id)) {
       setPanel((current) => (id === "view.usage" && current === id ? null : id));
     }
     if (["view.filter", "view.categories", "view.groups", "view.archive"].includes(id)) {

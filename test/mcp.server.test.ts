@@ -250,6 +250,7 @@ describe("MCP Streamable HTTP server", () => {
       "start_sessions",
       "list_sessions",
       "read_session",
+      "search_transcripts",
       "send_to_sessions",
       "configure_session",
       "wait_sessions",

@@ -40,6 +40,7 @@ import type { SettingsPanel } from "./settings.ts";
 import type { Offer } from "./slash.ts";
 import { type CategoryColor, isCategoryColor, sessionTones } from "./theme.ts";
 import type { TimelinePanel } from "./timeline.ts";
+import type { TranscriptSearch } from "./transcript-search.ts";
 
 export interface Timeline {
   followups?: Followups;
@@ -185,7 +186,7 @@ export interface TuiState {
   /** the usage panel, else its summary in the status line */
   usageView: UsageView;
   history: History;
-  search: Search | null;
+  search: Search | TranscriptSearch | null;
   timelinePanel: TimelinePanel | null;
   trail: Trail;
   focus: Focus;

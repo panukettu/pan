@@ -1,9 +1,10 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { openReadOnly } from "../../core/sqlite.ts";
 import { stripBridgePreview } from "../../shared/bridge.ts";
 import type { NativeSession } from "../../types.ts";
 
@@ -87,7 +88,7 @@ export function listSummaries(path: string = AGY_SUMMARIES): NativeSession[] | n
   }
   let db: Database | null = null;
   try {
-    db = new Database(path, { readonly: true });
+    db = openReadOnly(path);
     return db.query<SummaryRow, []>(LIST_SQL).all().map(summarySession);
   } catch {
     return null;
@@ -103,7 +104,7 @@ export function runningConversations(path: string = AGY_SUMMARIES): Set<string> 
   }
   let db: Database | null = null;
   try {
-    db = new Database(path, { readonly: true });
+    db = openReadOnly(path);
     const rows = db.query<{ id: string }, []>(RUNNING_SQL).all();
     return new Set(rows.map((r) => r.id));
   } catch {

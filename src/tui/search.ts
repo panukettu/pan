@@ -48,6 +48,11 @@ interface Match {
   length: number;
 }
 
+export interface Span {
+  from: number;
+  to: number;
+}
+
 function flattened(content: StyledText) {
   return content.chunks
     .map((part) => part.text)
@@ -100,15 +105,15 @@ function highlighted(content: StyledText, match: Match) {
   return new StyledText(chunks);
 }
 
-function preview(line: string, match: Match, width: number) {
-  const room = width - 2;
+/** `line` cut to `room` cells around its highlighted match. */
+export function matchChunks(line: string, match: Match, room: number) {
   const before = clipStart(line.slice(0, match.offset), Math.floor(room / 3));
   const rest = clipCells(line.slice(match.offset), room - cells(before));
-  return new StyledText([
-    TONE.accent.fg("› "),
-    chunk(before),
-    ...highlight(chunk(rest), 0, match.length),
-  ]);
+  return [chunk(before), ...highlight(chunk(rest), 0, match.length)];
+}
+
+function preview(line: string, match: Match, width: number) {
+  return new StyledText([TONE.accent.fg("› "), ...matchChunks(line, match, width - 2)]);
 }
 
 /** OpenTUI's lineStartCols counts line breaks as one cell and tabs as two. */
@@ -183,6 +188,15 @@ export class Search {
     const count = this.hits.length;
     if (count) {
       this.at = (this.at + delta + count) % count;
+    }
+  }
+
+  /** Moves to the first match inside `span` of the transcript's text. */
+  seek(span: Span) {
+    const index = this.hits.findIndex((hit) => hit.offset >= span.from && hit.offset < span.to);
+    if (index !== -1) {
+      this.centered = null;
+      this.at = index;
     }
   }
 

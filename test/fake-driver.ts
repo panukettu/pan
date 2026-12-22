@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { INSTRUCTIONS_DEFAULTS, SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { toolItem } from "../src/core/items.ts";
+import { itemMatches } from "../src/core/search.ts";
 import type {
   Config,
   Driver,
@@ -271,6 +272,10 @@ function fakeDriver(provider: ProviderId, world: FakeWorld): Driver {
     provider,
     list: async () => mine().map(([, v]) => v.session),
     history: async (nativeId) => world.saved.get(`${provider}:${nativeId}`)?.items ?? [],
+    search: async ({ nativeIds, pattern }) =>
+      nativeIds.flatMap((nativeId) =>
+        itemMatches(nativeId, world.saved.get(`${provider}:${nativeId}`)?.items ?? [], pattern),
+      ),
     open: async (opts, sink) => {
       world.opened.push(opts);
       return new FakeHandle(provider, opts, sink, world);

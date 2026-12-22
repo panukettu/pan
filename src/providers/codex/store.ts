@@ -42,8 +42,8 @@ function mtimeOf(file: string) {
   }
 }
 
-function stateEntry(home: string, name: string) {
-  const ver = STATE_DB.exec(name)?.groups?.["ver"];
+function dbEntry(home: string, name: string, versioned: RegExp) {
+  const ver = versioned.exec(name)?.groups?.["ver"];
   if (ver === undefined) {
     return [];
   }
@@ -60,9 +60,10 @@ function readNames(home: string) {
   }
 }
 
-function latestStateDb(home: string) {
+/** The most recently written `<name>_<version>.sqlite` in a codex home; null without one. */
+export function latestDb(home: string, versioned: RegExp) {
   const candidates = readNames(home)
-    .flatMap((name) => stateEntry(home, name))
+    .flatMap((name) => dbEntry(home, name, versioned))
     .toSorted((a, b) => b.mtime - a.mtime || b.ver - a.ver);
   const [newest] = candidates;
   return newest ? newest.file : null;
@@ -96,7 +97,7 @@ function logReadFailure(file: string, error: unknown) {
 
 /** Threads listed directly from codex's SQLite index; null when unavailable so callers fall back to RPC. */
 export function listStoredThreads(home: string = codexHome()): NativeSession[] | null {
-  const file = latestStateDb(home);
+  const file = latestDb(home, STATE_DB);
   if (!file) {
     return null;
   }

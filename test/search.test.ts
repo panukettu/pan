@@ -1,0 +1,307 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { connect } from "../src/client/client.ts";
+import { Pan } from "../src/core/pan.ts";
+import { mcpHttpHandler } from "../src/mcp/server.ts";
+import { agyDriver } from "../src/providers/agy/index.ts";
+import { claudeDriver } from "../src/providers/claude/index.ts";
+import { codexDriver } from "../src/providers/codex/index.ts";
+import { serve } from "../src/server/server.ts";
+import { locateHit } from "../src/shared/transcript-search.ts";
+import type { Item, SessionInfo, TranscriptHit } from "../src/types.ts";
+import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+
+const CLAUDE_AT = Date.parse("2026-12-03T10:00:00.000Z");
+const CODEX_AT = Date.parse("2026-12-02T10:00:00.000Z");
+
+function claudeLine(type: "user" | "assistant", uuid: string, at: number, content: unknown) {
+  return JSON.stringify({
+    type,
+    uuid,
+    isSidechain: false,
+    cwd: "/work/app",
+    sessionId: "c1",
+    timestamp: new Date(at).toISOString(),
+    message: { role: type, model: "claude-opus-5-5", content },
+  });
+}
+
+/** One Claude session: the phrase in a prompt, two replies and a tool call. */
+function claudeStore() {
+  const dir = tempHome();
+  mkdirSync(path.join(dir, "projects", "app"), { recursive: true });
+  const lines = [
+    claudeLine("user", "u1", CLAUDE_AT, "Why does the Kettle Flag break login?"),
+    claudeLine("assistant", "a1", CLAUDE_AT + 1000, [
+      { type: "text", text: 'It is read too early.\n\nThe "kettle flag" loads before config.' },
+      { type: "tool_use", id: "t1", name: "Bash", input: { command: "grep -r 'kettle flag' ." } },
+    ]),
+    claudeLine("user", "u2", CLAUDE_AT + 2000, [
+      { type: "tool_result", tool_use_id: "t1", content: "src/auth.ts: kettle flag" },
+    ]),
+    claudeLine("assistant", "a2", CLAUDE_AT + 3000, [
+      { type: "text", text: `${"Unrelated filler. ".repeat(40)}Moved the kettle flag after load.` },
+    ]),
+  ];
+  writeFileSync(path.join(dir, "projects", "app", "c1.jsonl"), `${lines.join("\n")}\n`);
+  return dir;
+}
+
+function codexItem(id: string, type: string, at: number, item: object) {
+  return ["x1", "turn-1", id, type, at, JSON.stringify({ type, id, ...item })];
+}
+
+/** One Codex thread in `state_5.sqlite`, its messages in `thread_history_1.sqlite`. */
+function codexStore() {
+  const home = tempHome();
+  const state = new Database(path.join(home, "state_5.sqlite"));
+  state.run(`CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, source TEXT, archived INTEGER,
+    name TEXT, title TEXT, preview TEXT, updated_at INTEGER, updated_at_ms INTEGER, model TEXT,
+    reasoning_effort TEXT)`);
+  state.run(
+    `INSERT INTO threads VALUES ('x1', '/work/api', 'cli', 0, 'Flag audit', '', 'audit', ?, ?, null, null)`,
+    [CODEX_AT / 1000, CODEX_AT],
+  );
+  state.close();
+  const history = new Database(path.join(home, "thread_history_1.sqlite"));
+  history.run(`CREATE TABLE thread_items (thread_id TEXT, turn_id TEXT, item_id TEXT,
+    item_type TEXT, created_at_ms INTEGER, item_json TEXT, rollout_ordinal INTEGER)`);
+  const insert = history.prepare("INSERT INTO thread_items VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const rows = [
+    codexItem("i1", "userMessage", CODEX_AT, {
+      content: [{ type: "text", text: "Audit every KETTLE FLAG read" }],
+    }),
+    codexItem("i2", "commandExecution", CODEX_AT + 1, { command: "rg 'kettle flag'" }),
+    codexItem("i3", "agentMessage", CODEX_AT + 2, { text: "Nothing about teapots here." }),
+  ];
+  for (const [ordinal, row] of rows.entries()) {
+    insert.run(...row, ordinal);
+  }
+  history.close();
+  return home;
+}
+
+function steps(texts: [number, string][]) {
+  let offset = 0;
+  const offsets = texts.map(([step, text]) => {
+    const at = offset;
+    offset += Buffer.byteLength(`${text}\n`);
+    return [step, at];
+  });
+  return {
+    body: texts.map(([, text]) => `${text}\n`).join(""),
+    offsets: Buffer.from(JSON.stringify(offsets)),
+  };
+}
+
+/**
+ * One Agy conversation in `conversation_summaries.db`, its text in Agy's own search index: a WAL database left
+ * without its `-wal` and `-shm` files, as Agy leaves it when it exits.
+ */
+function agyStore() {
+  const file = path.join(tempHome(), "conversation_summaries.db");
+  const db = new Database(file);
+  db.run("PRAGMA journal_mode = WAL");
+  db.run(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text,
+    preview text, agent_name text, step_count integer, workspace_uris text, last_modified_time text,
+    status text, not_fully_idle numeric, parent_conversation_id text)`);
+  db.run(
+    `INSERT INTO conversation_summaries VALUES ('g1', 'Äänikirja', '', '', 4,
+      '["file:///work/web"]', '2026-12-01 10:00:00+00:00', 'IDLE', 0, '')`,
+  );
+  db.run(`CREATE VIRTUAL TABLE conversations_fts USING fts5(conversation_id UNINDEXED,
+    chunk_index UNINDEXED, user_step_byte_offsets UNINDEXED, agent_step_byte_offsets UNINDEXED,
+    user_body, agent_body)`);
+  const user = steps([[0, "Missä äänikirjan Kettle Flag luetaan?"]]);
+  const agent = steps([
+    [1, ""],
+    [2, "Se luetaan käynnistyksessä — the kettle flag lives in boot.ts."],
+  ]);
+  db.run("INSERT INTO conversations_fts VALUES ('g1', 0, ?, ?, ?, ?)", [
+    user.offsets,
+    agent.offsets,
+    user.body,
+    agent.body,
+  ]);
+  db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+  db.close();
+  rmSync(`${file}-wal`, { force: true });
+  rmSync(`${file}-shm`, { force: true });
+  return file;
+}
+
+/** Fails the test if a search starts a provider CLI. */
+function noCli(): never {
+  throw new Error("search started a provider CLI");
+}
+
+const idleAgyHost = new Proxy(
+  { dispose: async () => Promise.resolve() },
+  { get: (target, key) => Reflect.get(target, key) ?? noCli },
+);
+
+function nativePan() {
+  return new Pan({
+    config: testConfig(tempHome()),
+    drivers: {
+      claude: claudeDriver([claudeStore()]),
+      codex: codexDriver({ codexHome: codexStore(), host: noCli }),
+      agy: agyDriver({ summaries: agyStore(), host: () => idleAgyHost as never }),
+    },
+  });
+}
+
+function matched({ excerpt, start, end }: TranscriptHit) {
+  return excerpt.slice(start, end);
+}
+
+test("one search reads Claude, Codex and Agy stores without starting their CLIs", async () => {
+  const pan = nativePan();
+  const hits = await pan.searchTranscripts({ query: "kettle flag" });
+  expect(hits.map((h) => `${h.sessionId} ${h.kind} ${matched(h)}`)).toEqual([
+    "claude:c1 user Kettle Flag",
+    "claude:c1 assistant kettle flag",
+    "claude:c1 assistant kettle flag",
+    "codex:x1 user KETTLE FLAG",
+    "agy:g1 user Kettle Flag",
+    "agy:g1 assistant kettle flag",
+  ]);
+  expect(hits[1]).toMatchObject({
+    provider: "claude",
+    title: "Why does the Kettle Flag break login?",
+    cwd: "/work/app",
+    at: CLAUDE_AT + 1000,
+    excerpt: 'It is read too early. The "kettle flag" loads before config.',
+  });
+  expect(hits[2]?.excerpt).toStartWith("…");
+  expect(hits[3]).toMatchObject({ title: "Flag audit", at: CODEX_AT, cwd: "/work/api" });
+  expect(hits[5]?.excerpt).toBe("Se luetaan käynnistyksessä — the kettle flag lives in boot.ts.");
+  await pan.dispose();
+});
+
+test("search narrows by provider, folder and limit, folds case beyond ASCII, and refuses one letter", async () => {
+  const pan = nativePan();
+  const codex = await pan.searchTranscripts({ query: "kettle flag", provider: "codex" });
+  expect(codex.map((h) => h.sessionId)).toEqual(["codex:x1"]);
+  const web = await pan.searchTranscripts({ query: "kettle flag", cwd: "/work/web" });
+  expect(web.map((h) => h.sessionId)).toEqual(["agy:g1", "agy:g1"]);
+  expect(await pan.searchTranscripts({ query: "kettle flag", limit: 2 })).toHaveLength(2);
+  const folded = await pan.searchTranscripts({ query: "ÄÄNIKIRJAN kettle" });
+  expect(folded.map(matched)).toEqual(["äänikirjan Kettle"]);
+  expect(await pan.searchTranscripts({ query: 'the "kettle flag" loads' })).toHaveLength(1);
+  expect(await pan.searchTranscripts({ query: "teapots" })).toHaveLength(1);
+  expect(await pan.searchTranscripts({ query: "no such phrase" })).toEqual([]);
+  await expect(pan.searchTranscripts({ query: " k " })).rejects.toThrow("at least 2 characters");
+  await pan.dispose();
+});
+
+test("a hit points at its own message in the transcript the session opens with", async () => {
+  const pan = nativePan();
+  const hits = await pan.searchTranscripts({ query: "kettle flag", provider: "claude" });
+  const { items } = await pan.detail("claude:c1");
+  const found = hits.map((hit) => items.find((item) => item.id === locateHit(items, hit)));
+  expect(found.map((item) => item?.kind)).toEqual(["user", "assistant", "assistant"]);
+  expect(found[2]).toMatchObject({ text: expect.stringContaining("Moved the kettle flag") });
+  await pan.dispose();
+});
+
+test("identical messages are told apart by their time", () => {
+  const items: Item[] = [10, 20, 30].map((at) => ({
+    id: `m${at}`,
+    kind: "user",
+    text: "continue",
+    at,
+  }));
+  const hit = { kind: "user" as const, excerpt: "continue", start: 0, end: 8 };
+  expect(locateHit(items, { ...hit, at: 21 })).toBe("m20");
+  expect(locateHit(items, { ...hit, at: 0 })).toBe("m10");
+  expect(locateHit(items, { ...hit, excerpt: "gone", end: 4, at: 0 })).toBeNull();
+});
+
+async function sessionIs(pan: Pan, id: string, check: (session: SessionInfo) => boolean) {
+  for (;;) {
+    const { session } = await pan.detail(id);
+    if (check(session)) {
+      return;
+    }
+    await Bun.sleep(5);
+  }
+}
+
+test("live and released sessions are both found, each message once, over the wire too", async () => {
+  const { drivers } = fakeDrivers();
+  const pan = new Pan({ config: testConfig(tempHome()), drivers });
+  const server = serve(pan, 0, { token: "search-test" });
+  const client = await connect({ url: `ws://127.0.0.1:${server.port}/ws`, token: "search-test" });
+  const { sessions } = await pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: "/work",
+    text: "VERBATIM quokka plan",
+  });
+  const id = sessions[0]?.id ?? "";
+  await sessionIs(pan, id, (session) => session.state === "idle");
+  expect((await client.hostInfo()).capabilities).toContain("transcriptSearch");
+  const live = await client.searchTranscripts({ query: "QUOKKA" });
+  expect(live.map((h) => `${h.sessionId === id} ${h.kind} ${h.excerpt}`)).toEqual([
+    "true user VERBATIM quokka plan",
+    "true assistant claude heard: VERBATIM quokka plan",
+  ]);
+  await pan.release(id);
+  await sessionIs(pan, id, (session) => !session.attached);
+  const saved = await client.searchTranscripts({ query: "quokka" });
+  expect(saved.map((h) => h.kind)).toEqual(["user", "assistant"]);
+  client.close();
+  await server.stop(true);
+  await pan.dispose();
+});
+
+interface ToolReply {
+  result?: { content?: { text?: string }[]; isError?: boolean };
+}
+
+async function callTool(pan: Pan, name: string, args: object) {
+  const request = new Request("http://127.0.0.1:7433/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const response = await mcpHttpHandler(pan)(request, "");
+  const reply = (await response.json()) as ToolReply;
+  return reply.result?.content?.[0]?.text ?? "";
+}
+
+test("an agent searches transcripts over MCP and reads the conversation around a hit", async () => {
+  const pan = nativePan();
+  const found = await callTool(pan, "search_transcripts", { query: "kettle flag", limit: 3 });
+  expect(found.split("\n")).toEqual([
+    "claude:c1\tuser\t2026-12-03T10:00:00.000Z\t/work/app\tWhy does the Kettle Flag break login?",
+    "  Why does the Kettle Flag break login?",
+    "claude:c1\tassistant\t2026-12-03T10:00:01.000Z\t/work/app\tWhy does the Kettle Flag break login?",
+    '  It is read too early. The "kettle flag" loads before config.',
+    "claude:c1\tassistant\t2026-12-03T10:00:03.000Z\t/work/app\tWhy does the Kettle Flag break login?",
+    expect.stringMatching(/^ {2}….*Moved the kettle flag after load\.$/u),
+  ]);
+  expect(await callTool(pan, "search_transcripts", { query: "no such phrase" })).toBe(
+    "No messages contain that text.",
+  );
+  const tail = await callTool(pan, "read_session", { session_id: "claude:c1", max_chars: 120 });
+  expect(tail).not.toContain("read too early");
+  const around = await callTool(pan, "read_session", {
+    session_id: "claude:c1",
+    max_chars: 400,
+    around: 'It is read too early. The "kettle flag" loads before config.',
+  });
+  expect(around).toContain("### User\nWhy does the Kettle Flag break login?");
+  expect(around).toContain("### Assistant\nIt is read too early.");
+  expect(around).toContain("[… later conversation omitted …]");
+  expect(around).not.toContain("Moved the kettle flag");
+  await pan.dispose();
+});

@@ -138,7 +138,7 @@ async function sessionFile(configDir: string, path: string): Promise<SessionFile
     : file;
 }
 
-function isSubAgent(path: string) {
+export function isSubAgent(path: string) {
   return nodePath.basename(nodePath.dirname(path)) === "subagents";
 }
 

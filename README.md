@@ -87,6 +87,7 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 | `ctrl+f` / `/filter`                | filter: profile, age (`2d`), `"text"`, count        |
 | `/cd`, `/editor`, `/settings [mcp]` | launch folder, open editor, settings panel          |
 | `ctrl+x` / `/files`                 | files, Git changes, branch commits; `tab` switches  |
+| `S` / `opt+s` / `/search`           | search all sessions' messages, `enter` opens match  |
 | `!COMMAND`                          | shell command on host, streamed panel               |
 | `w` / `ctrl+g`                      | next waiting prompt (`/1`, `/2`… or `/answer TEXT`) |
 | `space` / `opt+space`, `G`, `g`     | mark session, group view, mark group                |
@@ -117,6 +118,7 @@ Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITO
 | `Opt+Space` / `Opt+D` / `Opt+0` | mark, archive or restore, curate     |
 | `F2` / `/rename`                | rename session or category in place  |
 | `Cmd+F` / `Opt+T` / `Cmd+E`     | find, timeline, expand steps         |
+| `Opt+Cmd+F` / `/search`         | search all sessions' messages        |
 | `Cmd+Shift+C`                   | copy last reply                      |
 | `Cmd+,`                         | settings, host and keybindings       |
 
@@ -130,6 +132,7 @@ Remap in `~/.pan/desktop/keybindings.json` ([defaults](desktop/default-keybindin
 | ------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `start_sessions`                                              | spawn workers; `agents: [{profile, model?, effort?}]`              |
 | `list_sessions` / `read_session`                              | inspect sessions                                                   |
+| `search_transcripts`                                          | find text in all sessions' messages (`read_session` `around`)      |
 | `send_to_sessions` / `wait_sessions`                          | steer and await workers                                            |
 | `configure_session` / `interrupt_session` / `release_session` | adjust, stop, release                                              |
 | `ask_agents` / `handoff`                                      | quick opinion / transfer task                                      |

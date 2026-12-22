@@ -1107,6 +1107,57 @@ dialog[open] {
 #matches [aria-selected="true"] :is(kbd, .caret) {
   color: inherit;
 }
+.quick label output {
+  font:
+    13px caption,
+    var(--font);
+  color: var(--dim);
+}
+.quick > .failed {
+  padding: 0 18px 12px;
+}
+#hits {
+  padding: 6px;
+  max-height: min(430px, calc(78dvh - 60px));
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#hits button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 7px 12px;
+  text-align: left;
+  font-size: max(11px, 0.9375rem);
+}
+#hits small,
+#hits .excerpt {
+  color: var(--dim);
+}
+#hits .excerpt {
+  grid-column: 2 / -1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+#hits mark {
+  background: none;
+  color: var(--mint);
+  font-weight: 600;
+}
+#hits [aria-selected="true"] {
+  background: var(--tint);
+}
+#hits [aria-selected="true"] b {
+  color: var(--mint);
+}
+#hits button[aria-selected="false"]:hover {
+  color: inherit;
+  background: none;
+}
 .settings {
   width: min(440px, calc(100vw - 72px));
 }

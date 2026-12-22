@@ -2,7 +2,6 @@ import path from "node:path";
 
 import { expandAll, isWebProvider, WEB_PROVIDERS } from "../shared/modes.ts";
 import { questionsOf } from "../shared/questions.ts";
-import { renderTranscript } from "../shared/text.ts";
 import { wire } from "../shared/wire.ts";
 import type {
   AskResult,
@@ -18,6 +17,7 @@ import type {
   WebReturnFormat,
   WorktreeMode,
 } from "../types.ts";
+import { SEARCH_TOOL, readTranscript } from "./search.ts";
 
 export interface ToolContext {
   api: PanApi;
@@ -111,7 +111,7 @@ async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
 async function read(ctx: ToolContext, args: Record<string, unknown>) {
   const maxChars = optionalInt(args["max_chars"], "max_chars", 1) ?? 20_000;
   const detail = await ctx.api.detail(str(args["session_id"]));
-  return renderTranscript(detail.items, maxChars);
+  return readTranscript(detail.items, maxChars, str(args["around"]));
 }
 
 async function callerCwd(ctx: ToolContext) {
@@ -475,14 +475,20 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "read_session",
-    description: "Read the transcript of another session by id.",
+    description:
+      "Read the transcript of another session by id: its end, or with `around` the conversation on both sides of the first message containing that text.",
     inputSchema: {
       type: "object",
-      properties: { session_id: { type: "string" }, max_chars: { type: "integer", minimum: 1 } },
+      properties: {
+        session_id: { type: "string" },
+        max_chars: { type: "integer", minimum: 1 },
+        around: { type: "string", description: "e.g. an excerpt from search_transcripts" },
+      },
       required: ["session_id"],
     },
     run: read,
   },
+  SEARCH_TOOL,
   {
     name: "send_to_sessions",
     description:

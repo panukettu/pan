@@ -32,6 +32,7 @@ export const SLASH_COMMANDS = {
   steer: { usage: "TEXT", about: "steer the active turn where supported, otherwise queue" },
   queue: { usage: "[edit N TEXT|up N|down N|remove N|resume]", about: "manage queued follow-ups" },
   timeline: { usage: "", about: "browse the selected session one step per row" },
+  search: { usage: "", about: "find text in every session's messages and open a match" },
   copy: { usage: "[N]", about: "copy a reply as Markdown, counting from the latest (1)" },
   model: { usage: "NAME", about: "the selected session's model from its next turn" },
   effort: { usage: "LEVEL", about: "the selected session's reasoning effort from its next turn" },

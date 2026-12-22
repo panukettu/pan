@@ -53,6 +53,7 @@ import type {
   SessionInfo,
   Settings,
   TerminalCommand,
+  TranscriptHit,
 } from "../types.ts";
 import { attachPaths, clipboardImage, droppedFiles, shellQuoted } from "./attach.ts";
 import { composerPlaceholder, promptBar, shellBody, shellText, terminalTitle } from "./bars.ts";
@@ -186,8 +187,10 @@ import {
 } from "./state.ts";
 import { TONE, type Tone } from "./theme.ts";
 import { TimelinePanel } from "./timeline.ts";
+import { TranscriptSearch, transcriptHits } from "./transcript-search.ts";
 import {
   groupList,
+  hitSpan,
   listRowId,
   placeRename,
   sameKey,
@@ -284,6 +287,8 @@ const NO_SLOT: SideSlot = { width: 0, rows: 0 };
 const REDRAW_MS = 40;
 const MOVE_REPEAT_MS = 45;
 const MOVE_COALESCE_MS = 60;
+/** typing settles before every transcript is searched */
+const HITS_DELAY_MS = 150;
 /** the transcript's left margin and scrollbar */
 const LOG_CHROME = 2;
 const USAGE_REFRESH_MS = 120_000;
@@ -669,6 +674,9 @@ export class TuiApp {
   private local: LocalSettings;
   private readonly state: TuiState;
   private redrawTimer: ReturnType<typeof setTimeout> | null = null;
+  private hitsTimer: ReturnType<typeof setTimeout> | undefined;
+  /** the search hit the transcript opens at once it has loaded */
+  private found: TranscriptHit | null = null;
   private lastMoveAt = 0;
   private pendingMove: PendingMove | null = null;
   /** counts animation frames while a session runs a turn */
@@ -2146,6 +2154,7 @@ export class TuiApp {
     "session.terminal": async () => this.openNative(),
     "session.rex": async () => this.openBeside(),
     "session.refresh": async () => this.retry(),
+    "session.search": async () => this.searchTranscripts(),
   };
 
   private readonly timelineActions = {
@@ -2327,7 +2336,16 @@ export class TuiApp {
     return Boolean(this.state.selected) && categoryOf(this.state.selected) === null;
   }
 
-  private openSearch(mode: SearchMode) {
+  private async searchTranscripts() {
+    const host = await this.client.hostInfo();
+    if (host.capabilities.includes("transcriptSearch")) {
+      this.openSearch("search");
+    } else {
+      this.state.notice = "this host cannot search transcripts";
+    }
+  }
+
+  private openSearch(mode: SearchMode | TranscriptSearch["mode"], query = "") {
     if (this.state.settings || (mode === "find" && !this.hasTranscript())) {
       return;
     }
@@ -2337,21 +2355,63 @@ export class TuiApp {
     const { bar, label, input } = this.w.search;
     bar.visible = true;
     label.content = ` ${mode} › `;
-    input.value = "";
-    this.state.search = new Search(mode, this.w.log.content, this.transcriptLoaded());
+    input.value = query;
+    this.state.search =
+      mode === "search"
+        ? new TranscriptSearch()
+        : new Search(mode, this.w.log.content, this.transcriptLoaded());
     this.updateSearch();
     input.focus();
   }
 
   private updateSearch() {
     const { search } = this.state;
-    if (search) {
+    if (search?.mode === "search") {
+      clearTimeout(this.hitsTimer);
+      this.hitsTimer = setTimeout(() => this.guard(this.loadHits(search)), HITS_DELAY_MS);
+    } else if (search) {
       search.update(this.w.search.input.value, this.state.history.lines);
+    }
+    if (search) {
       this.showMatch(search);
     }
   }
 
-  private showMatch(search: Search) {
+  private async loadHits(search: TranscriptSearch) {
+    const query = this.w.search.input.value;
+    const hits = await transcriptHits(this.client, query);
+    if (this.state.search === search && this.w.search.input.value === query) {
+      search.show(hits);
+      this.showMatch(search);
+    }
+  }
+
+  /** The hit's session, its transcript in find at the message the hit came from. */
+  private async openHit(hit: TranscriptHit) {
+    this.setFocus(this.state.focus);
+    await this.reveal(hit.sessionId);
+    this.openSearch("find", hit.excerpt.slice(hit.start, hit.end));
+    const { search } = this.state;
+    if (search?.mode === "find") {
+      this.found = hit;
+      this.seekFound(search);
+      this.showMatch(search);
+    }
+  }
+
+  private seekFound(search: Search) {
+    const hit = this.found;
+    if (!hit || !this.transcriptLoaded()) {
+      return;
+    }
+    this.found = null;
+    const span = hitSpan(this.state, this.renderer.width - LOG_CHROME, hit);
+    if (span) {
+      search.seek(span);
+    }
+  }
+
+  private showMatch(search: Search | TranscriptSearch) {
     if (search.mode === "find") {
       search.draw(this.w.log, this.w.scroll);
     } else {
@@ -2360,7 +2420,7 @@ export class TuiApp {
     this.w.search.count.content = search.counter;
   }
 
-  private onSearchKey(key: KeyEvent, search: Search, older: boolean) {
+  private onSearchKey(key: KeyEvent, search: Search | TranscriptSearch, older: boolean) {
     const actions: Actions = {
       escape: () => this.setFocus(this.state.focus),
       up: () => search.step(-1),
@@ -2380,9 +2440,15 @@ export class TuiApp {
     }
   }
 
-  private acceptSearch(search: Search, reverse: boolean) {
+  private acceptSearch(search: Search | TranscriptSearch, reverse: boolean) {
     if (search.mode === "find") {
       search.step(reverse ? 1 : -1);
+      return;
+    }
+    if (search.mode === "search") {
+      if (search.picked) {
+        this.guard(this.openHit(search.picked));
+      }
       return;
     }
     const index = search.historyIndex;
@@ -2394,8 +2460,13 @@ export class TuiApp {
   }
 
   private closeSearch() {
-    if (this.state.search) {
-      this.state.search.close(this.w.log, this.w.scroll);
+    const { search } = this.state;
+    if (search) {
+      clearTimeout(this.hitsTimer);
+      this.found = null;
+      if (search.mode !== "search") {
+        search.close(this.w.log, this.w.scroll);
+      }
       this.state.search = null;
       this.w.search.input.blur();
       this.w.search.bar.visible = false;
@@ -2757,6 +2828,9 @@ export class TuiApp {
     }
     if (result.files) {
       this.showFiles();
+    }
+    if (result.search) {
+      this.guard(this.searchTranscripts());
     }
     if (result.timeline) {
       this.toggleTimeline();
@@ -3164,13 +3238,19 @@ export class TuiApp {
     return { pane, rows };
   }
 
-  private drawSearchBar(search: Search, width: number) {
-    const preview = search.mode === "history";
-    this.w.prompt.height = preview ? 1 : 0;
-    if (preview) {
-      this.w.prompt.content = search.preview(this.state.history.lines, width);
+  /** Sent lines preview one match above the bar; a search of every transcript lists its hits there. */
+  private drawSearchBar(search: Search | TranscriptSearch, width: number, room: number) {
+    if (search.mode === "find") {
+      this.w.prompt.height = 0;
+      return 1;
     }
-    return preview ? 2 : 1;
+    const rows = search.mode === "search" ? search.rows(room - 1) : 1;
+    this.w.prompt.height = rows;
+    this.w.prompt.content =
+      search.mode === "search"
+        ? search.preview(width, rows)
+        : search.preview(this.state.history.lines, width);
+    return rows + 1;
   }
 
   /** The prompt bar under a top pane `pane` tall, and the composer's placeholder; returns the bar's rows. */
@@ -3179,10 +3259,10 @@ export class TuiApp {
       this.w.prompt.height = 0;
       return 0;
     }
-    if (this.state.search) {
-      return this.drawSearchBar(this.state.search, layout.width);
-    }
     const room = { width: layout.width, ...barRows(this.renderer.height, pane, foot.shape) };
+    if (this.state.search) {
+      return this.drawSearchBar(this.state.search, layout.width, room.rows);
+    }
     const bar = promptBar(this.state, room);
     this.w.prompt.content = bar.content;
     this.w.prompt.height = bar.lines;
@@ -3244,6 +3324,7 @@ export class TuiApp {
     const content = transcript(this.state, width);
     if (this.state.search?.mode === "find") {
       this.state.search.refresh(content, this.transcriptLoaded());
+      this.seekFound(this.state.search);
       this.showMatch(this.state.search);
     } else {
       this.w.log.content = content;

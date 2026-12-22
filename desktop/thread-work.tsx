@@ -215,7 +215,7 @@ function Entry({ item, profile, streaming }: MessageProps) {
   }
   if (item.kind === "user") {
     return (
-      <article className="user">
+      <article className="user" data-item={item.id}>
         <Markdown text={item.text} />
         <Copy label="copy message" text={item.text} />
         <Timestamp at={item.at} />
@@ -224,7 +224,7 @@ function Entry({ item, profile, streaming }: MessageProps) {
   }
   if (item.kind === "assistant") {
     return (
-      <article className="assistant">
+      <article className="assistant" data-item={item.id}>
         <div className="thread-author">
           <b>{profile}</b>
           <Copy label="copy reply" text={item.text} />
@@ -341,7 +341,7 @@ function useEarlier(entries: (Item | Work)[], expanded: boolean, finding: boolea
   const history = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const tail = pageStart(sizes, sizes.length);
-  const [offset, setOffset] = useState(tail);
+  const [offset, setOffset] = useState(finding ? 0 : tail);
   const anchorRef = useFindWindow(finding, { history, sentinel, tail, setOffset });
   const start = Math.min(offset, tail);
   const first = entries[start]?.id;

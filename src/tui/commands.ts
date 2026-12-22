@@ -63,6 +63,7 @@ export interface CommandResult {
   clipboard?: string;
   timeline?: boolean;
   files?: true;
+  search?: true;
   select?: string;
   /** reveal a session across views/filters and select it */
   reveal?: string;
@@ -97,6 +98,8 @@ const labels: Record<Command, string> = {
   "session.terminal": "open in its own CLI",
   "session.rex": "open in a Rex pane beside pan",
   "session.refresh": "refresh list, usage and git state",
+  "session.search":
+    "search every session's messages (↑↓ pick, enter open at the message, esc cancel)",
   "session.write": "write to the selection, marked sessions or highlighted group",
   "view.focusPrompt": "focus the composer without changing recipients",
   "view.filter": "filter the list",
@@ -668,6 +671,8 @@ const HANDLERS: Record<CommandName, Handler> = {
   editor: editorCmd,
   files: async (_, _state, arg) =>
     Promise.resolve(arg ? { notice: usage("files") } : { files: true }),
+  search: async (_, _state, arg) =>
+    Promise.resolve(arg ? { notice: usage("search") } : { search: true }),
   perm: permCmd,
   rename: renameCmd,
   curate: curateCmd,

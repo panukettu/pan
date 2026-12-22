@@ -14,6 +14,7 @@ const METHOD_SET = {
   shell: true,
   cancelShell: true,
   sessions: true,
+  searchTranscripts: true,
   detail: true,
   start: true,
   orchestrate: true,

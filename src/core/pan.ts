@@ -66,6 +66,7 @@ import type {
   StartRequest,
   StartResult,
   TerminalCommand,
+  TranscriptQuery,
   WaitEntry,
   WaitRequest,
   WebReaderRequest,
@@ -134,6 +135,7 @@ import {
   stripOrchestratorItem,
   withFiles,
 } from "./prompts.ts";
+import { searchTranscripts } from "./search.ts";
 import { Shell } from "./shell.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
@@ -812,6 +814,23 @@ export class Pan implements PanClient {
   async sessions(query: SessionQuery = {}) {
     const all = await this.allSessionInfos(query.provider);
     return all.filter((s) => matches(s, query)).slice(0, query.limit ?? DEFAULT_LIMIT);
+  }
+
+  async searchTranscripts(query: TranscriptQuery) {
+    const { provider, cwd } = query;
+    const sessions = await this.sessions({
+      limit: Number.MAX_SAFE_INTEGER,
+      ...(provider ? { provider } : {}),
+      ...(cwd ? { cwd } : {}),
+    });
+    return searchTranscripts(
+      {
+        sessions,
+        liveItems: (id) => this.live.get(id)?.timeline(),
+        saved: async (from, search) => orEmpty(async () => this.drivers[from].search(search)),
+      },
+      query,
+    );
   }
 
   async detail(id: string, owner?: AbortSignal): Promise<SessionDetail> {
@@ -1641,7 +1660,14 @@ export class Pan implements PanClient {
     const { permissions, panchestrator } = this.config;
     return {
       protocol: HOST_PROTOCOL,
-      capabilities: ["files", "appMcp", "branchReview", "followups", "bootstrap"],
+      capabilities: [
+        "files",
+        "appMcp",
+        "branchReview",
+        "followups",
+        "bootstrap",
+        "transcriptSearch",
+      ],
       homeDir: homedir(),
       username: userInfo().username,
       permissions,

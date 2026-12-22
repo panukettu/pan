@@ -8,6 +8,7 @@ import { Icon } from "./icons.tsx";
 import { Palette } from "./palette.tsx";
 import { Settings } from "./settings.tsx";
 import { Palettes } from "./themes.tsx";
+import { TranscriptSearch } from "./transcript-search.tsx";
 
 interface PanelProps {
   desk: Workspace;
@@ -28,6 +29,13 @@ export function Panels(props: PanelProps) {
           sessions={props.sessions.filter((s) => !s.archived)}
           controls={controls}
         />
+      </Modal>
+    );
+  }
+  if (panel === "session.search") {
+    return (
+      <Modal name="search transcripts" close={controls.close} palette>
+        <TranscriptSearch desk={props.desk} close={controls.close} />
       </Modal>
     );
   }

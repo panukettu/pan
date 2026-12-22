@@ -1,7 +1,16 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
-import type { Item, PendingPrompt, SessionDetail } from "../src/client/client.ts";
+import type { Item, PendingPrompt, SessionDetail, TranscriptHit } from "../src/client/client.ts";
 import { twoDigits } from "../src/shared/format.ts";
+import { locateHit } from "../src/shared/transcript-search.ts";
 import { dispatch, requestVisible, useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
 import { focusComposer } from "./focus.ts";
@@ -61,14 +70,30 @@ function useClose(mode: Mode, close: () => void) {
   }, [mode, close]);
 }
 
-function useView(desk: Workspace) {
-  const [mode, setMode] = useState<Mode>(() =>
-    timelines.has(desk) ? "restoredTimeline" : "transcript",
-  );
+function initialMode(desk: Workspace, hit: TranscriptHit | null): Mode {
+  if (hit) {
+    return "find";
+  }
+  return timelines.has(desk) ? "restoredTimeline" : "transcript";
+}
+
+/** The search hit this session's transcript opens at: what find starts with, and the message it came from. */
+function useHit(desk: Workspace, { session, items }: SessionDetail) {
+  const { found } = desk.snapshot();
+  const hit = found?.sessionId === session.id ? found : null;
+  const row = useMemo(() => (hit ? locateHit(items, hit) : null), [items, hit]);
+  const query = hit ? hit.excerpt.slice(hit.start, hit.end) : "";
+  return { hit, find: { key: hit ? `${hit.at}:${hit.excerpt}` : "", query, row } };
+}
+
+function useView(desk: Workspace, detail: SessionDetail) {
+  const { hit, find } = useHit(desk, detail);
+  const [mode, setMode] = useState<Mode>(() => initialMode(desk, hit));
   const timeline = mode === "timeline" || mode === "restoredTimeline";
 
   const close = useCallback(() => {
     timelines.delete(desk);
+    desk.clearFound();
     setMode("transcript");
     focusComposer({ force: true });
   }, [desk]);
@@ -92,7 +117,7 @@ function useView(desk: Workspace) {
       close();
     }
   });
-  return { mode, timeline, close };
+  return { mode, timeline, close, find };
 }
 
 function position(pane: HTMLElement) {
@@ -125,10 +150,11 @@ function observeSize(node: HTMLElement | null, pin: RefObject<Position | null>, 
   return () => resize.disconnect();
 }
 
-function useFollow(items: Item[], sending: boolean) {
+/** A transcript follows its latest output unless it opens at a search hit. */
+function useFollow(items: Item[], sending: boolean, atHit: boolean) {
   const pane = useRef<HTMLDivElement>(null);
-  const pinnedRef = useRef<Position | null>({ top: 0, bottom: 0 });
-  const [paused, setPaused] = useState<Item[] | null>(null);
+  const pinnedRef = useRef<Position | null>(atHit ? null : { top: 0, bottom: 0 });
+  const [paused, setPaused] = useState<Item[] | null>(atHit ? items : null);
   const jump = useCallback(() => {
     const node = pane.current;
     if (node) {
@@ -290,7 +316,7 @@ interface LogProps extends StatusProps {
 }
 function Log({ detail, notice, mood, expanded, hidden, sending, finding }: LogProps) {
   const { items, session } = detail;
-  const { pane, paused, jump, check, pinnedRef } = useFollow(items, sending);
+  const { pane, paused, jump, check, pinnedRef } = useFollow(items, sending, finding);
   return (
     <div
       className="scroll thread-scroll"
@@ -326,13 +352,13 @@ function Log({ detail, notice, mood, expanded, hidden, sending, finding }: LogPr
 }
 
 export function Thread({ detail, mood, desk }: ThreadProps) {
-  const { mode, timeline, close } = useView(desk);
+  const { mode, timeline, close, find } = useView(desk, detail);
   const expanded = useExpanded(desk, detail.session.id);
   const { notice, copy } = useClipboard(desk, detail.items);
 
   return (
     <Clipboard value={copy}>
-      {mode === "find" && <Find onClose={close} />}
+      {mode === "find" && <Find key={find.key} onClose={close} query={find.query} row={find.row} />}
       {timeline && (
         <Timeline
           opening={mode === "timeline"}

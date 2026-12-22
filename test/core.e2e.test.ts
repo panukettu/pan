@@ -110,7 +110,14 @@ describe("host defaults and paths over the websocket API", () => {
   test("reports the host account and session defaults", async () => {
     expect(await client.hostInfo()).toMatchObject({
       protocol: 1,
-      capabilities: ["files", "appMcp", "branchReview", "followups", "bootstrap"],
+      capabilities: [
+        "files",
+        "appMcp",
+        "branchReview",
+        "followups",
+        "bootstrap",
+        "transcriptSearch",
+      ],
       homeDir: homedir(),
       username: userInfo().username,
       permissions: config.permissions,

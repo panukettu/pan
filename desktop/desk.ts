@@ -12,6 +12,7 @@ import type {
   SessionInfo,
   StartRequest,
   AnswerRequest,
+  TranscriptHit,
 } from "../src/client/client.ts";
 import { categoryPatch, type CategoryPatch } from "../src/shared/categories.ts";
 import { deliveryOptions } from "../src/shared/followups.ts";
@@ -61,6 +62,8 @@ interface State {
   profiles: Profile[];
   selected: string;
   detail: SessionDetail | null;
+  /** the search hit the selected session's transcript is opened at */
+  found: TranscriptHit | null;
   connection: "connecting" | "connected" | "offline" | "reconnecting";
   error: string;
   sending: Set<string>;
@@ -139,6 +142,7 @@ function initialState(cwd: string, remote: string, refreshMs: number): State {
     profiles: [],
     selected: "",
     detail: null,
+    found: null,
     connection: "connecting",
     error: "",
     sending: new Set(),
@@ -413,6 +417,22 @@ export class Desk {
     await this.visit(selected, options);
   };
 
+  /** Opens a search hit's session at its message; true when that session is already shown. */
+  openHit = (found: TranscriptHit) => {
+    const shown = this.state.selected === found.sessionId;
+    this.patch({ found });
+    if (!shown) {
+      void this.select(found.sessionId);
+    }
+    return shown;
+  };
+
+  clearFound = () => {
+    if (this.state.found) {
+      this.patch({ found: null });
+    }
+  };
+
   onSelect(handler: SelectionHandler) {
     this.selectionHandler = handler;
     return () => {
@@ -430,7 +450,13 @@ export class Desk {
       this.mark([]);
     }
     if (this.state.selected !== selected) {
-      this.patch({ selected, detail, error: "" });
+      const { found } = this.state;
+      this.patch({
+        selected,
+        detail,
+        error: "",
+        found: found?.sessionId === selected ? found : null,
+      });
     }
   }
 

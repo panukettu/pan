@@ -67,6 +67,19 @@ function center(range: Range) {
 
 interface FindProps {
   onClose: () => void;
+  /** a search hit to open at: its matched text, and the id of its message */
+  query: string;
+  row: string | null;
+}
+
+/** The first match inside the message a search hit came from, which is shown even when it has none; else the latest. */
+function startIndex(root: Element, hits: Range[], row: string | null) {
+  const message = row ? root.querySelector(`[data-item="${CSS.escape(row)}"]`) : null;
+  const at = message ? hits.findIndex((hit) => message.contains(hit.startContainer)) : -1;
+  if (message && at === -1) {
+    message.scrollIntoView({ block: "center" });
+  }
+  return at === -1 ? hits.length - 1 : at;
 }
 
 function highlightAll(hits: Range[]) {
@@ -97,7 +110,11 @@ function observe(root: Element, refresh: () => void) {
   };
 }
 
-function useMatches(input: React.RefObject<HTMLInputElement | null>, query: string) {
+function useMatches(
+  input: React.RefObject<HTMLInputElement | null>,
+  query: string,
+  row: string | null,
+) {
   useLayoutEffect(() => input.current?.focus(), [input]);
   const [found, setFound] = useState<Found>({ query, hits: [] });
   const [index, setIndex] = useState(-1);
@@ -109,8 +126,9 @@ function useMatches(input: React.RefObject<HTMLInputElement | null>, query: stri
     const refresh = (reset: boolean) => {
       const hits = matches(root, query);
       setFound({ query, hits });
+      const start = reset ? startIndex(root, hits, row) : hits.length - 1;
       setIndex((previous) =>
-        reset || previous === -1 ? hits.length - 1 : Math.min(previous, hits.length - 1),
+        reset || previous === -1 ? start : Math.min(previous, hits.length - 1),
       );
       highlightAll(hits);
     };
@@ -120,7 +138,7 @@ function useMatches(input: React.RefObject<HTMLInputElement | null>, query: stri
       stop();
       CSS.highlights.delete("thread-matches");
     };
-  }, [input, query]);
+  }, [input, query, row]);
   return { found, index, setIndex };
 }
 
@@ -153,10 +171,10 @@ function useHighlight({ query, hits }: Found, index: number) {
   }, [hit, target]);
 }
 
-function useFind() {
+function useFind(hit: Pick<FindProps, "query" | "row">) {
   const input = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
-  const { found, index, setIndex } = useMatches(input, query);
+  const [query, setQuery] = useState(hit.query);
+  const { found, index, setIndex } = useMatches(input, query, query === hit.query ? hit.row : null);
   const count = found.hits.length;
 
   useHighlight(found, index);
@@ -174,8 +192,8 @@ function useFind() {
   return { input, query, change, keydown, count, index, step };
 }
 
-export function Find({ onClose }: FindProps) {
-  const { input, query, change, keydown, count, index, step } = useFind();
+export function Find({ onClose, ...hit }: FindProps) {
+  const { input, query, change, keydown, count, index, step } = useFind(hit);
   return (
     <div className="thread-tools thread-find">
       <Icon name="search" size={16} />

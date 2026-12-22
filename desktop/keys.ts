@@ -5,6 +5,7 @@ export type Bindings = typeof defaults;
 export const labels: Record<Command, string> = {
   "session.new": "new session",
   "session.switch": "switch session",
+  "session.search": "search transcripts",
   "session.refresh": "refresh sessions",
   "view.toggleSidebar": "toggle sidebar",
   "view.focusPrompt": "focus prompt",

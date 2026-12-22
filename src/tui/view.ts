@@ -18,6 +18,7 @@ import {
 } from "../shared/format.ts";
 import { markdownSource, parseMarkdown } from "../shared/markdown.ts";
 import { isProvider } from "../shared/modes.ts";
+import { locateHit } from "../shared/transcript-search.ts";
 import type {
   Group,
   Item,
@@ -27,6 +28,7 @@ import type {
   RemoteHost,
   SessionInfo,
   TextItem,
+  TranscriptHit,
   UsageReport,
   UsageWindow,
 } from "../types.ts";
@@ -34,6 +36,7 @@ import { type Row, widthOf } from "./bars.ts";
 import { chrome, keepCopy, softBreak } from "./copy.ts";
 import type { Columns, Layout } from "./layout.ts";
 import { type WrappedRow, markdownWrappedRows, userWrappedRows } from "./md.ts";
+import type { Span } from "./search.ts";
 import { settingsText } from "./settings.ts";
 import { HELP_KEYS } from "./slash.ts";
 import {
@@ -773,13 +776,33 @@ function shownExpanded(item: Item) {
 }
 
 /** Collapsed, the work between messages folds into a few rows; expanded, every call and thought shows. */
-function itemsChunks(items: Item[], view: TranscriptView) {
+function shownEntries(items: Item[], view: TranscriptView) {
   const entries = view.expanded ? items.filter(shownExpanded) : foldWork(items);
-  return entries.flatMap((item, i) => {
+  return entries.map((entry, i) => {
     const prev = entries[i - 1];
-    const gap = item.kind === "user" && prev !== undefined && DENSE.has(prev.kind);
-    return [chunk(gap ? NL : ""), ...itemChunks(item, view)];
+    const gap = entry.kind === "user" && prev !== undefined && DENSE.has(prev.kind);
+    return { entry, chunks: [chunk(gap ? NL : ""), ...itemChunks(entry, view)] };
   });
+}
+
+function itemsChunks(items: Item[], view: TranscriptView) {
+  return shownEntries(items, view).flatMap((shown) => shown.chunks);
+}
+
+/** Where the message a search hit came from sits in the selected transcript's text, `width` cells wide. */
+export function hitSpan(state: TuiState, width: number, hit: TranscriptHit): Span | null {
+  const id = state.selected ?? "";
+  const items = state.timelines.get(id)?.items ?? [];
+  const message = locateHit(items, hit);
+  let from = 0;
+  for (const { entry, chunks } of shownEntries(items, transcriptView(state, id, width))) {
+    const to = from + chunks.reduce((sum, part) => sum + part.text.length, 0);
+    if (entry.kind !== "work" && entry.id === message) {
+      return { from, to };
+    }
+    from = to;
+  }
+  return null;
 }
 
 /** Trailing line breaks would leave empty rows under the latest output; a tinted block's padding stays. */

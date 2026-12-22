@@ -50,6 +50,7 @@ export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"
     connect: async () => request.connect(undefined, { maxRequestTime: 60_000 }),
     profiles: async () => request.profiles(),
     sessions: async (query) => request.sessions(query),
+    searchTranscripts: async (query) => request.searchTranscripts(query),
     detail: async (id) => request.detail(id),
     resolveDir: async (input) => request.resolveDir(input),
     hostLatency: async () => request.hostLatency(),

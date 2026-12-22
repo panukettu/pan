@@ -1,0 +1,170 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import type { TranscriptHit } from "../src/client/client.ts";
+import { ago } from "../src/shared/format.ts";
+import { MIN_QUERY } from "../src/shared/transcript-search.ts";
+import { dispatch } from "./actions.ts";
+import type { Workspace } from "./desk.ts";
+import { Icon, Mark } from "./icons.tsx";
+
+const DELAY_MS = 180;
+
+interface Found {
+  query: string;
+  hits: TranscriptHit[];
+  error: string;
+}
+
+async function search(desk: Workspace, query: string): Promise<Found> {
+  try {
+    return { query, hits: await desk.api.searchTranscripts({ query }), error: "" };
+  } catch (error) {
+    return { query, hits: [], error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** The hits of the last search that came back; a query under way keeps the previous ones on screen. */
+function useHits(desk: Workspace, query: string) {
+  const [found, setFound] = useState<Found>({ query: "", hits: [], error: "" });
+  useEffect(() => {
+    if (query.length < MIN_QUERY) {
+      return undefined;
+    }
+    let current = true;
+    const run = async () => {
+      const next = await search(desk, query);
+      if (current) {
+        setFound(next);
+      }
+    };
+    const timer = setTimeout(() => void run(), DELAY_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [desk, query]);
+  return query.length < MIN_QUERY ? { query, hits: [], error: "" } : found;
+}
+
+function about({ kind, provider, cwd, at }: TranscriptHit) {
+  const who = kind === "user" ? "user" : provider;
+  return [who, cwd.split("/").at(-1), at ? ago(at) : ""].filter(Boolean).join(" · ");
+}
+
+interface ExcerptProps {
+  hit: TranscriptHit;
+}
+
+function Excerpt({ hit: { excerpt, start, end } }: ExcerptProps) {
+  return (
+    <span className="excerpt">
+      {excerpt.slice(0, start)}
+      <mark>{excerpt.slice(start, end)}</mark>
+      {excerpt.slice(end)}
+    </span>
+  );
+}
+
+interface ListProps {
+  hits: TranscriptHit[];
+  selected: number;
+  setIndex: (value: number) => void;
+  open: (hit: TranscriptHit) => void;
+}
+
+function Hits({ hits, selected, setIndex, open }: ListProps) {
+  const active = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    active.current?.scrollIntoView({ block: "nearest" });
+  }, [selected, hits]);
+  return (
+    <div role="listbox" id="hits" aria-label="matching messages">
+      {hits.map((hit, index) => (
+        <button
+          type="button"
+          role="option"
+          key={`${hit.sessionId}:${hit.at}:${hit.excerpt}`}
+          id={`hit-${index}`}
+          tabIndex={-1}
+          ref={selected === index ? active : null}
+          aria-selected={selected === index}
+          onMouseDown={(event) => event.preventDefault()}
+          onMouseMove={(event) => {
+            if (event.movementX || event.movementY) {
+              setIndex(index);
+            }
+          }}
+          onClick={() => open(hit)}
+        >
+          <Mark provider={hit.provider} />
+          <b className="trim">{hit.title}</b>
+          <small className="trim">{about(hit)}</small>
+          <Excerpt hit={hit} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function navigate(event: React.KeyboardEvent, { hits, selected, setIndex, open }: ListProps) {
+  const hit = hits[selected];
+  if (event.nativeEvent.isComposing || !hit) {
+    return;
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    open(hit);
+  }
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    setIndex((selected + step + hits.length) % hits.length);
+  }
+}
+
+interface SearchProps {
+  desk: Workspace;
+  close: () => void;
+}
+
+/** Shows the hit's session with find at its message. */
+function openHit({ desk, close }: SearchProps, hit: TranscriptHit) {
+  close();
+  if (desk.openHit(hit)) {
+    dispatch("thread.find");
+  }
+}
+
+export function TranscriptSearch(props: SearchProps) {
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const text = query.trim();
+  const { hits, error, query: searched } = useHits(props.desk, text);
+  const selected = Math.min(index, hits.length - 1);
+  const list = { hits, selected, setIndex, open: (hit: TranscriptHit) => openHit(props, hit) };
+  return (
+    <>
+      <label>
+        <Icon name="search" />
+        <input
+          role="combobox"
+          aria-label="search transcripts"
+          aria-expanded="true"
+          aria-controls="hits"
+          aria-activedescendant={selected < 0 ? undefined : `hit-${selected}`}
+          spellCheck={false}
+          autoComplete="off"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setIndex(0);
+          }}
+          onKeyDown={(event) => navigate(event, list)}
+        />
+        <output>{searched === text && text.length >= MIN_QUERY ? hits.length : ""}</output>
+      </label>
+      <Hits {...list} />
+      {error && <p className="failed">{error}</p>}
+    </>
+  );
+}

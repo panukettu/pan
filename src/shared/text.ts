@@ -83,6 +83,28 @@ export function renderTranscript(items: Item[], budget: number, summary?: string
   return kept ? `${head}\n\n${kept}` : head;
 }
 
+/** How many `lines` from the first fit `budget`: always the first, cut to it when longer. */
+function fitting(lines: string[], budget: number) {
+  let used = 0;
+  const over = lines.findIndex((line, i) => {
+    used += line.length;
+    return i > 0 && used > budget;
+  });
+  return over === -1 ? lines.length : over;
+}
+
+/** A transcript around `items[index]`: half the budget for what led to it, the rest from it on. */
+export function renderAround(items: Item[], index: number, budget: number) {
+  const room = Math.ceil(budget / 2);
+  const before = renderTranscript(items.slice(0, index), budget - room);
+  const lines = items.slice(index).map(renderItem).filter(Boolean);
+  const count = fitting(lines, room);
+  const [first = "", ...rest] = lines.slice(0, count);
+  const cut = first.length > room ? `${sliceDetached(first, room)}…` : first;
+  const after = count < lines.length ? "[… later conversation omitted …]" : "";
+  return [before, cut, ...rest, after].filter(Boolean).join("\n\n");
+}
+
 function renderItem(item: Item) {
   if (item.kind === "user") {
     return `### User\n${item.text}`;

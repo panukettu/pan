@@ -2,6 +2,7 @@ import { profileEnv } from "../../core/config.ts";
 import type {
   Driver,
   Item,
+  NativeSearch,
   NativeSession,
   Profile,
   UsageReport,
@@ -16,6 +17,7 @@ import type { ThreadDeleteResponse } from "./protocol/v2/ThreadDeleteResponse.ts
 import type { ThreadListResponse } from "./protocol/v2/ThreadListResponse.ts";
 import type { ThreadReadResponse } from "./protocol/v2/ThreadReadResponse.ts";
 import type { ThreadSourceKind } from "./protocol/v2/ThreadSourceKind.ts";
+import { searchStoredThreads } from "./search.ts";
 import { CodexSession } from "./session.ts";
 import { codexHome, listStoredThreads } from "./store.ts";
 
@@ -217,6 +219,10 @@ class CodexHosts {
     return readThread(this.hostFor(owner), nativeId);
   }
 
+  search(search: NativeSearch) {
+    return [...this.homes.keys()].flatMap((home) => searchStoredThreads(home, search));
+  }
+
   async dispose() {
     await Promise.all([...this.hosts.values()].map(async (h) => h.dispose()));
   }
@@ -229,6 +235,7 @@ export function codexDriver(options: CodexDriverOptions = {}): ProfileDriver {
     provider: "codex",
     list: async () => hosts.list(),
     history: async (nativeId, _cwd, profile) => hosts.history(nativeId, profile),
+    search: async (search) => Promise.resolve(hosts.search(search)),
     open: async (opts, sink) => {
       const session = new CodexSession(hosts.hostFor(opts.profile, Boolean(opts.appMcp)), sink);
       await session.open(opts);
