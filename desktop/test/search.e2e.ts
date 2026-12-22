@@ -289,6 +289,71 @@ test("typing while a search runs searches again only for the latest text", async
   }, drivers);
 }, 20000);
 
+test("hits that differ only in case, or hold one another, open their own messages", async () => {
+  const { world, drivers } = fakeDrivers();
+  const at = Date.now() - 600_000;
+  save(world, "agy:g1", { title: "Case", updatedAt: at + 10 }, [
+    message("m1", "assistant", "The Kettle Flag is set.", at),
+    ...chapters(30, at),
+    message("m2", "assistant", "The kettle flag is set.", at),
+  ]);
+  save(world, "agy:g2", { title: "Substring", updatedAt: at }, [
+    message("m3", "assistant", "Check the kettle flag first.", at),
+    ...chapters(30, at),
+    message("m4", "assistant", "the kettle flag", at),
+  ]);
+  await withDesk(async (page) => {
+    await openHit(page, "kettle flag", 1);
+    await page.getByRole("heading", { name: "Case" }).waitFor();
+    await page.getByText("1/2", { exact: true }).waitFor();
+    await openHit(page, "kettle flag", 3);
+    await page.getByRole("heading", { name: "Substring" }).waitFor();
+    await page.getByText("1/2", { exact: true }).waitFor();
+    await openHit(page, "kettle flag", 2);
+    await page.getByText("2/2", { exact: true }).waitFor();
+  }, drivers);
+}, 20000);
+
+test("text typed while a search ran is not searched once the query is cleared or search closes", async () => {
+  const { world, drivers } = fakeDrivers();
+  const at = Date.now() - 600_000;
+  save(world, "claude:c1", { title: "Login fix", updatedAt: at }, [
+    message("u", "user", "Why does the Kettle Flag break login?", at),
+  ]);
+  const asked: string[] = [];
+  let release = () => {};
+  const scan = drivers.claude.search;
+  drivers.claude.search = async (wanted) => {
+    asked.push(wanted.text);
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return scan(wanted);
+  };
+  await withDesk(async (page) => {
+    await page.keyboard.press("Alt+Meta+KeyF");
+    const search = page.getByRole("combobox", { name: "search transcripts" });
+    await search.pressSequentially("ke");
+    await until(() => asked.length === 1);
+    await search.pressSequentially("ttle");
+    await Bun.sleep(400);
+    await search.fill("k");
+    release();
+    await Bun.sleep(400);
+    expect(asked).toEqual(["ke"]);
+
+    await search.fill("kettle");
+    await until(() => asked.length === 2);
+    await search.pressSequentially(" flag");
+    await Bun.sleep(400);
+    await search.press("Escape");
+    await search.waitFor({ state: "detached" });
+    release();
+    await Bun.sleep(400);
+    expect(asked).toEqual(["ke", "kettle"]);
+  }, drivers);
+}, 20000);
+
 async function inView(page: Page, text: string, timeout = 4000) {
   await page.waitForFunction(
     (wanted) => {

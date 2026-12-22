@@ -286,3 +286,144 @@ test("typing while a search runs searches again only for the latest text", async
   await Bun.sleep(300);
   expect(asked).toEqual(["ke", "kettle"]);
 });
+
+/** Untimed replies that a case-blind search can't tell apart: another case, and one holding the other. */
+const LOOKALIKES: Seed[] = [
+  {
+    provider: "agy",
+    session: { title: "Case", updatedAt: 9000 },
+    items: [
+      { id: "m1", at: 1000, kind: "assistant", text: "The Kettle Flag is set." },
+      ...filler(),
+      { id: "m2", at: 1000, kind: "assistant", text: "The kettle flag is set." },
+    ],
+  },
+  {
+    provider: "agy",
+    session: { title: "Substring", updatedAt: 8000 },
+    items: [
+      { id: "m3", at: 1000, kind: "assistant", text: "Check the kettle flag first." },
+      ...filler(),
+      { id: "m4", at: 1000, kind: "assistant", text: "the kettle flag" },
+    ],
+  },
+];
+
+async function pickHit(r: Rig, query: string, index: number) {
+  const keys = r.t.mockInput;
+  keys.pressKey("S");
+  await shown(r, (f) => f.includes("search ›"));
+  await keys.typeText(query);
+  await shown(r, (f) => /search ›.* 1\/\d+ /u.test(f));
+  for (let i = 0; i < index; i++) keys.pressArrow("down");
+  await shown(r, (f) => rowWith(f, "search ›").includes(` ${index + 1}/`));
+  keys.pressEnter();
+}
+
+test("hits that differ only in case, or hold one another, open their own messages", async () => {
+  const r = await rig(LOOKALIKES, "filler reply 59");
+  await pickHit(r, "kettle flag", 1);
+  const lower = await shown(
+    r,
+    (f) => f.includes("find ›") && f.includes("The kettle flag is set."),
+  );
+  expect(rowWith(lower, "find ›")).toContain("1/2");
+  r.t.mockInput.pressEscape();
+  await shown(r, (f) => !f.includes("find ›"));
+  await pickHit(r, "kettle flag", 3);
+  const inner = await shown(r, (f) => f.includes("find ›") && f.includes("Substring"));
+  expect(rowWith(inner, "find ›")).toContain("1/2");
+});
+
+/** Holds each search until released; `fail` makes the held one reject. */
+function gate(r: Rig) {
+  const asked: string[] = [];
+  const held = { release: () => {}, fail: false };
+  const scan = r.pan.searchTranscripts.bind(r.pan);
+  spyOn(r.pan, "searchTranscripts").mockImplementation(async (query) => {
+    asked.push(query.query);
+    await new Promise<void>((resolve) => {
+      held.release = resolve;
+    });
+    if (held.fail) {
+      held.fail = false;
+      throw new Error("search went away");
+    }
+    return scan(query);
+  });
+  return { asked, held };
+}
+
+test("closing search drops the text typed while a search ran", async () => {
+  const r = await rig();
+  const { asked, held } = gate(r);
+  const keys = r.t.mockInput;
+  keys.pressKey("S");
+  await shown(r, (f) => f.includes("search ›"));
+  await keys.typeText("ke");
+  await shown(r, () => asked.length === 1);
+  await keys.typeText("ttle");
+  await Bun.sleep(300);
+  keys.pressEscape();
+  await shown(r, (f) => !f.includes("search ›"));
+  held.release();
+  await Bun.sleep(300);
+  expect(asked).toEqual(["ke"]);
+});
+
+test("a search that fails still searches the text typed meanwhile", async () => {
+  const r = await rig();
+  const { asked, held } = gate(r);
+  const keys = r.t.mockInput;
+  keys.pressKey("S");
+  await shown(r, (f) => f.includes("search ›"));
+  await keys.typeText("ke");
+  await shown(r, () => asked.length === 1);
+  await keys.typeText("ttle");
+  await Bun.sleep(300);
+  held.fail = true;
+  held.release();
+  await shown(r, () => asked.length === 2);
+  held.release();
+  const listed = await shown(r, (f) => f.includes("1/3"));
+  expect(listed).not.toContain("search went away");
+  expect(asked).toEqual(["ke", "kettle"]);
+});
+
+test("moving the selection while a hit's session is being listed keeps it and opens no find", async () => {
+  const r = await rig([LOGIN_FIX, ...newerSessions()], "newer session 299");
+  const all = await r.pan.sessions({ limit: 1000 });
+  const login = all.find((s) => s.title === "Login fix")!.id;
+  let release = () => {};
+  const list = r.pan.sessions.bind(r.pan);
+  spyOn(r.pan, "sessions").mockImplementation(async (query) => {
+    if (query?.keep === login) {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    }
+    return list(query);
+  });
+  await pickHit(r, "kettle flag", 0);
+  await Bun.sleep(200);
+  r.t.mockInput.pressKey("j");
+  await shown(r, (f) => rowWith(f, "│▌").includes("newer 298"));
+  release();
+  await Bun.sleep(400);
+  const frame = await shown(r, (f) => rowWith(f, "│▌").includes("newer 298"));
+  expect(frame).not.toContain("find ›");
+});
+
+test("a hit whose session fails to load opens no find", async () => {
+  const r = await rig();
+  const all = await r.pan.sessions();
+  const login = all.find((s) => s.title === "Login fix")!.id;
+  const detail = r.pan.detail.bind(r.pan);
+  spyOn(r.pan, "detail").mockImplementation(async (id, owner) => {
+    if (id === login) throw new Error("history unreadable");
+    return detail(id, owner);
+  });
+  await pickHit(r, "kettle flag", 1);
+  const frame = await shown(r, (f) => f.includes("history unreadable"));
+  expect(frame).not.toContain("find ›");
+});

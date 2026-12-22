@@ -66,14 +66,24 @@ function nearest(items: Item[], at: number) {
 
 export type HitPlace = Pick<TranscriptHit, "kind" | "at" | "excerpt" | "start" | "end">;
 
+/** The messages of `hit`'s kind, those whose own excerpt is the hit's to the letter first, then any holding it. */
+function candidates(items: Item[], hit: HitPlace) {
+  const same = items.filter((item) => item.kind === hit.kind);
+  const pattern = searchPattern(hit.excerpt.slice(hit.start, hit.end));
+  const exact = same.filter(
+    (item) => isMessage(item) && excerptOf(item.text, pattern)?.excerpt === hit.excerpt,
+  );
+  return exact.length > 0 ? exact : messagesWith(same, hit.excerpt);
+}
+
 /**
- * The id of the message a hit came from in `items`: the one of its kind holding its excerpt, nearest its time; a
- * transcript that words it differently falls back to a message with the matched text. Hits alike in all of that come
- * from such messages in order: `nth` is how many alike hits come before this one. Null when none has it.
+ * The id of the message a hit came from in `items`: the one of its kind whose excerpt is the hit's, else that holds
+ * it, nearest its time; a transcript that words it differently falls back to a message with the matched text. Hits
+ * alike in all of that come from such messages in order: `nth` is how many alike hits come before this one. Null
+ * when none has it.
  */
 export function locateHit(items: Item[], hit: HitPlace, nth = 0): string | null {
-  const same = items.filter((item) => item.kind === hit.kind);
-  const exact = messagesWith(same, hit.excerpt);
+  const exact = candidates(items, hit);
   const found =
     exact.length > 0 ? exact : messagesWith(items, hit.excerpt.slice(hit.start, hit.end));
   const near = nearest(found, hit.at);

@@ -18,6 +18,15 @@ async function transcriptHits(client: PanApi, query: string) {
   return query.trim().length < MIN_QUERY ? [] : client.searchTranscripts({ query });
 }
 
+/** A search's hits, or what it failed with, so the failure of text typed over can be passed by. */
+async function attempt(client: PanApi, query: string): Promise<TranscriptHit[] | Error> {
+  try {
+    return await transcriptHits(client, query);
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+}
+
 /** A picked hit and how many hits alike in session, speaker, time and excerpt come before it. */
 export interface Picked {
   hit: TranscriptHit;
@@ -55,6 +64,7 @@ export class TranscriptSearch {
   /** the text last typed */
   private wanted = "";
   private running = false;
+  private closed = false;
 
   /**
    * One search at a time: text typed meanwhile is searched once it ends, and only the latest. False when this call
@@ -74,14 +84,25 @@ export class TranscriptSearch {
     return true;
   }
 
-  private async settle(client: PanApi) {
+  private async settle(client: PanApi): Promise<void> {
     const asked = this.wanted;
-    const hits = await transcriptHits(client, asked);
-    if (asked === this.wanted) {
-      this.show(hits);
-    } else {
-      await this.settle(client);
+    const hits = await attempt(client, asked);
+    if (this.closed) {
+      return undefined;
     }
+    if (asked !== this.wanted) {
+      return this.settle(client);
+    }
+    if (hits instanceof Error) {
+      throw hits;
+    }
+    this.show(hits);
+    return undefined;
+  }
+
+  /** Text typed while a search ran is not searched once it ends. */
+  close() {
+    this.closed = true;
   }
 
   private show(hits: TranscriptHit[]) {

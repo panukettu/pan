@@ -277,6 +277,12 @@ export interface SideSlot {
   rows: number;
 }
 
+/** A hit being opened: which pick it was, and the session selected when its session was listed or revealed. */
+interface Opening {
+  seq: number;
+  from: string | null;
+}
+
 interface PendingMove {
   id: string;
   timer: ReturnType<typeof setTimeout>;
@@ -680,6 +686,8 @@ export class TuiApp {
   private hitsTimer: ReturnType<typeof setTimeout> | undefined;
   /** the search hit whose message find is opened at */
   private found: Picked | null = null;
+  /** hits picked so far, so a pending one knows when a newer one replaced it */
+  private openings = 0;
   private lastMoveAt = 0;
   private pendingMove: PendingMove | null = null;
   /** counts animation frames while a session runs a turn */
@@ -2409,12 +2417,31 @@ export class TuiApp {
     setSessions(this.state, sessions);
   }
 
-  /** The hit's session, its transcript in find at the message the hit came from. */
+  /**
+   * The hit's session, its transcript in find at the message the hit came from; dropped when the user picks
+   * another session or hit meanwhile, or the transcript doesn't load.
+   */
   private async openHit(picked: Picked) {
-    const { hit } = picked;
     this.setFocus(this.state.focus);
-    await this.listSession(hit.sessionId);
-    await this.reveal(hit.sessionId);
+    this.openings += 1;
+    if (await this.revealHit(picked.hit.sessionId, this.openings)) {
+      this.findAt(picked);
+    }
+  }
+
+  /** Whether the hit's session is shown, loaded, with no other session or hit picked meanwhile. */
+  private async revealHit(id: string, seq: number) {
+    const from = this.state.selected;
+    await this.listSession(id);
+    if (!this.stillOpening({ seq, from })) {
+      return false;
+    }
+    await this.reveal(id);
+    return this.stillOpening({ seq, from: id }) && this.transcriptLoaded();
+  }
+
+  private findAt(picked: Picked) {
+    const { hit } = picked;
     this.openSearch("find", hit.excerpt.slice(hit.start, hit.end));
     const { search } = this.state;
     if (search?.mode === "find") {
@@ -2422,6 +2449,10 @@ export class TuiApp {
       this.seekFound(search);
       this.showMatch(search);
     }
+  }
+
+  private stillOpening({ seq, from }: Opening) {
+    return seq === this.openings && this.state.selected === from;
   }
 
   /** Find stays at the hit's message, however the transcript is redrawn, until the user steps or types. */
@@ -2490,7 +2521,9 @@ export class TuiApp {
     if (search) {
       clearTimeout(this.hitsTimer);
       this.found = null;
-      if (search.mode !== "search") {
+      if (search.mode === "search") {
+        search.close();
+      } else {
         search.close(this.w.log, this.w.scroll);
       }
       this.state.search = null;

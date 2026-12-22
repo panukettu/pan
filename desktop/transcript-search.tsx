@@ -23,7 +23,7 @@ async function search(desk: Workspace, query: string): Promise<Found> {
   }
 }
 
-/** The text the user last settled on, and whether a search is under way. */
+/** The text the user last settled on ("" once it changes or search closes), and whether a search is under way. */
 interface Scan {
   wanted: string;
   running: boolean;
@@ -31,7 +31,7 @@ interface Scan {
 
 /** One search at a time: text typed meanwhile is searched once it ends, and only the latest. */
 async function settle(desk: Workspace, scan: Scan, show: (found: Found) => void) {
-  if (scan.running) {
+  if (scan.running || !scan.wanted) {
     return;
   }
   scan.running = true;
@@ -53,11 +53,15 @@ function useHits(desk: Workspace, query: string) {
     if (query.length < MIN_QUERY) {
       return undefined;
     }
+    const { current } = scan;
     const timer = setTimeout(() => {
-      scan.current.wanted = query;
-      void settle(desk, scan.current, setFound);
+      current.wanted = query;
+      void settle(desk, current, setFound);
     }, DELAY_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      current.wanted = "";
+    };
   }, [desk, query]);
   return query.length < MIN_QUERY ? { query, hits: [], error: "" } : found;
 }
