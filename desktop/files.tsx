@@ -260,8 +260,18 @@ function inReview(target: BranchTarget, review?: BranchReview | null) {
   return listed?.some((row) => ("id" in row ? row.id : row.path) === target.path) ?? false;
 }
 
-/** Whether what the preview shows is still listed: a refresh may have dropped it. */
-function listed(target: Target, { changes, review }: TreeProps) {
+function tabOf({ kind }: Target): Tab {
+  if (kind === "file") {
+    return "files";
+  }
+  return kind === "commit" || kind === "branch" ? "branch" : "changes";
+}
+
+/** Whether the shown tab still lists what the preview shows: a refresh or a removed worktree may drop it. */
+function listed(target: Target, { tab, changes, review }: TreeProps) {
+  if (tabOf(target) !== tab) {
+    return false;
+  }
   if (target.kind === "commit" || target.kind === "branch") {
     return inReview(target, review);
   }
@@ -307,6 +317,18 @@ interface Reads {
   errors: Record<Tab, string>;
   /** until the branch is read: it decides the first tab */
   loading: boolean;
+  /** false once the worktree is removed, remembered while a review fails to read */
+  checkedOut: boolean;
+}
+
+/** The last review's answer stands while a refresh fails: a removed worktree stays removed. */
+function useCheckedOut(review?: BranchReview | null) {
+  const [known, setKnown] = useState(true);
+  const now = review === undefined ? known : review?.checkedOut !== false;
+  if (now !== known) {
+    setKnown(now);
+  }
+  return now;
 }
 
 function useReads(root: Root): Reads {
@@ -318,13 +340,14 @@ function useReads(root: Root): Reads {
     review: branch.data,
     errors: { files: "", changes: changes.error, branch: branch.error },
     loading: branch.data === undefined && !branch.error,
+    checkedOut: useCheckedOut(branch.data),
   };
 }
 
 /** Tabs with something to show; a removed worktree leaves only its branch. */
-function available({ changes, review, errors }: Reads): Record<Tab, boolean> {
+function available({ changes, review, errors, checkedOut }: Reads): Record<Tab, boolean> {
   return {
-    files: review?.checkedOut !== false,
+    files: checkedOut,
     changes: Boolean(changes || errors.changes),
     branch: Boolean(review || errors.branch),
   };
@@ -337,6 +360,16 @@ function shownTab(picked: Tab | null, reads: Reads): Tab {
     return picked;
   }
   return tabs.files ? "files" : "branch";
+}
+
+/** Without a pick, the tab shown last stays while it can: a failed refresh keeps Branch. */
+function useShownTab(picked: Tab | null, reads: Reads) {
+  const [last, setLast] = useState<Tab | null>(null);
+  const shown = shownTab(picked ?? last, reads);
+  if (shown !== last) {
+    setLast(shown);
+  }
+  return shown;
 }
 
 interface TabProps {
@@ -387,7 +420,7 @@ function useBrowsing() {
 function BrowserPanel(root: Root) {
   const { picked, pick, ...browsing } = useBrowsing();
   const reads = useReads(root);
-  const shown = shownTab(picked, reads);
+  const shown = useShownTab(picked, reads);
   return (
     <>
       <TabBar {...reads} shown={shown} pick={pick} />

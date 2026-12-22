@@ -112,6 +112,18 @@ async function shown({ t }: Rig, text: string) {
   throw new Error(`Missing ${text}\n${frame}`);
 }
 
+async function hidden({ t }: Rig, text: string) {
+  const deadline = Date.now() + 1800;
+  let frame = "";
+  do {
+    await Bun.sleep(55);
+    await t.renderOnce();
+    frame = t.captureCharFrame();
+    if (!frame.includes(text)) return;
+  } while (Date.now() < deadline);
+  throw new Error(`Still shows ${text}\n${frame}`);
+}
+
 function colored({ t }: Rig, text: string, tone: Tone) {
   const spans = t.captureSpans().lines.flatMap((line) => line.spans);
   expect(spans.some((span) => span.text.includes(text) && span.fg.equals(tone.color))).toBe(true);
@@ -224,4 +236,59 @@ test("Files opened on a category reads no branch", async () => {
   keys.pressKey("x", { ctrl: true });
   await shown(r, "Changes");
   for (const [id] of reads.mock.calls) expect(id).not.toStartWith("category:");
+});
+
+test("a failing status read stays on Changes: Files, Branch and previews still read, also for a removed worktree", async () => {
+  const r = await rig();
+  const keys = r.t.mockInput;
+  spyOn(r.pan, "fileChanges").mockRejectedValue(new Error("status broke"));
+  keys.pressKey("x", { ctrl: true });
+  expect(await shown(r, "draft.txt")).not.toContain("status broke");
+  keys.pressKey("r");
+  await shown(r, "draft.txt");
+  keys.pressTab();
+  await shown(r, "status broke");
+  keys.pressTab();
+  await shown(r, "commits · 2");
+  keys.pressEnter();
+  await shown(r, "+fresh");
+  keys.pressEscape();
+  await shown(r, "commits · 2");
+  keys.pressEscape();
+  await hidden(r, "commits · 2");
+
+  rmSync(path.join(r.cwd, "draft.txt"));
+  await r.pan.settings({ worktreeCleanup: "delete" });
+  await r.pan.release(r.id);
+  keys.pressKey("x", { ctrl: true });
+  expect(await shown(r, "commits · 2")).not.toContain("status broke");
+  keys.pressEnter();
+  await shown(r, "+fresh");
+});
+
+test("keys wait for the opening reads, which keep Branch, while close still works", async () => {
+  const r = await rig();
+  const keys = r.t.mockInput;
+  const review = await r.pan.branchReview(r.id);
+  const reads = spyOn(r.pan, "branchReview");
+  let release = () => {};
+  reads.mockReturnValue(
+    new Promise((resolve) => {
+      release = () => resolve(review);
+    }),
+  );
+  keys.pressKey("x", { ctrl: true });
+  await shown(r, "loading…");
+  keys.pressEscape();
+  await hidden(r, "loading…");
+  keys.pressKey("x", { ctrl: true });
+  await shown(r, "loading…");
+  keys.pressTab();
+  release();
+  const opened = await shown(r, "draft.txt");
+  expect(opened).toContain("Branch · 3");
+  expect(opened).not.toContain("untracked · 1");
+  keys.pressTab();
+  keys.pressTab();
+  await shown(r, "commits · 2");
 });

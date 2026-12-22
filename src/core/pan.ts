@@ -2074,9 +2074,7 @@ export class Pan implements PanClient {
       return undefined;
     }
     const updated = await this.withCheckout(async () => restoreWorktree(tree, this.config.home));
-    if (updated.baseCommit !== tree.baseCommit) {
-      this.store.updateWorktreeBase(tree.repo, tree.branch, updated.baseCommit);
-    }
+    this.store.updateWorktreeBase(tree.repo, tree.branch, updated.baseCommit);
     return updated;
   }
 

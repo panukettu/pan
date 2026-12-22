@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { Pan } from "../src/core/pan.ts";
@@ -140,6 +140,36 @@ test("a recreated branch drops the review kept from the deleted one", async () =
   await pan.send({ ids: [id], text: "again" });
   expect(await pan.branchReview(id)).toMatchObject({ checkedOut: true, commits: [], files: [] });
   await pan.release(id);
+
+  expect(await pan.branchReview(id)).toBeNull();
+});
+
+async function failingCheckouts(repo: string) {
+  const hooks = `${repo}-hooks`;
+  await Bun.write(path.join(hooks, "post-checkout"), "#!/bin/sh\nexit 1\n");
+  chmodSync(path.join(hooks, "post-checkout"), 0o755);
+  git(repo, "config", "core.hooksPath", hooks);
+}
+
+test("recreating a branch at its own starting commit drops the kept review; a failed recreation keeps it", async () => {
+  const repo = await repository();
+  const baseCommit = git(repo, "rev-parse", "HEAD");
+  const { id, cwd } = await worker(repo);
+  const { branch = "" } = (await pan.branchReview(id)) ?? {};
+  git(repo, "merge", "-q", "--no-ff", "-m", "merge worker", branch);
+  await pan.release(id);
+  git(repo, "reset", "-q", "--hard", baseCommit);
+
+  await failingCheckouts(repo);
+  await expect(pan.send({ ids: [id], text: "again" })).rejects.toThrow();
+  expect(await pan.branchReview(id)).toMatchObject({ checkedOut: false, ...reviewed });
+
+  git(repo, "config", "--unset", "core.hooksPath");
+  await pan.send({ ids: [id], text: "again" });
+  expect(await pan.branchReview(id)).toMatchObject({ baseCommit, checkedOut: true, commits: [] });
+  await pan.interrupt(id);
+  git(repo, "worktree", "remove", "--force", cwd);
+  git(repo, "branch", "-D", branch);
 
   expect(await pan.branchReview(id)).toBeNull();
 });

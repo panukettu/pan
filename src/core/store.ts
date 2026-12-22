@@ -445,7 +445,7 @@ export class Store {
     return this.db.query<WorktreeRow, []>("select * from worktrees").all().map(toWorktree);
   }
 
-  /** A recreated branch starts over: the tip kept from the deleted one no longer applies. */
+  /** A restored branch is live again: the tip kept from a deleted one no longer applies, even at the same base. */
   updateWorktreeBase(repo: string, branch: string, baseCommit: string) {
     this.db
       .query(

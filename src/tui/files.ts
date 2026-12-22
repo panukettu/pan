@@ -133,8 +133,26 @@ function branchList(panel: FilesPanel): FilesPanel {
   return withRows(panel, branchRows(branch), "no commits");
 }
 
-function changesList(panel: FilesPanel, changes: FileChange[] | null) {
-  const counted = { ...panel, changes: changes?.length ?? null };
+/** The folder's Git changes; the error reading them, as text, so it shows on Changes alone. */
+type ChangesState = FileChange[] | string | null;
+
+async function readChanges(client: PanClient, cwd: string): Promise<ChangesState> {
+  try {
+    return await client.fileChanges(cwd);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+function changeCount(changes: ChangesState) {
+  return Array.isArray(changes) ? changes.length : null;
+}
+
+function changesList(panel: FilesPanel, changes: ChangesState) {
+  const counted = { ...panel, changes: changeCount(changes) };
+  if (typeof changes === "string") {
+    return withRows(counted, [], changes);
+  }
   return withRows(counted, changeRows(changes ?? []), changes ? "no changes" : "not a git repo");
 }
 
@@ -147,16 +165,16 @@ async function readList(client: PanClient, panel: FilesPanel) {
     const entries = await client.listFolder({ cwd, path: folder });
     return withRows(panel, folderRows(entries, folder), "empty folder");
   }
-  return changesList(panel, await client.fileChanges(cwd));
+  return changesList(panel, await readChanges(client, cwd));
 }
 
 /** Both totals, then the shown tab's rows from the same reads; a removed worktree leaves only Branch. */
 async function readCounts(client: PanClient, panel: FilesPanel): Promise<FilesPanel> {
   const [changes, branch] = await Promise.all([
-    client.fileChanges(panel.cwd),
+    readChanges(client, panel.cwd),
     readReview(client, panel.session),
   ]);
-  const counted = { ...panel, branch, changes: changes?.length ?? null };
+  const counted = { ...panel, branch, changes: changeCount(changes) };
   const tabs = tabsOf(counted);
   const tab = tabs.includes(panel.tab) ? panel.tab : (tabs[0] ?? "files");
   const shown = tab === panel.tab ? counted : { ...browse(counted, ""), tab };
@@ -285,7 +303,7 @@ export function filesKey(panel: FilesPanel, key: string, size: FilesSize): Files
   if (key === "q") {
     return null;
   }
-  if (panel.loading === "opening") {
+  if (panel.loading === "opening" || panel.loading === "counts") {
     return panel;
   }
   return navigate(panel, key, size);

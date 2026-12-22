@@ -41,7 +41,7 @@ async function worker(pan: Pan) {
   await commit(cwd, "src/new.txt", "fresh\n", "add new");
   await Bun.write(cwd + "/draft.txt", "untracked\n");
   await commit(repo, "base.txt", "moved\n", "base moves");
-  return { id, cwd, base: git(repo, "rev-parse", "--short=7", "HEAD~1") };
+  return { id, cwd, repo, base: git(repo, "rev-parse", "--short=7", "HEAD~1") };
 }
 
 async function openFiles(page: Page) {
@@ -117,5 +117,31 @@ test("a rewritten branch drops its stale preview, and a failed review shows on i
     await files.getByLabel("untracked draft.txt").waitFor();
     await files.getByRole("button", { name: "branch", exact: true }).click();
     await files.getByText(/shares no history/).waitFor();
+  });
+}, 15000);
+
+test("a worktree removed under a file preview moves to Branch without the stale preview, and a failed refresh stays there", async () => {
+  await withDesk(async (page, pan) => {
+    const { id, cwd, repo } = await worker(pan);
+    await page.getByRole("navigation").getByText("title codex").click();
+    const files = await openFiles(page);
+    await files.getByText("a.txt", { exact: true }).click();
+    await files.locator(".file-preview").waitFor();
+
+    await rm(cwd + "/draft.txt");
+    await pan.settings({ worktreeCleanup: "delete" });
+    await pan.release(id);
+    await files.getByLabel("refresh files").click();
+    await files.getByLabel("commit edit a").waitFor();
+    expect(await files.locator(".file-preview").count()).toBe(0);
+    expect(await files.getByText(/ENOENT/).count()).toBe(0);
+
+    const { branch = "" } = (await pan.branchReview(id)) ?? {};
+    const empty = git(repo, "hash-object", "-t", "tree", "-w", "/dev/null");
+    git(repo, "update-ref", `refs/heads/${branch}`, git(repo, "commit-tree", empty, "-m", "lone"));
+    await files.getByLabel("refresh files").click();
+    await files.getByText(/shares no history/).waitFor();
+    expect(await files.getByRole("button", { name: /^(files|changes)/ }).count()).toBe(0);
+    expect(await files.getByText(/ENOENT/).count()).toBe(0);
   });
 }, 15000);
