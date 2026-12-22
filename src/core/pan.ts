@@ -814,7 +814,8 @@ export class Pan implements PanClient {
 
   async sessions(query: SessionQuery = {}) {
     const all = await this.allSessionInfos(query.provider);
-    return all.filter((s) => matches(s, query)).slice(0, query.limit ?? DEFAULT_LIMIT);
+    const limit = query.limit ?? DEFAULT_LIMIT;
+    return all.filter((s) => matches(s, query)).filter((s, i) => i < limit || s.id === query.keep);
   }
 
   async searchTranscripts(query: TranscriptQuery) {

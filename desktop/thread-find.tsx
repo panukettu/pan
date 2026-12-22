@@ -72,13 +72,30 @@ interface FindProps {
   row: string | null;
 }
 
-/** The first match inside the message a search hit came from, which is shown even when it has none; else the latest. */
-function startIndex(root: Element, hits: Range[], row: string | null) {
-  const message = row ? root.querySelector(`[data-item="${CSS.escape(row)}"]`) : null;
-  const at = message ? hits.findIndex((hit) => message.contains(hit.startContainer)) : -1;
-  if (message && at === -1) {
-    message.scrollIntoView({ block: "center" });
+function messageOf(root: Element, row: string | null) {
+  return row ? root.querySelector(`[data-item="${CSS.escape(row)}"]`) : null;
+}
+
+/**
+ * The matches with the message a search hit came from among them: where its formatting hides the text, its first
+ * block stands for the match.
+ */
+function withMessage(root: Element, hits: Range[], row: string | null) {
+  const message = messageOf(root, row);
+  const block = message?.querySelector("[data-find]");
+  if (!message || !block || hits.some((hit) => message.contains(hit.startContainer))) {
+    return hits;
   }
+  const whole = new Range();
+  whole.selectNodeContents(block);
+  const before = hits.filter((hit) => hit.compareBoundaryPoints(Range.START_TO_START, whole) < 0);
+  return hits.toSpliced(before.length, 0, whole);
+}
+
+/** The first match inside the message a search hit came from, else the latest. */
+function startIndex(root: Element, hits: Range[], row: string | null) {
+  const message = messageOf(root, row);
+  const at = message ? hits.findIndex((hit) => message.contains(hit.startContainer)) : -1;
   return at === -1 ? hits.length - 1 : at;
 }
 
@@ -124,7 +141,7 @@ function useMatches(
       return undefined;
     }
     const refresh = (reset: boolean) => {
-      const hits = matches(root, query);
+      const hits = withMessage(root, matches(root, query), row);
       setFound({ query, hits });
       const start = reset ? startIndex(root, hits, row) : hits.length - 1;
       setIndex((previous) =>

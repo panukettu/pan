@@ -289,6 +289,8 @@ const NO_SLOT: SideSlot = { width: 0, rows: 0 };
 const REDRAW_MS = 40;
 const MOVE_REPEAT_MS = 45;
 const MOVE_COALESCE_MS = 60;
+/** the newest sessions the list holds */
+const LISTED = 300;
 /** typing settles before every transcript is searched */
 const HITS_DELAY_MS = 150;
 /** the transcript's left margin and scrollbar */
@@ -677,7 +679,7 @@ export class TuiApp {
   private readonly state: TuiState;
   private redrawTimer: ReturnType<typeof setTimeout> | null = null;
   private hitsTimer: ReturnType<typeof setTimeout> | undefined;
-  /** the search hit the transcript opens at once it has loaded */
+  /** the search hit whose message find is opened at */
   private found: TranscriptHit | null = null;
   private lastMoveAt = 0;
   private pendingMove: PendingMove | null = null;
@@ -789,7 +791,7 @@ export class TuiApp {
   }
 
   private listen() {
-    this.w.search.input.on(InputRenderableEvents.INPUT, () => this.updateSearch());
+    this.w.search.input.on(InputRenderableEvents.INPUT, () => this.editSearch());
     this.unsubscribe = this.client.subscribe((event) => this.onEvent(event));
     this.renderer.keyInput.on("keypress", (key: KeyEvent) => this.guard(this.onKey(key)));
     this.renderer.on(CliRenderEvents.RESIZE, () => this.redraw());
@@ -1002,7 +1004,7 @@ export class TuiApp {
     this.refreshes += 1;
     const run = this.refreshes;
     await this.refreshMeta();
-    const sessions = await this.client.sessions({ limit: 300 });
+    const sessions = await this.newest(this.state.selected);
     if (run !== this.refreshes) {
       return;
     }
@@ -2366,6 +2368,12 @@ export class TuiApp {
     input.focus();
   }
 
+  /** Typing lets go of the message a search hit opened find at. */
+  private editSearch() {
+    this.found = null;
+    this.updateSearch();
+  }
+
   private updateSearch() {
     const { search } = this.state;
     if (search?.mode === "search") {
@@ -2388,9 +2396,25 @@ export class TuiApp {
     }
   }
 
+  /** The newest sessions, and `keep` with them however old it is. */
+  private async newest(keep: string | null) {
+    return this.client.sessions({ limit: LISTED, ...(keep ? { keep } : {}) });
+  }
+
+  /** Lists a session older than the listed ones; a refresh under way asked without it, so its list is dropped. */
+  private async listSession(id: string) {
+    if (this.state.sessions.some((s) => s.id === id)) {
+      return;
+    }
+    const sessions = await this.newest(id);
+    this.refreshes += 1;
+    setSessions(this.state, sessions);
+  }
+
   /** The hit's session, its transcript in find at the message the hit came from. */
   private async openHit(hit: TranscriptHit) {
     this.setFocus(this.state.focus);
+    await this.listSession(hit.sessionId);
     await this.reveal(hit.sessionId);
     this.openSearch("find", hit.excerpt.slice(hit.start, hit.end));
     const { search } = this.state;
@@ -2401,13 +2425,13 @@ export class TuiApp {
     }
   }
 
+  /** Find stays at the hit's message, however the transcript is redrawn, until the user steps or types. */
   private seekFound(search: Search) {
     const hit = this.found;
-    if (!hit || !this.transcriptLoaded()) {
-      return;
-    }
-    this.found = null;
-    const span = hitSpan(this.state, this.renderer.width - LOG_CHROME, hit);
+    const span =
+      hit && this.transcriptLoaded()
+        ? hitSpan(this.state, this.renderer.width - LOG_CHROME, hit)
+        : null;
     if (span) {
       search.seek(span);
     }
@@ -2435,6 +2459,7 @@ export class TuiApp {
     const action = older ? () => search.step(-1) : actions[key.name];
     if (action) {
       key.preventDefault();
+      this.found = null;
       action();
       if (this.state.search) {
         this.showMatch(search);

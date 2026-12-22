@@ -267,6 +267,8 @@ export interface Input {
 
 export interface SessionQuery {
   limit?: number;
+  /** a session listed even when it is older than the newest `limit` */
+  keep?: string;
   provider?: ProviderId;
   cwd?: string;
   search?: string;

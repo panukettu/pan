@@ -191,13 +191,30 @@ export class Search {
     }
   }
 
-  /** Moves to the first match inside `span` of the transcript's text. */
+  /**
+   * Moves to the first match inside the message at `span` of the transcript's text. Where its formatting hides the
+   * text, the message's first line stands for the match.
+   */
   seek(span: Span) {
-    const index = this.hits.findIndex((hit) => hit.offset >= span.from && hit.offset < span.to);
-    if (index !== -1) {
+    let index = this.hits.findIndex((hit) => hit.offset >= span.from && hit.offset < span.to);
+    if (index === -1) {
+      index = this.hits.filter((hit) => hit.offset < span.from).length;
+      this.hits.splice(index, 0, this.firstLine(span));
+    }
+    if (index !== this.at) {
       this.centered = null;
       this.at = index;
     }
+  }
+
+  private firstLine({ from, to }: Span): Match {
+    const message = this.content.chunks
+      .map((part) => part.text)
+      .join("")
+      .slice(from, to);
+    const lead = message.length - message.trimStart().length;
+    const [line = ""] = message.slice(lead).split("\n");
+    return { offset: from + lead, length: line.trimEnd().length };
   }
 
   get counter() {

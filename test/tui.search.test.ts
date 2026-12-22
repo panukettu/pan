@@ -5,7 +5,7 @@ import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testin
 
 import { TuiApp } from "../src/tui/app.ts";
 import type { Item } from "../src/types.ts";
-import { fakePan, tempHome } from "./tui-harness.ts";
+import { fakePan, type Seed, tempHome } from "./tui-harness.ts";
 
 interface Rig {
   home: string;
@@ -35,24 +35,45 @@ function filler(): Item[] {
   }));
 }
 
-async function rig() {
+const LOGIN_FIX: Seed = {
+  provider: "claude",
+  session: { title: "Login fix", updatedAt: 1000 },
+  items: [
+    { id: "q", at: 1000, kind: "user", text: "Why does the Kettle Flag break login?" },
+    { id: "a", at: 2000, kind: "assistant", text: "The kettle flag reads a stale cache." },
+    ...filler(),
+  ],
+};
+
+const FLAG_AUDIT: Seed = {
+  provider: "codex",
+  session: { title: "Flag audit", updatedAt: 9000 },
+  items: [{ id: "x", at: 9000, kind: "assistant", text: "KETTLE FLAG is unused elsewhere." }],
+};
+
+/** More sessions than the list holds, each newer than the seeded ones. */
+function newerSessions(): Seed[] {
+  return Array.from({ length: 300 }, (_, i) => ({
+    provider: "codex",
+    session: { title: `newer ${i}`, updatedAt: 20_000 + i },
+    items: [{ id: "n", at: 1, kind: "assistant", text: `newer session ${i}` }],
+  }));
+}
+
+/** The bold reply holds the phrase only in its Markdown source; the last one shows it as code. */
+const CACHE_NOTES: Seed = {
+  provider: "claude",
+  session: { title: "Cache notes", updatedAt: 9000 },
+  items: [
+    { id: "b", at: 1000, kind: "assistant", text: "The **kettle** flag reads a stale cache." },
+    ...filler(),
+    { id: "c", at: 5000, kind: "assistant", text: "Type `kettle** flag` to find it." },
+  ],
+};
+
+async function rig(seed: Seed[] = [LOGIN_FIX, FLAG_AUDIT], ready = "is unused elsewhere") {
   const home = tempHome("tui-search-");
-  const { pan } = fakePan(home, [
-    {
-      provider: "claude",
-      session: { title: "Login fix", updatedAt: 1000 },
-      items: [
-        { id: "q", at: 1000, kind: "user", text: "Why does the Kettle Flag break login?" },
-        { id: "a", at: 2000, kind: "assistant", text: "The kettle flag reads a stale cache." },
-        ...filler(),
-      ],
-    },
-    {
-      provider: "codex",
-      session: { title: "Flag audit", updatedAt: 9000 },
-      items: [{ id: "x", at: 9000, kind: "assistant", text: "KETTLE FLAG is unused elsewhere." }],
-    },
-  ]);
+  const { pan } = fakePan(home, seed);
   const t = await createTestRenderer({ width: 110, height: 30, exitOnCtrlC: false });
   const app = new TuiApp(
     pan,
@@ -76,7 +97,7 @@ async function rig() {
   );
   const r = { home, pan, t, done: app.run() };
   rigs.push(r);
-  await shown(r, (f) => f.includes("is unused elsewhere"));
+  await shown(r, (f) => f.includes(ready));
   return r;
 }
 
@@ -135,4 +156,52 @@ test("/search opens the same search and reports no matches", async () => {
   await shown(r, (f) => f.includes("absent phrase") && f.includes("0/0"));
   keys.pressEscape();
   await shown(r, (f) => !f.includes("search ›"));
+});
+
+test("a hit in a session older than the listed ones opens that session and keeps it listed", async () => {
+  const r = await rig([LOGIN_FIX, ...newerSessions()], "newer session 299");
+  const keys = r.t.mockInput;
+  keys.pressKey("S");
+  await shown(r, (f) => f.includes("search ›"));
+  await keys.typeText("kettle flag");
+  await shown(r, (f) => f.includes("1/2") && /› Login fix +you/u.test(f));
+  keys.pressEnter();
+  const opened = await shown(r, (f) => f.includes("find ›") && f.includes("2/2"));
+  expect(opened).toContain("Why does the Kettle Flag break login?");
+  expect(rowWith(opened, "│▌")).toContain("Login fix");
+
+  keys.pressEscape();
+  await shown(r, (f) => !f.includes("find ›"));
+  keys.pressKey("r");
+  await Bun.sleep(400);
+  const refreshed = await shown(r, (f) => f.includes("Login fix"));
+  expect(rowWith(refreshed, "│▌")).toContain("Login fix");
+  expect(refreshed).toContain("Why does the Kettle Flag break login?");
+});
+
+test("a hit whose text only the Markdown source holds opens at its message, not at a match elsewhere", async () => {
+  const r = await rig([CACHE_NOTES], "kettle** flag");
+  const keys = r.t.mockInput;
+  keys.pressKey("S");
+  await shown(r, (f) => f.includes("search ›"));
+  await keys.typeText("kettle** flag");
+  await shown(
+    r,
+    (f) => f.includes("1/2") && /› Cache notes +claude +The \*\*kettle\*\* flag/u.test(f),
+  );
+  keys.pressEnter();
+  const opened = await shown(r, (f) => f.includes("find ›") && f.includes("The kettle flag reads"));
+  expect(rowWith(opened, "find ›")).toContain("kettle** flag");
+  expect(rowWith(opened, "find ›")).toContain("2/2");
+  expect(opened).not.toContain("filler reply 59");
+
+  r.t.resize(96, 30);
+  await Bun.sleep(200);
+  const resized = await shown(r, (f) => f.includes("find ›"));
+  expect(resized).toContain("The kettle flag reads");
+  expect(rowWith(resized, "find ›")).toContain("2/2");
+
+  keys.pressEnter();
+  const stepped = await shown(r, (f) => f.includes("Type kettle** flag to find it."));
+  expect(rowWith(stepped, "find ›")).toContain("1/2");
 });
