@@ -83,13 +83,18 @@ function Entry({ entry, browser }: EntryProps) {
   );
 }
 
-function Directory(props: BrowserProps) {
-  const { desk, cwd, folder } = props;
+interface DirectoryProps extends BrowserProps {
+  /** a failed review, shown instead of a folder that fails to list too: a removed worktree */
+  reviewError: string;
+}
+
+function Directory(props: DirectoryProps) {
+  const { desk, cwd, folder, reviewError } = props;
   const { data, error } = useRead(props.revision, async () =>
     desk.api.listFolder({ cwd, path: folder }),
   );
   if (!data?.length) {
-    return <p>{error || (data ? "empty folder" : "loading…")}</p>;
+    return <p>{(error && reviewError) || error || (data ? "empty folder" : "loading…")}</p>;
   }
   return data.map((entry) => <Entry key={entry.name} entry={entry} browser={props} />);
 }
@@ -229,7 +234,7 @@ function Breadcrumb({ folder, enter, cwd }: BrowserProps) {
   );
 }
 
-interface TreeProps extends BrowserProps {
+interface TreeProps extends DirectoryProps {
   tab: Tab;
   changes?: FileChange[] | null;
   review?: BranchReview | null;
@@ -434,6 +439,7 @@ function BrowserPanel(root: Root) {
           {...browsing}
           tab={shown}
           error={reads.errors[shown]}
+          reviewError={reads.errors.branch}
           changes={reads.changes}
           review={reads.review}
         />

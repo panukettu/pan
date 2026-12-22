@@ -145,3 +145,19 @@ test("a worktree removed under a file preview moves to Branch without the stale 
     expect(await files.getByText(/ENOENT/).count()).toBe(0);
   });
 }, 15000);
+
+test("a removed worktree whose first review fails shows that error, not the missing folder", async () => {
+  await withDesk(async (page, pan) => {
+    const { id, cwd, repo } = await worker(pan);
+    const { branch = "" } = (await pan.branchReview(id)) ?? {};
+    await rm(cwd + "/draft.txt");
+    await pan.settings({ worktreeCleanup: "delete" });
+    await pan.release(id);
+    const empty = git(repo, "hash-object", "-t", "tree", "-w", "/dev/null");
+    git(repo, "update-ref", `refs/heads/${branch}`, git(repo, "commit-tree", empty, "-m", "lone"));
+    await page.getByRole("navigation").getByText("title codex").click();
+    const files = await openFiles(page);
+    await files.getByText(/shares no history/).waitFor();
+    expect(await files.getByText(/ENOENT/).count()).toBe(0);
+  });
+}, 15000);

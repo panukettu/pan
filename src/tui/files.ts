@@ -156,16 +156,28 @@ function changesList(panel: FilesPanel, changes: ChangesState) {
   return withRows(counted, changeRows(changes ?? []), changes ? "no changes" : "not a git repo");
 }
 
+/** A folder that fails to list while its review failed too is a removed worktree: the review error says why. */
+async function readFolder(client: PanClient, panel: FilesPanel) {
+  const { cwd, folder, branch } = panel;
+  try {
+    const entries = await client.listFolder({ cwd, path: folder });
+    return withRows(panel, folderRows(entries, folder), "empty folder");
+  } catch (error) {
+    if (typeof branch === "string") {
+      return withRows(panel, [], branch);
+    }
+    throw error;
+  }
+}
+
 async function readList(client: PanClient, panel: FilesPanel) {
-  const { cwd, folder } = panel;
   if (panel.tab === "branch") {
     return branchList({ ...panel, branch: await readReview(client, panel.session) });
   }
   if (panel.tab === "files") {
-    const entries = await client.listFolder({ cwd, path: folder });
-    return withRows(panel, folderRows(entries, folder), "empty folder");
+    return readFolder(client, panel);
   }
-  return changesList(panel, await readChanges(client, cwd));
+  return changesList(panel, await readChanges(client, panel.cwd));
 }
 
 /** Both totals, then the shown tab's rows from the same reads; a removed worktree leaves only Branch. */

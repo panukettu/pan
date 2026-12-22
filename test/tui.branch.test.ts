@@ -292,3 +292,17 @@ test("keys wait for the opening reads, which keep Branch, while close still work
   keys.pressTab();
   await shown(r, "commits · 2");
 });
+
+test("a removed worktree whose first review fails shows that error, not the missing folder", async () => {
+  const r = await rig();
+  const keys = r.t.mockInput;
+  const { branch = "" } = (await r.pan.branchReview(r.id)) ?? {};
+  rmSync(path.join(r.cwd, "draft.txt"));
+  await r.pan.settings({ worktreeCleanup: "delete" });
+  await r.pan.release(r.id);
+  const repo = path.join(r.home, "repo");
+  const empty = git(repo, "hash-object", "-t", "tree", "-w", "/dev/null");
+  git(repo, "update-ref", `refs/heads/${branch}`, git(repo, "commit-tree", empty, "-m", "lone"));
+  keys.pressKey("x", { ctrl: true });
+  expect(await shown(r, "shares no history")).not.toContain("ENOENT");
+});
