@@ -9,20 +9,20 @@ const CLI = path.join(import.meta.dir, "../src/cli/cli.ts");
 function update(home: string, ...args: string[]) {
   const proc = Bun.spawnSync([process.execPath, CLI, "update", ...args], {
     cwd: home,
-    env: { HOME: home, PAN_HOME: home, PATH: home },
+    env: { HOME: home, PAN_HOME: home, PATH: [home, path.join(home, "bin")].join(path.delimiter) },
     timeout: 5000,
   });
   return { code: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
 }
 
-async function agent(home: string, name: string, version: string, code = 0) {
+async function agent(home: string, name: string, version: string, onUpdate = "exit 0") {
   const file = path.join(home, name);
   await Bun.write(
     file,
     `#!/bin/sh
 case "$*" in
   --version) ${version} ;;
-  update) echo ${name} >> "$HOME/updates"; : > "$0.updated"; exit ${code} ;;
+  update) echo ${name} >> "$HOME/updates"; : > "$0.updated"; ${onUpdate} ;;
   *) exit 99 ;;
 esac
 `,
@@ -46,9 +46,18 @@ test("pan update agents skips missing CLIs and treats unavailable versions as op
   expect(run.stdout).toContain("claude: 2.0.0 → 2.0.1");
 });
 
+test("pan update agents reports the new PATH version when the original executable retires", async () => {
+  const home = tempHome();
+  await agent(home, "codex", "echo codex-cli 1.0.0", '/bin/chmod -x "$0"');
+  await agent(path.join(home, "bin"), "codex", "echo codex-cli 2.0.0");
+  const run = update(home, "agents");
+  expect(run.code).toBe(0);
+  expect(run.stdout).toContain("codex: 1.0.0 → 2.0.0");
+});
+
 test("pan update agents reports a failed update and still runs the remaining CLIs", async () => {
   const home = tempHome();
-  await agent(home, "codex", "echo codex-cli 1.0.0", 7);
+  await agent(home, "codex", "echo codex-cli 1.0.0", "exit 7");
   await agent(home, "agy", "echo 1.2.3");
   await agent(home, "claude", "echo 2.0.1");
   const run = update(home, "agents");

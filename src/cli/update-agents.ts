@@ -26,7 +26,7 @@ async function updateAgent(name: string) {
   const before = agentVersion(bin);
   const child = Bun.spawn([bin, "update"], { stdio: ["inherit", "inherit", "inherit"] });
   const code = await child.exited;
-  const versions = versionChange(before, agentVersion(bin));
+  const versions = versionChange(before, agentVersion(name));
   if (code !== 0) {
     throw new Error(`exit ${code}${versions ? `, ${versions}` : ""}`);
   }
