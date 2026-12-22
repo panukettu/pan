@@ -8,8 +8,8 @@ import { chunk, TONE } from "./theme.ts";
 
 type Activity =
   | { kind: "idle" | "loading" }
-  | { kind: "updating" | "updated"; provider: ProviderId }
-  | { kind: "error"; message: string };
+  | { kind: "updating"; provider: ProviderId }
+  | { kind: "finished" | "error"; message: string };
 
 function modelName(model: SessionModel) {
   return [...new Set([model.name, model.label, model.id])].filter(Boolean).join(" · ");
@@ -29,6 +29,13 @@ function version(status: ProviderStatus) {
   return status.version ?? "version unknown";
 }
 
+function versionChange(before: string | null, after: string | null) {
+  if (before === null || after === null) {
+    return "updater finished";
+  }
+  return before === after ? "version unchanged" : `${before} → ${after}`;
+}
+
 function feedback(activity: Activity) {
   switch (activity.kind) {
     case "loading": {
@@ -37,8 +44,8 @@ function feedback(activity: Activity) {
     case "updating": {
       return [TONE.yellow.fg(`updating ${activity.provider}…`)];
     }
-    case "updated": {
-      return [TONE.green.fg(`updated ${activity.provider}`)];
+    case "finished": {
+      return [TONE.cream.fg(activity.message)];
     }
     case "error": {
       return [TONE.red.fg(activity.message)];
@@ -107,16 +114,22 @@ export class ProviderSettings {
     if (!this.supported || this.busy || !selected?.installed) {
       return;
     }
-    const { provider } = selected;
-    this.activity = { kind: "updating", provider };
+    this.activity = { kind: "updating", provider: selected.provider };
     try {
-      this.statuses = this.statuses.with(index, await client.updateProvider(provider));
+      const refreshed = await client.updateProvider(selected.provider);
+      this.statuses = this.statuses.with(index, refreshed);
       if (this.row === index) {
         this.pick(0);
       }
-      this.activity = { kind: "updated", provider };
+      this.activity = {
+        kind: "finished",
+        message: `${selected.provider} · ${versionChange(selected.version, refreshed.version)}`,
+      };
     } catch (error) {
-      this.activity = { kind: "error", message: `${provider} update failed · ${errorText(error)}` };
+      this.activity = {
+        kind: "error",
+        message: `${selected.provider} update failed · ${errorText(error)}`,
+      };
     }
   }
 

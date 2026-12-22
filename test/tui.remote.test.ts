@@ -671,14 +671,37 @@ test("/settings updates only the selected remote CLI and shows the returned cata
   await r.until((f) => f.includes("updating codex"), "still updating");
   keys.pressKey("u");
   update.open();
-  const done = await r.until((f) => f.includes("updated codex"), "successful update");
-  expect(done).toContain("1.5.2");
+  const done = await r.until((f) => f.includes("1.5.2"), "refreshed version");
+  expect(done).toContain("codex · updater finished");
+  expect(done).not.toContain("updated codex");
   expect(done).toContain("work · next");
   expect(done).toContain("Next model");
   expect(r.remote.calls.get("updateProvider")).toEqual([["codex"]]);
   expect(r.remote.count("providerStatus")).toBe(1);
   expect(r.patches).toEqual([]);
 });
+
+test.each([
+  { before: "1.5.1", after: "1.5.2", expected: "1.5.1 → 1.5.2" },
+  { before: "1.5.2", after: "1.5.2", expected: "version unchanged" },
+  { before: "1.5.2", after: null, expected: "updater finished" },
+  { before: null, after: null, expected: "updater finished" },
+])(
+  "/settings reports the observed CLI versions ($before → $after)",
+  async ({ before, after, expected }) => {
+    const r = await rig(80, {
+      providers: {
+        providerStatus: async () => [{ ...codexStatus, version: before }],
+        updateProvider: async () => ({ ...codexStatus, version: after, profiles: [] }),
+      },
+    });
+    await openProviders(r);
+    await r.until((f) => f.includes("no models reported"), "initial catalog");
+    r.t.mockInput.pressKey("u");
+    const done = await r.until((f) => f.includes("no profiles"), "refreshed catalog");
+    expect(done).toContain(`codex · ${expected}`);
+  },
+);
 
 test("/settings can retry provider reads and failed updates without losing the selection", async () => {
   const r = await rig(90, {
