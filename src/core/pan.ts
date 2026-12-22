@@ -8,7 +8,13 @@ import { codexDriver, type ProfileDriver } from "../providers/codex/index.ts";
 import { maskedMcpServers, maskedProfile, unmaskRelay } from "../shared/env.ts";
 import { errorText } from "../shared/errors.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
-import { expandAgents, expandAll, isProvider } from "../shared/modes.ts";
+import {
+  expandAgents,
+  expandAll,
+  HANDOFF_WORKERS,
+  isHandoffWorkers,
+  isProvider,
+} from "../shared/modes.ts";
 import { questionsOf } from "../shared/questions.ts";
 import { clip, splitTranscript } from "../shared/text.ts";
 import { HOST_PROTOCOL, VERSION } from "../shared/version.ts";
@@ -115,14 +121,17 @@ import {
   attachedDescendants,
   checkOrchestratorSpawn,
   defaultOrchestratorPolicy,
+  handoffWorkerTargets,
   liveEntry,
   orchestratorRoot,
   resolveOrchestrate,
+  transferredPolicy,
   waitForSessions,
 } from "./orchestrate.ts";
 import { mapConcurrent, raceTimeout } from "./proc.ts";
 import {
   type ContextSource,
+  type HandoffWorker,
   consultPrompt,
   categoryPlan,
   type CategoryPlan,
@@ -228,6 +237,27 @@ interface OpenSpec extends Omit<OpenOptions, "bridge" | "appMcp"> {
 
 function classifierOf({ classifier, config }: PanOptions) {
   return classifier === undefined ? envClassifier(config.classifierModel) : classifier;
+}
+
+interface MigratedWorker {
+  old: LiveSession;
+  next: LiveSession;
+  prompt: string;
+}
+
+interface WorkerMigrationPlan {
+  oldRootId: string;
+  newRootId: string;
+  target: Profile;
+  permissions: PermissionMode | undefined;
+}
+
+function checkHandoffWorkers(workers: HandoffRequest["workers"]) {
+  if (workers !== undefined && !isHandoffWorkers(workers)) {
+    throw new Error(
+      `unknown handoff workers mode "${String(workers)}" (${HANDOFF_WORKERS.join(", ")})`,
+    );
+  }
 }
 
 function asSignal(value: unknown) {
@@ -1334,20 +1364,31 @@ export class Pan implements PanClient {
   }
 
   async handoff(req: HandoffRequest) {
+    checkHandoffWorkers(req.workers);
     const source = await this.contextOf(req.from, this.config.handoffChars);
     const target = this.profile(req.to);
     if (source.session.orchestrator) {
       return this.handoffOrchestrator(source, target, req);
     }
     const live = await this.openHandoffReserved(source, target, req.permissions);
+    return this.startHandoffSession(live, source, target, req.instruction);
+  }
+
+  private async startHandoffSession(
+    live: LiveSession,
+    source: ContextSource,
+    target: Profile,
+    instruction: string,
+  ) {
     try {
       const [git, summary] = await this.handoffExtras(source);
+      live.owesParent = live.info.parentId !== null;
       await live.start({
         text: handoffPrompt(
           this.config.instructions,
           { ...source, git, summary },
           target.id,
-          req.instruction,
+          instruction,
         ),
       });
       return live.info;
@@ -1382,7 +1423,13 @@ export class Pan implements PanClient {
     if (!this.bridge) {
       throw new Error("panchestrator requires bridge: true");
     }
-    const policy = this.policyOf(source.session.id);
+    const workersMode = req.workers ?? "none";
+    const policy = transferredPolicy(
+      this.policyOf(source.session.id),
+      source.session.profile,
+      target.id,
+      workersMode,
+    );
     const live = await this.open({
       profile: target,
       cwd: source.session.cwd,
@@ -1396,26 +1443,64 @@ export class Pan implements PanClient {
       orchestrator: true,
       policy,
     });
-    return this.launchOrchestratorHandoff(live, source, policy, req.instruction);
+    return this.launchOrchestratorHandoff(live, source, target, policy, req);
   }
 
   private async launchOrchestratorHandoff(
     live: LiveSession,
     source: ContextSource,
+    target: Profile,
     policy: OrchestratorPolicy,
-    instruction: string,
+    req: HandoffRequest,
   ) {
     this.initOrchestratorHandoffMeta(live, source.session, policy);
+    const attached = attachedDescendants(source.session.id, this.live, this.store);
+    const targets = this.orchestratorMigrationTargets(attached, source.session, target.id, req);
+    const migrated: MigratedWorker[] = [];
     try {
-      const prompt = await this.orchestratorHandoffPrompt(live, source, instruction);
+      await this.openMigratedWorkers(migrated, targets, {
+        oldRootId: source.session.id,
+        newRootId: live.info.id,
+        target,
+        permissions: req.permissions,
+      });
+      const prompt = await this.orchestratorHandoffPrompt(
+        live,
+        source,
+        attached,
+        migrated,
+        req.instruction,
+      );
       await live.start({ text: prompt });
-      this.transferWorkers(source.session.id, live.info.id);
+      await this.finalizeOrchestratorHandoff(source.session.id, live.info.id, migrated);
       return live.info;
     } catch (error) {
-      this.policies.delete(live.info.id);
-      await this.releaseLive(live);
+      await this.rollbackOrchestratorHandoff(live, migrated);
       throw error;
     }
+  }
+
+  private orchestratorMigrationTargets(
+    attached: LiveSession[],
+    source: SessionInfo,
+    toProfile: string,
+    req: HandoffRequest,
+  ) {
+    return handoffWorkerTargets({
+      attached,
+      rootId: source.id,
+      live: this.live,
+      store: this.store,
+      fromProfile: source.profile,
+      toProfile,
+      workers: req.workers ?? "none",
+    });
+  }
+
+  private async rollbackOrchestratorHandoff(live: LiveSession, migrated: MigratedWorker[]) {
+    await this.rollbackMigratedWorkers(migrated);
+    this.policies.delete(live.info.id);
+    await this.releaseLive(live);
   }
 
   private initOrchestratorHandoffMeta(
@@ -1431,15 +1516,115 @@ export class Pan implements PanClient {
     this.store.setPolicy(live.info.id, policy);
   }
 
+  private async openMigratedWorkers(
+    migrated: MigratedWorker[],
+    targets: LiveSession[],
+    plan: WorkerMigrationPlan,
+  ) {
+    const replaced = new Map<string, string>();
+    for (const old of targets) {
+      const workerSource = await this.contextOf(old.info.id, this.config.handoffChars);
+      const [git, summary] = await this.handoffExtras(workerSource);
+      const oldParent = old.info.parentId ?? plan.oldRootId;
+      const parentId =
+        oldParent === plan.oldRootId ? plan.newRootId : (replaced.get(oldParent) ?? oldParent);
+      const next = await this.withRestored(old.info.id, async (tree) =>
+        this.openMigratedWorker(workerSource, plan, parentId, tree),
+      );
+      const prompt = handoffPrompt(
+        this.config.instructions,
+        { ...workerSource, git, summary },
+        plan.target.id,
+        "",
+      );
+      replaced.set(old.info.id, next.info.id);
+      migrated.push({ old, next, prompt });
+    }
+  }
+
+  private async openMigratedWorker(
+    source: ContextSource,
+    plan: WorkerMigrationPlan,
+    parentId: string,
+    tree: Worktree | undefined,
+  ) {
+    const live = await this.open({
+      profile: plan.target,
+      cwd: tree?.cwd ?? source.session.cwd,
+      resume: null,
+      permissions: plan.permissions ?? source.session.permissions ?? this.config.permissions,
+      model: null,
+      ephemeral: false,
+      readOnly: Boolean(this.store.meta(source.session.id)?.readOnly),
+      groupId: null,
+      parentId,
+    });
+    if (source.session.name) {
+      this.store.setName(live.info.id, source.session.name);
+      live.rename(source.session.name);
+    }
+    if (tree) {
+      this.store.putWorktree(live.info.id, tree);
+    }
+    return live;
+  }
+
+  private async rollbackMigratedWorkers(migrated: MigratedWorker[]) {
+    for (const { next } of migrated) {
+      await this.releaseLive(next);
+      this.store.dropWorktree(next.info.id);
+      this.store.dropMeta(next.info.id);
+    }
+  }
+
+  private async finalizeOrchestratorHandoff(
+    fromId: string,
+    toId: string,
+    migrated: MigratedWorker[],
+  ) {
+    const replaced = new Map(migrated.map((m) => [m.old.info.id, m.next.info.id]));
+    for (const { old } of migrated) {
+      this.cancelTurn(old.info.id);
+      this.clearUpdates(old);
+    }
+    await Promise.allSettled(migrated.map(async ({ old }) => this.releaseLive(old)));
+    this.transferWorkers(fromId, toId, replaced);
+    await Promise.allSettled(
+      migrated.map(async ({ next, prompt }) => this.startMigratedWorker(next, prompt, toId)),
+    );
+  }
+
+  private async startMigratedWorker(next: LiveSession, prompt: string, rootId: string) {
+    try {
+      next.owesParent = true;
+      await next.start({ text: prompt });
+    } catch (error) {
+      await this.releaseLive(next);
+      this.notifier.enqueue(next.info.parentId ?? rootId, {
+        id: next.info.id,
+        profile: next.info.profile,
+        state: "error",
+        attached: false,
+        reply: "",
+        error: errorText(error),
+        prompt: null,
+      });
+    }
+  }
+
   private async orchestratorHandoffPrompt(
     live: LiveSession,
     source: ContextSource,
+    attached: LiveSession[],
+    migrated: MigratedWorker[],
     instruction: string,
   ) {
     const [git, summary] = await this.handoffExtras(source);
-    const workers = attachedDescendants(source.session.id, this.live, this.store).map(
-      (w) => w.info,
-    );
+    const migratedIds = new Set(migrated.map((m) => m.old.info.id));
+    const workers: HandoffWorker[] = [
+      ...attached.filter((w) => !migratedIds.has(w.info.id)).map((w) => ({ session: w.info })),
+      ...migrated.map(({ old, next }) => ({ session: next.info, replacedId: old.info.id })),
+    ];
     return handoffPrompt(
       this.config.instructions,
       { ...source, git, workers, summary },
@@ -1448,14 +1633,24 @@ export class Pan implements PanClient {
     );
   }
 
-  private transferWorkers(fromId: string, toId: string) {
-    this.store.reparentChildren(fromId, toId);
+  private transferWorkers(fromId: string, toId: string, replaced = new Map<string, string>()) {
+    const excluded = [...replaced.keys()];
+    this.store.reparentChildren(fromId, toId, excluded);
+    for (const [oldId, newId] of replaced) {
+      this.store.reparentChildren(oldId, newId, excluded);
+    }
+    this.reparentLiveChildren(fromId, toId, replaced);
+    this.notifier.transfer(fromId, toId);
+  }
+
+  private reparentLiveChildren(fromId: string, toId: string, replaced: Map<string, string>) {
     for (const session of this.live.values()) {
-      if (session.info.parentId === fromId) {
-        session.setParent(toId);
+      const parent = session.info.parentId;
+      const nextParent = parent === fromId ? toId : parent && replaced.get(parent);
+      if (nextParent && !replaced.has(session.info.id)) {
+        session.setParent(nextParent);
       }
     }
-    this.notifier.transfer(fromId, toId);
   }
 
   private async withRestored<T>(id: string, fn: (tree: Worktree | undefined) => Promise<T>) {
@@ -1505,19 +1700,27 @@ export class Pan implements PanClient {
       permissions: permissions ?? source.session.permissions ?? this.config.permissions,
       model: null,
       ephemeral: false,
-      readOnly: false,
+      readOnly: this.isReadOnlySession(source.session.id),
       groupId: null,
       parentId: source.session.parentId,
     });
-    const current = this.live.get(source.session.id)?.info ?? this.store.meta(source.session.id);
-    if (current && current.parentId !== live.info.parentId) {
-      this.store.setParent(live.info.id, current.parentId);
-      live.setParent(current.parentId);
-    }
+    this.syncHandoffParent(source.session.id, live);
     if (tree) {
       this.store.putWorktree(live.info.id, tree);
     }
     return live;
+  }
+
+  private isReadOnlySession(id: string) {
+    return Boolean(this.store.meta(id)?.readOnly);
+  }
+
+  private syncHandoffParent(sourceId: string, live: LiveSession) {
+    const current = this.live.get(sourceId)?.info ?? this.store.meta(sourceId);
+    if (current && current.parentId !== live.info.parentId) {
+      this.store.setParent(live.info.id, current.parentId);
+      live.setParent(current.parentId);
+    }
   }
 
   async consult(req: ConsultRequest) {

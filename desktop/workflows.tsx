@@ -1,6 +1,11 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { IMG_ASPECT_RATIOS, isImgProvider, isPermissionMode } from "../src/shared/modes.ts";
+import {
+  IMG_ASPECT_RATIOS,
+  isHandoffWorkers,
+  isImgProvider,
+  isPermissionMode,
+} from "../src/shared/modes.ts";
 import { useAction } from "./actions.ts";
 import { title, type Workspace } from "./desk.ts";
 import { Icon, Mark } from "./icons.tsx";
@@ -84,6 +89,7 @@ function field(data: FormData, key: string) {
 function readForm({ desk, flow }: FormProps, form: HTMLFormElement): Launch {
   const data = new FormData(form);
   const permissions = field(data, "permissions");
+  const workers = field(data, "workers");
   const provider = field(data, "provider");
   return {
     flow,
@@ -91,6 +97,7 @@ function readForm({ desk, flow }: FormProps, form: HTMLFormElement): Launch {
     profiles: profilesFor(flow, data),
     text: field(data, "text"),
     permissions: isPermissionMode(permissions) ? permissions : undefined,
+    workers: isHandoffWorkers(workers) ? workers : undefined,
     maxAgents: Number(data.get("maxAgents")) || undefined,
     allowedProfiles: allowedFor(flow, data),
     provider: isImgProvider(provider) ? provider : undefined,
@@ -224,20 +231,41 @@ function MaxAgents({ value }: MaxAgentsProps) {
   );
 }
 
+function WorkerTransfer() {
+  return (
+    <label>
+      workers
+      <select name="workers" defaultValue="same-profile">
+        <option value="same-profile">same profile</option>
+        <option value="all">all</option>
+        <option value="none">none</option>
+      </select>
+    </label>
+  );
+}
+
+function defaultPermissions(desk: Workspace, flow: Flow) {
+  const { host } = desk.snapshot();
+  const specific =
+    flow === "chestrator" ? host?.panchestrator.permissions : source(desk)?.permissions;
+  return specific ?? host?.permissions;
+}
+
 function LaunchOptions({ desk, flow }: FormProps) {
   const { host } = desk.snapshot();
   const coordinator = flow === "chestrator";
-  const permissions = coordinator ? host?.panchestrator.permissions : source(desk)?.permissions;
+  const showWorkers = flow === "handoff" && Boolean(source(desk)?.orchestrator);
   return (
     <div className="wf-options">
       <label>
         permissions
-        <select name="permissions" defaultValue={permissions ?? host?.permissions}>
+        <select name="permissions" defaultValue={defaultPermissions(desk, flow)}>
           <option>ask</option>
           <option>auto</option>
           <option>full</option>
         </select>
       </label>
+      {showWorkers && <WorkerTransfer />}
       {coordinator && <MaxAgents value={host?.panchestrator.maxAgents} />}
     </div>
   );

@@ -1,5 +1,6 @@
 import type {
   ComposerStyle,
+  HandoffWorkers,
   ImgProvider,
   PanLocation,
   PermissionMode,
@@ -16,6 +17,7 @@ export const IMG_PROVIDERS: readonly ImgProvider[] = ["openrouter", "agy"];
 export const WEB_PROVIDERS: readonly WebProvider[] = ["exa", "zai"];
 export const IMG_ASPECT_RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"] as const;
 export const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
+export const HANDOFF_WORKERS: readonly HandoffWorkers[] = ["none", "same-profile", "all"];
 export const COMPOSER_STYLES: readonly ComposerStyle[] = [
   "classic",
   "docked",
@@ -44,6 +46,10 @@ export function isWebProvider(value: string): value is WebProvider {
 
 export function isPermissionMode(value: string): value is PermissionMode {
   return PERMISSION_MODES.some((m) => m === value);
+}
+
+export function isHandoffWorkers(value: string): value is HandoffWorkers {
+  return HANDOFF_WORKERS.some((w) => w === value);
 }
 
 /** The mode after `mode`, around: ask, auto, full, ask. */

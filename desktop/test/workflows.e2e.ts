@@ -275,3 +275,40 @@ test("workflow replies use the transcript line height and weight", async () => {
     ).toEqual(["36px", "600"]);
   });
 }, 15000);
+
+test("orchestrator handoff dialog offers worker transfer mode and passes workers to host", async () => {
+  await withDesk(async (page, pan) => {
+    const orch = await pan.orchestrate({ cwd: "/studio", text: "FAST coordinate garden" });
+    await page.getByRole("navigation").getByText("FAST coordinate garden").click();
+    await page.getByRole("heading", { level: 1, name: "FAST coordinate garden" }).waitFor();
+
+    const requests: Parameters<typeof pan.handoff>[0][] = [];
+    const handoff = pan.handoff.bind(pan);
+    pan.handoff = async (request) => {
+      requests.push(request);
+      return handoff(request);
+    };
+
+    await page.getByRole("button", { name: "workflows", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "handoff" }).click();
+    const workers = dialog.getByLabel("workers");
+    expect(await workers.inputValue()).toBe("same-profile");
+    await workers.selectOption("all");
+    await dialog.getByLabel("agy").check();
+    await dialog.getByRole("textbox", { name: "instruction" }).fill("FAST continue");
+    await dialog.getByRole("button", { name: "handoff" }).click();
+    await page
+      .getByText(/Your task now: FAST continue/)
+      .first()
+      .waitFor();
+    expect(requests).toEqual([
+      expect.objectContaining({
+        from: orch.id,
+        to: "agy",
+        instruction: "FAST continue",
+        workers: "all",
+      }),
+    ]);
+  });
+}, 15000);

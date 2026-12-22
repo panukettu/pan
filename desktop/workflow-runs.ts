@@ -1,5 +1,6 @@
 import type {
   AskResult,
+  HandoffWorkers,
   ImgProvider,
   ImgResult,
   PermissionMode,
@@ -7,6 +8,7 @@ import type {
   ShellResult,
   StartRequest,
 } from "../src/client/client.ts";
+import { parseHandoffArgs } from "../src/shared/slash.ts";
 import type { Workspace } from "./desk.ts";
 
 export const flows = ["ask", "consult", "handoff", "chestrator", "img", "shell"] as const;
@@ -18,6 +20,7 @@ export interface Launch {
   profiles: string[];
   images?: string[];
   permissions?: PermissionMode;
+  workers?: HandoffWorkers;
   maxAgents?: number;
   allowedProfiles?: string[];
   provider?: ImgProvider;
@@ -59,6 +62,14 @@ export function folder(desk: Workspace, flow: Flow) {
 }
 
 function targets(desk: Workspace, flow: Flow, arg: string) {
+  if (flow === "handoff") {
+    const { profile, instruction, workers } = parseHandoffArgs(arg);
+    return {
+      profiles: profile ? [profile] : [],
+      text: instruction,
+      ...(workers ? { workers } : {}),
+    };
+  }
   const head = arg.split(/\s/u, 1)[0] ?? "";
   const rest = arg.slice(head.length).trim();
   const names = head.split(",");
@@ -255,11 +266,18 @@ export class WorkflowRuns {
   }
 
   private async launchSession(launch: Launch, from: string) {
-    const { flow, profiles, text, cwd, images, permissions, maxAgents, allowedProfiles } = launch;
+    const { flow, profiles, text, cwd, images, permissions, workers, maxAgents, allowedProfiles } =
+      launch;
     const [profile] = profiles;
     const { api } = this.desk;
     if (flow === "handoff") {
-      return api.handoff({ from, to: profile ?? "", instruction: text, permissions });
+      return api.handoff({
+        from,
+        to: profile ?? "",
+        instruction: text,
+        permissions,
+        ...(workers ? { workers } : {}),
+      });
     }
     return api.orchestrate({
       profile,

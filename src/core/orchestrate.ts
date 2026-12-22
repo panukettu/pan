@@ -1,6 +1,7 @@
 import { expandAll } from "../shared/modes.ts";
 import type {
   Config,
+  HandoffWorkers,
   Listener,
   OrchestrateRequest,
   OrchestratorPolicy,
@@ -145,6 +146,67 @@ export function attachedDescendants(
     }
   }
   return result;
+}
+
+export function transferredPolicy(
+  policy: OrchestratorPolicy,
+  fromProfile: string,
+  toProfile: string,
+  workers: HandoffWorkers,
+): OrchestratorPolicy {
+  if (workers === "none" || !policy.allowedProfiles) {
+    return policy;
+  }
+  const swapped = policy.allowedProfiles.map((p) => (p === fromProfile ? toProfile : p));
+  if (!swapped.includes(toProfile)) {
+    swapped.push(toProfile);
+  }
+  return { ...policy, allowedProfiles: [...new Set(swapped)] };
+}
+
+function depthFrom(
+  id: string,
+  rootId: string,
+  live: Map<string, LiveSession>,
+  store: Store,
+): number {
+  const seen = new Set<string>();
+  let current: string | null = id;
+  let depth = 0;
+  while (current && current !== rootId && !seen.has(current)) {
+    seen.add(current);
+    depth += 1;
+    current = (live.get(current)?.info ?? store.meta(current))?.parentId ?? null;
+  }
+  return depth;
+}
+
+export interface HandoffTargetSpec {
+  attached: LiveSession[];
+  rootId: string;
+  live: Map<string, LiveSession>;
+  store: Store;
+  fromProfile: string;
+  toProfile: string;
+  workers: HandoffWorkers;
+}
+
+export function handoffWorkerTargets(spec: HandoffTargetSpec): LiveSession[] {
+  const { attached, rootId, live, store, fromProfile, toProfile, workers } = spec;
+  if (workers === "none") {
+    return [];
+  }
+  return attached
+    .filter((w) => {
+      if (w.info.transcriptOnly || w.info.profile === toProfile) {
+        return false;
+      }
+      return workers === "all" || w.info.profile === fromProfile;
+    })
+    .toSorted(
+      (a, b) =>
+        depthFrom(a.info.id, rootId, live, store) - depthFrom(b.info.id, rootId, live, store),
+    );
 }
 
 /** Validate `profiles` against an orchestrator's `allowedProfiles` and `maxAgents` (incl. in-flight reservations). */

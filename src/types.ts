@@ -434,11 +434,14 @@ export interface AnswerRequest {
   text?: string;
 }
 
+export type HandoffWorkers = "none" | "same-profile" | "all";
+
 export interface HandoffRequest {
   from: string;
   to: string;
   instruction: string;
   permissions?: PermissionMode;
+  workers?: HandoffWorkers;
 }
 
 export interface ConsultRequest {

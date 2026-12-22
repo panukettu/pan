@@ -412,6 +412,11 @@ describe("pan CLI", () => {
     const missing = await cli(["chestrator"]);
     expect(missing.code).toBe(1);
     expect(missing.stderr).toContain("missing prompt text");
+
+    const badWorkers = await cli(["handoff", "--workers", "bogus", "abc123", "agy"]);
+    expect(badWorkers.code).toBe(1);
+    expect(badWorkers.stderr).toContain("unknown --workers mode");
+    expect(existsSync(path.join(badWorkers.home, "daemon.json"))).toBe(false);
   });
 
   test("bad arguments print the command's usage line; a missing ID fails before a host starts", async () => {

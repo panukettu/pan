@@ -7,6 +7,7 @@ import { filterChange } from "../shared/filter.ts";
 import { deliveryOptions, queueChange, queuedLabel } from "../shared/followups.ts";
 import { amphetamineSetup } from "../shared/format.ts";
 import { isPermissionMode, parseAgent } from "../shared/modes.ts";
+import { parseHandoffArgs } from "../shared/slash.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   AmphetamineState,
@@ -264,12 +265,13 @@ const chestratorCmd: Handler = async (client, state, arg) => {
 };
 
 const handoffCmd: Handler = async (client, state, arg) => {
-  const { head, rest } = splitFirst(arg);
+  const { profile, instruction, workers } = parseHandoffArgs(arg);
   const session = await client.handoff({
     from: selectedOrThrow(state),
-    to: head,
-    instruction: rest,
+    to: profile,
+    instruction,
     permissions: state.permissions,
+    ...(workers ? { workers } : {}),
   });
   return { notice: `handed off to ${session.profile}`, select: session.id };
 };

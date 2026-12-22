@@ -39,28 +39,28 @@ pan usage                                             # check usages
 
 ## CLI
 
-| command                                   | does                                                                        |
-| ----------------------------------------- | --------------------------------------------------------------------------- |
-| `pan` / `pan --desktop`                   | TUI / desktop app (installs on first use)                                   |
-| `pan serve`                               | foreground daemon (port 7433)                                               |
-| `pan --host ALIAS`                        | TUI here, host + agents on SSH alias                                        |
-| `pan ls`                                  | list sessions, latest first, short id                                       |
-| `pan new -p P1,P2 [-w] "TEXT"`            | start group; agent as `profile[/model][@effort]`                            |
-| `pan send ID\|g:GROUP "TEXT"`             | follow-up to one session or a group                                         |
-| `pan show ID -f`                          | output + live follow                                                        |
-| `pan pending` / `pan answer ID p1 allow`  | list / answer permits, prompts, options                                     |
-| `pan model\|effort\|perm ID VALUE`        | model, effort or permission mode from next turn                             |
-| `pan rename` / `archive` / `curate`       | name, hide (`unarchive` restores), auto-name via handyman                   |
-| `pan run ID compact`                      | session's own command / skill as a turn                                     |
-| `pan handoff ID PROFILE "TEXT"`           | continue task on another agent                                              |
-| `pan consult ID P1,P2 "Q"`                | ask peers, answers return to session                                        |
-| `pan chestrator "PROMPT"`                 | orchestrator coordinating workers (`-p`, `-m`, `--max-agents`, `--no-wait`) |
-| `pan ask -p P1,P2 "Q"` / `pan img PROMPT` | one-shot answers / image → `~/.pan/img`                                     |
-| `pan open ID`                             | native CLI                                                                  |
-| `pan bootstrap [--revoke]`                | review or revoke [worktree setup](docs/api.md#worktree-bootstrap)           |
-| `pan config [--write\|--edit]`            | config with defaults                                                        |
-| `pan usage` / `version` / `kill`          | usages / pan + host version / stop host and sessions                        |
-| `pan vscode [setup\|remove\|status]`      | register pan as VS Code remote agent host                                   |
+| command                                          | does                                                                        |
+| ------------------------------------------------ | --------------------------------------------------------------------------- |
+| `pan` / `pan --desktop`                          | TUI / desktop app (installs on first use)                                   |
+| `pan serve`                                      | foreground daemon (port 7433)                                               |
+| `pan --host ALIAS`                               | TUI here, host + agents on SSH alias                                        |
+| `pan ls`                                         | list sessions, latest first, short id                                       |
+| `pan new -p P1,P2 [-w] "TEXT"`                   | start group; agent as `profile[/model][@effort]`                            |
+| `pan send ID\|g:GROUP "TEXT"`                    | follow-up to one session or a group                                         |
+| `pan show ID -f`                                 | output + live follow                                                        |
+| `pan pending` / `pan answer ID p1 allow`         | list / answer permits, prompts, options                                     |
+| `pan model\|effort\|perm ID VALUE`               | model, effort or permission mode from next turn                             |
+| `pan rename` / `archive` / `curate`              | name, hide (`unarchive` restores), auto-name via handyman                   |
+| `pan run ID compact`                             | session's own command / skill as a turn                                     |
+| `pan handoff [--workers MODE] ID PROFILE "TEXT"` | continue task on another agent (`MODE`: `same-profile`, `all`, `none`)      |
+| `pan consult ID P1,P2 "Q"`                       | ask peers, answers return to session                                        |
+| `pan chestrator "PROMPT"`                        | orchestrator coordinating workers (`-p`, `-m`, `--max-agents`, `--no-wait`) |
+| `pan ask -p P1,P2 "Q"` / `pan img PROMPT`        | one-shot answers / image → `~/.pan/img`                                     |
+| `pan open ID`                                    | native CLI                                                                  |
+| `pan bootstrap [--revoke]`                       | review or revoke [worktree setup](docs/api.md#worktree-bootstrap)           |
+| `pan config [--write\|--edit]`                   | config with defaults                                                        |
+| `pan usage` / `version` / `kill`                 | usages / pan + host version / stop host and sessions                        |
+| `pan vscode [setup\|remove\|status]`             | register pan as VS Code remote agent host                                   |
 
 Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command help: `pan ls --help`.
 
@@ -74,35 +74,35 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 
 ## TUI
 
-| key / command                       | does                                                |
-| ----------------------------------- | --------------------------------------------------- |
-| `→` / `enter`, `←` / `esc`          | write to row, back to list                          |
-| `?`                                 | show keys                                           |
-| `F2`                                | rename session or category in place                 |
-| `/keybindings`                      | edit local shortcuts and reload on editor exit      |
-| `/new P1,P2 TEXT`                   | start group (`profile/model@effort` per agent)      |
-| `opt+p` / `/chestrator PROMPT`      | panchestrator mode / launch                         |
-| `/handoff PROFILE [TEXT]`           | continue selected session on another profile        |
-| `/consult P1,P2 [Q]`                | peers review, answers sent back                     |
-| `/ask [P1,P2] Q`                    | inline answers above composer                       |
-| `/model`, `/effort`, `/perm`        | per-session model, effort, `ask`/`auto`/`full`      |
-| `shift+tab`                         | cycle permission mode                               |
-| `ctrl+f` / `/filter`                | filter: profile, age (`2d`), `"text"`, count        |
-| `/cd`, `/editor`, `/settings [mcp]` | launch folder, open editor, settings panel          |
-| `ctrl+x` / `/files`                 | files, Git changes, branch commits; `tab` switches  |
-| `S` / `opt+s` / `/search`           | search all sessions' messages, `enter` opens match  |
-| `!COMMAND`                          | shell command on host, streamed panel               |
-| `w` / `ctrl+g`                      | next waiting prompt (`/1`, `/2`… or `/answer TEXT`) |
-| `space` / `opt+space`, `G`, `g`     | mark session, group view, mark group                |
-| `opt+d`, `A`                        | archive, archived view                              |
-| `c`, `/category`, `/curate`         | categorized view, file, auto-name                   |
-| `opt+t` / `ctrl+o`, `ctrl+t`        | timeline, find in transcript                        |
-| `y` / `/copy`                       | copy latest reply as Markdown (OSC 52)              |
-| `ctrl+v`                            | attach clipboard image                              |
-| `opt+j/k`, `opt+h/l`                | next / prev session, back / forward                 |
-| `opt+u`                             | cycle usage views                                   |
-| `o` / `O`                           | native CLI / Rex pane                               |
-| `q`                                 | quit                                                |
+| key / command                              | does                                                |
+| ------------------------------------------ | --------------------------------------------------- |
+| `→` / `enter`, `←` / `esc`                 | write to row, back to list                          |
+| `?`                                        | show keys                                           |
+| `F2`                                       | rename session or category in place                 |
+| `/keybindings`                             | edit local shortcuts and reload on editor exit      |
+| `/new P1,P2 TEXT`                          | start group (`profile/model@effort` per agent)      |
+| `opt+p` / `/chestrator PROMPT`             | panchestrator mode / launch                         |
+| `/handoff [--workers MODE] PROFILE [TEXT]` | continue selected session on another profile        |
+| `/consult P1,P2 [Q]`                       | peers review, answers sent back                     |
+| `/ask [P1,P2] Q`                           | inline answers above composer                       |
+| `/model`, `/effort`, `/perm`               | per-session model, effort, `ask`/`auto`/`full`      |
+| `shift+tab`                                | cycle permission mode                               |
+| `ctrl+f` / `/filter`                       | filter: profile, age (`2d`), `"text"`, count        |
+| `/cd`, `/editor`, `/settings [mcp]`        | launch folder, open editor, settings panel          |
+| `ctrl+x` / `/files`                        | files, Git changes, branch commits; `tab` switches  |
+| `S` / `opt+s` / `/search`                  | search all sessions' messages, `enter` opens match  |
+| `!COMMAND`                                 | shell command on host, streamed panel               |
+| `w` / `ctrl+g`                             | next waiting prompt (`/1`, `/2`… or `/answer TEXT`) |
+| `space` / `opt+space`, `G`, `g`            | mark session, group view, mark group                |
+| `opt+d`, `A`                               | archive, archived view                              |
+| `c`, `/category`, `/curate`                | categorized view, file, auto-name                   |
+| `opt+t` / `ctrl+o`, `ctrl+t`               | timeline, find in transcript                        |
+| `y` / `/copy`                              | copy latest reply as Markdown (OSC 52)              |
+| `ctrl+v`                                   | attach clipboard image                              |
+| `opt+j/k`, `opt+h/l`                       | next / prev session, back / forward                 |
+| `opt+u`                                    | cycle usage views                                   |
+| `o` / `O`                                  | native CLI / Rex pane                               |
+| `q`                                        | quit                                                |
 
 In `/settings`, `tab` cycles General, MCP and Providers. Providers lists each CLI's version and models on the connected host. `↑`/`↓` select a CLI, `u` or `enter` updates it on that host, and `r` refreshes.
 

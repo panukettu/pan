@@ -1,6 +1,12 @@
 import path from "node:path";
 
-import { expandAll, isWebProvider, WEB_PROVIDERS } from "../shared/modes.ts";
+import {
+  expandAll,
+  HANDOFF_WORKERS,
+  isHandoffWorkers,
+  isWebProvider,
+  WEB_PROVIDERS,
+} from "../shared/modes.ts";
 import { questionsOf } from "../shared/questions.ts";
 import { optionalInt, wire } from "../shared/wire.ts";
 import type {
@@ -88,13 +94,27 @@ async function ask(ctx: ToolContext, args: Record<string, unknown>) {
   return formatAnswers(results);
 }
 
+function handoffWorkersOf(value: string) {
+  if (!value) {
+    return undefined;
+  }
+  if (!isHandoffWorkers(value)) {
+    throw new Error(`unknown workers mode "${value}" (${HANDOFF_WORKERS.join(", ")})`);
+  }
+  return value;
+}
+
 async function handoff(ctx: ToolContext, args: Record<string, unknown>) {
+  const targetId = str(args["session_id"]);
+  const workers = handoffWorkersOf(str(args["workers"]));
   const session = await ctx.api.handoff({
-    from: ctx.self,
+    from: targetId || ctx.self,
     to: str(args["agent"]),
     instruction: str(args["instruction"]),
+    ...(workers ? { workers } : {}),
   });
-  return `Started ${session.profile} session ${session.id} in ${session.cwd}. It has your conversation as context.`;
+  const whose = targetId ? `${targetId}'s` : "your";
+  return `Started ${session.profile} session ${session.id} in ${session.cwd}. It has ${whose} conversation as context.`;
 }
 
 async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
@@ -418,10 +438,23 @@ export const TOOLS: ToolDef[] = [
   {
     name: "handoff",
     description:
-      "Hand the current task to another agent: starts a new session for it with your conversation as context.",
+      "Hand a session's task to another agent: starts a new session for it with that conversation as context. Defaults to your own session; pass session_id to transfer a worker, or workers on an orchestrator to migrate live workers too.",
     inputSchema: {
       type: "object",
-      properties: { agent: { type: "string" }, instruction: { type: "string" } },
+      properties: {
+        agent: { type: "string" },
+        instruction: { type: "string" },
+        session_id: {
+          type: "string",
+          description: "Session to hand off; defaults to your own session.",
+        },
+        workers: {
+          type: "string",
+          enum: [...HANDOFF_WORKERS],
+          description:
+            'For orchestrator handoffs: migrate live workers too ("same-profile", "all", or "none").',
+        },
+      },
       required: ["agent", "instruction"],
     },
     run: handoff,

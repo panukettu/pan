@@ -254,8 +254,17 @@ export class Store {
     this.db.query("update sessions set policy = ?2 where id = ?1").run(id, JSON.stringify(policy));
   }
 
-  reparentChildren(fromId: string, toId: string) {
-    this.db.query("update sessions set parent_id = ?2 where parent_id = ?1").run(fromId, toId);
+  reparentChildren(fromId: string, toId: string, excludeIds: readonly string[] = []) {
+    if (excludeIds.length === 0) {
+      this.db.query("update sessions set parent_id = ?2 where parent_id = ?1").run(fromId, toId);
+      return;
+    }
+    const placeholders = excludeIds.map((_, i) => `?${i + 3}`).join(", ");
+    this.db
+      .query(
+        `update sessions set parent_id = ?2 where parent_id = ?1 and id not in (${placeholders})`,
+      )
+      .run(fromId, toId, ...excludeIds);
   }
 
   setParent(id: string, parentId: string | null) {
@@ -432,6 +441,10 @@ export class Store {
          values (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
       )
       .run(id, tree.repo, tree.path, tree.cwd, tree.branch, tree.base, tree.baseCommit);
+  }
+
+  dropWorktree(id: string) {
+    this.db.query("delete from worktrees where id = ?1").run(id);
   }
 
   worktree(id: string): Worktree | undefined {

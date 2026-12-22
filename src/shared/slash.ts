@@ -1,4 +1,5 @@
-import type { SessionModel } from "../types.ts";
+import type { HandoffWorkers, SessionModel } from "../types.ts";
+import { HANDOFF_WORKERS, isHandoffWorkers } from "./modes.ts";
 
 /** What a slash command takes, and what it does. */
 export interface SlashSpec {
@@ -116,4 +117,52 @@ export function commonPrefix(values: string[]) {
     length -= 1;
   }
   return first.slice(0, length);
+}
+
+export interface ParsedHandoffArgs {
+  profile: string;
+  instruction: string;
+  workers?: HandoffWorkers;
+}
+
+function nextToken(text: string) {
+  const trimmed = text.trimStart();
+  const space = trimmed.search(/\s/u);
+  if (space === -1) {
+    return { token: trimmed, rest: "" };
+  }
+  return { token: trimmed.slice(0, space), rest: trimmed.slice(space).trimStart() };
+}
+
+function parseWorkersFlag(text: string): { workers?: HandoffWorkers; rest: string } {
+  const { token, rest } = nextToken(text);
+  if (token === "--workers") {
+    const mode = nextToken(rest);
+    if (!isHandoffWorkers(mode.token)) {
+      throw new Error(`unknown --workers mode "${mode.token}" (${HANDOFF_WORKERS.join(", ")})`);
+    }
+    return { workers: mode.token, rest: mode.rest };
+  }
+  if (token.startsWith("--workers=")) {
+    const value = token.slice("--workers=".length);
+    if (!isHandoffWorkers(value)) {
+      throw new Error(`unknown --workers mode "${value}" (${HANDOFF_WORKERS.join(", ")})`);
+    }
+    return { workers: value, rest };
+  }
+  return { rest: text.trimStart() };
+}
+
+export function parseHandoffArgs(arg: string): ParsedHandoffArgs {
+  const leading = parseWorkersFlag(arg);
+  const { token: profile, rest } = nextToken(leading.rest);
+  if (leading.workers) {
+    return { profile, instruction: rest, workers: leading.workers };
+  }
+  const trailing = parseWorkersFlag(rest);
+  return {
+    profile,
+    instruction: trailing.rest,
+    ...(trailing.workers ? { workers: trailing.workers } : {}),
+  };
 }

@@ -1414,3 +1414,193 @@ test("cascade interrupts a worker still configuring its first prompt", async () 
     await pan.dispose();
   }
 });
+
+test("orchestrator handoff with workers='same-profile' migrates matching live workers, swaps allowedProfiles, preserves worktrees, and rolls back on failure", async () => {
+  const { pan, world, handle } = rig({
+    panchestrator: {
+      profile: "claude",
+      maxAgents: 3,
+      allowedProfiles: ["claude", "codex"],
+      worktree: "none",
+    },
+  });
+  try {
+    const cwd = await gitRepo();
+    const orch1 = await pan.orchestrate({ cwd, text: "SLOW ship release" });
+
+    // Finished worker released earlier: must NOT be migrated
+    const done = await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd,
+      text: "FAST finished earlier",
+      parentId: orch1.id,
+      worktree: "none",
+    });
+    const doneId = done.sessions[0]!.id;
+    await pan.release(doneId);
+
+    // Live claude worker in a git worktree with an uncommitted file
+    const wt = await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd,
+      text: "FAST build terrain",
+      parentId: orch1.id,
+      worktree: "worktree",
+    });
+    const wtWorker = wt.sessions[0]!;
+    const dirtyFile = path.join(wtWorker.cwd, "wip.txt");
+    await Bun.write(dirtyFile, "uncommitted terrain work");
+
+    // Second live claude worker whose reply queues while orch1 is mid-turn (stale update must not leak to orch2)
+    const w2 = await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd,
+      text: "FAST build sky",
+      parentId: orch1.id,
+      worktree: "none",
+    });
+    const w2Id = w2.sessions[0]!.id;
+
+    // Live codex worker: different profile, stays untouched and reparented
+    const kept = await pan.start({
+      agents: [{ profile: "codex" }],
+      cwd,
+      text: "SLOW parity check",
+      parentId: orch1.id,
+      worktree: "none",
+    });
+    const keptId = kept.sessions[0]!.id;
+    await Bun.sleep(20);
+
+    // Failed send rolls back cleanly without releasing old workers or mutating their parentId
+    await expect(
+      pan.handoff({
+        from: orch1.id,
+        to: "agy",
+        instruction: "BADSEND fail transfer",
+        workers: "same-profile",
+      }),
+    ).rejects.toThrow("send failed");
+    expect(world.alive.has(wtWorker.id)).toBe(true);
+    expect(world.alive.has(w2Id)).toBe(true);
+    expect(world.alive.has(keptId)).toBe(true);
+    expect((await pan.detail(wtWorker.id)).session.parentId).toBe(orch1.id);
+    expect(existsSync(dirtyFile)).toBe(true);
+
+    // Full transfer: claude -> agy with workers: "same-profile" (3/3 slots full!)
+    const orch2 = await pan.handoff({
+      from: orch1.id,
+      to: "agy",
+      instruction: "FAST continue on agy",
+      workers: "same-profile",
+    });
+    const orch2OpenIndex = world.opened.findLastIndex((o) =>
+      o.systemPrompt?.includes("allowed profiles: agy, codex."),
+    );
+    expect(orch2OpenIndex).toBeGreaterThan(-1);
+    const orch2Token = tokenOf(world, orch2OpenIndex);
+
+    // Old claude workers were released and stay under orch1; kept codex worker stays live under orch2
+    expect(world.alive.has(wtWorker.id)).toBe(false);
+    expect(world.alive.has(w2Id)).toBe(false);
+    expect(world.alive.has(keptId)).toBe(true);
+    expect((await pan.detail(wtWorker.id)).session.parentId).toBe(orch1.id);
+    expect((await pan.detail(w2Id)).session.parentId).toBe(orch1.id);
+    expect((await pan.detail(keptId)).session.parentId).toBe(orch2.id);
+
+    // Two new agy workers created under orch2 (not the finished worker)
+    const children = (await pan.sessions()).filter((s) => s.parentId === orch2.id && s.attached);
+    const migrated = children.filter((s) => s.profile === "agy");
+    expect(migrated).toHaveLength(2);
+    const migratedWt = migrated.find((s) => s.cwd === wtWorker.cwd);
+    expect(migratedWt).toBeDefined();
+    expect(existsSync(dirtyFile)).toBe(true);
+    expect(await Bun.file(dirtyFile).text()).toBe("uncommitted terrain work");
+
+    // Orchestrator prompt names kept codex worker and old->new mappings for migrated workers
+    const orch2Prompt =
+      world.sent.find((m) => `${m.provider}:${m.nativeId}` === orch2.id)?.text ?? "";
+    expect(orch2Prompt).toContain(keptId);
+    for (const w of migrated) {
+      expect(orch2Prompt).toContain(w.id);
+    }
+    expect(orch2Prompt).toContain(`replaced ${wtWorker.id}`);
+    expect(orch2Prompt).toContain(`replaced ${w2Id}`);
+    expect(orch2Prompt).not.toContain(doneId);
+
+    // Migrated workers deliver updates to orch2; stale queued update from old w2 does NOT
+    await Bun.sleep(360);
+    const orch2Notices = world.sent
+      .filter((m) => `${m.provider}:${m.nativeId}` === orch2.id && m.text.startsWith("[pan]"))
+      .map((m) => m.text)
+      .join("\n");
+    for (const w of migrated) {
+      expect(orch2Notices).toContain(w.id);
+    }
+    expect(orch2Notices).toContain(keptId);
+    expect(orch2Notices).not.toContain(w2Id);
+
+    // Swapped policy allows agy and refuses old claude profile once a slot frees
+    await pan.release(migrated[0]!.id);
+    const disallowed = await callTool(handle, orch2Token, "start_sessions", {
+      agents: [{ profile: "claude" }],
+      prompt: "FAST blocked",
+    });
+    expect(disallowed.isError).toBe(true);
+    expect(disallowed.text).toContain("allowedProfiles");
+
+    const allowed = await callTool(handle, orch2Token, "start_sessions", {
+      agents: [{ profile: "agy" }],
+      prompt: "FAST ok",
+    });
+    expect(allowed.isError).toBe(false);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("orchestrator handoff with workers='all' migrates live workers across all profiles", async () => {
+  const { pan, world } = rig({
+    panchestrator: {
+      profile: "claude",
+      maxAgents: 3,
+      allowedProfiles: ["claude", "codex"],
+      worktree: "none",
+    },
+  });
+  try {
+    const orch1 = await pan.orchestrate({ cwd: "/work", text: "FAST coordinate" });
+    const wClaude = (
+      await pan.start({
+        agents: [{ profile: "claude" }],
+        cwd: "/work",
+        text: "FAST claude task",
+        parentId: orch1.id,
+      })
+    ).sessions[0]!;
+    const wCodex = (
+      await pan.start({
+        agents: [{ profile: "codex" }],
+        cwd: "/work",
+        text: "FAST codex task",
+        parentId: orch1.id,
+      })
+    ).sessions[0]!;
+    await Bun.sleep(20);
+
+    const orch2 = await pan.handoff({
+      from: orch1.id,
+      to: "agy",
+      instruction: "FAST move everyone",
+      workers: "all",
+    });
+
+    expect(world.alive.has(wClaude.id)).toBe(false);
+    expect(world.alive.has(wCodex.id)).toBe(false);
+    const active = (await pan.sessions()).filter((s) => s.parentId === orch2.id && s.attached);
+    expect(active).toHaveLength(2);
+    expect(active.every((s) => s.profile === "agy")).toBe(true);
+  } finally {
+    await pan.dispose();
+  }
+});

@@ -13,6 +13,11 @@ import type {
 } from "../types.ts";
 import { statusOutput } from "./git.ts";
 
+export interface HandoffWorker {
+  session: SessionInfo;
+  replacedId?: string;
+}
+
 export interface ContextSource {
   session: SessionInfo;
   items: Item[];
@@ -20,7 +25,7 @@ export interface ContextSource {
   /** `git status --short --branch` of the working folder, when it is a git repo */
   git?: string | null;
   /** live workers transferred on an orchestrator handoff */
-  workers?: SessionInfo[];
+  workers?: HandoffWorker[];
   /** handyman summary of older conversation omitted past `budget` */
   summary?: string | null;
 }
@@ -44,11 +49,14 @@ function gitBlock(source: ContextSource) {
   return source.git ? [`<git_status>\n${source.git}\n</git_status>`] : [];
 }
 
-function workersBlock(workers: SessionInfo[] | undefined) {
+function workersBlock(workers: HandoffWorker[] | undefined) {
   if (!workers || workers.length === 0) {
     return [];
   }
-  const lines = workers.map((w) => `- ${w.id} (${w.profile}, ${w.state}, ${w.cwd})`);
+  const lines = workers.map(({ session: w, replacedId }) => {
+    const from = replacedId ? `, replaced ${replacedId}` : "";
+    return `- ${w.id} (${w.profile}, ${w.state}, ${w.cwd}${from})`;
+  });
   return [`<active_workers>\n${lines.join("\n")}\n</active_workers>`];
 }
 

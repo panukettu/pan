@@ -637,3 +637,39 @@ test("starting and messaging a worker without images only reads the caller once 
   expect(sent.replies[0]?.result?.content?.[0]?.text).toContain("Sent to");
   expect(detail.mock.calls.filter(([id]) => id === self)).toHaveLength(1);
 });
+
+test("MCP handoff accepts session_id to transfer a worker and workers mode on orchestrators", async () => {
+  const { pan, token, handle, source, world } = await rig();
+  try {
+    const started = await send(
+      handle,
+      token,
+      call(1, "start_sessions", { agents: [{ profile: "claude" }], prompt: "FAST worker work" }),
+    );
+    const workerId = /^claude: (\S+)/mu.exec(
+      started.replies[0]?.result?.content?.[0]?.text ?? "",
+    )?.[1];
+    expect(workerId).toBeTruthy();
+    await pan.release(workerId!);
+
+    const handed = await send(
+      handle,
+      token,
+      call(2, "handoff", {
+        session_id: workerId,
+        agent: "agy",
+        instruction: "FAST continue detached worker",
+      }),
+    );
+    const reply = handed.replies[0]?.result?.content?.[0]?.text ?? "";
+    expect(handed.replies[0]?.result?.isError).not.toBe(true);
+    const newId = /^Started agy session (\S+)/u.exec(reply)?.[1];
+    expect(newId).toBeTruthy();
+    expect((await pan.detail(newId!)).session.parentId).toBe(source);
+    expect(world.sent.find((m) => `${m.provider}:${m.nativeId}` === newId)?.text).toContain(
+      "FAST worker work",
+    );
+  } finally {
+    await pan.dispose();
+  }
+});

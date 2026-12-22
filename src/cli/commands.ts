@@ -7,11 +7,19 @@ import { configPath, filledConfigFile, loadConfig } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
 import { editorArgv, maskedMcpServers, maskedProfile, terminalEnv } from "../shared/env.ts";
 import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
-import { isImgProvider, isPermissionMode, isProvider, parseAgent } from "../shared/modes.ts";
+import {
+  HANDOFF_WORKERS,
+  isHandoffWorkers,
+  isImgProvider,
+  isPermissionMode,
+  isProvider,
+  parseAgent,
+} from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   Group,
   Config,
+  HandoffWorkers,
   OrchestrateRequest,
   PanClient,
   PermissionMode,
@@ -992,6 +1000,66 @@ const curate: Command = {
   },
 };
 
+export function workersOf(value: string): HandoffWorkers {
+  if (!isHandoffWorkers(value)) {
+    throw new UsageError(`unknown --workers mode "${value}" (${HANDOFF_WORKERS.join(", ")})`);
+  }
+  return value;
+}
+
+function readWorkersFlag(argv: string[], index: number) {
+  const arg = argv[index] ?? "";
+  if (arg === "--workers") {
+    return { workers: workersOf(argv[index + 1] ?? ""), step: 2 };
+  }
+  if (arg.startsWith("--workers=")) {
+    return { workers: workersOf(arg.slice("--workers=".length)), step: 1 };
+  }
+  return null;
+}
+
+function extractWorkers(argv: string[]) {
+  const rest: string[] = [];
+  let workers: HandoffWorkers | undefined;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index] ?? "";
+    const flag = rest.length < 2 ? readWorkersFlag(argv, index) : null;
+    if (flag) {
+      ({ workers } = flag);
+      index += flag.step - 1;
+    } else if (rest.length === 0 && OPTION.test(arg)) {
+      throw new UsageError(`unknown option ${arg}`);
+    } else {
+      rest.push(arg);
+    }
+  }
+  return { workers, rest };
+}
+
+const handoff: Command = {
+  group: "multi-agent",
+  args: "ID [--workers same-profile|all|none] PROFILE [INSTRUCTION]",
+  about: "continue a session's task in another agent",
+  run: async (argv, config) => {
+    const { workers, rest } = extractWorkers(argv);
+    const id = idArg(rest[0]);
+    const profile = rest[1] ?? "";
+    if (!profile) {
+      throw new UsageError("missing profile");
+    }
+    const instruction = rest.slice(2).join(" ");
+    await withHost(config, async (client) => {
+      const session = await client.handoff({
+        from: await resolveId(client, id),
+        to: profile,
+        instruction,
+        ...(workers ? { workers } : {}),
+      });
+      out(`${session.profile}\t${session.id}`);
+    });
+  },
+};
+
 export const COMMANDS: Record<string, Command> = {
   tui,
   desktop: {
@@ -1095,21 +1163,7 @@ export const COMMANDS: Record<string, Command> = {
       groupTable({ items: groups, all: await allSessions(c), color: COLOR }),
   }),
   chestrator,
-  handoff: simple(
-    {
-      group: "multi-agent",
-      args: "ID PROFILE [INSTRUCTION]",
-      about: "continue a session's task in another agent",
-    },
-    async (c, a) => {
-      const session = await c.handoff({
-        from: a[0] ?? "",
-        to: a[1] ?? "",
-        instruction: a.slice(2).join(" "),
-      });
-      return `${session.profile}\t${session.id}`;
-    },
-  ),
+  handoff,
   consult: simple(
     {
       group: "multi-agent",
