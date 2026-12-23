@@ -948,6 +948,7 @@ export interface Handle {
   nativeId: string;
   send: (input: Input) => Promise<void>;
   steer?: (input: Input) => Promise<void>;
+  canSteer?: () => boolean;
   interrupt: () => Promise<void>;
   configure: (settings: SessionSettings) => Promise<void>;
   /** runs one of the commands the driver reported, as a turn */

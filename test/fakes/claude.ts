@@ -13,6 +13,28 @@ import { draw } from "./studio.ts";
 
 type Json = Record<string, any>;
 
+const CAPABILITIES = ["interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"];
+const LEGACY = env["FAKE_CLAUDE_LEGACY"] === "1";
+const DEFER_INIT = env["FAKE_CLAUDE_DEFER_INIT"] === "1";
+
+interface QueuedSteer {
+  text: string;
+  uuid: string | undefined;
+}
+
+interface SayOptions {
+  sidechain?: Json[];
+  uuids?: string[] | undefined;
+  subtype?: string;
+  isError?: boolean;
+}
+
+interface HeldTurn {
+  uuid: string | undefined;
+  mode: "hold" | "permit" | "queued-send";
+  steers: QueuedSteer[];
+}
+
 const argv = processArgv.slice(2);
 const replies = new Map<string, (response: Json) => void>();
 let seq = 0;
@@ -20,6 +42,8 @@ let model = "fake-sonnet";
 let effort = "high";
 let mode = startMode();
 let studio: Json | undefined;
+let initSent = false;
+let held: HeldTurn | null = null;
 
 const COMMANDS = [
   {
@@ -97,29 +121,60 @@ function stream(event: Json) {
   out({ type: "stream_event", parent_tool_use_id: null, event });
 }
 
-function say(text: string, sidechain: Json[] = []) {
-  seq += 1;
-  const id = `msg-${seq}`;
-  const half = Math.ceil(text.length / 2);
-  stream({ type: "message_start", message: { id } });
-  stream({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-  for (const part of [text.slice(0, half), text.slice(half)]) {
-    stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } });
+function emitInit() {
+  initSent = true;
+  out({
+    type: "system",
+    subtype: "init",
+    model,
+    ...(LEGACY ? {} : { capabilities: CAPABILITIES }),
+  });
+}
+
+function lifecycle(commandUuid: string | undefined, state: string) {
+  if (LEGACY || !commandUuid) {
+    return;
   }
   out({
-    type: "assistant",
-    parent_tool_use_id: null,
-    message: { id, model: "fake-sonnet", content: [{ type: "text", text }], usage: MAIN_USAGE },
+    type: "command_lifecycle",
+    command_uuid: commandUuid,
+    state,
+    uuid: `lc-${++seq}`,
   });
+}
+
+function sayResult(text: string, options: SayOptions = {}) {
+  const { sidechain = [], uuids, subtype = "success", isError = false } = options;
+  seq += 1;
+  const id = `msg-${seq}`;
+  if (!isError) {
+    const half = Math.ceil(text.length / 2);
+    stream({ type: "message_start", message: { id } });
+    stream({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    for (const part of [text.slice(0, half), text.slice(half)]) {
+      stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: part } });
+    }
+    out({
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: { id, model: "fake-sonnet", content: [{ type: "text", text }], usage: MAIN_USAGE },
+    });
+  }
   sidechain.forEach(out);
   out({
     type: "result",
-    subtype: "success",
-    is_error: false,
+    subtype,
+    is_error: isError,
     result: text,
+    ...(isError ? { errors: [text] } : {}),
     modelUsage: MODEL_USAGE,
     total_cost_usd: 0.14,
+    ...(uuids ? { user_message_uuids: uuids } : {}),
   });
+}
+
+function say(text: string, sidechain: Json[] = [], uuids?: string[]) {
+  sayResult(text, { sidechain, uuids });
 }
 
 function ask(request: Json, then: (response: Json) => void) {
@@ -149,29 +204,151 @@ function useTool() {
   ask({ tool_name: "Bash", input }, (r) => say(r["behavior"]));
 }
 
-function onUser(text: string) {
+function finishSplit(firstUuid: string | undefined, steer: QueuedSteer, errorMaxTurns: boolean) {
+  if (errorMaxTurns) {
+    sayResult("max turns reached", {
+      uuids: firstUuid ? [firstUuid] : undefined,
+      subtype: "error_max_turns",
+      isError: true,
+    });
+  } else {
+    say("first-half", [], firstUuid ? [firstUuid] : undefined);
+  }
+  lifecycle(firstUuid, "completed");
+  setTimeout(() => {
+    lifecycle(steer.uuid, "started");
+    say(`steered-next: ${steer.text}`, [], steer.uuid ? [steer.uuid] : undefined);
+    lifecycle(steer.uuid, "completed");
+  }, 15);
+}
+
+function finishPair(firstUuid: string | undefined, steers: QueuedSteer[]) {
+  say("first-half", [], firstUuid ? [firstUuid] : undefined);
+  lifecycle(firstUuid, "completed");
+  setTimeout(() => {
+    for (const s of steers) {
+      lifecycle(s.uuid, "started");
+    }
+    say(
+      `steered-pair: ${steers.map((s) => s.text).join("+")}`,
+      [],
+      steers.flatMap((s) => (s.uuid ? [s.uuid] : [])),
+    );
+    for (const s of steers) {
+      lifecycle(s.uuid, "completed");
+    }
+  }, 15);
+}
+
+function finishSteer(firstUuid: string | undefined, text: string, uuid: string | undefined) {
+  if (text === "SPLIT" || text === "MAX-TURNS") {
+    finishSplit(firstUuid, { text, uuid }, text === "MAX-TURNS");
+    return;
+  }
+  lifecycle(uuid, "started");
+  lifecycle(uuid, "completed");
+  const blockedUuids = firstUuid ? [firstUuid] : undefined;
+  const foldedUuids = [firstUuid, uuid].filter((u): u is string => Boolean(u));
+  const uuids = text === "HOOK-BLOCK" ? blockedUuids : foldedUuids;
+  say(text === "HOOK-BLOCK" ? "only-first" : `steered: ${text}`, [], uuids);
+  lifecycle(firstUuid, "completed");
+}
+
+function onSteer(text: string, uuid: string | undefined) {
+  const active = held;
+  if (!active) {
+    return;
+  }
+  lifecycle(uuid, "queued");
+  if (
+    active.mode === "permit" ||
+    text === "WAIT-INTERRUPT" ||
+    text === "RACED-INT" ||
+    text === "PAIR-1"
+  ) {
+    active.steers.push({ text, uuid });
+    if (text === "RACED-INT") {
+      sayResult("first-done", { uuids: active.uuid ? [active.uuid] : undefined });
+      lifecycle(active.uuid, "completed");
+    }
+    return;
+  }
+  held = null;
+  if (text === "PAIR-2") {
+    finishPair(active.uuid, [...active.steers, { text, uuid }]);
+    return;
+  }
+  finishSteer(active.uuid, text, uuid);
+}
+
+function permitHold(uuid: string | undefined) {
+  held = { uuid, mode: "permit", steers: [] };
+  ask({ tool_name: "Bash", input: { command: "rm -rf build" } }, (r) => {
+    const active = held;
+    held = null;
+    const steers = active?.steers ?? [];
+    for (const s of steers) {
+      lifecycle(s.uuid, "started");
+      lifecycle(s.uuid, "completed");
+    }
+    const suffix = steers.length ? `+${steers.map((s) => s.text).join("+")}` : "";
+    say(`${r["behavior"]}${suffix}`);
+    lifecycle(uuid, "completed");
+  });
+}
+
+function dispatchSpecial(text: string, uuid: string | undefined): boolean {
+  if (text === "HOLD") {
+    held = { uuid, mode: "hold", steers: [] };
+    return true;
+  }
+  if (text === "PERMIT-HOLD") {
+    permitHold(uuid);
+    return true;
+  }
+  if (text === "DRAW") {
+    void drawTurn();
+    return true;
+  }
+  if (text === "PERMIT") {
+    ask({ tool_name: "Bash", input: { command: "rm -rf build" } }, (r) => say(r["behavior"]));
+    return true;
+  }
+  if (text === "TOOL") {
+    useTool();
+    return true;
+  }
+  if (text === "ASK") {
+    ask({ tool_name: "AskUserQuestion", input: { questions: QUESTIONS } }, (r) =>
+      say(JSON.stringify(r["updatedInput"].answers)),
+    );
+    return true;
+  }
+  return false;
+}
+
+function onUser(message: Json) {
+  const text: string = message["message"].content[0].text;
+  const uuid = typeof message["uuid"] === "string" ? message["uuid"] : undefined;
+  if (held && message["priority"] === "next") {
+    return onSteer(text, uuid);
+  }
+  lifecycle(uuid, "queued");
+  if (text === "CANCEL-QUEUED-SEND") {
+    held = { uuid, mode: "queued-send", steers: [] };
+    return;
+  }
+  lifecycle(uuid, "started");
+  if (!initSent) {
+    emitInit();
+  }
   const window = { utilization: 0.9, resetsAt: 1_900_000_000 };
   out({
     type: "rate_limit_event",
     rate_limit_info: { status: "allowed", unifiedWindows: { five_hour: window } },
   });
-  if (text === "DRAW") {
-    void drawTurn();
+  if (dispatchSpecial(text, uuid)) {
     return;
-  }
-  if (text === "PERMIT") {
-    return ask({ tool_name: "Bash", input: { command: "rm -rf build" } }, (r) =>
-      say(r["behavior"]),
-    );
-  }
-  if (text === "TOOL") {
-    return useTool();
-  }
-  if (text === "ASK") {
-    const input = { questions: QUESTIONS };
-    return ask({ tool_name: "AskUserQuestion", input }, (r) =>
-      say(JSON.stringify(r["updatedInput"].answers)),
-    );
   }
   if (text === "ARGS") {
     return say(argv.join(" "));
@@ -233,13 +410,50 @@ async function drawTurn() {
   say(`${argv[argv.indexOf("--append-system-prompt") + 1]} ${result}`);
 }
 
+function onInterrupt(requestId: string, request: Json) {
+  const active = held;
+  held = null;
+  if (!active) {
+    return settle(requestId, null, { still_queued: [] });
+  }
+  if (active.mode === "queued-send") {
+    const cancelled = active.uuid ? [active.uuid] : [];
+    lifecycle(active.uuid, "cancelled");
+    return settle(requestId, null, { still_queued: [], cancelled });
+  }
+  const raced = active.steers.some((s) => s.text === "RACED-INT");
+  const cancelQueued = request["cancel_queued"] === true && !LEGACY;
+  const steerUuids = active.steers.flatMap((s) => (s.uuid ? [s.uuid] : []));
+  if (cancelQueued) {
+    for (const s of active.steers) {
+      lifecycle(s.uuid, "cancelled");
+    }
+    settle(requestId, null, { still_queued: [], cancelled: steerUuids });
+  } else {
+    settle(requestId, null, { still_queued: steerUuids });
+    for (const s of active.steers) {
+      setTimeout(() => {
+        lifecycle(s.uuid, "started");
+        say(`zombie: ${s.text}`);
+        lifecycle(s.uuid, "completed");
+      }, 15);
+    }
+  }
+  if (!raced) {
+    sayResult("interrupted", { subtype: "error_during_execution", isError: true });
+    lifecycle(active.uuid, "cancelled");
+  }
+}
+
 function onControl(requestId: string, request: Json) {
   if (request["subtype"] === "mcp_status") {
     const server = { name: "studio", status: "connected", tools: [{ name: "draw" }] };
     return settle(requestId, null, { mcpServers: studio ? [server] : [] });
   }
   if (request["subtype"] === "initialize") {
-    out({ type: "system", subtype: "init", model });
+    if (!DEFER_INIT) {
+      emitInit();
+    }
     const servers = request["mcpServers"];
     studio = servers?.pan ? undefined : servers?.studio;
     return settle(requestId, null, {
@@ -247,6 +461,9 @@ function onControl(requestId: string, request: Json) {
       models: MODELS,
       mcp_servers_applied: !!studio,
     });
+  }
+  if (request["subtype"] === "interrupt") {
+    return onInterrupt(requestId, request);
   }
   if (request["subtype"] === "get_settings") {
     return settle(requestId, null, { applied: { model, effort } });
@@ -269,7 +486,7 @@ function onMessage(message: Json) {
     onControl(message["request_id"], message["request"]);
   }
   if (message["type"] === "user") {
-    onUser(message["message"].content[0].text);
+    onUser(message);
   }
   if (message["type"] === "control_response") {
     replies.get(message["response"].request_id)?.(message["response"].response);

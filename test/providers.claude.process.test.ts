@@ -342,3 +342,201 @@ test("interrupt cancels a Claude message still preparing its content", async () 
     await handle.close();
   }
 });
+
+test("claude steers an active turn ahead of queued follow-ups", async () => {
+  const pan = panOn(driver);
+  const replies: string[] = [];
+  pan.subscribe((e) => {
+    if (e.type === "delta") replies.push(e.text);
+  });
+  try {
+    const { id } = await afterFirstTurn(pan, "claude", "hello");
+    expect((await pan.detail(id)).followups?.canSteer).toBe(true);
+    await pan.send({ ids: [id], text: "HOLD" });
+    await pan.send({ ids: [id], text: "later", delivery: "queue" });
+    await pan.send({ ids: [id], text: "blue", delivery: "steer" });
+    await until(() => replies.join("").includes("heard: later"));
+    const transcript = (await pan.detail(id)).items.map((item) =>
+      "text" in item ? item.text : "",
+    );
+    expect(transcript.slice(-4)).toEqual(["blue", "steered: blue", "later", "heard: later"]);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("claude holds queued follow-ups until a steer that misses the active turn finishes its own result", async () => {
+  const pan = panOn(driver);
+  const replies: string[] = [];
+  pan.subscribe((e) => {
+    if (e.type === "delta") replies.push(e.text);
+  });
+  try {
+    const { id } = await afterFirstTurn(pan, "claude", "hello");
+    await pan.send({ ids: [id], text: "HOLD" });
+    await pan.send({ ids: [id], text: "later", delivery: "queue" });
+    await pan.send({ ids: [id], text: "SPLIT", delivery: "steer" });
+    await until(() => replies.join("").includes("heard: later"));
+    const transcript = (await pan.detail(id)).items.map((item) =>
+      "text" in item ? item.text : "",
+    );
+    expect(transcript.slice(-5)).toEqual([
+      "SPLIT",
+      "first-half",
+      "steered-next: SPLIT",
+      "later",
+      "heard: later",
+    ]);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("claude refuses to steer when no turn is active", async () => {
+  const { handle, rec } = await open();
+  try {
+    await handle.send({ text: "hello" });
+    await rec.reply(1);
+    await expect(handle.steer!({ text: "too late" })).rejects.toThrow(
+      "the turn ended before steering",
+    );
+  } finally {
+    await handle.close();
+  }
+});
+
+test("claude interrupt cancels pending steers so no zombie turn runs before the next send", async () => {
+  const pan = panOn(driver);
+  const replies: string[] = [];
+  pan.subscribe((e) => {
+    if (e.type === "delta") replies.push(e.text);
+  });
+  try {
+    const { id } = await afterFirstTurn(pan, "claude", "hello");
+    await pan.send({ ids: [id], text: "HOLD" });
+    await pan.send({ ids: [id], text: "WAIT-INTERRUPT", delivery: "steer" });
+    await pan.interrupt(id);
+    await pan.wait({ ids: [id], timeoutSec: 1 });
+    await Bun.sleep(40);
+    expect(replies.join("")).not.toContain("zombie:");
+    expect(await replyTo(pan, id, "fresh")).toBe("heard: fresh");
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("claude handles hook-blocked steers, error_max_turns before a pending steer, and raced interrupts", async () => {
+  const pan = panOn(driver);
+  const replies: string[] = [];
+  pan.subscribe((e) => {
+    if (e.type === "delta") replies.push(e.text);
+  });
+  try {
+    const { id } = await afterFirstTurn(pan, "claude", "hello");
+
+    await pan.send({ ids: [id], text: "HOLD" });
+    await pan.send({ ids: [id], text: "after-hook", delivery: "queue" });
+    await pan.send({ ids: [id], text: "HOOK-BLOCK", delivery: "steer" });
+    await until(() => replies.join("").includes("heard: after-hook"));
+    expect(replies.join("")).toContain("only-first");
+
+    await pan.send({ ids: [id], text: "HOLD" });
+    await pan.send({ ids: [id], text: "after-max", delivery: "queue" });
+    await pan.send({ ids: [id], text: "MAX-TURNS", delivery: "steer" });
+    await until(() => replies.join("").includes("heard: after-max"));
+    expect(replies.join("")).toContain("steered-next: MAX-TURNS");
+
+    await pan.send({ ids: [id], text: "HOLD" });
+    await pan.send({ ids: [id], text: "RACED-INT", delivery: "steer" });
+    await Bun.sleep(15);
+    await pan.interrupt(id);
+    await pan.wait({ ids: [id], timeoutSec: 1 });
+    expect(await replyTo(pan, id, "after-race")).toBe("heard: after-race");
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("claude steers during an open permission prompt and handles multiple steers", async () => {
+  const pan = panOn(driver);
+  let promptId = "";
+  const replies: string[] = [];
+  pan.subscribe((e) => {
+    if (e.type === "prompt") promptId = e.prompt.id;
+    if (e.type === "delta") replies.push(e.text);
+  });
+  try {
+    const { id } = await afterFirstTurn(pan, "claude", "hello");
+    await pan.send({ ids: [id], text: "PERMIT-HOLD" });
+    await until(() => Boolean(promptId));
+    await pan.send({ ids: [id], text: "blue", delivery: "steer" });
+    expect((await pan.detail(id)).prompts).toHaveLength(1);
+    await pan.answer({ sessionId: id, promptId, optionId: "allow" });
+    await until(() => replies.join("").includes("allow+blue"));
+
+    await pan.send({ ids: [id], text: "HOLD" });
+    await pan.send({ ids: [id], text: "after-pair", delivery: "queue" });
+    await pan.send({ ids: [id], text: "PAIR-1", delivery: "steer" });
+    await pan.send({ ids: [id], text: "PAIR-2", delivery: "steer" });
+    await until(() => replies.join("").includes("heard: after-pair"));
+    expect(replies.join("")).toContain("steered-pair: PAIR-1+PAIR-2");
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("claude gates steering on system/init capabilities and republishes once advertised", async () => {
+  const legacy: Profile = { id: "legacy", provider: "claude", env: { FAKE_CLAUDE_LEGACY: "1" } };
+  const deferred: Profile = {
+    id: "deferred",
+    provider: "claude",
+    env: { FAKE_CLAUDE_DEFER_INIT: "1" },
+  };
+  const config = testConfig(path.join(cli.root, "caps-home"), { profiles: [legacy, deferred] });
+  const pan = new Pan({ config, drivers: { ...fakeDrivers().drivers, claude: driver } });
+  const advertised: boolean[] = [];
+  pan.subscribe((e) => {
+    if (e.type === "followups") advertised.push(e.followups.canSteer);
+  });
+  try {
+    const legacyId = (await afterFirstTurn(pan, "legacy", "hello")).id;
+    expect((await pan.detail(legacyId)).followups?.canSteer).toBe(false);
+    await pan.send({ ids: [legacyId], text: "HOLD" });
+    await pan.send({ ids: [legacyId], text: "queued-instead", delivery: "steer" });
+    expect((await pan.detail(legacyId)).followups?.messages.map((m) => m.text)).toEqual([
+      "queued-instead",
+    ]);
+
+    advertised.length = 0;
+    const { sessions } = await pan.start({
+      agents: [{ profile: "deferred" }],
+      cwd: cli.root,
+      text: "HOLD",
+    });
+    const deferredId = sessions[0]!.id;
+    await until(() => advertised.includes(true));
+    expect(advertised[0]).toBe(false);
+    expect((await pan.detail(deferredId)).followups?.canSteer).toBe(true);
+    await pan.send({ ids: [deferredId], text: "green", delivery: "steer" });
+    expect((await pan.wait({ ids: [deferredId], timeoutSec: 1 })).entries[0]?.reply).toBe(
+      "steered: green",
+    );
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("claude ends the turn when cancel_queued cancels a queued send with no result", async () => {
+  const pan = panOn(driver);
+  try {
+    const { id } = await afterFirstTurn(pan, "claude", "hello");
+    await pan.send({ ids: [id], text: "CANCEL-QUEUED-SEND" });
+    await pan.interrupt(id);
+    const waited = await pan.wait({ ids: [id], timeoutSec: 1 });
+    expect(waited.timedOut).toBe(false);
+    expect((await pan.detail(id)).session.state).toBe("idle");
+    expect(await replyTo(pan, id, "fresh")).toBe("heard: fresh");
+  } finally {
+    await pan.dispose();
+  }
+});

@@ -51,7 +51,7 @@ export class LiveSession {
   handle: Handle | null = null;
   readonly followups = new FollowupQueue({
     busy: () => this.isInFlight() || this.prompts.size > 0,
-    canSteer: () => Boolean(this.handle?.steer),
+    canSteer: () => this.supportsSteer(),
     changed: (followups) => this.publish({ type: "followups", sessionId: this.info.id, followups }),
   });
   readonly token = crypto.randomUUID();
@@ -71,6 +71,7 @@ export class LiveSession {
   private turnsEnded = 0;
   private initial: boolean;
   private interrupting = false;
+  private advertisedCanSteer: boolean | null = null;
   private turnError: string | null = null;
   private onUsage: ((event: Extract<DriverEvent, { type: "usage" }>) => void) | null = null;
 
@@ -98,6 +99,7 @@ export class LiveSession {
     }
     this.ready = true;
     this.setState(this.initial ? "starting" : "idle");
+    this.advertisedCanSteer = this.supportsSteer();
     this.followups.publish();
   }
 
@@ -198,8 +200,12 @@ export class LiveSession {
     this.followups.pause("interrupted");
   }
 
+  private supportsSteer() {
+    return Boolean(this.handle?.steer && (this.handle.canSteer?.() ?? true));
+  }
+
   canSteer() {
-    return this.running && !this.interrupting && Boolean(this.handle?.steer);
+    return this.running && !this.interrupting && this.supportsSteer();
   }
 
   isInFlight() {
@@ -340,6 +346,15 @@ export class LiveSession {
       ...(permissions ? { permissions } : {}),
     };
     this.publishInfo();
+    this.syncCanSteer();
+  }
+
+  private syncCanSteer() {
+    const canSteer = this.supportsSteer();
+    if (this.ready && canSteer !== this.advertisedCanSteer) {
+      this.advertisedCanSteer = canSteer;
+      this.followups.publish();
+    }
   }
 
   /** Another model's window is unknown until the provider reports it. */
@@ -370,6 +385,7 @@ export class LiveSession {
   /** An idle process that exits has nothing left to report. */
   private dropHandle() {
     this.handle = null;
+    this.advertisedCanSteer = null;
     this.owesParent &&= this.isInFlight();
     this.initial = false;
   }

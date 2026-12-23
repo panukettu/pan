@@ -46,10 +46,17 @@ import {
 } from "./transcript.ts";
 import { rateLimitReport } from "./usage.ts";
 
+interface CommandLifecycle {
+  type: "command_lifecycle";
+  command_uuid: string;
+  state: string;
+}
+
 type ClaudeOut =
   | SDKMessage
   | SDKControlRequest
   | SDKControlResponse
+  | CommandLifecycle
   | { type: "control_cancel_request"; request_id: string };
 
 type UserBlock = Exclude<
@@ -245,6 +252,12 @@ export class ClaudeSession implements Handle {
   private blockIds = new Map<number, string>();
   private requestSeq = 0;
   private interrupts = 0;
+  private steerable = false;
+  private activeTurn = false;
+  private cliInTurn = false;
+  private turnSeq = 0;
+  private readonly pendingCommands = new Set<string>();
+  private deferredError: string | null = null;
   /** set once the process ends or is closed: no control request gets an answer after it */
   private exited = false;
   /** counts model and effort changes, so a settings read started before one doesn't undo it */
@@ -276,7 +289,49 @@ export class ClaudeSession implements Handle {
     this.models = this.initialize(opts.appMcp);
   }
 
+  canSteer() {
+    return this.steerable;
+  }
+
   async send(input: Input) {
+    const content = await this.prepareContent(input);
+    const uuid = crypto.randomUUID();
+    this.activeTurn = true;
+    if (this.steerable) {
+      this.pendingCommands.add(uuid);
+    }
+    this.proc.write({
+      type: "user",
+      uuid,
+      message: { role: "user", content },
+      parent_tool_use_id: null,
+    });
+    this.sink({ type: "item", item: textItem("user", input.text) });
+    this.sink({ type: "turn", phase: "started", error: null });
+  }
+
+  async steer(input: Input) {
+    if (!this.steerable) {
+      throw new Error("claude CLI does not support steering");
+    }
+    const { turnSeq } = this;
+    const content = await this.prepareContent(input);
+    if (!this.activeTurn || turnSeq !== this.turnSeq) {
+      throw new Error("the turn ended before steering");
+    }
+    const uuid = crypto.randomUUID();
+    this.pendingCommands.add(uuid);
+    this.proc.write({
+      type: "user",
+      uuid,
+      priority: "next",
+      message: { role: "user", content },
+      parent_tool_use_id: null,
+    });
+    this.sink({ type: "item", item: textItem("user", input.text) });
+  }
+
+  private async prepareContent(input: Input) {
     const { interrupts } = this;
     const content = await userContent(input);
     if (interrupts !== this.interrupts) {
@@ -285,18 +340,15 @@ export class ClaudeSession implements Handle {
     if (this.exited) {
       throw new Error("claude exited");
     }
-    this.proc.write({
-      type: "user",
-      message: { role: "user", content },
-      parent_tool_use_id: null,
-    });
-    this.sink({ type: "item", item: textItem("user", input.text) });
-    this.sink({ type: "turn", phase: "started", error: null });
+    return content;
   }
 
   async interrupt() {
     this.interrupts += 1;
-    this.control({ subtype: "interrupt" });
+    this.control({
+      subtype: "interrupt",
+      ...(this.steerable ? { cancel_queued: true } : {}),
+    });
     await Promise.resolve();
   }
 
@@ -541,6 +593,10 @@ export class ClaudeSession implements Handle {
 
   private onExit(code: number | null, stderr: string) {
     this.exited = true;
+    this.activeTurn = false;
+    this.cliInTurn = false;
+    this.pendingCommands.clear();
+    this.deferredError = null;
     this.removeMcpConfig();
     const error = code ? clip(stderr || `claude exited with ${code}`, 400) : null;
     for (const wait of this.controls.values()) {
@@ -572,28 +628,40 @@ export class ClaudeSession implements Handle {
   }
 
   private onOther(message: ClaudeOut) {
-    if (message.type === "control_request") {
-      return this.onControl(message);
+    switch (message.type) {
+      case "control_request": {
+        return this.onControl(message);
+      }
+      case "control_cancel_request": {
+        return this.cancel(message.request_id);
+      }
+      case "control_response": {
+        return this.settle(message);
+      }
+      case "rate_limit_event": {
+        return this.sink({
+          type: "usage",
+          usage: rateLimitReport(message.rate_limit_info, this.profileId),
+        });
+      }
+      case "command_lifecycle": {
+        return this.onLifecycle(message);
+      }
+      case "system": {
+        return this.onSystem(message);
+      }
+      default: {
+        return undefined;
+      }
     }
-    if (message.type === "control_cancel_request") {
-      return this.cancel(message.request_id);
-    }
-    if (message.type === "control_response") {
-      return this.settle(message);
-    }
-    if (message.type === "rate_limit_event") {
-      const usage = rateLimitReport(message.rate_limit_info, this.profileId);
-      return this.sink({ type: "usage", usage });
-    }
-    if (message.type === "system") {
-      return this.onSystem(message);
-    }
-    return undefined;
   }
 
   private onSystem(message: SystemMessage) {
     if (message.subtype === "init") {
       this.currentModel = message.model;
+      const caps = message.capabilities ?? [];
+      this.steerable =
+        caps.includes("interrupt_cancel_queued_v1") && caps.includes("msg_lifecycle_v1");
       const effort = message.effort ? { effort: message.effort } : {};
       return this.sink({ type: "meta", model: message.model, ...effort });
     }
@@ -733,9 +801,30 @@ export class ClaudeSession implements Handle {
     this.sink({ type: "item", item: { ...tool, status, output } });
   }
 
+  private onLifecycle({ command_uuid: uuid, state }: CommandLifecycle) {
+    if (!this.activeTurn) {
+      return;
+    }
+    if (state === "started") {
+      this.pendingCommands.delete(uuid);
+      this.cliInTurn = true;
+      this.deferredError = null;
+      return;
+    }
+    if (
+      (state === "cancelled" || state === "completed") &&
+      this.pendingCommands.delete(uuid) &&
+      this.pendingCommands.size === 0 &&
+      !this.cliInTurn
+    ) {
+      this.finishTurn(this.deferredError);
+    }
+  }
+
   private onResult(message: Extract<SDKMessage, { type: "result" }>) {
     this.streamed.clear();
     this.blockIds.clear();
+    this.cliInTurn = false;
     const error = message.subtype === "success" && !message.is_error ? null : resultError(message);
     if (error) {
       this.sink({ type: "item", item: notice(error, "error") });
@@ -743,6 +832,19 @@ export class ClaudeSession implements Handle {
     if (this.context) {
       this.setContext(this.resultContext(this.context, message));
     }
+    if (this.pendingCommands.size > 0) {
+      this.deferredError = error;
+      return;
+    }
+    this.finishTurn(error);
+  }
+
+  private finishTurn(error: string | null) {
+    this.pendingCommands.clear();
+    this.deferredError = null;
+    this.activeTurn = false;
+    this.cliInTurn = false;
+    this.turnSeq += 1;
     this.sink({ type: "turn", phase: "ended", error });
     void this.reportEffort();
   }

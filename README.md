@@ -66,7 +66,7 @@ Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command
 
 ## Steering and follow-ups
 
-In the desktop and TUI, Enter sends immediately to an idle session. While a turn runs or waits for approval, Enter queues the message for a new turn. Use **Steer** on desktop or `/steer TEXT` in either composer to redirect an active Codex turn. Claude and Antigravity queue the message instead.
+In the desktop and TUI, Enter sends immediately to an idle session. While a turn runs or waits for approval, Enter queues the message for a new turn. Use **Steer** on desktop or `/steer TEXT` in either composer to redirect an active Claude or Codex turn. Antigravity queues the message instead.
 
 Desktop shows edit, move and remove controls above the composer. In the TUI, `/queue` lists the selected session's messages. Use `/queue edit 2 NEW TEXT`, `/queue up 2`, `/queue down 1` or `/queue remove 2`. Editing the text keeps attached images.
 
