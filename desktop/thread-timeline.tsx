@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 
 import type { Item } from "../src/client/client.ts";
 import { stripTerminalEscapes } from "../src/shared/ansi.ts";
 import { TOOL_MARK } from "../src/shared/format.ts";
-import { containsId, steps, type Step } from "../src/shared/timeline.ts";
+import { containsId, steps, stepText, type Step } from "../src/shared/timeline.ts";
 import { focusTimeline } from "./focus.ts";
 import { Icon } from "./icons.tsx";
+import { Clipboard } from "./thread-clipboard.ts";
 import { Copy, Markdown } from "./thread-markdown.tsx";
 import { Call, Timestamp } from "./thread-work.tsx";
 
@@ -131,12 +132,14 @@ function useActive({ rows, index, open, opening, showTools }: StepsProps) {
   return active;
 }
 
-function navigate(
+function stepKey(
   event: React.KeyboardEvent<HTMLButtonElement>,
-  open: boolean,
-  index: number,
-  onMove: (index: number) => void,
+  { open, index, onMove, onToggleTools }: StepsProps,
 ) {
+  if (event.defaultPrevented) {
+    return;
+  }
+  toolKey(event, onToggleTools);
   const delta = distance(event, open);
   if (delta !== undefined) {
     event.preventDefault();
@@ -157,32 +160,52 @@ interface StepsProps {
   onToggleTools: () => void;
 }
 
+function copyStep(
+  event: React.KeyboardEvent,
+  step: Step,
+  copy: React.ContextType<typeof Clipboard>,
+) {
+  if (
+    event.defaultPrevented ||
+    !copy ||
+    !event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
+  if (event.code === "KeyC") {
+    event.preventDefault();
+    copy(stepText(step));
+  }
+}
+
 function Steps(props: StepsProps) {
-  const { rows, index, open, onMove, onToggle, onToggleTools } = props;
+  const { rows, index, open, onToggle } = props;
   const active = useActive(props);
+  const copy = useContext(Clipboard);
   return (
     <div className="thread-steps">
       {rows.map((step, i) => {
         const current = i === index;
         return (
-          <div key={step.id}>
+          <div key={step.id} onKeyDownCapture={(event) => copyStep(event, step, copy)}>
             <button
               type="button"
               ref={current ? active : undefined}
               tabIndex={current ? 0 : -1}
               aria-current={current}
               aria-expanded={current && open}
+              aria-keyshortcuts="Alt+C"
               onClick={() => onToggle(step)}
-              onKeyDown={(event) => {
-                toolKey(event, onToggleTools);
-                navigate(event, open, index, onMove);
-              }}
+              onKeyDown={(event) => stepKey(event, props)}
             >
               <Icon name="down" size={14} />
               <Preview step={step} />
             </button>
             {current && open && step.kind !== "more" && step.kind !== "tools" && (
-              <div className="thread-step-body">
+              <div className="thread-step-body" tabIndex={-1}>
                 <Details item={step} />
               </div>
             )}

@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { SessionInfo } from "../src/client/client.ts";
+import { shortcutLabel } from "../src/shared/format.ts";
 import type { Controls } from "./controls.ts";
 import { title } from "./desk.ts";
 import { Icon, Mark } from "./icons.tsx";
-import { commands, hint, labels } from "./keys.ts";
+import { commands, labels } from "./keys.ts";
 
 interface PaletteProps {
   commandsFirst: boolean;
@@ -26,7 +27,7 @@ function choices({ controls, sessions }: PaletteProps, mode: boolean): Choice[] 
       .map((id) => ({
         id,
         name: labels[id],
-        extra: hint(controls.bindings[id]),
+        extra: shortcutLabel(controls.bindings[id]),
         action: () => controls.run(id),
       }));
   }

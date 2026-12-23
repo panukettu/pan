@@ -217,17 +217,6 @@ function bracketShortcut(event: KeyboardEvent, bindings: Bindings) {
   return undefined;
 }
 
-export function hint(value: string) {
-  if (!value) {
-    return "";
-  }
-  return value
-    .replace("ctrl+", "⌃")
-    .replace("opt+", "⌥")
-    .replace("cmd+", "⌘")
-    .replace("shift+", "⇧");
-}
-
 export interface KeyFile {
   path: string;
   text: string;

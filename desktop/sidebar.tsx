@@ -8,12 +8,13 @@ import {
   useState,
 } from "react";
 
+import { shortcutLabel } from "../src/shared/format.ts";
 import { useAction } from "./actions.ts";
 import type { Run } from "./controls.ts";
 import type { Workspace } from "./desk.ts";
 import { isCategoryFocused } from "./focus.ts";
 import { Icon } from "./icons.tsx";
-import { hint, type Bindings } from "./keys.ts";
+import type { Bindings } from "./keys.ts";
 import { Ask, Menu, Toast, type AskSpec, type MenuSpec } from "./sidebar-dialogs.tsx";
 import { List, Marks } from "./sidebar-list.tsx";
 import {
@@ -208,7 +209,7 @@ function Launch({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
         className="new"
         type="button"
         aria-label="new session"
-        title={hint(bindings["session.new"])}
+        title={shortcutLabel(bindings["session.new"])}
         onClick={() => run("session.new")}
       >
         <Icon name="plus" size={14} />
@@ -216,7 +217,7 @@ function Launch({ run, bindings }: Pick<SidebarProps, "run" | "bindings">) {
       </button>
       <button
         type="button"
-        title={hint(bindings["flow.chestrator"])}
+        title={shortcutLabel(bindings["flow.chestrator"])}
         onClick={() => run("flow.chestrator")}
       >
         <Icon name="plus" size={14} />
@@ -322,7 +323,7 @@ function ViewTools({ ctx, run }: ViewProps) {
       <button
         type="button"
         aria-label="refresh sessions"
-        title={`refresh sessions ${hint(ctx.bindings["session.refresh"])}`}
+        title={`refresh sessions ${shortcutLabel(ctx.bindings["session.refresh"])}`}
         onClick={() => run("session.refresh")}
       >
         <Icon name="refresh" size={16} />
@@ -357,7 +358,7 @@ function Utilities({ run, bindings, ctx }: CtxProps & Pick<SidebarProps, "run" |
       <button
         type="button"
         aria-label="command palette"
-        title={`command palette ${hint(bindings["palette.commands"])}`}
+        title={`command palette ${shortcutLabel(bindings["palette.commands"])}`}
         onClick={() => run("palette.commands")}
       >
         <Icon name="commands" />
@@ -365,7 +366,7 @@ function Utilities({ run, bindings, ctx }: CtxProps & Pick<SidebarProps, "run" |
       <button
         type="button"
         aria-label="settings"
-        title={`settings ${hint(bindings["settings.open"])}`}
+        title={`settings ${shortcutLabel(bindings["settings.open"])}`}
         onClick={() => run("settings.open")}
       >
         <Icon name="settings" />

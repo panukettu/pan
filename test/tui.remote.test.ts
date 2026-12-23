@@ -1109,7 +1109,7 @@ describe("!command", () => {
       "expanded",
     );
     r.t.mockInput.pressKey("y", { ctrl: true });
-    await r.until((f) => !f.includes("ctrl+y ok"), "dismissed offline");
+    await r.until((f) => !f.includes("⌃y ok"), "dismissed offline");
     r.remote.emit({ type: "connection", state: "open", resync: false });
     await r.until((f) => f.includes(`⇄ ${ALIAS} · connected`), "connected again");
     const errors = [new NotSentError(), new DeliveryUnknownError()];

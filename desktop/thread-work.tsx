@@ -1,4 +1,12 @@
-import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import type { Item, TextItem, ToolAction, ToolItem } from "../src/client/client.ts";
 import { stripTerminalEscapes } from "../src/shared/ansi.ts";
@@ -363,19 +371,27 @@ function useEarlier(entries: (Item | Work)[], expanded: boolean, finding: boolea
       setOffset((before) => Math.min(before, earlier));
     });
   }, [anchorRef, start, first, earlier]);
-  return { history, sentinel, start };
+  const showPage: ShowPage = (edge) => {
+    anchorRef.current = null;
+    setOffset(edge === "latest" && !finding ? tail : 0);
+  };
+  return { history, sentinel, start, showPage };
 }
 
+export type ShowPage = (edge: "first" | "latest") => void;
+
 interface HistoryProps {
+  ref: React.Ref<ShowPage>;
   items: Item[];
   profile: string;
   expanded: boolean;
   finding: boolean;
   live: boolean;
 }
-function Transcript({ items, profile, expanded, finding, live }: HistoryProps) {
+function Transcript({ items, profile, expanded, finding, live, ref }: HistoryProps) {
   const entries = useMemo(() => collect(items), [items]);
-  const { history, sentinel, start } = useEarlier(entries, expanded, finding);
+  const { history, sentinel, start, showPage } = useEarlier(entries, expanded, finding);
+  useImperativeHandle(ref, () => showPage);
   return (
     <div className="thread-history" ref={history}>
       {start > 0 && <div className="thread-sentinel" ref={sentinel} aria-hidden="true" />}

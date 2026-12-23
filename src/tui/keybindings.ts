@@ -4,7 +4,7 @@ import path from "node:path";
 import type { KeyEvent } from "@opentui/core";
 
 import defaults from "./default-keybindings.json";
-import { keyName, optionLetter } from "./keys.ts";
+import { keyLabel, keyName, optionLetter } from "./keys.ts";
 
 export type Command = keyof typeof defaults;
 
@@ -140,7 +140,7 @@ function indexBindings(bindings: Changes, issues: string[], timeline: boolean) {
   for (const { id, key } of active) {
     const owner = keys.get(key);
     if (owner) {
-      issues.push(`${key} conflicts with ${owner} and ${id}`);
+      issues.push(`${keyLabel(key)} conflicts with ${owner} and ${id}`);
       rejected.add(id);
       rejected.add(owner);
     }
@@ -172,7 +172,7 @@ export function keybindings(data: unknown = {}, issues: string[] = []) {
     action: (key: string, panel: boolean) => (panel ? timeline : main).get(key),
     all: (id: Command) => bindings.get(id) ?? [],
     hint: (id: Command, global = false) =>
-      bindings.get(id)?.find((key) => !global || globalKey(key)) ?? "",
+      keyLabel(bindings.get(id)?.find((key) => !global || globalKey(key)) ?? ""),
   };
 }
 

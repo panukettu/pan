@@ -25,6 +25,7 @@ import type {
   StartResult,
 } from "../types.ts";
 import { commands, type Command, type Keybindings } from "./keybindings.ts";
+import { keyLabel, pageKeys } from "./keys.ts";
 import type { SettingsTab } from "./settings.ts";
 import { type CommandName, commandHelp, helpRow, isCommand, usage } from "./slash.ts";
 import {
@@ -115,6 +116,7 @@ const labels: Record<Command, string> = {
   "thread.copy": "copy the latest assistant reply as Markdown",
   "thread.pageUp": "scroll transcript up",
   "thread.pageDown": "scroll transcript down",
+  "thread.first": "scroll to start of transcript",
   "thread.latest": "scroll to latest output",
   "prompt.command": "start a command",
   "prompt.permissions": "cycle permissions (ask, auto, full)",
@@ -139,6 +141,7 @@ const labels: Record<Command, string> = {
   "timeline.pageUp": "previous page",
   "timeline.pageDown": "next page",
   "timeline.toggle": "expand or collapse a step",
+  "timeline.copy": "copy the selected step",
   "timeline.tools": "show or hide tool calls",
   "timeline.close": "close timeline",
 };
@@ -148,7 +151,7 @@ function shortcutHelp(bindings: Keybindings, timeline: boolean) {
   for (const id of commands) {
     const keys = bindings.all(id);
     if (keys.length && id.startsWith("timeline.") === timeline) {
-      rows.push(helpRow(keys.join("  "), labels[id]));
+      rows.push(helpRow(keys.map(keyLabel).join("  "), labels[id]));
     }
   }
   return rows.join("\n");
@@ -159,20 +162,20 @@ function help({ bindings }: TuiState) {
   return [
     `pan · keys and commands (esc${toggle ? ` or ${toggle}` : ""} closes this)`,
     ...bindings.issues.map((issue) => `keybindings.json · ${issue}`),
-    "List (ctrl, opt, shift+tab and function keys also work in the composer)",
+    "List (⌃, ⌥, ⇧tab and function keys also work in the composer)",
     shortcutHelp(bindings, false),
-    helpRow("ctrl+c", "quit or close the active input panel"),
+    helpRow("⌃c", "quit or close the active input panel"),
     "Timeline (esc closes, modified session keys also work here)",
     shortcutHelp(bindings, true),
     "Files",
     helpRow("tab", "switch between files and Git changes"),
-    helpRow("↑ ↓  j k  pgup pgdn", "move or scroll the preview"),
+    helpRow(`↑ ↓  j k  ${pageKeys}`, "move or scroll the preview"),
     helpRow("enter  →", "enter a folder or preview a file or change"),
     helpRow("←  backspace", "back to the list or parent folder"),
     helpRow("r  o", "refresh or open the selection in the local editor"),
     helpRow("esc", "leave preview or close the panel"),
     "Composer",
-    helpRow("enter  alt+enter", "send to selection or marks, insert a new line"),
+    helpRow("enter  ⌥enter", "send to selection or marks, insert a new line"),
     helpRow("esc  ←  tab", "back to the list (← and tab in an empty composer)"),
     helpRow("↑ ↓", "recall sent lines on the first or last line"),
     helpRow("@  tab", "mention a file in the composer folder (tab completes and cycles)"),
@@ -181,9 +184,9 @@ function help({ bindings }: TuiState) {
     helpRow("/1 /2 …", "pick a prompt option"),
     "Panchestrator",
     helpRow("enter  esc", "launch or cancel"),
-    helpRow("opt+←→  hyper+←→", "choose the coordinator profile"),
-    helpRow("opt+↑↓  hyper+↑↓", "raise or lower max agents by one"),
-    helpRow("opt+1…9", "toggle a worker profile by position (when sent as meta)"),
+    helpRow("⌥←→  hyper+←→", "choose the coordinator profile"),
+    helpRow("⌥↑↓  hyper+↑↓", "raise or lower max agents by one"),
+    helpRow("⌥1…9", "toggle a worker profile by position (when sent as meta)"),
     helpRow("tab", "pick workers with ←→ or h/l, space toggles, a allows all"),
     helpRow("tab  enter  esc", "return from the worker list to the draft"),
     "Commands",

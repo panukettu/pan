@@ -1,6 +1,23 @@
 import type { KeyEvent } from "@opentui/core";
 
+import { shortcutLabel } from "../shared/format.ts";
+
 const PRINTABLE = /^[!-~]$/u;
+
+const macKeys = new Map([
+  ["home", "fn+←"],
+  ["end", "fn+→"],
+  ["pageup", "fn+↑"],
+  ["pagedown", "fn+↓"],
+]);
+
+export function keyLabel(key: string) {
+  const start = key.lastIndexOf("+") + 1;
+  const label = process.platform === "darwin" && macKeys.get(key.slice(start));
+  return shortcutLabel(label ? key.slice(0, start) + label : key);
+}
+
+export const pageKeys = `${keyLabel("pageup")}/${keyLabel("pagedown")}`;
 
 /**
  * The action name of a key: the typed character for printable keys (so `R`, `G`, `?` work with or without the kitty

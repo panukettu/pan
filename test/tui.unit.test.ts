@@ -450,7 +450,7 @@ describe("answers apply only to the selected session", () => {
     expect(plain(bar.content)).not.toContain("Allow");
     state.selected = "b";
     const own = plain(promptBar(state, { width: 100, ...TALL }).content);
-    expect(own).toContain("/1  Allow ctrl+y   /2  Deny ctrl+n");
+    expect(own).toContain("/1  Allow ⌃y   /2  Deny ⌃n");
     expect(own).toContain("claude · gamma (2)");
   });
 
@@ -470,7 +470,7 @@ describe("answers apply only to the selected session", () => {
       "cd dist",
       "make clean  (+2 lines)",
     ]);
-    expect(rows[4]).toContain("/1  Allow ctrl+y   /2  Always allow   /3  Deny ctrl+n");
+    expect(rows[4]).toContain("/1  Allow ⌃y   /2  Always allow   /3  Deny ⌃n");
     expect(bar.lines).toBe(rows.length);
     for (const row of rows) expect(cells(row)).toBe(60);
     // tinted like a user message after the rail, the option caps keep their own color
@@ -848,7 +848,8 @@ describe("layout", () => {
     state.unseen = true;
     const marked = info(state, layoutFor(120));
     expect(marked).toContain("@main  (no upstream) · 3 marked");
-    expect(marked).toMatch(/^╭─ \S.*─ ↓ new output · end ─╮$/u);
+    const end = process.platform === "darwin" ? "fn+→" : "end";
+    expect(marked).toEndWith(`─ ↓ new output · ${end} ─╮`);
     expect(cells(marked)).toBe(120);
   });
 
@@ -1587,7 +1588,7 @@ describe("panchestrator TUI and live session status", () => {
     expect(status).not.toContain("panchestrator");
     expect(status).toMatch(/^auto +enter launch/u);
     expect(info).toContain("◈ panchestrator · agy/gemini-pro · max 3");
-    expect(info).toContain("opt+p / esc cancel");
+    expect(info).toContain("⌥p / esc cancel");
   });
 });
 

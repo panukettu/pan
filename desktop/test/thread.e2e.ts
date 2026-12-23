@@ -5,7 +5,7 @@ import type { Page } from "playwright-core";
 import type { Pan } from "../../src/core/pan.ts";
 import type { DriverSink, Item, ToolItem } from "../../src/types.ts";
 import { fakeDrivers } from "../../test/fake-driver.ts";
-import { withDesk } from "./harness.ts";
+import { pressMacOpt, withDesk } from "./harness.ts";
 
 const reply = "# report\n\nfound **mint** here\n\n```ts\nconst count = 8\n```";
 
@@ -175,6 +175,21 @@ test("copy original Markdown, a code fence body and a numbered reply", async () 
     await page.waitForFunction(() => document.body.dataset["clipboard"] === "report");
     await page.getByRole("button", { name: "copy code" }).click();
     await page.waitForFunction(() => document.body.dataset["clipboard"] === "const count = 8");
+    await message.press("Alt+t");
+    await pressMacOpt(page, "KeyC");
+    await page.waitForFunction((text) => document.body.dataset["clipboard"] === text, reply);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Enter");
+    await page
+      .locator(".thread-step-body")
+      .getByText(/^mint here\s+line/)
+      .click();
+    await page.keyboard.press("Alt+c");
+    await page.waitForFunction(
+      (text) => document.body.dataset["clipboard"] === text,
+      "mint here\n" + "line\n".repeat(75),
+    );
+    await page.keyboard.press("Escape");
     await message.fill("latest **reply**");
     await message.press("Enter");
     await page.getByRole("article").getByText("codex heard: latest reply").waitFor();
@@ -617,6 +632,22 @@ async function waitForLatest(page: Page) {
   expect(await page.getByRole("button", { name: "jump to latest" }).count()).toBe(0);
 }
 
+test("Fn+← on a short transcript keeps following when a background reply fills the pane", async () => {
+  await withDesk(async (page, pan) => {
+    await sendMarkdown(page, "FAST hello");
+    await page.getByText("codex heard: FAST hello").waitFor();
+    const log = page.locator(".thread-scroll");
+    expect(await log.evaluate((node) => node.scrollHeight <= node.clientHeight)).toBe(true);
+    await log.click();
+    await page.keyboard.press("Home");
+    const [session] = await pan.sessions();
+    const text = "FAST VERBATIM\n\n" + "more output\n\n".repeat(75) + "last line";
+    await pan.send({ ids: [session!.id], text });
+    await log.locator("article.assistant").getByText("last line", { exact: true }).waitFor();
+    await waitForLatest(page);
+  });
+}, 15000);
+
 test("scrolling up pauses incoming replies until I send from this composer", async () => {
   await withDesk(async (page, pan) => {
     const message = await openThread(page, pan);
@@ -669,6 +700,25 @@ async function scrollToTop(page: Page) {
     node.scrollTop = 0;
   });
 }
+
+test("Home in the transcript reaches the first prompt across pages and End follows again", async () => {
+  await withDesk(async (page, pan) => {
+    const items: Item[] = chapters(120, 100);
+    items[0] = { id: "first", kind: "user", text: "original request", at: 1 };
+    await openChapters(page, pan, items);
+    const tail = await shownHistory(page);
+    const log = page.locator(".thread-scroll");
+    await log.click({ position: { x: 30, y: 80 } });
+    await page.keyboard.press("Home");
+    const first = log.getByText("original request", { exact: true });
+    await first.waitFor();
+    await page.getByRole("button", { name: "jump to latest" }).waitFor();
+    expect(await log.evaluate((node) => node.scrollTop)).toBe(0);
+    await page.keyboard.press("End");
+    await waitForLatest(page);
+    expect(await shownHistory(page)).toEqual(tail);
+  });
+}, 15000);
 
 test("huge transcripts open within a size budget and page back to the first entry", async () => {
   await withDesk(async (page, pan) => {

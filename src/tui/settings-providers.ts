@@ -4,6 +4,7 @@ import { clipCells } from "../native/cells.ts";
 import { stripTerminalEscapes } from "../shared/ansi.ts";
 import { versionLabel } from "../shared/providers.ts";
 import type { ProviderStatus, SessionModel } from "../types.ts";
+import { pageKeys } from "./keys.ts";
 import { chunk, TONE } from "./theme.ts";
 
 export interface ProvidersPanel {
@@ -57,7 +58,7 @@ function noteRows({ supported, busy, loadError, result }: ProvidersPanel) {
 }
 
 export function providersText(panel: ProvidersPanel, host: string | null, width: number) {
-  const title = `providers · ${host ?? "local"} · ↑↓ pick · r refresh · pgup/pgdn scroll · tab general · esc closes`;
+  const title = `providers · ${host ?? "local"} · ↑↓ pick · r refresh · ${pageKeys} scroll · tab general · esc closes`;
   const picked = panel.statuses[panel.row];
   const rows = [
     bold(TONE.cream.fg(title)),

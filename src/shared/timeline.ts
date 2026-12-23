@@ -1,4 +1,5 @@
 import type { Item, ToolItem, ToolStatus } from "../types.ts";
+import { stripTerminalEscapes } from "./ansi.ts";
 
 export interface ToolsGroup {
   kind: "tools";
@@ -16,6 +17,22 @@ interface More {
 }
 
 export type Step = Item | ToolsGroup | More;
+
+function toolText(tool: ToolItem) {
+  const input = `${tool.name} ${tool.summary}`.trimEnd();
+  return stripTerminalEscapes(`${input}\n${tool.output}`).trimEnd();
+}
+
+export function stepText(step: Step) {
+  if ("text" in step) {
+    return step.text;
+  }
+  if (step.kind === "tool") {
+    return toolText(step);
+  }
+  const calls = step.kind === "tools" ? step.tools : step.hidden;
+  return calls.map(toolText).join("\n\n");
+}
 
 interface StepOptions {
   showTools: boolean;

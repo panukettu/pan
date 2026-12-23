@@ -8,6 +8,7 @@ import config from "../electrobun.config.ts";
 import { keyStore } from "../keyfile.ts";
 
 const macOptionKeys = {
+  KeyC: "ç",
   KeyJ: "∆",
   KeyK: "˚",
   KeyD: "∂",

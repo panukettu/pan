@@ -98,7 +98,7 @@ printf '%s' '{"help.open":"!","view.filter":"ctrl+b","session.rename":"m"}' > "$
     await r.type("!");
     await until(r.screen, /esc or ! closes this/u);
     expect(r.screen.text()).toMatch(/m +rename/u);
-    expect(r.screen.text()).toMatch(/ctrl\+b +filter/u);
+    expect(r.screen.text()).toMatch(/⌃b +filter/u);
     await r.type("!");
     await r.type("\x02");
     await until(r.screen, /› \/filter/u);
@@ -115,7 +115,7 @@ test("the permission bar advertises and accepts the remapped approval key", asyn
     await until(r.screen, /enter write/u);
     await r.type("\t");
     await r.type("PERMIT check\r");
-    await until(r.screen, /Allow ctrl\+b/u);
+    await until(r.screen, /Allow ⌃b/u);
     await r.type("\x02");
     await until(r.screen, /\(allow\)/u);
   } finally {

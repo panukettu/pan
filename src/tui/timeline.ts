@@ -4,7 +4,7 @@ import { fit, wrapCells, wrapWords } from "../native/cells.ts";
 import { stripTerminalEscapes } from "../shared/ansi.ts";
 import { TOOL_MARK, clockTime } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
-import { containsId, steps, type Step, type ToolsGroup } from "../shared/timeline.ts";
+import { containsId, steps, stepText, type Step, type ToolsGroup } from "../shared/timeline.ts";
 import type { Item } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
 import { TAB, wrappedMarkdownRows } from "./md.ts";
@@ -163,6 +163,11 @@ export class TimelinePanel {
     }
     const row = this.rows[this.at];
     return row?.kind === current.kind && row.text === current.text ? this.at : -1;
+  }
+
+  selectedText() {
+    const step = this.rows[this.at];
+    return step && stepText(step);
   }
 
   move(delta: number) {

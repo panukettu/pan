@@ -275,6 +275,30 @@ function call(id: string, name: string, action: ToolAction, target: string): Too
 }
 
 describe("keyboard transcript and history tools", () => {
+  test("help shows the keys available on the keyboard for transcript navigation", async () => {
+    const r = await rig(115, { height: 100 });
+    r.t.mockInput.pressKey("?");
+    const help = await r.until((f) => f.includes("latest step"), "timeline shortcuts");
+    const keys =
+      process.platform === "darwin"
+        ? ["fn+←", "fn+→", "fn+↑", "fn+↓"]
+        : ["home", "end", "pageup", "pagedown"];
+    const shortcuts = help.split("\n").map((line) => line.trim().split(/\s+/u)[0]);
+    for (const key of keys) {
+      expect(shortcuts.filter((shortcut) => shortcut === key)).toHaveLength(2);
+    }
+  });
+
+  test("Home shows the first prompt and End returns to the latest reply", async () => {
+    const first: Item = { id: "u", kind: "user", text: "original request", at: 1 };
+    const r = await rig(100, { items: [first, assistant(numbered("line", 80))] });
+    await r.until((f) => f.includes("line-80"), "latest reply");
+    r.t.mockInput.pressKey("HOME");
+    expect(await r.frame()).toContain("original request");
+    r.t.mockInput.pressKey("END");
+    expect(await r.frame()).toContain("line-80");
+  });
+
   test("y and /copy N copy complete Markdown replies, skipping work and blank replies", async () => {
     const markdown = "**Result**\n\n```ts\nconst value = 42;\n```";
     const r = await rig(70, {
@@ -652,6 +676,29 @@ const WORK: Item[] = [
 ];
 
 describe("compact timeline", () => {
+  test("opt+c copies the selected step in full without changing the timeline", async () => {
+    const text = "# Plan\n\n**keep** this\n" + numbered("line", 60);
+    const tool = { ...call("t", "Bash", "run", "make"), output: "\x1b[32mok\x1b[0m" };
+    const r = await rig(110, { items: [assistant(text), tool, call("b", "Read", "read", "a.ts")] });
+    const copy = spyOn(r.t.renderer, "copyToClipboardOSC52").mockReturnValue(true);
+    const input = r.t.mockInput;
+    input.pressKey("t");
+    input.pressKey("HOME");
+    input.pressKey("c", { meta: true });
+    const frame = await r.frame();
+    expect(copy).toHaveBeenLastCalledWith(text);
+    expect(frame).toContain("⌥c copy");
+    expect(frame).not.toContain("line-60");
+    input.pressKey("j");
+    input.pressKey("ç");
+    expect(copy).toHaveBeenLastCalledWith("Bash make\nok\n\nRead a.ts");
+    input.pressEnter();
+    input.pressEnter();
+    input.pressKey("c", { meta: true });
+    expect(copy).toHaveBeenLastCalledWith("Bash make\nok");
+    expect(await r.frame()).toContain("▾");
+  });
+
   test("opt+t toggles the timeline from the composer without typing into the draft", async () => {
     const r = await rig(90);
     const input = r.t.mockInput;
@@ -749,10 +796,10 @@ describe("compact timeline", () => {
     const [session] = await r.pan.sessions();
     await r.pan.send({ ids: [session!.id], text: "PERMIT example" });
     const waiting = await r.until((f) => f.includes("1 waiting"), "permission alert");
-    expect(waiting).not.toContain("Allow ctrl+y");
+    expect(waiting).not.toContain("Allow ⌃y");
     input.pressKey("y", { ctrl: true });
     input.pressEscape();
-    await r.until((f) => f.includes("Allow ctrl+y"), "permission request");
+    await r.until((f) => f.includes("Allow ⌃y"), "permission request");
     expect(await r.pan.pending()).toHaveLength(1);
   });
 
@@ -942,6 +989,14 @@ async function startPermit(r: Rig) {
 }
 
 describe("layout at different widths", () => {
+  test("the composer fits timeline, enhance and history shortcuts in 80 columns", async () => {
+    const r = await rig(80);
+    r.t.mockInput.pressTab();
+    const status = statusRow(await r.frame());
+    expect(status).toContain("⌥t timeline · ⌥⇧e enhance · ⌃r history");
+    expect(Bun.stringWidth(status)).toBeLessThanOrEqual(80);
+  });
+
   test.each([50, 80, 140])(
     "%i cols: nothing overflows, wide titles keep the border aligned",
     async (width) => {
@@ -1021,7 +1076,7 @@ describe("prompts", () => {
     await r.until((f) => f.includes("nothing waiting here"), "refusal notice");
     expect(await r.pan.pending()).toHaveLength(1);
     r.t.mockInput.pressKey("g", { ctrl: true });
-    await r.until((f) => f.includes("/1  Allow ctrl+y   /2  Deny ctrl+n"), "own prompt");
+    await r.until((f) => f.includes("/1  Allow ⌃y   /2  Deny ⌃n"), "own prompt");
     r.t.mockInput.pressKey("y", { ctrl: true });
     await r.until((f) => f.includes("(allow)"), "the allowed reply");
     expect(await r.pan.pending()).toHaveLength(0);
@@ -1037,7 +1092,7 @@ describe("prompts", () => {
     await r.t.mockInput.typeText("for a new session");
     await r.until((f) => composerRow(f).includes("for a new session"), "the draft");
     r.t.mockInput.pressKey("g", { ctrl: true });
-    const jumped = await r.until((f) => f.includes("/1  Allow ctrl+y"), "jumped");
+    const jumped = await r.until((f) => f.includes("/1  Allow ⌃y"), "jumped");
     expect(composerRow(jumped)).not.toContain("for a new session");
     r.t.mockInput.pressEnter();
     r.t.mockInput.pressArrow("up");
@@ -1806,7 +1861,7 @@ describe("keys", () => {
       "the answer",
     );
     expect(answered).toContain(WIDE);
-    expect(answered).toContain("ctrl+y ok");
+    expect(answered).toContain("⌃y ok");
     expect(r.world.saved.size).toBe(2);
     r.t.mockInput.pressKey("y", { ctrl: true });
     await r.until((f) => !f.includes("heard: what is the capital"), "the answer dismissed");
@@ -1815,7 +1870,7 @@ describe("keys", () => {
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("claude heard: second"), "claude's answer");
     await r.t.mockInput.typeText("œ");
-    await r.until((f) => f.includes("sessions (2)") && !f.includes("ctrl+y ok"), "kept, listed");
+    await r.until((f) => f.includes("sessions (2)") && !f.includes("⌃y ok"), "kept, listed");
     await r.t.mockInput.typeText("/ask agy third");
     r.t.mockInput.pressEnter();
     await r.until((f) => f.includes("agy heard: third"), "agy's answer");
@@ -2216,7 +2271,7 @@ describe("composer and list pane", () => {
       await r.until((f) => f.includes("⚑ 1 waiting"), "the prompt");
       r.t.mockInput.pressKey("g", { ctrl: true });
       const frame = await r.until(
-        (f) => f.includes("⚠ run Bash") && f.includes("/1  Allow ctrl+y   /2  Deny ctrl+n"),
+        (f) => f.includes("⚠ run Bash") && f.includes("/1  Allow ⌃y   /2  Deny ⌃n"),
         "the own prompt",
       );
       const lines = linesOf(frame);
@@ -2747,6 +2802,11 @@ describe("transcript", () => {
     spy.emit({ type: "delta", sessionId: codex!.id, itemId: "a1", text: "\nNEWEST" });
     const hinted = await r.until((f) => f.includes("↓ new output"), "the hint");
     expect(hinted).not.toContain("NEWEST");
+    r.t.mockInput.pressTab();
+    const latest = process.platform === "darwin" ? "fn+→" : "end";
+    expect(await r.frame()).toContain(`↓ new output · esc ${latest}`);
+    r.t.mockInput.pressEscape();
+    await r.until((f) => f.includes(`↓ new output · ${latest}`), "back to the list");
     r.t.mockInput.pressKey("END");
     const bottom = await r.until((f) => f.includes("NEWEST"), "the new output");
     expect(bottom).not.toContain("new output");
@@ -3040,7 +3100,7 @@ describe("transcript", () => {
     const input = r.t.mockInput;
     input.pressKey("p", { meta: true });
     const first = await r.until((f) => f.includes("◈ panchestrator"), "launch mode");
-    expect(first).toMatch(/panchestrator .*claude.*opt\+←→.*max 4.*opt\+↑↓.*perm ask.*shift\+tab/u);
+    expect(first).toMatch(/panchestrator .*claude.*⌥←→.*max 4.*⌥↑↓.*perm ask.*⇧tab/u);
     expect(first).toMatch(/allow .*\[✓\] claude +\[✓\] codex +\[✓\] agy.*tab allow/u);
     input.pressArrow("left", { meta: true });
     await r.until((f) => infoRow(f).includes("· agy ·"), "previous coordinator");
@@ -3863,8 +3923,8 @@ test("shift+opt+e enhances draft, ctrl+n restores original, ctrl+y keeps and tak
     (f) => f.includes("enhanced prompt") && f.includes("Enhanced: fix login"),
     "enhanced draft shown",
   );
-  expect(enhanced).toContain("keep (ctrl+y)");
-  expect(enhanced).toContain("undo (ctrl+n)");
+  expect(enhanced).toContain("keep (⌃y)");
+  expect(enhanced).toContain("undo (⌃n)");
 
   // Pending prompt on selected session must NOT receive ctrl+n while enhanced panel is up
   spy.emit({
@@ -4030,7 +4090,7 @@ describe("!command", () => {
     expect(done).toContain("$ printf 'first");
     expect(done).toContain(`${nodePath.basename(r.home)}/sub`);
     expect(done).toContain("oops");
-    expect(done).toContain("ctrl+y ok   opt+o expand");
+    expect(done).toContain("⌃y ok   ⌥o expand");
     expect(spanColor(r, "  exit 0")).toEqual(TONE.green.color);
     expect(host.calls.shell).toEqual([expect.objectContaining({ command, cwd: sub })]);
     await r.until(() => host.calls.git.length > asked, "git read again");
@@ -4040,7 +4100,7 @@ describe("!command", () => {
     const closed = await r.until((f) => outputLines(f, "oops") === 1, "closed");
     expect(statusRow(closed)).toContain("enter send");
     r.t.mockInput.pressKey("y", { ctrl: true });
-    await r.until((f) => !f.includes("ctrl+y ok"), "dismissed");
+    await r.until((f) => !f.includes("⌃y ok"), "dismissed");
   });
 
   test("esc cancels a running command and keeps the composer; another waits; a failing one ends red", async () => {

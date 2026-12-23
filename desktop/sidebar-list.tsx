@@ -10,11 +10,10 @@ import {
 } from "react";
 
 import type { Group, SessionInfo } from "../src/client/client.ts";
-import { ago, tildify } from "../src/shared/format.ts";
+import { ago, shortcutLabel, tildify } from "../src/shared/format.ts";
 import { title } from "./desk.ts";
 import { focusCategory } from "./focus.ts";
 import { Icon, Mark } from "./icons.tsx";
-import { hint } from "./keys.ts";
 import type { MenuItem } from "./sidebar-dialogs.tsx";
 import {
   categoryNames,
@@ -154,7 +153,7 @@ function foldItems(ctx: Ctx, row: TreeRow): MenuItem[] {
   return [
     {
       label: `${row.open ? "hide" : "show"} sub-sessions`,
-      hint: hint(ctx.bindings["session.toggleChildren"]),
+      hint: shortcutLabel(ctx.bindings["session.toggleChildren"]),
       run: () => ctx.toggle(row.session.id),
     },
   ];
@@ -163,7 +162,7 @@ function foldItems(ctx: Ctx, row: TreeRow): MenuItem[] {
 function renameItem(ctx: Ctx, target: RenameTarget): MenuItem {
   return {
     label: "rename",
-    hint: hint(ctx.bindings["session.rename"]),
+    hint: shortcutLabel(ctx.bindings["session.rename"]),
     run: () => startRename(ctx, target),
   };
 }
@@ -178,7 +177,7 @@ function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
   return [
     {
       label: marked ? "unmark" : "mark",
-      hint: hint(keys["session.mark"]),
+      hint: shortcutLabel(keys["session.mark"]),
       run: () => toggleMarks(ctx, [session.id]),
     },
     renameItem(ctx, { id: session.id }),
@@ -188,7 +187,7 @@ function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
           ...destinations(ctx, ids),
           {
             label: `curate${many}`,
-            hint: hint(keys["session.curate"]),
+            hint: shortcutLabel(keys["session.curate"]),
             run: () => void curate(ctx, { filter: "", ids }),
           },
         ]),
@@ -196,7 +195,7 @@ function sessionItems(ctx: Ctx, row: TreeRow): MenuItem[] {
     { label: "copy id", run: () => void copyId(ctx, session.id) },
     {
       label: `${archived ? "restore" : "archive"}${many}`,
-      hint: hint(keys["session.archive"]),
+      hint: shortcutLabel(keys["session.archive"]),
       danger: !archived,
       run: () => void archive(ctx, ids),
     },

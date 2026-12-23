@@ -2185,6 +2185,12 @@ export class TuiApp {
     "timeline.pageUp": () => this.state.timelinePanel?.page(-1),
     "timeline.pageDown": () => this.state.timelinePanel?.page(1),
     "timeline.toggle": () => this.state.timelinePanel?.toggle(),
+    "timeline.copy": () => {
+      const text = this.state.timelinePanel?.selectedText();
+      if (text) {
+        this.copy(text);
+      }
+    },
     "timeline.tools": () => this.state.timelinePanel?.toggleTools(),
     "timeline.close": () => this.toggleTimeline(),
   };
@@ -2210,6 +2216,7 @@ export class TuiApp {
     "thread.copy": async () => this.apply(runComposer(this.client, this.state, "/copy")),
     "thread.pageDown": () => this.w.scroll.scrollBy(this.renderer.height / 2),
     "thread.pageUp": () => this.w.scroll.scrollBy(-this.renderer.height / 2),
+    "thread.first": () => this.w.scroll.scrollTo(0),
     "thread.latest": () => this.toBottom(),
     "settings.open": this.gated(async () =>
       this.apply(runComposer(this.client, this.state, "/settings")),

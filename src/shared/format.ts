@@ -48,6 +48,14 @@ export function until(at: number | null, now = Date.now()) {
   return `${Math.floor(diff / DAY)}d${Math.floor((diff % DAY) / HOUR)}h`;
 }
 
+export function shortcutLabel(value: string) {
+  return value
+    .replace("ctrl+", "⌃")
+    .replace("opt+", "⌥")
+    .replace("cmd+", "⌘")
+    .replace("shift+", "⇧");
+}
+
 export function twoDigits(n: number) {
   return String(n).padStart(2, "0");
 }

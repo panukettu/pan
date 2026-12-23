@@ -74,6 +74,8 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 
 ## TUI
 
+`⌥` means Option (Alt), `⇧` means Shift, and `⌃` means Control. In `keybindings.json`, write `opt+`, `shift+`, and `ctrl+`. For example, `⌥⇧e` is `opt+shift+e`.
+
 | key / command                              | does                                                |
 | ------------------------------------------ | --------------------------------------------------- |
 | `→` / `enter`, `←` / `esc`                 | write to row, back to list                          |
@@ -81,28 +83,35 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 | `F2`                                       | rename session or category in place                 |
 | `/keybindings`                             | edit local shortcuts and reload on editor exit      |
 | `/new P1,P2 TEXT`                          | start group (`profile/model@effort` per agent)      |
-| `opt+p` / `/chestrator PROMPT`             | panchestrator mode / launch                         |
+| `⌥p` / `/chestrator PROMPT`                | panchestrator mode / launch                         |
 | `/handoff [--workers MODE] PROFILE [TEXT]` | continue selected session on another profile        |
 | `/consult P1,P2 [Q]`                       | peers review, answers sent back                     |
 | `/ask [P1,P2] Q`                           | inline answers above composer                       |
 | `/model`, `/effort`, `/perm`               | per-session model, effort, `ask`/`auto`/`full`      |
-| `shift+tab`                                | cycle permission mode                               |
-| `ctrl+f` / `/filter`                       | filter: profile, age (`2d`), `"text"`, count        |
+| `⇧tab`                                     | cycle permission mode                               |
+| `⌃f` / `/filter`                           | filter: profile, age (`2d`), `"text"`, count        |
 | `/cd`, `/editor`, `/settings [mcp]`        | launch folder, open editor, settings panel          |
-| `ctrl+x` / `/files`                        | files, Git changes, branch commits; `tab` switches  |
-| `S` / `opt+s` / `/search`                  | search all sessions' messages, `enter` opens match  |
+| `⌃x` / `/files`                            | files, Git changes, branch commits; `tab` switches  |
+| `S` / `⌥s` / `/search`                     | search all sessions' messages, `enter` opens match  |
 | `!COMMAND`                                 | shell command on host, streamed panel               |
-| `w` / `ctrl+g`                             | next waiting prompt (`/1`, `/2`… or `/answer TEXT`) |
-| `space` / `opt+space`, `G`, `g`            | mark session, group view, mark group                |
-| `opt+d`, `A`                               | archive, archived view                              |
+| `w` / `⌃g`                                 | next waiting prompt (`/1`, `/2`… or `/answer TEXT`) |
+| `space` / `⌥space`, `G`, `g`               | mark session, group view, mark group                |
+| `⌥d`, `A`                                  | archive, archived view                              |
 | `c`, `/category`, `/curate`                | categorized view, file, auto-name                   |
-| `opt+t` / `ctrl+o`, `ctrl+t`               | timeline, find in transcript                        |
+| `⌥t` / `⌃o`, `⌃t`                          | timeline, find in transcript                        |
+| `fn+←` / `fn+→`                            | jump to the start / latest output from the list     |
+| `fn+↑` / `fn+↓`                            | scroll up / down from the list                      |
+| `⌥c` in the timeline                       | copy the full selected step                         |
 | `y` / `/copy`                              | copy latest reply as Markdown (OSC 52)              |
-| `ctrl+v`                                   | attach clipboard image                              |
-| `opt+j/k`, `opt+h/l`                       | next / prev session, back / forward                 |
-| `opt+u`                                    | cycle usage views                                   |
+| `⌃v`                                       | attach clipboard image                              |
+| `⌥j/k`, `⌥h/l`                             | next / prev session, back / forward                 |
+| `⌥u`                                       | cycle usage views                                   |
 | `o` / `O`                                  | native CLI / Rex pane                               |
 | `q`                                        | quit                                                |
+
+On a MacBook, press `esc` to leave the composer, then `fn+←` to see the first prompt or `fn+→` to follow the latest output. The `fn` key may have a globe on it.
+
+In the timeline, `fn+←` and `fn+→` select the first and last steps. Use `fn+↑` and `fn+↓` to page through a long step. `⌥c` copies the original Markdown even when the step is collapsed. On a group of tool calls it copies every call and its output. Press `enter` to select an individual call.
 
 In `/settings`, `tab` cycles General, MCP and Providers. Providers lists each CLI's version and models on the connected host. `↑`/`↓` select a CLI, `u` or `enter` updates it on that host, and `r` refreshes.
 
@@ -125,7 +134,10 @@ Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITO
 | `Cmd+F` / `Opt+T` / `Cmd+E`     | find, timeline, expand steps         |
 | `Opt+Cmd+F` / `/search`         | search all sessions' messages        |
 | `Cmd+Shift+C`                   | copy last reply                      |
+| `Opt+C` in the timeline         | copy the full selected step          |
 | `Cmd+,`                         | settings, host, providers, keys      |
+
+Click the transcript and press `Fn+←` to jump to the start or `Fn+→` to follow new output. In the timeline, the same keys select the first and last steps. Use `Fn+↑` and `Fn+↓` to page through an expanded step.
 
 `Cmd+[` / `Cmd+]`, `Hyper+A` / `Hyper+D` and mouse buttons 4 / 5 go back / forward. `Hyper` = `Ctrl+Opt+Cmd+Shift`.
 

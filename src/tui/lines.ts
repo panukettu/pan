@@ -15,6 +15,7 @@ import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.
 import { coordinatorLabel, type Row, widthOf } from "./bars.ts";
 import { checkedOut } from "./files.ts";
 import type { Command } from "./keybindings.ts";
+import { pageKeys } from "./keys.ts";
 import type { Layout } from "./layout.ts";
 import {
   composerCwd,
@@ -193,8 +194,13 @@ function targetChunks(state: TuiState, width: number): TextChunk[] {
 }
 
 function newOutput(state: TuiState) {
-  const key = state.bindings.hint("thread.latest");
-  return key ? `↓ new output · ${key}` : "↓ new output";
+  const { bindings, focus, search } = state;
+  const key = bindings.hint("thread.latest");
+  if (search || !key) {
+    return "↓ new output";
+  }
+  const shortcut = focus === "list" ? key : bindings.hint("thread.latest", true) || `esc ${key}`;
+  return `↓ new output · ${shortcut}`;
 }
 const INFO_RANK = { folder: 1, git: 3, upstream: 6 } as const;
 
@@ -410,14 +416,16 @@ const KEYS: Record<Mode, Hint[]> = {
   ],
   files: ["tab switch", "enter open", "← back", "r refresh", "esc close"],
   providers: ["esc close", "tab general"],
-  preview: ["esc back", "↑↓ scroll", "pgup/pgdn page", "r refresh", "tab switch"],
+  preview: ["esc back", "↑↓ scroll", `${pageKeys} page`, "r refresh", "tab switch"],
   timeline: [
     ["timeline.toggle", "toggle"],
     "esc close",
+    ["timeline.copy", "copy"],
     ["timeline.tools", "tools"],
+    ["timeline.first", "first"],
+    ["timeline.last", "latest"],
     ["timeline.previous", "previous"],
     ["timeline.next", "next"],
-    ["timeline.last", "latest"],
   ],
   history: ["enter edit", "esc cancel", "↑↓ matches", ["prompt.history", "older"]],
   find: ["enter older", "esc cancel", "↑↓ matches"],
@@ -425,12 +433,12 @@ const KEYS: Record<Mode, Hint[]> = {
   orchestrate: [
     "enter launch",
     "tab allow",
-    "opt+←→ coordinator",
-    "opt+↑↓ max",
+    "⌥←→ coordinator",
+    "⌥↑↓ max",
     ["prompt.permissions", "perm"],
     "esc cancel",
   ],
-  workers: ["space toggle", "tab done", "←→ move", "a all", "opt+1…9 toggle"],
+  workers: ["space toggle", "tab done", "←→ move", "a all", "⌥1…9 toggle"],
   rename: ["enter save", "esc cancel"],
 };
 

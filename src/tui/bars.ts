@@ -479,9 +479,9 @@ function launchRow(state: TuiState, width: number): Row {
   const row = [
     label,
     profile,
-    TONE.subtle.fg(" opt+←→"),
+    TONE.subtle.fg(" ⌥←→"),
     max,
-    TONE.subtle.fg(" opt+↑↓"),
+    TONE.subtle.fg(" ⌥↑↓"),
     perm,
     TONE.subtle.fg(` ${state.bindings.hint("prompt.permissions", true)}`),
   ];

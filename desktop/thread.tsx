@@ -2,11 +2,13 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 
 import type { Item, PendingPrompt, SessionDetail } from "../src/client/client.ts";
 import { twoDigits } from "../src/shared/format.ts";
@@ -19,7 +21,7 @@ import { Mascot, type Mood } from "./mascot.tsx";
 import { Clipboard, useClipboard } from "./thread-clipboard.ts";
 import { Find } from "./thread-find.tsx";
 import { Timeline } from "./thread-timeline.tsx";
-import { History } from "./thread-work.tsx";
+import { History, type ShowPage } from "./thread-work.tsx";
 
 export { Markdown } from "./thread-markdown.tsx";
 
@@ -396,24 +398,65 @@ interface LogProps extends StatusProps {
   /** the search hit opened in this transcript, 0 for none */
   opening: number;
 }
+function pauseForToggle(event: React.MouseEvent, pin: Hold["pinnedRef"], check: () => void) {
+  if (event.target instanceof Element && event.target.closest(".thread-run button")) {
+    pin.current = null;
+    requestAnimationFrame(check);
+  }
+}
+
+function useScrollKeys({ pane, pinnedRef, jump, check }: ReturnType<typeof useFollow>) {
+  const showPage = useRef<ShowPage>(null);
+  const latest = useCallback(() => {
+    showPage.current?.("latest");
+    jump();
+  }, [jump]);
+  const first = useEffectEvent((node: HTMLDivElement) => {
+    pinnedRef.current = null;
+    flushSync(() => showPage.current?.("first"));
+    node.scrollTop = 0;
+    check();
+  });
+  useEffect(() => {
+    const node = pane.current;
+    if (!node) {
+      return undefined;
+    }
+    const keydown = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      if (event.key === "Home") {
+        event.preventDefault();
+        first(node);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        latest();
+      }
+    };
+    node.addEventListener("keydown", keydown);
+    return () => node.removeEventListener("keydown", keydown);
+  }, [pane, latest]);
+  return { showPage, latest };
+}
+
 function Log({ detail, notice, mood, expanded, hidden, sending, finding, opening }: LogProps) {
   const { items, session } = detail;
-  const { pane, paused, jump, check, pinnedRef } = useFollow(items, sending, opening);
+  const follow = useFollow(items, sending, opening);
+  const { pane, paused, check, pinnedRef } = follow;
+  const { showPage, latest } = useScrollKeys(follow);
   return (
     <div
       className="scroll thread-scroll"
       ref={pane}
+      tabIndex={-1}
       hidden={hidden}
       onScroll={check}
-      onClickCapture={(event) => {
-        if (event.target instanceof Element && event.target.closest(".thread-run button")) {
-          pinnedRef.current = null;
-          requestAnimationFrame(check);
-        }
-      }}
+      onClickCapture={(event) => pauseForToggle(event, pinnedRef, check)}
     >
       <div className="messages" data-provider={session.provider}>
         <History
+          ref={showPage}
           profile={session.profile}
           items={items}
           expanded={expanded}
@@ -422,7 +465,7 @@ function Log({ detail, notice, mood, expanded, hidden, sending, finding, opening
         />
         <footer>
           <Status detail={detail} mood={mood} />
-          {paused && <Jump onClick={jump} updated={paused !== items} />}
+          {paused && <Jump onClick={latest} updated={paused !== items} />}
           <span role="status" className="trim">
             {notice}
           </span>
