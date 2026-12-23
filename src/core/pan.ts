@@ -1286,7 +1286,7 @@ export class Pan implements PanClient {
 
   async mcpOAuth(input: McpOAuthRequest) {
     this.refuseDisposed();
-    return this.relays.authorize(input);
+    return await this.relays.authorize(input);
   }
 
   private async runHandyman(prompt: string, cwd: string) {

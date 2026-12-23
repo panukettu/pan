@@ -844,7 +844,7 @@ export function createMcpRelays(
   let relays = relayMap(servers, options);
   return {
     oauthStatus: (server) => relays.get(server)?.oauth?.status(),
-    authorize: async ({ server, action }) => authorizeRelay(relays.get(server), action, env),
+    authorize: async ({ server, action }) => await authorizeRelay(relays.get(server), action, env),
     replace: (configs) => {
       const previous = relays;
       relays = relayMap(configs, options, previous);
