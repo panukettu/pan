@@ -58,11 +58,10 @@ function noteRows({ supported, busy, loadError, result }: ProvidersPanel) {
 }
 
 export function providersText(panel: ProvidersPanel, host: string | null, width: number) {
-  const title = `providers · ${host ?? "local"} · ↑↓ pick · r refresh · ${pageKeys} scroll · tab general · esc closes`;
+  const title = `host · ${host ?? "local"} · ↑↓ pick · r refresh · ${pageKeys} scroll`;
   const picked = panel.statuses[panel.row];
   const rows = [
-    bold(TONE.cream.fg(title)),
-    chunk(""),
+    TONE.cream.fg(title),
     ...panel.statuses.map((status) => providerRow(status, status === picked)),
     ...noteRows(panel),
     ...(picked ? [chunk(""), ...catalogRows(picked)] : []),

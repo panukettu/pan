@@ -92,6 +92,7 @@ async function rig(seed: Seed[] = [LOGIN_FIX, FLAG_AUDIT], ready = "is unused el
       bell: () => {},
       status: () => {},
       beside: null,
+      openLink: async () => {},
       clipboardImage: async () => null,
     },
   );

@@ -1,17 +1,25 @@
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
-import { cells, clipCells } from "../native/cells.ts";
+import { cells, clipCells, wrapWords } from "../native/cells.ts";
+import { stripTerminalEscapes } from "../shared/ansi.ts";
 import { isJson, jsonText } from "../shared/config.ts";
 import { wire } from "../shared/wire.ts";
-import type { McpRelayConfig, McpServerStatus, McpServersPatch } from "../types.ts";
+import type {
+  HttpMcpRelay,
+  McpOAuthConfig,
+  McpOAuthRequest,
+  McpOAuthStatus,
+  McpRelayConfig,
+  McpServerStatus,
+  McpServersPatch,
+} from "../types.ts";
 import { TONE, chunk } from "./theme.ts";
 
 const NL = "\n";
 const CURSOR = "› ";
 const INDENT = "  ";
 const NOTE_MIN = 6;
-const MCP_TITLE =
-  "settings · mcp · ↑↓ pick · tab providers · a add · e edit · d delete/reset · r refresh · esc closes";
+const MCP_TITLE = "↑↓ pick · a add · o add OAuth · e edit · d delete/reset · r refresh";
 
 type Paint = (text: string) => TextChunk;
 
@@ -25,6 +33,41 @@ const strong =
   (paint: Paint): Paint =>
   (text) =>
     bold(paint(text));
+
+interface SignIn {
+  text: string;
+  paint: Paint;
+  /** the key hint of each action that applies */
+  keys: Partial<Record<McpOAuthRequest["action"], string>>;
+}
+
+const SIGN_IN: Record<McpOAuthStatus["state"], SignIn> = {
+  disconnected: { text: "signed out", paint: TONE.yellow.fg, keys: { login: "l sign in" } },
+  pending: {
+    text: "signing in…",
+    paint: TONE.cyan.fg,
+    keys: { login: "l reopen browser", logout: "x cancel" },
+  },
+  connected: { text: "connected", paint: TONE.green.fg, keys: { logout: "x sign out" } },
+  error: {
+    text: "sign-in failed",
+    paint: TONE.red.fg,
+    keys: { login: "l sign in", logout: "x sign out" },
+  },
+};
+
+export function signInKeys({ oauth }: McpServerStatus) {
+  return oauth ? Object.values(SIGN_IN[oauth.state].keys) : [];
+}
+
+/** Why `action` does not apply to `server` now; empty when it does. */
+export function signInRefusal({ name, oauth }: McpServerStatus, action: McpOAuthRequest["action"]) {
+  if (!oauth) {
+    return `${name} has no OAuth settings`;
+  }
+  const { text, keys } = SIGN_IN[oauth.state];
+  return keys[action] ? "" : `${name} · ${text}`;
+}
 
 function padCells(text: string, width: number) {
   return text + " ".repeat(Math.max(0, width - cells(text)));
@@ -49,10 +92,10 @@ function targetOf(config: McpRelayConfig) {
 }
 
 function statusOf(server: McpServerStatus): { text: string; paint: Paint } {
-  if (server.missingEnv.length === 0) {
-    return { text: "ready", paint: TONE.green.fg };
+  if (server.missingEnv.length > 0) {
+    return { text: `missing ${server.missingEnv.join(",")}`, paint: TONE.yellow.fg };
   }
-  return { text: `missing ${server.missingEnv.join(",")}`, paint: TONE.yellow.fg };
+  return server.oauth ? SIGN_IN[server.oauth.state] : { text: "ready", paint: TONE.green.fg };
 }
 
 function rowChunks(
@@ -76,16 +119,37 @@ function rowChunks(
   );
 }
 
-function detailLines(server: McpServerStatus) {
-  const { config } = server;
+function oauthLines({ authorizationUrl, scopes, redirectPort }: McpOAuthConfig) {
+  const port = redirectPort ? `:${redirectPort}` : "";
+  return [
+    `  oauth    ${authorizationUrl}`,
+    `  scopes   ${scopes.join(" ")}`,
+    `  redirect http://127.0.0.1${port}/callback${port ? "" : " on any port"}`,
+  ];
+}
+
+function httpLines({ url, headers, oauth }: HttpMcpRelay) {
+  const entries = Object.entries(headers ?? {}).map(([k, v]) => `  header   ${k}: ${v}`);
+  return [`  url      ${url}`, ...entries, ...(oauth ? oauthLines(oauth) : [])];
+}
+
+function detailLines({ config }: McpServerStatus) {
   if (config.type === "http") {
-    const headers = Object.entries(config.headers ?? {}).map(([k, v]) => `  header   ${k}: ${v}`);
-    return [`  url      ${config.url}`, ...headers];
+    return httpLines(config);
   }
   const args = config.args?.length ? [`  args     ${config.args.join(" ")}`] : [];
   const env = Object.entries(config.env ?? {}).map(([k, v]) => `  env      ${k}=${v}`);
   const cwd = config.cwd ? [`  cwd      ${config.cwd}`] : [];
   return [`  command  ${config.command}`, ...args, ...env, ...cwd];
+}
+
+function wrapped(text: string, paint: Paint, width: number) {
+  return wrapWords(text, width).flatMap((line) => lineOf([{ text: line, paint }], width));
+}
+
+function signInError({ oauth }: McpServerStatus, width: number) {
+  const reason = stripTerminalEscapes(oauth?.error ?? "").replaceAll(/[\s\p{Cc}]+/gu, " ");
+  return reason ? wrapped(`  ${reason}`, TONE.red.fg, width) : [];
 }
 
 function detailChunks(server: McpServerStatus | undefined, host: string | null, width: number) {
@@ -99,7 +163,12 @@ function detailChunks(server: McpServerStatus | undefined, host: string | null, 
   const lines = detailLines(server).flatMap((text) =>
     lineOf([{ text, paint: TONE.cream.fg }], width),
   );
-  return [chunk(NL), ...lineOf([{ text: head, paint: TONE.subtle.fg }], width), ...lines];
+  return [
+    chunk(NL),
+    ...lineOf([{ text: head, paint: TONE.subtle.fg }], width),
+    ...lines,
+    ...signInError(server, width),
+  ];
 }
 
 export function mcpSettingsText(
@@ -108,23 +177,23 @@ export function mcpSettingsText(
   host: string | null,
   width: number,
 ) {
-  const titleText = host
-    ? `settings · mcp · ↑↓ pick · tab providers · esc closes · read-only on ${host}`
-    : MCP_TITLE;
-  const title = lineOf([{ text: titleText, paint: strong(TONE.cream.fg) }], width);
+  const titleText = host ? `read-only on ${host} · ↑↓ pick` : MCP_TITLE;
+  const title = lineOf([{ text: titleText, paint: TONE.cream.fg }], width);
   if (servers.length === 0) {
     const empty = lineOf([{ text: "  (no MCP servers configured)", paint: TONE.subtle.fg }], width);
-    return new StyledText([...title, chunk(NL), ...empty]);
+    return new StyledText([...title, ...empty]);
   }
   const nameWidth = Math.max(...servers.map((s) => s.name.length)) + 4;
   const statusWidth = Math.max(...servers.map((s) => cells(statusOf(s).text)), 8) + 2;
   const rows = servers.flatMap((server, index) =>
     rowChunks(server, index === row, { name: nameWidth, status: statusWidth }, width),
   );
-  return new StyledText([...title, chunk(NL), ...rows, ...detailChunks(servers[row], host, width)]);
+  return new StyledText([...title, ...rows, ...detailChunks(servers[row], host, width)]);
 }
 
-const STARTER_SERVER: Record<string, McpRelayConfig> = {
+type McpServers = Record<string, McpRelayConfig>;
+
+export const API_KEY_STARTER: McpServers = {
   context7: {
     type: "http",
     url: "https://mcp.context7.com/mcp",
@@ -132,8 +201,22 @@ const STARTER_SERVER: Record<string, McpRelayConfig> = {
   },
 };
 
-export function mcpEditTemplate(server: McpServerStatus | null) {
-  return jsonText(server ? { [server.name]: server.config } : STARTER_SERVER);
+export const OAUTH_STARTER: McpServers = {
+  "my-server": {
+    type: "http",
+    url: "https://mcp.example.com/mcp",
+    oauth: {
+      clientId: "$MY_SERVER_CLIENT_ID",
+      clientSecret: "$MY_SERVER_CLIENT_SECRET",
+      authorizationUrl: "https://accounts.example.com/authorize",
+      tokenUrl: "https://accounts.example.com/token",
+      scopes: ["example.read"],
+    },
+  },
+};
+
+export function mcpEditTemplate(server: McpServerStatus) {
+  return jsonText({ [server.name]: server.config });
 }
 
 /** The patch an edited file asks for; the `edited` server's name left out of it is a rename, so the old one goes. */

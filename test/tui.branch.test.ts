@@ -91,6 +91,7 @@ async function rig(store = plain) {
       bell: () => {},
       status: () => {},
       beside: null,
+      openLink: async () => {},
       clipboardImage: async () => null,
     },
   );

@@ -14,17 +14,16 @@ import { mcpSettingsText } from "./settings-mcp.ts";
 import type { ProvidersPanel } from "./settings-providers.ts";
 import { TONE, chunk } from "./theme.ts";
 
-export type SettingsTab = "general" | "mcp" | "providers";
-
-const NEXT_TAB: Record<SettingsTab, SettingsTab> = {
-  general: "mcp",
-  mcp: "providers",
-  providers: "general",
-};
+const TABS = [
+  { id: "general", label: "General" },
+  { id: "mcp", label: "MCP" },
+  { id: "providers", label: "Providers" },
+] as const;
+export type SettingsTab = (typeof TABS)[number]["id"];
 
 /** The `/settings` panel: the values it shows, the row its cursor is on, the profiles a profile row cycles through. */
 export interface SettingsPanel {
-  tab?: SettingsTab;
+  tab: SettingsTab;
   values: Settings;
   row: number;
   profiles: string[];
@@ -72,10 +71,24 @@ const NL = "\n";
 const CURSOR = "› ";
 const INDENT = "  ";
 const KEY_CELLS = Math.max(...ROWS.map((r) => r.key.length)) + INDENT.length;
-const TITLE =
-  "settings · ↑↓ pick · ←→ change · tab mcp · esc closes · each change is saved to config.json";
-const REMOTE_TITLE =
-  "settings · ↑↓ pick · ←→ change · tab mcp · esc closes · this laptop's rows are saved to its config.json";
+const HEADING = "Settings  ";
+const TAB_MARGIN = " ";
+const TAB_CELLS = TABS.reduce((sum, { label }) => sum + cells(label) + 2, cells(TAB_MARGIN));
+
+export function settingsTabs(active: SettingsTab, width: number) {
+  const row = [chunk(TAB_MARGIN)];
+  if (width >= TAB_CELLS + cells(HEADING)) {
+    row.push(bold(TONE.cream.fg(HEADING)));
+  }
+  for (const { id, label } of TABS) {
+    if (id === active) {
+      row.push(bold(TONE.accent.fg(`[${label}]`)));
+    } else if (width >= TAB_CELLS) {
+      row.push(TONE.subtle.fg(` ${label} `));
+    }
+  }
+  return new StyledText(row);
+}
 
 /** The cursor is on one of the host's rows. */
 export function onHostRow(panel: SettingsPanel) {
@@ -83,7 +96,8 @@ export function onHostRow(panel: SettingsPanel) {
 }
 
 export function switchedTab(panel: SettingsPanel): SettingsPanel {
-  return { ...panel, tab: NEXT_TAB[panel.tab ?? "general"] };
+  const index = TABS.findIndex(({ id }) => id === panel.tab);
+  return { ...panel, tab: (TABS[index + 1] ?? TABS[0]).id };
 }
 
 export function selectedMcpServer(panel: SettingsPanel): McpServerStatus | null {
@@ -230,8 +244,7 @@ function hostChunks(panel: SettingsPanel, width: number): TextChunk[] {
   return [chunk(NL), ...lineOf([{ text: head, paint: TONE.subtle.fg }], width), ...rows];
 }
 
-/** Lines above the first row: the title and a blank one. */
-const TITLE_LINES = 2;
+const TITLE_LINES = 1;
 
 /** Lines a remote host's rows start below the TUI's: a blank one and the host's heading. */
 const REMOTE_HEAD_LINES = 2;
@@ -245,13 +258,9 @@ export function settingsText(panel: SettingsPanel, width: number) {
     return mcpSettingsText(panel.mcpServers ?? [], panel.mcpRow ?? 0, panel.host, width);
   }
   const rows = LOCAL_ROWS.flatMap((r, i) => rowChunks(rowView(panel, width, r, i)));
-  const title = { text: panel.host ? REMOTE_TITLE : TITLE, paint: strong(TONE.cream.fg) };
-  return new StyledText([
-    ...lineOf([title], width),
-    chunk(NL),
-    ...rows,
-    ...hostChunks(panel, width),
-  ]);
+  const saved = panel.host ? "local changes saved to config.json" : "saved to config.json";
+  const title = { text: `↑↓ pick · ←→ change · ${saved}`, paint: TONE.cream.fg };
+  return new StyledText([...lineOf([title], width), ...rows, ...hostChunks(panel, width)]);
 }
 
 /** The line the picked row is drawn on. */

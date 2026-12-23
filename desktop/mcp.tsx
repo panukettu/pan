@@ -1,7 +1,22 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { McpRelayConfig, McpServerStatus, McpServersPatch } from "../src/client/client.ts";
+import type {
+  McpOAuthRequest,
+  McpRelayConfig,
+  McpServerStatus,
+  McpServersPatch,
+} from "../src/client/client.ts";
 import type { Workspace } from "./desk.ts";
+import { TextField } from "./mcp-fields.tsx";
+import { OAuthFields, SignInButtons } from "./mcp-oauth-fields.tsx";
+import {
+  NO_OAUTH,
+  oauthDraft,
+  type OAuthDraft,
+  parseOAuth,
+  requestSignIn,
+  serverState,
+} from "./mcp-oauth.ts";
 
 interface Props {
   desk: Workspace;
@@ -13,6 +28,7 @@ interface Draft {
   type: "http" | "stdio";
   url: string;
   headers: string;
+  oauth: OAuthDraft;
   command: string;
   args: string;
   env: string;
@@ -26,6 +42,7 @@ function emptyDraft(): Draft {
     type: "http",
     url: "",
     headers: "",
+    oauth: NO_OAUTH,
     command: "",
     args: "",
     env: "",
@@ -49,6 +66,7 @@ function draftFrom(server: McpServerStatus): Draft {
       type: "http",
       url: config.url,
       headers: formatPairs(config.headers, ": "),
+      oauth: config.oauth ? oauthDraft(config.oauth) : NO_OAUTH,
     };
   }
   return {
@@ -93,6 +111,7 @@ function parseDraft(draft: Draft): { name: string; config: McpRelayConfig } {
         type: "http",
         url: draft.url.trim(),
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        ...(draft.oauth.enabled ? { oauth: parseOAuth(draft.oauth) } : {}),
       },
     };
   }
@@ -122,47 +141,66 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-function useLoadMcp(
-  desk: Workspace,
-  setServers: (list: McpServerStatus[]) => void,
-  setError: (msg: string) => void,
-) {
-  const { connection } = desk.snapshot();
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const list = await desk.api.mcpServers();
-        if (active) {
-          setServers(list);
-          setError("");
-        }
-      } catch (error) {
-        if (active) {
-          setError(errorMessage(error));
-        }
-      }
-    };
-    if (connection === "connected") {
-      void load();
+const SIGN_IN_POLL_MS = 1000;
+
+interface ServerView {
+  servers: McpServerStatus[] | null;
+  loadError: string;
+}
+
+/** The host's servers. `show` a newer list drops the reads still on their way. */
+function useServerView(desk: Workspace) {
+  const [view, setView] = useState<ServerView>({ servers: null, loadError: "" });
+  const latest = useRef(0);
+  const show = useCallback((changes: Partial<ServerView>) => {
+    latest.current += 1;
+    setView((current) => ({ ...current, ...changes }));
+  }, []);
+  const read = useCallback(async () => {
+    latest.current += 1;
+    const seq = latest.current;
+    let changes: Partial<ServerView>;
+    try {
+      changes = { servers: await desk.api.mcpServers(), loadError: "" };
+    } catch (error) {
+      changes = { loadError: errorMessage(error) };
     }
-    return () => {
-      active = false;
-    };
-  }, [desk, connection, setServers, setError]);
+    if (seq === latest.current) {
+      show(changes);
+    }
+  }, [desk, show]);
+  return { view, show, read };
+}
+
+type Reader = ReturnType<typeof useServerView>;
+
+/** Reads on connecting, then while a sign-in is pending and no change is on its way. */
+function useReads({ view, read }: Reader, connected: boolean, busy: boolean) {
+  useEffect(() => {
+    if (connected) {
+      void read();
+    }
+  }, [connected, read]);
+  useEffect(() => {
+    const pending = view.servers?.some(({ oauth }) => oauth?.state === "pending");
+    const due = pending && connected && !busy;
+    const timer = due ? setTimeout(() => void read(), SIGN_IN_POLL_MS) : undefined;
+    return () => clearTimeout(timer);
+  }, [view, connected, busy, read]);
 }
 
 function useMcpServers(desk: Workspace) {
-  const [servers, setServers] = useState<McpServerStatus[] | null>(null);
+  const reader = useServerView(desk);
+  const { view, show, read } = reader;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useLoadMcp(desk, setServers, setError);
+  useReads(reader, desk.snapshot().connection === "connected", busy);
 
-  const apply = async (patch: McpServersPatch) => {
+  const run = async (task: () => Promise<McpServerStatus[]>) => {
     setBusy(true);
     setError("");
     try {
-      setServers(await desk.api.mcpServers(patch));
+      show({ servers: await task(), loadError: "" });
       setBusy(false);
       return true;
     } catch (error_) {
@@ -171,7 +209,17 @@ function useMcpServers(desk: Workspace) {
       return false;
     }
   };
-  return { servers, error, setError, busy, apply };
+  const apply = async (patch: McpServersPatch) => run(async () => desk.api.mcpServers(patch));
+  const signIn = async (request: McpOAuthRequest) => {
+    const done = await run(async () => {
+      await requestSignIn(desk.api, request);
+      return desk.api.mcpServers();
+    });
+    if (!done) {
+      await read();
+    }
+  };
+  return { ...view, error, setError, busy, apply, signIn };
 }
 
 interface RowProps {
@@ -179,10 +227,11 @@ interface RowProps {
   disabled: boolean;
   onEdit: (server: McpServerStatus) => void;
   onDrop: (name: string) => void;
+  onSignIn: (request: McpOAuthRequest) => void;
 }
 
-function ServerRow({ server, disabled, onEdit, onDrop }: RowProps) {
-  const ready = server.missingEnv.length === 0;
+function ServerRow({ server, disabled, onEdit, onDrop, onSignIn }: RowProps) {
+  const state = serverState(server);
   const canDrop = !server.builtin || server.custom;
   return (
     <div className="mcp-row">
@@ -190,9 +239,7 @@ function ServerRow({ server, disabled, onEdit, onDrop }: RowProps) {
         <strong>{server.name}</strong>
         <span className="mcp-tag">{server.config.type}</span>
         {server.builtin && <span className="mcp-tag">web</span>}
-        <span className={ready ? "mcp-state ready" : "mcp-state missing"}>
-          {ready ? "ready" : `missing ${server.missingEnv.join(", ")}`}
-        </span>
+        <span className={`mcp-state ${state.tone}`}>{state.text}</span>
       </div>
       <div className="mcp-sub">
         <span className="trim" title={targetOf(server.config)}>
@@ -200,6 +247,7 @@ function ServerRow({ server, disabled, onEdit, onDrop }: RowProps) {
         </span>
         {!disabled && (
           <span className="mcp-actions">
+            <SignInButtons server={server} onSignIn={onSignIn} />
             <button type="button" onClick={() => onEdit(server)}>
               edit
             </button>
@@ -211,47 +259,14 @@ function ServerRow({ server, disabled, onEdit, onDrop }: RowProps) {
           </span>
         )}
       </div>
+      {server.oauth?.error && <p className="error">{server.oauth.error}</p>}
     </div>
-  );
-}
-
-interface TextFieldProps {
-  label: string;
-  value: string;
-  placeholder: string;
-  disabled: boolean;
-  rows?: number;
-  onChange: (value: string) => void;
-}
-
-function TextField({ label, value, placeholder, disabled, rows, onChange }: TextFieldProps) {
-  return (
-    <label className="mcp-field">
-      {label}
-      {rows ? (
-        <textarea
-          rows={rows}
-          value={value}
-          disabled={disabled}
-          spellCheck={false}
-          placeholder={placeholder}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      ) : (
-        <input
-          type="text"
-          value={value}
-          disabled={disabled}
-          placeholder={placeholder}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      )}
-    </label>
   );
 }
 
 interface FormProps {
   draft: Draft;
+  error: string;
   busy: boolean;
   onChange: (next: Draft) => void;
   onCancel: () => void;
@@ -275,6 +290,11 @@ function HttpFields({ draft, busy, onChange }: Pick<FormProps, "draft" | "busy" 
         disabled={busy}
         placeholder="Authorization: Bearer $MY_API_KEY"
         onChange={(headers) => onChange({ ...draft, headers })}
+      />
+      <OAuthFields
+        draft={draft.oauth}
+        busy={busy}
+        onChange={(oauth) => onChange({ ...draft, oauth })}
       />
     </>
   );
@@ -335,7 +355,19 @@ function TypeSelect({ draft, busy, onChange }: Pick<FormProps, "draft" | "busy" 
   );
 }
 
-function McpForm({ draft, busy, onChange, onCancel, onSubmit }: FormProps) {
+function reveal(node: HTMLElement | null) {
+  node?.scrollIntoView({ block: "nearest" });
+}
+
+function McpError({ error }: { error: string }) {
+  return error ? (
+    <p ref={reveal} role="alert" className="error">
+      {error}
+    </p>
+  ) : null;
+}
+
+function McpForm({ draft, error, busy, onChange, onCancel, onSubmit }: FormProps) {
   return (
     <form
       className="mcp-form"
@@ -357,6 +389,7 @@ function McpForm({ draft, busy, onChange, onCancel, onSubmit }: FormProps) {
       ) : (
         <StdioFields draft={draft} busy={busy} onChange={onChange} />
       )}
+      <McpError error={error} />
       <footer>
         <button type="button" disabled={busy} onClick={onCancel}>
           cancel
@@ -369,34 +402,25 @@ function McpForm({ draft, busy, onChange, onCancel, onSubmit }: FormProps) {
   );
 }
 
-interface ListProps {
+interface ListProps extends Omit<RowProps, "server"> {
   servers: McpServerStatus[] | null;
   error: string;
   remote: string;
-  disabled: boolean;
   onAdd: () => void;
-  onEdit: (server: McpServerStatus) => void;
-  onDrop: (name: string) => void;
 }
 
-function ServerList({ servers, error, remote, disabled, onAdd, onEdit, onDrop }: ListProps) {
+function ServerList({ servers, error, remote, onAdd, ...row }: ListProps) {
   return (
     <>
       <div className="mcp-list">
         {!servers && !error && <p className="mcp-empty">loading…</p>}
         {servers?.map((server) => (
-          <ServerRow
-            key={server.name}
-            server={server}
-            disabled={disabled}
-            onEdit={onEdit}
-            onDrop={onDrop}
-          />
+          <ServerRow key={server.name} server={server} {...row} />
         ))}
       </div>
       {!remote && (
         <footer>
-          <button type="button" disabled={disabled} onClick={onAdd}>
+          <button type="button" disabled={row.disabled} onClick={onAdd}>
             + add server
           </button>
         </footer>
@@ -424,14 +448,6 @@ async function saveDraft(
   }
 }
 
-function McpError({ error }: { error: string }) {
-  return error ? (
-    <p role="alert" className="error">
-      {error}
-    </p>
-  ) : null;
-}
-
 export function Mcp({ desk }: Props) {
   const { remote, connection } = desk.snapshot();
   const state = useMcpServers(desk);
@@ -443,10 +459,11 @@ export function Mcp({ desk }: Props) {
   };
   return (
     <section className="mcp-panel">
-      <McpError error={state.error} />
+      {!draft && <McpError error={state.error || state.loadError} />}
       {draft ? (
         <McpForm
           draft={draft}
+          error={state.error}
           busy={state.busy}
           onChange={setDraft}
           onCancel={() => open(null)}
@@ -455,12 +472,13 @@ export function Mcp({ desk }: Props) {
       ) : (
         <ServerList
           servers={state.servers}
-          error={state.error}
+          error={state.loadError}
           remote={remote}
           disabled={disabled}
           onAdd={() => open(emptyDraft())}
           onEdit={(picked) => open(draftFrom(picked))}
           onDrop={(name) => void state.apply({ [name]: null })}
+          onSignIn={(request) => void state.signIn(request)}
         />
       )}
     </section>

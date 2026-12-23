@@ -1366,6 +1366,17 @@ dialog[open] {
 .mcp-field textarea:focus {
   border-color: color-mix(in srgb, var(--mint) 45%, transparent);
 }
+.mcp-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: max(11px, 0.875rem);
+}
+.mcp-note {
+  color: var(--dim);
+  font-size: max(11px, 0.875rem);
+  overflow-wrap: anywhere;
+}
 .mcp-empty {
   color: var(--dim);
   font-size: max(11px, 0.875rem);

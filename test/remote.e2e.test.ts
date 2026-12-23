@@ -123,6 +123,7 @@ const terminal: Terminal = {
   title: () => {},
   status: () => {},
   beside: null,
+  openLink: async () => {},
   clipboardImage: async () => Promise.resolve(null),
 };
 

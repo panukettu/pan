@@ -69,6 +69,10 @@ export function envRefsOf(value: string) {
 const MCP_REF = /^(?:\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})$/u;
 const HEADER_REF = /^(?:Bearer\s+)?(?:\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})$/iu;
 
+export function isMcpEnvRef(value: string) {
+  return MCP_REF.test(value);
+}
+
 function maskedEntries(values: Record<string, string>, ref: RegExp) {
   const entries = Object.entries(values).map(([key, value]) => [
     key,
@@ -94,7 +98,9 @@ function maskUserinfo(url: string) {
   );
 }
 
-function maskedUrl(raw: string) {
+const PUBLIC_AUTH_PARAMS = new Set(["access_type=offline", "prompt=consent"]);
+
+function maskedUrl(raw: string, publicParams?: ReadonlySet<string>) {
   const url = maskUserinfo(raw);
   const start = url.indexOf("?");
   const hash = url.indexOf("#");
@@ -102,9 +108,16 @@ function maskedUrl(raw: string) {
     return url;
   }
   const query = url.slice(start + 1, hash === -1 ? undefined : hash);
-  const masked = query.replaceAll(/[=][^&]*/gu, (pair) =>
-    MCP_REF.test(pair.slice(1)) ? pair : `=${MASK}`,
-  );
+  const masked = query
+    .split("&")
+    .map((pair) => {
+      const equal = pair.indexOf("=");
+      if (equal === -1 || publicParams?.has(pair) || MCP_REF.test(pair.slice(equal + 1))) {
+        return pair;
+      }
+      return pair.slice(0, equal + 1) + MASK;
+    })
+    .join("&");
   return `${url.slice(0, start + 1)}${masked}${hash === -1 ? "" : url.slice(hash)}`;
 }
 
@@ -112,9 +125,17 @@ function maskedRelay(server: McpRelayConfig): McpRelayConfig {
   if (server.type === "stdio") {
     return server.env ? { ...server, env: maskedEntries(server.env, MCP_REF) } : { ...server };
   }
+  const { oauth } = server;
   return {
     ...server,
     url: maskedUrl(server.url),
+    ...(oauth && {
+      oauth: {
+        ...oauth,
+        authorizationUrl: maskedUrl(oauth.authorizationUrl, PUBLIC_AUTH_PARAMS),
+        tokenUrl: maskedUrl(oauth.tokenUrl),
+      },
+    }),
     ...(server.headers && { headers: maskedEntries(server.headers, HEADER_REF) }),
   };
 }
@@ -134,14 +155,30 @@ function unmaskEntries(
   );
 }
 
+function unmaskUrl(value: string, previous: string, publicParams?: ReadonlySet<string>) {
+  return value === maskedUrl(previous, publicParams) ? previous : value;
+}
+
 function unmaskHttp(
   next: Extract<McpRelayConfig, { type: "http" }>,
   prev: Extract<McpRelayConfig, { type: "http" }>,
 ): McpRelayConfig {
-  const url = next.url === maskedUrl(prev.url) ? prev.url : next.url;
+  const { oauth } = next;
   return {
     ...next,
-    url,
+    url: unmaskUrl(next.url, prev.url),
+    ...(oauth &&
+      prev.oauth && {
+        oauth: {
+          ...oauth,
+          authorizationUrl: unmaskUrl(
+            oauth.authorizationUrl,
+            prev.oauth.authorizationUrl,
+            PUBLIC_AUTH_PARAMS,
+          ),
+          tokenUrl: unmaskUrl(oauth.tokenUrl, prev.oauth.tokenUrl),
+        },
+      }),
     ...(next.headers ? { headers: unmaskEntries(next.headers, prev.headers) } : {}),
   };
 }

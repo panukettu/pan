@@ -187,6 +187,10 @@ const rpc = BrowserView.defineRPC<Bridge>({
       },
       settings,
       mcpServers,
+      mcpOAuth: async (input) => {
+        local();
+        return current().mcpOAuth(input);
+      },
       checkUpdates,
       applyUpdate,
       appIcon,

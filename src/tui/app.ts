@@ -27,6 +27,7 @@ import {
 } from "@opentui/core";
 
 import { cells, clipCells, splitCells } from "../native/cells.ts";
+import { jsonText } from "../shared/config.ts";
 import {
   afterSend,
   attachmentRanges,
@@ -45,6 +46,8 @@ import { wire } from "../shared/wire.ts";
 import type {
   HostSettings,
   LocalSettings,
+  McpOAuthRequest,
+  McpRelayConfig,
   McpServerStatus,
   McpServersPatch,
   PanClient,
@@ -114,10 +117,17 @@ import {
 } from "./layout.ts";
 import { infoBorder, listHeadBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
+import { isWebLink, openLink } from "./open-link.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { Search, type SearchMode, searchPane } from "./search.ts";
 import { sessionAt } from "./session-links.ts";
-import { mcpEditTemplate, parseMcpEdit } from "./settings-mcp.ts";
+import {
+  API_KEY_STARTER,
+  mcpEditTemplate,
+  OAUTH_STARTER,
+  parseMcpEdit,
+  signInRefusal,
+} from "./settings-mcp.ts";
 import type { ProvidersPanel } from "./settings-providers.ts";
 import {
   type SettingsPanel,
@@ -125,6 +135,7 @@ import {
   onHostRow,
   pickedLine,
   selectedMcpServer,
+  settingsTabs,
   steppedSetting,
   switchedTab,
 } from "./settings.ts";
@@ -218,6 +229,8 @@ export interface Terminal {
   status: (status: ProgramStatus) => void;
   /** a session's native CLI in a pane beside pan's; null outside Rex */
   beside: ((id: string) => Promise<void>) | null;
+  /** opens a web link in the browser */
+  openLink: (url: string) => Promise<void>;
   /** the clipboard's image saved to a file; null without one */
   clipboardImage: () => Promise<string | null>;
 }
@@ -232,6 +245,7 @@ interface Widgets {
   listFoot: TextRenderable;
   usageBox: BoxRenderable;
   usage: TextRenderable;
+  settingsHead: TextRenderable;
   scroll: ScrollBoxRenderable;
   log: TextRenderable;
   timeline: TextRenderable;
@@ -305,6 +319,7 @@ const HITS_DELAY_MS = 150;
 const LOG_CHROME = 2;
 const USAGE_REFRESH_MS = 120_000;
 const GIT_REFRESH_MS = 10_000;
+const SIGN_IN_POLL_MS = 1000;
 const SPIN_MS = 120;
 const COMPOSER_GLYPH = "› ";
 const BEL = "\u0007";
@@ -403,7 +418,9 @@ function transcriptPane(ctx: RenderContext) {
     height: 0,
     wrapMode: "none",
   });
-  return { scroll, log, timeline };
+  const settingsHead = oneLine(ctx, "settings-head");
+  settingsHead.visible = false;
+  return { settingsHead, scroll, log, timeline };
 }
 
 /** Enter sends; alt+enter (shift+enter where the terminal tells it apart) starts a new line. */
@@ -594,7 +611,14 @@ function layout(renderer: CliRenderer, spec: FrameSpec | null, pan: PanLocation)
   const log = transcriptPane(ctx);
   const lines = linePanes(ctx);
   const search = searchPane(ctx);
-  for (const child of [top.top, log.scroll, log.timeline, lines.prompt, search.bar]) {
+  for (const child of [
+    top.top,
+    log.settingsHead,
+    log.scroll,
+    log.timeline,
+    lines.prompt,
+    search.bar,
+  ]) {
     root.add(child);
   }
   const input = composerArea(ctx, root, lines.status, spec, pan);
@@ -709,6 +733,9 @@ export class TuiApp {
   private submitting = false;
   /** a `/settings` change is on its way to the host and the config file */
   private settingBusy = false;
+  /** MCP list reads started; only the latest one is shown */
+  private mcpReads = 0;
+  private mcpPolling = false;
   /** refreshes started, so one that a later one overtook drops its list */
   private refreshes = 0;
   private launchGitSeq = 0;
@@ -838,6 +865,7 @@ export class TuiApp {
     return [
       setInterval(() => this.polled(async () => this.refreshUsage(false)), USAGE_REFRESH_MS),
       setInterval(() => this.polled(async () => this.refreshGit()), GIT_REFRESH_MS),
+      setInterval(() => this.polled(async () => this.pollSignIn()), SIGN_IN_POLL_MS),
     ];
   }
 
@@ -3028,15 +3056,7 @@ export class TuiApp {
       return providerActions[pressed];
     }
     if (panel.tab === "mcp") {
-      const mcpActions: Actions = {
-        a: async () => this.editMcpServer(panel, false),
-        e: async () => this.editMcpServer(panel, true),
-        return: async () => this.editMcpServer(panel, true),
-        d: async () => this.dropMcpServer(panel),
-        backspace: async () => this.dropMcpServer(panel),
-        r: async () => this.refreshMcpServers(panel),
-      };
-      return mcpActions[pressed];
+      return this.mcpActions(panel)[pressed];
     }
     const generalActions: Actions = {
       left: async () => this.changeSetting(panel, -1),
@@ -3049,6 +3069,20 @@ export class TuiApp {
     return generalActions[pressed];
   }
 
+  private mcpActions(panel: SettingsPanel): Actions {
+    return {
+      a: async () => this.addMcpServer(panel, API_KEY_STARTER),
+      o: async () => this.addMcpServer(panel, OAUTH_STARTER),
+      e: async () => this.editMcpServer(panel),
+      return: async () => this.editMcpServer(panel),
+      l: async () => this.changeSignIn(panel, "login"),
+      x: async () => this.changeSignIn(panel, "logout"),
+      d: async () => this.dropMcpServer(panel),
+      backspace: async () => this.dropMcpServer(panel),
+      r: async () => this.refreshMcpServers(),
+    };
+  }
+
   private mcpBlocked(panel: SettingsPanel) {
     if (panel.host) {
       this.state.notice = `MCP servers are read-only on ${panel.host}`;
@@ -3057,28 +3091,90 @@ export class TuiApp {
     return this.settingBusy || this.blocked();
   }
 
-  private updateMcpList(panel: SettingsPanel, mcpServers: McpServerStatus[]) {
+  /** Reads the list with `read`; one that a later read overtook is dropped. */
+  private async loadMcpServers(read: () => Promise<McpServerStatus[]>) {
+    this.mcpReads += 1;
+    const seq = this.mcpReads;
+    const mcpServers = await read();
     const { settings } = this.state;
-    if (!settings || settings.mcpServers !== panel.mcpServers) {
+    const stale = seq !== this.mcpReads || !settings;
+    if (stale || Bun.deepEquals(settings.mcpServers, mcpServers)) {
       return;
     }
     const mcpRow = Math.min(settings.mcpRow ?? 0, Math.max(0, mcpServers.length - 1));
     this.state.settings = { ...settings, mcpServers, mcpRow };
+    this.scheduleRedraw();
   }
 
-  private async refreshMcpServers(panel: SettingsPanel) {
-    if (this.blocked()) {
+  private async refreshMcpServers() {
+    if (!this.blocked()) {
+      await this.loadMcpServers(async () => this.client.mcpServers());
+    }
+  }
+
+  /** The browser finishes a sign-in, so its server is re-read until it does. */
+  private async pollSignIn() {
+    const { settings } = this.state;
+    const pending = settings?.mcpServers?.some(({ oauth }) => oauth?.state === "pending");
+    if (settings?.tab !== "mcp" || !pending || this.settingBusy || this.mcpPolling) {
       return;
     }
-    this.updateMcpList(panel, await this.client.mcpServers());
+    this.mcpPolling = true;
+    try {
+      await this.loadMcpServers(async () => this.client.mcpServers());
+    } finally {
+      this.mcpPolling = false;
+    }
   }
 
-  private async applyMcpPatch(panel: SettingsPanel, patch: McpServersPatch) {
+  private async changeSignIn(panel: SettingsPanel, action: McpOAuthRequest["action"]) {
+    const picked = selectedMcpServer(panel);
+    if (this.mcpBlocked(panel) || !picked) {
+      return;
+    }
+    const refusal = signInRefusal(picked, action);
+    if (refusal) {
+      this.state.notice = refusal;
+      return;
+    }
+    const url = await this.requestSignIn({ server: picked.name, action });
+    if (action === "login") {
+      await this.openSignIn(picked.name, url);
+    }
+  }
+
+  private async requestSignIn(request: McpOAuthRequest) {
     this.settingBusy = true;
     try {
-      const next = await this.client.mcpServers(patch);
-      await this.host.saveConfig({ mcpServers: patch });
-      this.updateMcpList(panel, next);
+      const { url = "" } = await this.client.mcpOAuth(request);
+      await this.loadMcpServers(async () => this.client.mcpServers());
+      return url;
+    } finally {
+      this.settingBusy = false;
+    }
+  }
+
+  /** A sign-in nobody can finish is cancelled. */
+  private async openSignIn(server: string, url: string) {
+    try {
+      if (!isWebLink(url)) {
+        throw new Error("the host returned no web link");
+      }
+      await this.terminal.openLink(url);
+    } catch (error) {
+      await this.requestSignIn({ server, action: "logout" });
+      throw new Error(`could not open the browser · ${errorText(error)}`, { cause: error });
+    }
+  }
+
+  private async applyMcpPatch(patch: McpServersPatch) {
+    this.settingBusy = true;
+    try {
+      await this.loadMcpServers(async () => {
+        const next = await this.client.mcpServers(patch);
+        await this.host.saveConfig({ mcpServers: patch });
+        return next;
+      });
     } finally {
       this.settingBusy = false;
     }
@@ -3093,17 +3189,27 @@ export class TuiApp {
       this.state.notice = `${picked.name} is already at its default`;
       return;
     }
-    await this.applyMcpPatch(panel, { [picked.name]: null });
+    await this.applyMcpPatch({ [picked.name]: null });
   }
 
-  private async editMcpServer(panel: SettingsPanel, existing: boolean) {
-    const picked = existing ? selectedMcpServer(panel) : null;
-    if ((existing && !picked) || this.mcpBlocked(panel)) {
+  private async addMcpServer(panel: SettingsPanel, starter: Record<string, McpRelayConfig>) {
+    if (this.mcpBlocked(panel)) {
+      return;
+    }
+    const added = await this.editMcpTempFile(jsonText(starter));
+    if (added !== null) {
+      await this.applyMcpPatch(parseMcpEdit(added, null));
+    }
+  }
+
+  private async editMcpServer(panel: SettingsPanel) {
+    const picked = selectedMcpServer(panel);
+    if (!picked || this.mcpBlocked(panel)) {
       return;
     }
     const edited = await this.editMcpTempFile(mcpEditTemplate(picked));
     if (edited !== null) {
-      await this.applyMcpPatch(panel, parseMcpEdit(edited, picked?.name ?? null));
+      await this.applyMcpPatch(parseMcpEdit(edited, picked.name));
     }
   }
 
@@ -3467,7 +3573,11 @@ export class TuiApp {
   }
 
   private showTranscript(width: number, rows: number) {
-    const { timelinePanel, files } = this.state;
+    const { timelinePanel, files, settings } = this.state;
+    this.w.settingsHead.visible = settings !== null && rows > 1;
+    if (settings) {
+      this.w.settingsHead.content = settingsTabs(settings.tab, this.renderer.width);
+    }
     if (files) {
       this.w.timeline.content = filesText(files, { width, height: rows });
       return;
@@ -3795,6 +3905,7 @@ export async function runTui(client: PanClient, init: TuiInit, pan: string[]) {
       }
     },
     beside: besideIn(rexBlock(process.env), pan),
+    openLink,
     clipboardImage,
   };
   await new TuiApp(client, renderer, init, terminal).run();

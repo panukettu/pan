@@ -707,6 +707,7 @@ export interface PanApi {
   mcpCall: (req: McpRelayCallRequest, signal?: AbortSignal) => Promise<McpRelayCallResult>;
   /** configured MCP servers (secrets masked) with env readiness; optional patch updates them live */
   mcpServers: (patch?: McpServersPatch) => Promise<McpServerStatus[]>;
+  mcpOAuth: (input: McpOAuthRequest) => Promise<McpOAuthResult>;
   version: () => Promise<string>;
 }
 
@@ -1017,10 +1018,36 @@ export interface WebToolResult {
   text: string;
 }
 
+export interface McpOAuthConfig {
+  clientId: string;
+  /** Reference to a host environment variable. */
+  clientSecret?: string;
+  authorizationUrl: string;
+  tokenUrl: string;
+  scopes: string[];
+  redirectPort?: number;
+}
+
+export interface McpOAuthStatus {
+  state: "disconnected" | "pending" | "connected" | "error";
+  error?: string;
+}
+
+export interface McpOAuthRequest {
+  server: string;
+  action: "login" | "logout";
+}
+
+export interface McpOAuthResult {
+  /** Open in a browser on the same machine as the host. */
+  url?: string;
+}
+
 export interface HttpMcpRelay {
   type: "http";
   url: string;
   headers?: Record<string, string>;
+  oauth?: McpOAuthConfig;
 }
 
 export interface StdioMcpRelay {
@@ -1063,6 +1090,7 @@ export interface McpRelayCallResult {
 export interface McpServerStatus {
   name: string;
   config: McpRelayConfig;
+  oauth?: McpOAuthStatus;
   /** true for built-in web backends (`exa`, `zai-search`, `zai-reader`) */
   builtin: boolean;
   /** true for custom servers or built-in servers overridden from their default */

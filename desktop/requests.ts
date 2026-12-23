@@ -43,9 +43,22 @@ function actions(request: Requests) {
   } satisfies Partial<DesktopApi>;
 }
 
+function hostSettings(request: Requests) {
+  return {
+    amphetamine: async (input) =>
+      request.amphetamine(input, input === undefined ? undefined : noDeadline),
+    settings: async (input) =>
+      request.settings(input, input === undefined ? undefined : noDeadline),
+    mcpServers: async (input) =>
+      request.mcpServers(input, input === undefined ? undefined : noDeadline),
+    mcpOAuth: async (input) => request.mcpOAuth(input, noDeadline),
+  } satisfies Partial<DesktopApi>;
+}
+
 export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"> {
   return {
     ...actions(request),
+    ...hostSettings(request),
     categories: async (patch) => request.categories(patch, patch ? noDeadline : undefined),
     connect: async () => request.connect(undefined, { maxRequestTime: 60_000 }),
     profiles: async () => request.profiles(),
@@ -63,12 +76,6 @@ export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"
     branchDiff: async (input) => request.branchDiff(input),
     gitStatus: async (input) => request.gitStatus(input),
     usage: async (input) => request.usage(input, { maxRequestTime: 60_000 }),
-    amphetamine: async (input) =>
-      request.amphetamine(input, input === undefined ? undefined : noDeadline),
-    settings: async (input) =>
-      request.settings(input, input === undefined ? undefined : noDeadline),
-    mcpServers: async (input) =>
-      request.mcpServers(input, input === undefined ? undefined : noDeadline),
     hostInfo: async () => request.hostInfo(),
     groups: async () => request.groups(),
     catalog: async () => request.catalog(),

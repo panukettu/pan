@@ -206,6 +206,37 @@
                   "type": "string"
                 },
                 "description": "Request headers."
+              },
+              "oauth": {
+                "type": "object",
+                "description": "OAuth authorization code with PKCE. Use fixed HTTPS endpoints or loopback HTTP. Omit the Authorization header.",
+                "additionalProperties": false,
+                "required": ["clientId", "authorizationUrl", "tokenUrl", "scopes"],
+                "properties": {
+                  "clientId": {
+                    "type": "string",
+                    "pattern": "^\\S+$",
+                    "description": "OAuth client ID or a $NAME environment reference."
+                  },
+                  "clientSecret": {
+                    "type": "string",
+                    "pattern": "^\\$(?:[A-Za-z_]\\w*|\\{[A-Za-z_]\\w*\\})$",
+                    "description": "Optional $NAME reference to a secret in the Pan host environment."
+                  },
+                  "authorizationUrl": { "type": "string", "format": "uri" },
+                  "tokenUrl": { "type": "string", "format": "uri" },
+                  "scopes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "string", "pattern": "^[!#-\\u005B\\u005D-~]+$" }
+                  },
+                  "redirectPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "description": "Optional fixed port for http://127.0.0.1:<port>/callback. By default Pan picks an available port."
+                  }
+                }
               }
             }
           },

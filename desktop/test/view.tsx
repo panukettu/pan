@@ -108,6 +108,7 @@ createRoot(document.querySelector("#root")!).render(
       reveal: async () => {},
       openTarget: async () => {},
       openLink: async (url) => {
+        if (location.search.includes("no-browser")) throw new Error("could not open link");
         window.openedLinks.push(url);
       },
       checkUpdates: updater.check,

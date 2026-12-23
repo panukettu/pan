@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import nodePath from "node:path";
 
 import { isJson, type Json, jsonText, withSchema } from "../shared/config.ts";
-import { isEnvRef } from "../shared/env.ts";
+import { isEnvRef, isMcpEnvRef } from "../shared/env.ts";
 import {
   CATEGORIZATION_LEVELS,
   COMPOSER_STYLES,
@@ -29,6 +29,7 @@ import type {
   Settings,
   WebConfig,
 } from "../types.ts";
+import { isOAuthEndpoint } from "./mcp-oauth.ts";
 
 /** The keys whose value is an object of its own, filled in key by key. */
 type Nested =
@@ -452,9 +453,47 @@ function isHeadersRecord(value: unknown) {
   return isStringRecord(value) && Object.keys(value).every((header) => HEADER_NAME.test(header));
 }
 
+function oauthEndpoint(value: unknown) {
+  if (!isFilled(value) || value.includes("$") || !isOAuthEndpoint(value)) {
+    return false;
+  }
+  if ([...new URL(value).searchParams.values()].includes("***")) {
+    throw new Error("Replace masked OAuth URL parameters before changing the URL or server name");
+  }
+  return true;
+}
+
+function isScopeList(value: unknown) {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((scope) => typeof scope === "string" && /^[!#-\x5b\x5d-~]+$/u.test(scope))
+  );
+}
+
+const OAUTH_FIELDS: RelayField[] = [
+  { key: "clientId", ok: (v) => isFilled(v) && !/\s/u.test(v), must: FILLED, required: true },
+  {
+    key: "clientSecret",
+    ok: (v) => isFilled(v) && isMcpEnvRef(v),
+    must: "a $NAME environment reference",
+    required: false,
+  },
+  { key: "authorizationUrl", ok: oauthEndpoint, must: "an HTTPS or loopback URL", required: true },
+  { key: "tokenUrl", ok: oauthEndpoint, must: "an HTTPS or loopback URL", required: true },
+  { key: "scopes", ok: isScopeList, must: "a non-empty array of OAuth scopes", required: true },
+  {
+    key: "redirectPort",
+    ok: (v) => typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 65_535,
+    must: "a port from 1 to 65535",
+    required: false,
+  },
+];
+
 const RELAY_FIELDS: Record<McpRelayConfig["type"], RelayField[]> = {
   http: [
     { key: "url", ok: isHttpUrl, must: "an http(s) URL", required: true },
+    { key: "oauth", ok: isJson, must: "an object", required: false },
     {
       key: "headers",
       ok: isHeadersRecord,
@@ -487,9 +526,8 @@ function relayFields(name: string, relay: unknown) {
   return RELAY_FIELDS[type];
 }
 
-function checkRelay(name: string, relay: Json) {
-  const fields = relayFields(name, relay);
-  const allowed = new Set(["type", ...fields.map((field) => field.key)]);
+function checkFields(name: string, relay: Json, fields: RelayField[]) {
+  const allowed = new Set(fields.map((field) => field.key));
   for (const key of Object.keys(relay)) {
     if (!allowed.has(key)) {
       throw new Error(`unknown mcpServers.${name}.${key}`);
@@ -500,6 +538,25 @@ function checkRelay(name: string, relay: Json) {
     if ((value !== undefined || required) && !ok(value)) {
       throw new Error(`mcpServers.${name}.${key} must be ${must}`);
     }
+  }
+}
+
+function checkRelay(name: string, relay: Json) {
+  const { type: _type, ...config } = relay;
+  checkFields(name, config, relayFields(name, relay));
+  const { oauth, headers } = config;
+  if (!isJson(oauth)) {
+    return;
+  }
+  checkFields(`${name}.oauth`, oauth, OAUTH_FIELDS);
+  if (!oauthEndpoint(config["url"])) {
+    throw new Error(`mcpServers.${name}.oauth requires a fixed HTTPS or loopback server URL`);
+  }
+  if (
+    isJson(headers) &&
+    Object.keys(headers).some((key) => key.toLowerCase() === "authorization")
+  ) {
+    throw new Error(`mcpServers.${name}.oauth cannot be combined with an Authorization header`);
   }
 }
 

@@ -32,9 +32,10 @@ test("slow reads expire but long operations and writes can still finish", async 
     api.keep("kept"),
     api.pruneWorktrees(),
     api.updateProvider("codex"),
+    api.mcpOAuth({ server: "mail", action: "login" }),
   ]);
   for (const read of calls.slice(0, 4)) {
     expect(read).toMatchObject({ status: "rejected", reason: new Error("RPC request timed out.") });
   }
-  expect(calls.slice(4).map((call) => call.status)).toEqual(Array(7).fill("fulfilled"));
+  expect(calls.slice(4).map((call) => call.status)).toEqual(Array(8).fill("fulfilled"));
 });

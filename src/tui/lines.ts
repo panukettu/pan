@@ -17,6 +17,8 @@ import { checkedOut } from "./files.ts";
 import type { Command } from "./keybindings.ts";
 import { pageKeys } from "./keys.ts";
 import type { Layout } from "./layout.ts";
+import { signInKeys } from "./settings-mcp.ts";
+import { selectedMcpServer } from "./settings.ts";
 import {
   composerCwd,
   composerGit,
@@ -372,7 +374,7 @@ type Mode =
   | "timeline"
   | "files"
   | "preview"
-  | "providers"
+  | "settings"
   | "rename";
 type Hint = string | [Command, string];
 
@@ -415,7 +417,7 @@ const KEYS: Record<Mode, Hint[]> = {
     ["prompt.history", "history"],
   ],
   files: ["tab switch", "enter open", "← back", "r refresh", "esc close"],
-  providers: ["esc close", "tab general"],
+  settings: ["tab switch", "esc close"],
   preview: ["esc back", "↑↓ scroll", `${pageKeys} page`, "r refresh", "tab switch"],
   timeline: [
     ["timeline.toggle", "toggle"],
@@ -607,19 +609,26 @@ function statusSegments(state: TuiState): Segment[] {
   ];
 }
 
+function hintSegment(hint: string, rank: number): Segment {
+  return { chunks: hintChunks(hint), rank, right: true, chain: HINTS };
+}
+
+/** What the picked MCP server's sign-in offers; a remote host's is read-only. */
+function signInHints({ settings }: TuiState) {
+  const picked = settings?.tab === "mcp" && !settings.host ? selectedMcpServer(settings) : null;
+  return picked ? signInKeys(picked) : [];
+}
+
 /** The key hints of the focus at the line's right end, the most useful kept on a narrow line. */
 export function hintSegments(state: TuiState): Segment[] {
-  const mode =
-    state.settings?.tab === "providers" ? "providers" : (state.search?.mode ?? modeOf(state));
+  const mode = state.settings ? "settings" : (state.search?.mode ?? modeOf(state));
   const keys = KEYS[mode].map((h) => activeHint(state, h));
   const editable = state.files && !state.remote && checkedOut(state.files);
   const hints = editable ? [...keys, "o editor"] : keys;
-  return hints.filter(Boolean).map((h, i): Segment => ({
-    chunks: hintChunks(h),
-    rank: hintRank(i),
-    right: true,
-    chain: HINTS,
-  }));
+  return [
+    ...signInHints(state).map((h) => hintSegment(h, 0)),
+    ...hints.filter(Boolean).map((h, i) => hintSegment(h, hintRank(i))),
+  ];
 }
 
 export function statusLine(state: TuiState, layout: Layout) {

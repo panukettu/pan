@@ -22,7 +22,7 @@ Needs [Bun](https://bun.sh) and signed-in `claude`, `codex`, `agy`. pan drives T
 | openai-codex | `app-server`  |
 | antigravity  | `acp`         |
 
-**No credentials or agent loops**, but **use at your own risk**.
+The agent CLIs handle their own sign-ins. Pan stores tokens for [MCP servers you connect with OAuth](docs/api.md#oauth-for-http-mcp-servers).
 
 Docs: [docs/api.md](docs/api.md) · config: [docs/api.md#config](docs/api.md#config-panconfigjson-pan_home-to-move-it) · [docs/architecture.md](docs/architecture.md)
 
@@ -113,7 +113,7 @@ On a MacBook, press `esc` to leave the composer, then `fn+←` to see the first 
 
 In the timeline, `fn+←` and `fn+→` select the first and last steps. Use `fn+↑` and `fn+↓` to page through a long step. `⌥c` copies the original Markdown even when the step is collapsed. On a group of tool calls it copies every call and its output. Press `enter` to select an individual call.
 
-In `/settings`, `tab` cycles General, MCP and Providers. Providers lists each CLI's version and models on the connected host. `↑`/`↓` select a CLI, `u` or `enter` updates it on that host, and `r` refreshes.
+In `/settings`, the top row marks the active tab with brackets and stays visible while you scroll. Press `tab` to cycle through General, MCP and Providers, or `esc` to close settings. Providers lists each CLI's version and models on the connected host. `↑`/`↓` select a CLI, `u` or `enter` updates it on that host, and `r` refreshes.
 
 Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITOR`, including over SSH. The file stays on the laptop. Each action accepts one shortcut, a list of shortcuts, or `""` to disable it. Omitted actions keep their [defaults](src/tui/default-keybindings.json). Plain letters are case-sensitive and stay available for typing in the composer. `?` or `/help` shows active keys and reports invalid or conflicting bindings.
 
@@ -158,6 +158,12 @@ Remap in `~/.pan/desktop/keybindings.json` ([defaults](desktop/default-keybindin
 | `classify`                                                    | Jev typed questions → answers + probabilities (`TYPESAFE_API_KEY`) |
 | `web_search` / `web_reader`                                   | via `exa` / `zai-*`, `web.provider` primary, auto fallback         |
 | `<server>__<tool>`                                            | relayed from configured `mcpServers`                               |
+
+### Connect an OAuth server
+
+Open `/settings mcp` and press `o` for an OAuth template, or open **Settings → MCP** on desktop. Enter the server and OAuth client details. Select the server and press `l` to sign in through your browser. Press `x` to cancel or sign out.
+
+Connected tools are available to **all sessions using this host's MCP bridge**. Start with the narrowest scopes you need. See [OAuth setup and a read-only Gmail example](docs/api.md#oauth-for-http-mcp-servers).
 
 ## Integrations
 

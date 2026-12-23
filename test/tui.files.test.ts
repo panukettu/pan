@@ -59,6 +59,7 @@ async function rig(host: RemoteHost | null = null) {
       bell: () => {},
       status: () => {},
       beside: null,
+      openLink: async () => {},
       clipboardImage: async () => null,
     },
   );

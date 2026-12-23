@@ -252,6 +252,7 @@ describe("/settings steps", () => {
     models: SettingsPanel["models"],
     profiles = ["claude"],
   ): SettingsPanel => ({
+    tab: "general",
     values,
     row,
     profiles,

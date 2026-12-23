@@ -48,6 +48,7 @@ import type {
   InterruptOptions,
   Listener,
   McpBridge,
+  McpOAuthRequest,
   McpRelayCallRequest,
   McpRelayConfig,
   McpServerStatus,
@@ -307,6 +308,7 @@ function mcpServerStatuses(
     }
     const builtin = DEFAULT_MCP_SERVERS[name];
     const custom = !builtin || JSON.stringify(actual) !== JSON.stringify(builtin);
+    const oauth = relays.oauthStatus(name);
     return [
       {
         name,
@@ -314,6 +316,7 @@ function mcpServerStatuses(
         builtin: Boolean(builtin),
         custom,
         missingEnv: relays.missingEnv(name) ?? [],
+        ...(oauth && { oauth }),
       },
     ];
   });
@@ -802,8 +805,8 @@ export class Pan implements PanClient {
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
   private readonly classifier: Classifier | null;
-  private web: WebService;
-  private relays: McpRelayService;
+  private readonly web: WebService;
+  private readonly relays: McpRelayService;
   private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
   private readonly providerLoads = new Map<ProviderId, Promise<SessionInfo[]>>();
   private disposed = false;
@@ -822,7 +825,10 @@ export class Pan implements PanClient {
     this.classifier = classifierOf(options);
     this.relays =
       options.mcpRelays ??
-      createMcpRelays(options.config.mcpServers, { hidden: WEB_RELAY_SERVERS });
+      createMcpRelays(options.config.mcpServers, {
+        home: options.config.home,
+        hidden: WEB_RELAY_SERVERS,
+      });
     this.web = options.web ?? createWebService(this.relays);
     this.notifier = new WorkerNotifier({
       liveOf: (id) => this.live.get(id),
@@ -1271,15 +1277,16 @@ export class Pan implements PanClient {
     if (patch && Object.keys(patch).length > 0) {
       const next = patchedMcpServers(this.config.mcpServers, patch);
       checkConfig({ mcpServers: next });
-      const { web, relays } = this;
-      const nextRelays = createMcpRelays(next, { hidden: WEB_RELAY_SERVERS });
-      const nextWeb = createWebService(nextRelays);
+      const closing = this.relays.replace(next);
       this.config.mcpServers = next;
-      this.relays = nextRelays;
-      this.web = nextWeb;
-      await Promise.allSettled([web.dispose(), relays.dispose()]);
+      await Promise.allSettled(closing);
     }
     return mcpServerStatuses(this.config.mcpServers, this.relays);
+  }
+
+  async mcpOAuth(input: McpOAuthRequest) {
+    this.refuseDisposed();
+    return this.relays.authorize(input);
   }
 
   private async runHandyman(prompt: string, cwd: string) {

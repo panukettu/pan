@@ -150,6 +150,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     },
     status: () => {},
     beside: null,
+    openLink: async () => {},
     clipboardImage: async () => {
       clipboardReads += 1;
       return Promise.resolve(null);
@@ -628,7 +629,7 @@ async function openProviders(r: Rig) {
   keys.pressEnter();
   await r.until((f) => f.includes("composerStyle"), "general settings");
   keys.pressTab();
-  await r.until((f) => f.includes("tab providers"), "MCP settings");
+  await r.until((f) => f.includes("[MCP]"), "MCP settings");
   expect(r.remote.count("providerStatus")).toBe(reads);
   keys.pressTab();
 }
@@ -672,7 +673,7 @@ test("/settings updates only the selected remote CLI and shows the returned cata
   const selected = await r.until((f) => f.includes("› codex"), "codex selected");
   expect(selected).toContain("u update");
   expect(selected).toContain("no models reported");
-  expect(selected).toContain(`providers · ${ALIAS}`);
+  expect(selected).toContain(`host · ${ALIAS}`);
   keys.pressKey("u");
   keys.pressEnter();
   await r.until((f) => f.includes("updating codex"), "update in progress");
@@ -822,7 +823,7 @@ test("/settings waits for the initial host capabilities before loading providers
   const info = gate();
   const r = await rig(120, { providers: providerReads, hostInfoGate: info.opened });
   await openProviders(r);
-  const waiting = await r.until((f) => f.includes("providers · home-macbook"), "Providers");
+  const waiting = await r.until((f) => f.includes("host · home-macbook"), "Providers");
   expect(waiting).not.toContain("does not support");
   expect(waiting).not.toContain("no providers");
   expect(r.remote.count("providerStatus")).toBe(0);
@@ -837,10 +838,10 @@ test("/settings opens Providers offline and loads when the host reconnects", asy
   keys.pressKey("/");
   await keys.typeText("settings mcp");
   keys.pressEnter();
-  await r.until((f) => f.includes("tab providers"), "MCP");
+  await r.until((f) => f.includes("[MCP]"), "MCP");
   r.remote.emit({ type: "connection", state: "disconnected" });
   keys.pressTab();
-  const offline = await r.until((f) => f.includes("providers · home-macbook"), "Providers");
+  const offline = await r.until((f) => f.includes("host · home-macbook"), "Providers");
   expect(offline).not.toContain("no providers");
   expect(offline).toContain("disconnected");
   expect(r.remote.count("providerStatus")).toBe(0);
@@ -862,7 +863,7 @@ test("a late MCP refresh leaves Providers open", async () => {
   keys.pressKey("/");
   await keys.typeText("settings mcp");
   keys.pressEnter();
-  await r.until((f) => f.includes("tab providers"), "MCP settings");
+  await r.until((f) => f.includes("[MCP]"), "MCP settings");
   const refresh = gate();
   r.remote.overrides.set("mcpServers", async () => {
     await refresh.opened;
@@ -873,6 +874,33 @@ test("a late MCP refresh leaves Providers open", async () => {
   await r.until((f) => f.includes("› codex"), "Providers");
   refresh.open();
   expect(await r.frame()).toContain("› codex");
+});
+
+test("/settings mcp shows a remote host's sign-in without letting this laptop change it", async () => {
+  const r = await rig(120);
+  r.remote.overrides.set("mcpServers", async () => [
+    {
+      name: "mail",
+      config: { type: "http", url: "https://mail.example.com/mcp" },
+      oauth: { state: "error", error: "consent was revoked" },
+      builtin: false,
+      custom: true,
+      missingEnv: [],
+    },
+  ]);
+  const keys = r.t.mockInput;
+  keys.pressKey("/");
+  await keys.typeText("settings mcp");
+  keys.pressEnter();
+  const shown = await r.until((f) => f.includes("sign-in failed"), "the remote sign-in");
+  expect(shown).toContain("consent was revoked");
+  expect(shown).not.toMatch(/l sign in|x sign out|o add OAuth/u);
+  for (const key of ["l", "x", "o"]) {
+    keys.pressKey(key);
+    await r.until((f) => f.includes(`MCP servers are read-only on ${ALIAS}`), "read-only notice");
+  }
+  expect(r.remote.count("mcpOAuth")).toBe(0);
+  expect(r.patches).toEqual([]);
 });
 
 test("/settings scrolls long catalogs", async () => {
@@ -906,13 +934,16 @@ test("/settings scrolls long catalogs", async () => {
   const end = await r.until((f) => f.includes("personal"), "last profile");
   expect(end).toContain("no models reported");
   expect(end).toContain("model-59");
+  expect(end).toMatch(/General +MCP +\[Providers\]/u);
   r.t.resize(36, 22);
   keys.pressKey("HOME");
   const narrow = await r.until((f) => f.includes("model-0"), "first page");
-  expect(narrow).toContain(`providers · ${ALIAS}`);
+  expect(narrow).toContain(`host · ${ALIAS}`);
   expect(narrow).toContain("u update");
+  expect(narrow).toMatch(/Settings +General +MCP +\[Providers\]/u);
   keys.pressKey("q");
-  await r.until((f) => f.includes("cached answer"), "transcript restored");
+  const restored = await r.until((f) => f.includes("cached answer"), "transcript restored");
+  expect(restored).not.toContain("[Providers]");
 });
 
 const branch = { branch: "old", dirty: false, upstream: true, ahead: 0, behind: 0 };

@@ -6,6 +6,9 @@ import { parseJson, wire } from "../shared/wire.ts";
 import type {
   AppMcp,
   HttpMcpRelay,
+  McpOAuthRequest,
+  McpOAuthResult,
+  McpOAuthStatus,
   McpRelayCallRequest,
   McpRelayCallResult,
   McpRelayConfig,
@@ -13,6 +16,8 @@ import type {
   StdioMcpRelay,
 } from "../types.ts";
 import { expandHome } from "./config.ts";
+import { McpOAuth } from "./mcp-oauth.ts";
+import { waitFor } from "./mcp-wait.ts";
 import { eachLine, stopProc } from "./proc.ts";
 
 type Env = Record<string, string | undefined>;
@@ -34,12 +39,16 @@ export interface McpUpstreamClient {
 export interface McpRelayService {
   /** Missing env var names for `server`, or `null` when `server` is not configured. */
   missingEnv: (server: string) => string[] | null;
+  oauthStatus: (server: string) => McpOAuthStatus | undefined;
+  authorize: (request: McpOAuthRequest) => Promise<McpOAuthResult>;
+  replace: (servers: Record<string, McpRelayConfig>) => Promise<void>[];
   listTools: (signal?: AbortSignal) => Promise<McpRelayTool[]>;
   callTool: (req: McpRelayCallRequest, signal?: AbortSignal) => Promise<McpRelayCallResult>;
   dispose: () => Promise<void>;
 }
 
 export interface McpRelayOptions {
+  home?: string;
   env?: Env;
   /** Server names kept out of `listTools` (e.g. built-in web backends exposed via dedicated tools). */
   hidden?: ReadonlySet<string>;
@@ -128,22 +137,6 @@ interface Startup<T> {
   ready: Promise<T>;
   controller: AbortController;
   waiting: number;
-}
-
-async function waitFor<T>(work: Promise<T>, signal?: AbortSignal) {
-  if (!signal) {
-    return work;
-  }
-  signal.throwIfAborted();
-  const cleanup = new AbortController();
-  const cancelled = new Promise<never>((_, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason), { signal: cleanup.signal });
-  });
-  try {
-    return await Promise.race([work, cancelled]);
-  } finally {
-    cleanup.abort();
-  }
 }
 
 abstract class Upstream<T> {
@@ -301,13 +294,46 @@ async function httpReply(response: Response, id: number) {
   return reply;
 }
 
-async function checkedReply(response: Response, id: number): Promise<Reply> {
+interface HttpResult {
+  response: Response;
+  token?: string;
+}
+
+function redactErrors(reply: Reply, token: string) {
+  if (reply.error) {
+    const { message } = reply.error;
+    reply.error.message =
+      typeof message === "string" ? message.replaceAll(token, "***") : "MCP request failed";
+  }
+  if (wire<McpRelayCallResult | null>(reply.result)?.isError) {
+    reply.result = parseJson(
+      JSON.stringify(reply.result, (_, value: unknown) =>
+        typeof value === "string" ? value.replaceAll(token, "***") : value,
+      ),
+    );
+  }
+}
+
+async function failureDetail({ response, token }: HttpResult) {
+  if (token) {
+    await response.body?.cancel();
+    return "";
+  }
+  return `: ${await response.text()}`;
+}
+
+async function checkedReply(sent: HttpResult, id: number): Promise<Reply> {
+  const { response, token } = sent;
   if (!response.ok) {
     const { status } = response;
-    const message = `MCP HTTP ${status}: ${await response.text()}`;
+    const message = `MCP HTTP ${status}${await failureDetail(sent)}`;
     return { id, error: { code: status, message } };
   }
-  return httpReply(response, id);
+  const reply = await httpReply(response, id);
+  if (token) {
+    redactErrors(reply, token);
+  }
+  return reply;
 }
 
 function redirectTarget(current: string, location: string) {
@@ -343,27 +369,34 @@ function negotiatedVersion(result: unknown) {
 interface HttpSession {
   id: string | null;
   protocolVersion: string;
+  token?: string;
+}
+
+interface AuthorizedRequest extends RequestInit {
+  headers: Headers;
+  signal: AbortSignal;
 }
 
 class HttpClient extends Upstream<HttpSession> {
   private readonly url: string;
   private readonly direct: boolean;
   private readonly headers: Headers;
+  private readonly oauth: McpOAuth | undefined;
 
-  constructor(config: HttpMcpRelay | AppMcp, env?: Env) {
+  constructor(config: HttpMcpRelay | AppMcp, env?: Env, oauth?: McpOAuth) {
     super();
+    if (env && "oauth" in config && config.oauth && !oauth) {
+      throw new Error("OAuth requires a configured MCP relay");
+    }
     this.url = env ? expandEnvTemplate(config.url, env) : config.url;
     this.headers = new Headers(env ? expandEntries(config.headers, env) : config.headers);
     this.direct = !env;
+    this.oauth = oauth;
     this.headers.set("content-type", "application/json");
     this.headers.set("accept", "application/json, text/event-stream");
   }
 
-  private async send(
-    session: HttpSession | null,
-    signal: AbortSignal,
-    message?: RpcRequest | RpcNotification,
-  ) {
+  private sessionHeaders(session: HttpSession | null) {
     const headers = new Headers(this.headers);
     if (session?.id) {
       headers.set(SESSION_HEADER, session.id);
@@ -371,11 +404,54 @@ class HttpClient extends Upstream<HttpSession> {
     if (session?.protocolVersion) {
       headers.set(PROTOCOL_HEADER, session.protocolVersion);
     }
+    if (session?.token) {
+      headers.set("authorization", `Bearer ${session.token}`);
+    }
+    return headers;
+  }
+
+  private async send(
+    session: HttpSession | null,
+    signal: AbortSignal,
+    message?: RpcRequest | RpcNotification,
+  ): Promise<HttpResult> {
+    const headers = this.sessionHeaders(session);
     const init = message ? { method: "POST", body: JSON.stringify(message) } : { method: "DELETE" };
     if (this.direct) {
-      return fetch(this.url, { ...init, headers, signal, redirect: "error", proxy: false });
+      return {
+        response: await fetch(this.url, {
+          ...init,
+          headers,
+          signal,
+          redirect: "error",
+          proxy: false,
+        }),
+      };
     }
-    return fetchSameOrigin(this.url, { ...init, headers, signal });
+    if (this.oauth && message) {
+      const result = await this.sendAuthorized(this.oauth, { ...init, headers, signal });
+      if (session) {
+        session.token = result.token;
+      }
+      return result;
+    }
+    return { response: await fetchSameOrigin(this.url, { ...init, headers, signal }) };
+  }
+
+  private async sendAuthorized(oauth: McpOAuth, init: AuthorizedRequest) {
+    let token = await oauth.token(init.signal);
+    init.headers.set("authorization", `Bearer ${token}`);
+    let response = await fetchSameOrigin(this.url, init);
+    if (response.status === 401) {
+      await response.body?.cancel();
+      token = await oauth.refresh(token, init.signal);
+      init.headers.set("authorization", `Bearer ${token}`);
+      response = await fetchSameOrigin(this.url, init);
+      if (response.status === 401) {
+        oauth.reject(token);
+      }
+    }
+    return { response, token };
   }
 
   private async deleteSession(session: HttpSession) {
@@ -383,7 +459,7 @@ class HttpClient extends Upstream<HttpSession> {
       return;
     }
     try {
-      const response = await this.send(session, AbortSignal.timeout(2000));
+      const { response } = await this.send(session, AbortSignal.timeout(2000));
       await response.body?.cancel();
     } catch {
       // Session cleanup is best-effort.
@@ -392,9 +468,11 @@ class HttpClient extends Upstream<HttpSession> {
 
   private async confirmInitialized(session: HttpSession, signal: AbortSignal) {
     try {
-      const response = await this.send(session, signal, INITIALIZED);
+      const sent = await this.send(session, signal, INITIALIZED);
+      const { response } = sent;
       if (!response.ok) {
-        throw new Error(`MCP initialized failed (${response.status}): ${await response.text()}`);
+        const detail = await failureDetail(sent);
+        throw new Error(`MCP initialized failed (${response.status})${detail}`);
       }
       await response.body?.cancel();
     } catch (error) {
@@ -406,10 +484,11 @@ class HttpClient extends Upstream<HttpSession> {
   protected async initialize(stop: AbortSignal): Promise<HttpSession> {
     const signal = deadline("initialize", this.closed.signal, stop);
     const message = this.message("initialize", INIT);
-    const response = await this.send(null, signal, message);
-    const result = resultOf(await checkedReply(response, message.id));
+    const sent = await this.send(null, signal, message);
+    const result = resultOf(await checkedReply(sent, message.id));
     const session: HttpSession = {
-      id: response.headers.get(SESSION_HEADER),
+      id: sent.response.headers.get(SESSION_HEADER),
+      ...(sent.token && { token: sent.token }),
       protocolVersion: negotiatedVersion(result),
     };
     await this.confirmInitialized(session, signal);
@@ -421,13 +500,9 @@ class HttpClient extends Upstream<HttpSession> {
       const session = await this.connect(signal);
       const { startup } = this;
       const message = this.message(method, params);
-      const response = await this.send(
-        session,
-        deadline(method, this.closed.signal, signal),
-        message,
-      );
-      const reply = await checkedReply(response, message.id);
-      if (!session.id || response.status !== 404 || attempt > 0) {
+      const sent = await this.send(session, deadline(method, this.closed.signal, signal), message);
+      const reply = await checkedReply(sent, message.id);
+      if (!session.id || sent.response.status !== 404 || attempt > 0) {
         return resultOf(reply);
       }
       if (this.startup === startup) {
@@ -609,6 +684,7 @@ interface Relay {
   server: string;
   config: McpRelayConfig;
   client: McpUpstreamClient;
+  oauth?: McpOAuth;
   cache?: { generation: number; tools: McpRelayTool[] };
 }
 
@@ -616,7 +692,8 @@ function relayEnvRefs(config: McpRelayConfig) {
   if (config.type === "stdio") {
     return Object.values(config.env ?? {}).flatMap(envRefsOf);
   }
-  return [...envRefsOf(config.url), ...Object.values(config.headers ?? {}).flatMap(envRefsOf)];
+  const credentials = config.oauth ? [config.oauth.clientId, config.oauth.clientSecret ?? ""] : [];
+  return [config.url, ...Object.values(config.headers ?? {}), ...credentials].flatMap(envRefsOf);
 }
 
 function missingEnvOf(config: McpRelayConfig, env: Env) {
@@ -625,11 +702,17 @@ function missingEnvOf(config: McpRelayConfig, env: Env) {
 }
 
 async function discover(relay: Relay, signal?: AbortSignal) {
-  const { server, client, cache } = relay;
+  const { server, client, cache, oauth } = relay;
+  if (oauth && !oauth.hasGrant()) {
+    return [];
+  }
   if (cache && cache.generation === client.generation) {
     return cache.tools;
   }
   const tools = await client.listTools(signal);
+  if (relay.client !== client) {
+    return [];
+  }
   const mapped = tools.map(({ name, description, inputSchema }) => ({
     name: `${server}__${name}`,
     server,
@@ -641,14 +724,104 @@ async function discover(relay: Relay, signal?: AbortSignal) {
   return mapped;
 }
 
-function buildRelays(servers: Record<string, McpRelayConfig>, env: Env) {
-  const relays = new Map<string, Relay>();
-  for (const [server, config] of Object.entries(servers)) {
-    const client =
-      config.type === "http" ? httpMcpClient(config, env) : stdioMcpClient(config, env);
-    relays.set(server, { server, config, client });
+function buildRelay(server: string, config: McpRelayConfig, options: McpRelayOptions): Relay {
+  const env = options.env ?? process.env;
+  if (config.type === "stdio") {
+    return { server, config, client: stdioMcpClient(config, env) };
   }
-  return relays;
+  if (!config.oauth) {
+    return { server, config, client: httpMcpClient(config, env) };
+  }
+  if (!options.home) {
+    throw new Error("MCP OAuth needs a Pan home");
+  }
+  const { clientId, clientSecret } = config.oauth;
+  const oauth = new McpOAuth({
+    home: options.home,
+    server,
+    url: config.url,
+    config: {
+      ...config.oauth,
+      clientId: expandEnvTemplate(clientId, env),
+      ...(clientSecret && { clientSecret: expandEnvTemplate(clientSecret, env) }),
+    },
+  });
+  return { server, config, client: new HttpClient(config, env, oauth), oauth };
+}
+
+function oauthRelay(relay: Relay | undefined, action: McpOAuthRequest["action"], env: Env) {
+  if (!relay?.oauth || relay.config.type !== "http") {
+    throw new Error("MCP server has no OAuth configuration");
+  }
+  const { oauth, config, client } = relay;
+  if (action !== "login" && action !== "logout") {
+    throw new Error("Unknown MCP OAuth action");
+  }
+  const missing = missingEnvOf(config, env);
+  if (action === "login" && missing.length) {
+    throw new Error(`Missing ${missing.join(", ")}`);
+  }
+  return { relay, oauth, config, client };
+}
+
+async function authorizeRelay(
+  target: Relay | undefined,
+  action: McpOAuthRequest["action"],
+  env: Env,
+) {
+  const { relay, oauth, config, client } = oauthRelay(target, action, env);
+  relay.client = new HttpClient(config, env, oauth);
+  delete relay.cache;
+  const closing = client.close();
+  try {
+    if (action === "login") {
+      return { url: await oauth.login() };
+    }
+    await oauth.logout();
+    return {};
+  } finally {
+    await closing;
+  }
+}
+
+function relayMap(
+  servers: Record<string, McpRelayConfig>,
+  options: McpRelayOptions,
+  previous?: Map<string, Relay>,
+) {
+  const next = new Map<string, Relay>();
+  for (const [server, config] of Object.entries(servers)) {
+    const old = previous?.get(server);
+    next.set(
+      server,
+      old && Bun.deepEquals(old.config, config) ? old : buildRelay(server, config, options),
+    );
+  }
+  return next;
+}
+
+async function closeRelay({ client, oauth }: Relay, forget: boolean) {
+  const closing = client.close();
+  try {
+    if (forget) {
+      await oauth?.logout();
+    }
+  } finally {
+    await oauth?.close();
+    await closing;
+  }
+}
+
+function closeRelays(previous: Map<string, Relay>, next?: Map<string, Relay>) {
+  const closing: Promise<void>[] = [];
+  for (const [server, relay] of previous) {
+    const replacement = next?.get(server);
+    if (relay !== replacement) {
+      const forget = Boolean(next) && !relay.oauth?.sameIdentity(replacement?.oauth);
+      closing.push(closeRelay(relay, forget));
+    }
+  }
+  return closing;
 }
 
 async function listRelays(listed: Relay[], signal?: AbortSignal) {
@@ -668,15 +841,24 @@ export function createMcpRelays(
 ): McpRelayService {
   const env = options.env ?? process.env;
   const hidden = options.hidden ?? new Set<string>();
-  const relays = buildRelays(servers, env);
-  const all = [...relays.values()];
-  const listed = all.filter(({ server }) => !hidden.has(server));
+  let relays = relayMap(servers, options);
   return {
+    oauthStatus: (server) => relays.get(server)?.oauth?.status(),
+    authorize: async ({ server, action }) => authorizeRelay(relays.get(server), action, env),
+    replace: (configs) => {
+      const previous = relays;
+      relays = relayMap(configs, options, previous);
+      return closeRelays(previous, relays);
+    },
     missingEnv: (server) => {
       const relay = relays.get(server);
       return relay ? missingEnvOf(relay.config, env) : null;
     },
-    listTools: async (signal) => listRelays(listed, signal),
+    listTools: async (signal) =>
+      listRelays(
+        [...relays.values()].filter(({ server }) => !hidden.has(server)),
+        signal,
+      ),
     callTool: async (req, signal) => {
       const relay = relays.get(req.server);
       if (!relay) {
@@ -685,7 +867,7 @@ export function createMcpRelays(
       return relay.client.callTool(req.tool, req.arguments, signal);
     },
     dispose: async () => {
-      await Promise.allSettled(all.map(async ({ client }) => client.close()));
+      await Promise.allSettled(closeRelays(relays));
     },
   };
 }

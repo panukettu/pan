@@ -21,6 +21,9 @@ import type {
   Item,
   PanLocation,
   Listener,
+  McpOAuthStatus,
+  McpServerStatus,
+  McpServersPatch,
   PanClient,
   PanEvent,
   PermissionMode,
@@ -68,6 +71,8 @@ interface RigOptions {
   listRefreshMs?: number;
   /** the image ctrl+v finds in the clipboard, saved to a file */
   clipboard?: () => Promise<string | null>;
+  /** opens a web link in the browser */
+  openLink?: (url: string) => Promise<void>;
   /** the default filter the TUI starts with */
   filter?: string;
   /** overrides config persistence; defaults to recording into `rig.saved` and `rig.patches` */
@@ -166,6 +171,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
   const { ready = (f: string) => f.includes("sessions (1)"), listRefreshMs = 60_000 } = options;
   const {
     clipboard = async () => null,
+    openLink = async () => {},
     filter = "",
     composerStyle = "classic",
     panLocation = "left",
@@ -203,6 +209,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     },
     status: () => {},
     beside: null,
+    openLink,
     clipboardImage: clipboard,
   };
   const app = new TuiApp(
@@ -3569,23 +3576,27 @@ test("/settings max agents steps by one in both directions and stops at one", as
   expect(r.patches).toHaveLength(7);
 });
 
-test("/settings in a small terminal: each row is one line and the picked one stays in view, the title at the top", async () => {
+test("/settings in a small terminal: tabs stay above the selected row while scrolling", async () => {
   const r = await rig(80, { height: 24 });
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
-  await r.until((f) => f.includes("settings · ↑↓"), "the panel at its top");
+  const top = await r.until((f) => f.includes("› composerStyle"), "general settings");
+  expect(top).toMatch(/Settings +\[General\] +MCP +Providers/u);
+  expect(statusRow(top)).toContain("tab switch");
+  expect(top).not.toContain("enter write");
   for (let i = 0; i < 18; i++) r.t.mockInput.pressArrow("down");
   const last = await r.until(
     (f) => /› panchestrator\.worktree +‹ worktree ›/u.test(f),
     "the last row",
   );
-  expect(last).not.toContain("settings · ↑↓");
+  expect(last).toMatch(/\[General\] +MCP +Providers/u);
+  expect(last.indexOf("[General]")).toBeLessThan(last.indexOf("› panchestrator.worktree"));
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ none ›"), "the last row changed in view");
   for (let i = 0; i < 18; i++) r.t.mockInput.pressArrow("up");
   const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
-  expect(first).toContain("settings · ↑↓");
+  expect(first).toContain("[General]");
 });
 
 test("/settings applies handyman choices to the next enhancement and drops incompatible effort", async () => {
@@ -3594,7 +3605,7 @@ test("/settings applies handyman choices to the next enhancement and drops incom
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
-  await r.until((f) => f.includes("settings · ↑↓"), "the panel");
+  await r.until((f) => f.includes("[General]"), "the panel");
   for (let i = 0; i < 4; i++) r.t.mockInput.pressArrow("up");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => /handyman\.profile +‹ codex ›/u.test(f), "the handyman profile");
@@ -3690,7 +3701,7 @@ test("/settings r retries unknown provider support after startup fails with poll
   keys.pressKey("/");
   await keys.typeText("settings mcp");
   keys.pressEnter();
-  await r.until((f) => f.includes("tab providers"), "MCP settings");
+  await r.until((f) => f.includes("[MCP]"), "MCP settings");
   keys.pressTab();
   const pending = await r.until((f) => f.includes("checking provider support"), "unknown support");
   expect(pending).toContain("r retry");
@@ -3739,18 +3750,18 @@ test("/settings mcp cycles through unsupported Providers and still edits servers
   await r.t.mockInput.typeText("settings mcp");
   r.t.mockInput.pressEnter();
   const mcpFrame = await r.until(
-    (f) =>
-      f.includes("settings · mcp") && f.includes("docs") && f.includes("missing DOCS_MISSING_KEY"),
+    (f) => f.includes("[MCP]") && f.includes("docs") && f.includes("missing DOCS_MISSING_KEY"),
     "mcp pane rendered",
   );
   expect(mcpFrame).toContain("https://docs.example.com/mcp");
-  expect(mcpFrame).toContain("tab providers");
+  expect(mcpFrame).toMatch(/General +\[MCP\] +Providers/u);
   r.t.mockInput.pressTab();
   const unsupported = await r.until(
     (f) => f.includes("does not support provider updates"),
     "unsupported host",
   );
-  expect(unsupported).toContain("providers · local");
+  expect(unsupported).toMatch(/General +MCP +\[Providers\]/u);
+  expect(unsupported).toContain("host · local");
   expect(unsupported).not.toContain("←→ scroll");
   r.t.mockInput.pressKey("r");
   r.t.mockInput.pressKey("u");
@@ -3758,12 +3769,206 @@ test("/settings mcp cycles through unsupported Providers and still edits servers
   await r.until((f) => f.includes("composerStyle"), "switched to general tab");
   expect(requests).toEqual([]);
   r.t.mockInput.pressTab();
-  await r.until((f) => f.includes("settings · mcp"), "switched back to mcp tab");
+  await r.until((f) => f.includes("[MCP]"), "switched back to mcp tab");
   r.t.mockInput.pressKey("d");
   await r.until((f) => f.includes("(no MCP servers configured)"), "removed custom server");
   expect(await r.pan.mcpServers()).toEqual([]);
   expect(r.patches).toContainEqual({ mcpServers: { docs: null } });
   r.t.mockInput.pressEscape();
+});
+
+const mailServer: McpServerStatus = {
+  name: "mail",
+  config: {
+    type: "http",
+    url: "https://mail.example.com/mcp",
+    oauth: {
+      clientId: "desktop-id",
+      clientSecret: "$MAIL_CLIENT_SECRET",
+      authorizationUrl: "https://accounts.example.com/authorize?access_type=offline",
+      tokenUrl: "https://accounts.example.com/token",
+      scopes: ["mail.read"],
+    },
+  },
+  oauth: { state: "disconnected" },
+  builtin: false,
+  custom: true,
+  missingEnv: [],
+};
+const SIGN_IN_URL = "https://accounts.example.com/authorize?state=private-state";
+
+/** A host with one OAuth server whose sign-in the test finishes. */
+class MailHost {
+  oauth: McpOAuthStatus = { state: "disconnected" };
+  url = SIGN_IN_URL;
+  readonly actions: string[] = [];
+  readonly saved: McpServersPatch[] = [];
+  readonly opened: string[] = [];
+  reads = 0;
+
+  wrap = (client: PanClient) => {
+    client.mcpServers = async (patch) => {
+      this.reads += 1;
+      if (patch) this.saved.push(patch);
+      return [{ ...mailServer, oauth: this.oauth }];
+    };
+    client.mcpOAuth = async ({ server, action }) => {
+      this.actions.push(`${action} ${server}`);
+      this.oauth = { state: action === "login" ? "pending" : "disconnected" };
+      return action === "login" ? { url: this.url } : {};
+    };
+    return client;
+  };
+
+  openLink = async (url: string) => {
+    this.opened.push(url);
+  };
+}
+
+async function mailSettings(host: MailHost, options: RigOptions = {}) {
+  const r = await rig(120, { height: 34, wrap: host.wrap, openLink: host.openLink, ...options });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("settings mcp");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("› mail"), "the OAuth server");
+  return r;
+}
+
+test("/settings mcp signs in through the browser, follows the sign-in to its end and signs out", async () => {
+  const host = new MailHost();
+  const r = await mailSettings(host);
+  const idle = await r.until((f) => f.includes("signed out"), "signed out");
+  expect(idle).toContain("l sign in");
+  expect(idle).toContain("redirect http://127.0.0.1/callback on any port");
+  expect(idle).toContain("o add OAuth");
+  await Bun.sleep(1200);
+  expect(host.reads).toBe(1);
+  expect(host.actions).toEqual([]);
+  r.t.mockInput.pressKey("l");
+  const pending = await r.until((f) => f.includes("signing in"), "pending sign-in");
+  expect(pending).toContain("x cancel");
+  expect(pending).not.toContain("private-state");
+  expect(host.opened).toEqual([SIGN_IN_URL]);
+  r.t.mockInput.pressKey("l");
+  await r.until(() => host.opened.length === 2, "the browser reopened");
+  expect(host.opened[1]).toBe(SIGN_IN_URL);
+  host.oauth = { state: "connected" };
+  await r.until((f) => /mail .*connected/u.test(f) && f.includes("x sign out"), "connected");
+  const settled = host.reads;
+  await Bun.sleep(1200);
+  expect(host.reads).toBe(settled);
+  r.t.mockInput.pressKey("x");
+  await r.until((f) => f.includes("signed out"), "signed out again");
+  expect(host.actions).toEqual(["login mail", "login mail", "logout mail"]);
+});
+
+test.each(COMPOSER_STYLES)(
+  "/settings mcp keeps sign-in keys in view in a small %s terminal with many servers",
+  async (composerStyle) => {
+    const others = Array.from({ length: 30 }, (_, i) => ({
+      ...mailServer,
+      name: `server-${i}`,
+      oauth: { state: i === 29 ? "error" : "connected" } as const,
+    }));
+    const host = new MailHost();
+    const r = await rig(84, {
+      height: 26,
+      composerStyle,
+      openLink: host.openLink,
+      wrap: (client) => {
+        const mail = host.wrap(client);
+        const read = mail.mcpServers;
+        mail.mcpServers = async (patch) => [...(await read(patch)), ...others];
+        return mail;
+      },
+    });
+    r.t.mockInput.pressKey("/");
+    await r.t.mockInput.typeText("settings mcp");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("› mail") && f.includes("l sign in"), "sign in");
+    r.t.mockInput.pressKey("l");
+    const pending = await r.until((f) => f.includes("l reopen"), "the pending sign-in");
+    expect(pending).toMatch(/l reopen.*x cancel/u);
+    r.t.resize(56, 26);
+    const narrow = await r.until((f) => f.includes("› mail"), "the narrow panel");
+    expect(narrow).toMatch(/l reopen.*x cancel/u);
+    r.t.mockInput.pressArrow("up");
+    const last = await r.until((f) => f.includes("› server-29"), "the last server");
+    expect(last).toMatch(/l sign in.*x sign out/u);
+    r.t.mockInput.pressArrow("up");
+    const connected = await r.until((f) => f.includes("› server-28"), "a connected server");
+    expect(connected).toContain("x sign out");
+    expect(connected).not.toContain("l sign in");
+  },
+);
+
+test("/settings mcp shows why a sign-in failed and x cancels a pending one", async () => {
+  const host = new MailHost();
+  const r = await mailSettings(host);
+  r.t.mockInput.pressKey("l");
+  await r.until((f) => f.includes("signing in"), "pending sign-in");
+  r.t.mockInput.pressKey("x");
+  await r.until((f) => f.includes("signed out"), "cancelled");
+  expect(host.actions).toEqual(["login mail", "logout mail"]);
+  r.t.mockInput.pressKey("l");
+  await r.until((f) => f.includes("signing in"), "second sign-in");
+  const reason = `${"provider said no ".repeat(9)}\u001b[31m\nadd the read scope`;
+  host.oauth = { state: "error", error: reason };
+  const failed = await r.until((f) => f.includes("sign-in failed"), "the failure");
+  expect(failed).toContain("add the read scope");
+  expect(failed).not.toContain("[31m");
+  expect(failed).toContain("l sign in");
+});
+
+test.each([
+  ["a browser that does not start", SIGN_IN_URL, "no browser found"],
+  ["a link that is not a web page", "file:///etc/passwd", "no web link"],
+])("/settings mcp cancels the sign-in after %s", async (_name, url, reason) => {
+  const host = new MailHost();
+  host.url = url;
+  const r = await mailSettings(host, {
+    openLink: async () => {
+      throw new Error("no browser found");
+    },
+  });
+  r.t.mockInput.pressKey("l");
+  const frame = await r.until((f) => f.includes(reason), "the reason");
+  expect(frame).toContain("signed out");
+  expect(host.actions).toEqual(["login mail", "logout mail"]);
+});
+
+test("/settings mcp o starts from an OAuth server and an edit outlives sign-in polls", async () => {
+  const visual = process.env["VISUAL"];
+  const host = new MailHost();
+  host.oauth = { state: "pending" };
+  const r = await mailSettings(host);
+  spyOn(r.t.renderer, "suspend").mockResolvedValue(undefined);
+  spyOn(r.t.renderer, "resume").mockResolvedValue(undefined);
+  const seed = nodePath.join(r.home, "seed.json");
+  const script = nodePath.join(r.home, "edit.sh");
+  await Bun.write(
+    script,
+    `cp "$1" "${seed}"; sleep 1.5; sed 's/my-server/studio/' "${seed}" > "$1"\n`,
+  );
+  process.env["VISUAL"] = `/bin/sh "${script}"`;
+  try {
+    r.t.mockInput.pressKey("o");
+    await r.until(() => host.saved.length > 0, "the saved server", 5000);
+  } finally {
+    if (visual === undefined) delete process.env["VISUAL"];
+    else process.env["VISUAL"] = visual;
+  }
+  const { "my-server": starter } = await Bun.file(seed).json();
+  expect(Object.keys(starter.oauth)).toEqual([
+    "clientId",
+    "clientSecret",
+    "authorizationUrl",
+    "tokenUrl",
+    "scopes",
+  ]);
+  expect(starter.oauth.clientSecret).toMatch(/^\$[A-Z_]+$/u);
+  expect(host.saved).toEqual([{ studio: starter }]);
+  expect(r.patches).toEqual([{ mcpServers: { studio: starter } }]);
 });
 
 test("panLocation right: the mascot sits right of the composer, and at the right end of a docked panel", async () => {

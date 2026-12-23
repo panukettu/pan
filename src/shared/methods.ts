@@ -54,6 +54,7 @@ const METHOD_SET = {
   mcpTools: true,
   mcpCall: true,
   mcpServers: true,
+  mcpOAuth: true,
   version: true,
 } satisfies Record<PanMethod, true>;
 
