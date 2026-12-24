@@ -367,3 +367,39 @@ async function inView(page: Page, text: string, timeout = 4000) {
     { timeout },
   );
 }
+
+test("hits of the previous query cannot be opened while a new one is searched", async () => {
+  const { world, drivers } = fakeDrivers();
+  const at = Date.now() - 600_000;
+  save(world, "claude:c1", { title: "Login fix", updatedAt: at }, [
+    message("u", "user", "Why does the Kettle Flag break login?", at),
+  ]);
+  save(world, "claude:c2", { title: "Teapot", updatedAt: at }, [
+    message("t", "user", "Polish the teapot", at),
+  ]);
+  const scan = drivers.claude.search;
+  let gate = Promise.resolve();
+  drivers.claude.search = async (wanted) => {
+    await gate;
+    return scan(wanted);
+  };
+  await withDesk(async (page) => {
+    await page.keyboard.press("Alt+Meta+KeyF");
+    const search = page.getByRole("combobox", { name: "search transcripts" });
+    const hits = page.getByRole("listbox", { name: "matching messages" }).getByRole("option");
+    await search.fill("kettle");
+    await hits.getByText("Login fix").waitFor();
+    let release!: () => void;
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await search.fill("teapot");
+    await search.press("Enter");
+    expect(await hits.first().isDisabled()).toBe(true);
+    expect(await search.isVisible()).toBe(true);
+    release();
+    await hits.getByText("Teapot", { exact: true }).waitFor();
+    await search.press("Enter");
+    await page.getByRole("heading", { name: "Teapot" }).waitFor();
+  }, drivers);
+}, 15000);

@@ -45,6 +45,10 @@ export const labels: Record<Command, string> = {
   "thread.timeline": "timeline",
   "thread.expand": "expand or collapse steps",
   "thread.copy": "copy last reply",
+  "thread.pageUp": "scroll transcript up",
+  "thread.pageDown": "scroll transcript down",
+  "thread.first": "scroll to start of transcript",
+  "thread.latest": "scroll to latest output",
   "prompt.accept": "accept request",
   "prompt.deny": "deny request",
   "flow.open": "workflows",
@@ -106,7 +110,7 @@ function modifierAlias(part: string) {
 }
 
 function validateKey(ordered: string[], key: string) {
-  if (/^f(?:[1-9]|1[0-9])$/u.test(key)) {
+  if (/^(?:f(?:[1-9]|1[0-9])|home|end|page(?:up|down))$/u.test(key)) {
     return;
   }
   if (!ordered.some((part) => part !== "shift")) {

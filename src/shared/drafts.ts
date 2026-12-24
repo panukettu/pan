@@ -10,6 +10,17 @@ export interface SavedDraft {
   attachments: DraftAttachment[];
 }
 
+export interface DraftSize {
+  key: string;
+  size: number;
+}
+
+export interface DraftLimits {
+  drafts: number;
+  chars: number;
+}
+
+export const DRAFT_LIMITS: DraftLimits = { drafts: 50, chars: 512 * 1024 };
 export const EMPTY_DRAFT: SavedDraft = { text: "", attachments: [] };
 const LABEL = { image: "Image", file: "File" };
 const HEADER = /\[(?<label>Image|File) #(?<index>\d+): /gu;
@@ -116,20 +127,35 @@ export function prepareSend(draft: SavedDraft) {
   return { text, images };
 }
 
-export function savedDrafts(drafts: Record<string, SavedDraft>): Record<string, SavedDraft> {
-  const entries = Object.entries(drafts).filter(([, draft]) => draft.text.trim());
-  const kept: [string, SavedDraft][] = [];
-  let remaining = 512 * 1024;
-  for (const [id, draft] of entries.toReversed()) {
-    const attachments = draft.attachments.map(({ kind, name, path }) => ({ kind, name, path }));
-    const saved = { text: draft.text, attachments };
-    const size = JSON.stringify(saved).length;
-    if (size <= remaining && kept.length < 50) {
-      kept.push([id, saved]);
+/** Nonempty drafts as they are saved, without previews. */
+export function filledDrafts(drafts: Iterable<[string, SavedDraft]>): Record<string, SavedDraft> {
+  const filled = [...drafts].filter(([, draft]) => draft.text.trim());
+  return Object.fromEntries(
+    filled.map(([id, { text, attachments }]) => [
+      id,
+      { text, attachments: attachments.map(({ kind, name, path }) => ({ kind, name, path })) },
+    ]),
+  );
+}
+
+/** The newest drafts that fit the limits. The sizes and the result run oldest first. */
+export function draftsWithinLimits(sizes: DraftSize[], limits: DraftLimits) {
+  const kept: string[] = [];
+  let remaining = limits.chars;
+  for (const { key, size } of sizes.toReversed()) {
+    if (size <= remaining && kept.length < limits.drafts) {
+      kept.push(key);
       remaining -= size;
     }
   }
-  return Object.fromEntries(kept.toReversed());
+  return kept.toReversed();
+}
+
+export function savedDrafts(drafts: Record<string, SavedDraft>): Record<string, SavedDraft> {
+  const filled = new Map(Object.entries(filledDrafts(Object.entries(drafts))));
+  const sizes = [...filled].map(([key, draft]) => ({ key, size: JSON.stringify(draft).length }));
+  const kept = new Set(draftsWithinLimits(sizes, DRAFT_LIMITS));
+  return Object.fromEntries([...filled].filter(([key]) => kept.has(key)));
 }
 
 export function afterSend(current: SavedDraft, sent: SavedDraft): SavedDraft {

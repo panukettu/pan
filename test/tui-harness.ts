@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { INSTRUCTIONS_DEFAULTS, SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
-import type { Config, Item, NativeSession } from "../src/types.ts";
+import type { Config, Item, Listener, NativeSession } from "../src/types.ts";
 import { fakeDrivers } from "./fake-driver.ts";
 
 /** Scratch homes live in the repo's .agent-temp, never in ~/.pan. */
@@ -52,6 +52,31 @@ export interface Seed {
   items?: Item[];
 }
 
+/** `opened` waits until the test calls `open`. */
+export function gate() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+}
+
+/** In process there is no socket to register as a reviewer with, so the core's subscribers stand in for one. */
+function reviewable(pan: Pan) {
+  const listeners = new Set<Listener>();
+  const [subscribe, bootstrap] = [pan.subscribe.bind(pan), pan.bootstrap.bind(pan)];
+  const { signal } = new AbortController();
+  const emit: Listener = (event) => {
+    for (const listener of listeners) listener(event);
+  };
+  pan.subscribe = (listener) => {
+    listeners.add(listener);
+    const stop = subscribe(listener);
+    return () => listeners.delete(listener) && stop();
+  };
+  pan.bootstrap = async (input) => bootstrap(input, { signal, emit });
+}
+
 /** A core with fake drivers (offline, no provider CLIs); `seed` adds saved native sessions. */
 export function fakePan(home: string, seed: Seed[] = []) {
   const { world, drivers } = fakeDrivers();
@@ -90,5 +115,6 @@ export function fakePan(home: string, seed: Seed[] = []) {
       },
     },
   });
+  reviewable(pan);
   return { pan, world };
 }

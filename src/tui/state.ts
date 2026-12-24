@@ -1,5 +1,5 @@
 import type { Categories } from "../shared/categories.ts";
-import { EMPTY_DRAFT, savedDrafts, type SavedDraft } from "../shared/drafts.ts";
+import { EMPTY_DRAFT, filledDrafts, type SavedDraft } from "../shared/drafts.ts";
 import {
   descendantsOf,
   groupMatches,
@@ -13,6 +13,7 @@ import { expandAll } from "../shared/modes.ts";
 import type {
   AmphetamineState,
   AskResult,
+  BootstrapProject,
   Config,
   ConfigPatch,
   ConnectionState,
@@ -24,6 +25,7 @@ import type {
   PanchestratorConfig,
   PanEvent,
   PendingPrompt,
+  Profile,
   PermissionMode,
   ProviderId,
   RemoteHost,
@@ -33,6 +35,22 @@ import type {
   ShellResult,
   UsageReport,
 } from "../types.ts";
+import {
+  type ComposerState,
+  edit,
+  enhance,
+  initialComposer,
+  NOBODY,
+  ORCHESTRATE,
+  remember,
+  renameSlot,
+  replaceSlot,
+  sessionDrafts,
+  settle,
+  slotText,
+  undoEnhanced,
+} from "./composer.ts";
+import type { DraftChange, DraftNews } from "./draft-sync.ts";
 import type { FilesPanel } from "./files.ts";
 import { keybindings, type Keybindings } from "./keybindings.ts";
 import type { Search } from "./search.ts";
@@ -62,15 +80,6 @@ export const NEXT_USAGE_VIEW: Record<UsageView, UsageView> = {
   off: "panel",
 };
 
-/** Lines sent from the composer this run, oldest first. */
-export interface History {
-  lines: string[];
-  /** the recalled line; lines.length while editing a new one */
-  at: number;
-  /** the unsent text, kept while older lines are recalled */
-  draft: SavedDraft;
-}
-
 /** An /ask answer, shown until dismissed, kept as a session or opened. */
 export interface Answer {
   question: string;
@@ -84,9 +93,10 @@ export interface Trail {
   at: number;
 }
 
-/** Pending review of a handyman-enhanced composer draft. */
-export interface EnhancedDraft {
-  original: SavedDraft;
+/** Worktree setup a start on the host waits to run. */
+export interface SetupReview {
+  id: string;
+  project: BootstrapProject;
 }
 
 /** One row in the visible session tree, with depth and ancestor continuation flags for connectors. */
@@ -101,6 +111,8 @@ export interface TreeRow {
 export interface Output {
   text: string;
   raw?: boolean;
+  /** the id of the setup review it shows in full */
+  review?: string;
 }
 
 /** A `!command` run on the host from the composer, shown above it until dismissed. */
@@ -126,7 +138,7 @@ export interface FolderGit {
   info: GitInfo | null;
 }
 
-export interface TuiState {
+export interface TuiState extends ComposerState {
   bindings: Keybindings;
   renaming: string | null;
   sessions: SessionInfo[];
@@ -148,6 +160,10 @@ export interface TuiState {
   filter: string;
   timelines: Map<string, Timeline>;
   prompts: PendingPrompt[];
+  /** oldest first */
+  reviews: SetupReview[];
+  /** the review the prompt bar shows, `whole` when all of it fits there: the answer keys are its own */
+  shownReview: { id: string; whole: boolean } | null;
   usage: UsageReport[];
   /** configured profile ids reported by the host */
   profiles: string[];
@@ -175,11 +191,8 @@ export interface TuiState {
   /** outlives the panel, so an update can finish while it is closed */
   providers: ProvidersPanel;
   files: FilesPanel | null;
-  /** the composer's text */
-  draft: SavedDraft;
   /** /ask answers above the composer, oldest first */
   answers: Answer[];
-  drafts: Map<string, SavedDraft>;
   mentions: string[];
   /** the mention tab put in the draft, while tab cycles through `mentions` */
   mentionPick: number | null;
@@ -188,7 +201,6 @@ export interface TuiState {
   latencyMs: number | null;
   /** the usage panel, else its summary in the status line */
   usageView: UsageView;
-  history: History;
   search: Search | TranscriptSearch | null;
   timelinePanel: TimelinePanel | null;
   trail: Trail;
@@ -205,10 +217,6 @@ export interface TuiState {
   unseen: boolean;
   amphetamine: AmphetamineState;
   panchestrator: PanchestratorConfig;
-  /** unsent text kept for opt+p panchestrator mode */
-  orchestrateDraft: SavedDraft;
-  /** unsent text kept while opt+p is open when no single session owns the draft (marked / none) */
-  unownedDraft: SavedDraft;
   orchestrateProfile: string | null;
   orchestrateAllowedProfiles: string[] | null;
   orchestratePick: number | null;
@@ -218,8 +226,6 @@ export interface TuiState {
   orchestrateMaxAgents: number | null;
   /** in-flight handyman requests started by the TUI */
   handymanBusy: number;
-  /** pending keep/undo prompt for an enhanced composer draft */
-  enhanced: EnhancedDraft | null;
   /** session id → the category it is in; a category exists while a session is in it */
   categories: Map<string, string>;
   /** the sessions view lists categories, their sessions under them */
@@ -250,6 +256,8 @@ export type TuiInit = TuiStart &
     saveConfig: (patch: ConfigPatch) => Promise<void>;
     saveStore: (store: TuiStore) => Promise<void>;
     refreshCategories?: () => Categories;
+    /** what other windows changed in the drafts, given the ones held here */
+    refreshDrafts?: (drafts: Record<string, SavedDraft>) => DraftNews;
   };
 
 function initialOrchestration() {
@@ -268,6 +276,8 @@ function initialCollections() {
     renaming: null,
     sessions: [],
     prompts: [],
+    reviews: [],
+    shownReview: null,
     usage: [],
     profiles: [],
     groups: [],
@@ -284,11 +294,8 @@ function initialCollections() {
     filesEnabled: false,
     latencyMs: null,
     unconfirmed: new Set<string>(),
-    orchestrateDraft: EMPTY_DRAFT,
-    unownedDraft: EMPTY_DRAFT,
     ...initialOrchestration(),
     handymanBusy: 0,
-    enhanced: null,
     sessionGit: null,
     shell: null,
     files: null,
@@ -314,10 +321,8 @@ export function initialState({
     notice: "",
     output: null,
     settings: null,
-    draft: EMPTY_DRAFT,
     answers: [],
     usageView: "panel",
-    history: { lines: [], at: 0, draft: EMPTY_DRAFT },
     search: null,
     timelinePanel: null,
     trail: { ids: [], at: -1 },
@@ -336,7 +341,7 @@ export function initialState({
 function fromStore(store: TuiStore) {
   return {
     ...categoryMaps(store),
-    drafts: new Map(Object.entries(store.drafts ?? {})),
+    ...initialComposer(store.drafts ?? {}),
     categorized: store.categorized,
   };
 }
@@ -353,12 +358,7 @@ export function categoryMaps(store: Categories) {
 }
 
 export function storeOf(state: TuiState): TuiStore {
-  const snapshot = new Map(state.drafts);
-  const owner = draftOwner(state);
-  if (owner && state.focus !== "orchestrate") {
-    storeDraft(snapshot, owner, unsentDraft(state.history, state.draft));
-  }
-  const drafts = savedDrafts(Object.fromEntries(snapshot));
+  const drafts = filledDrafts(sessionDrafts(state));
   return {
     ...(Object.keys(drafts).length && { drafts }),
     categorized: state.categorized,
@@ -612,11 +612,7 @@ export function renameCategory(state: TuiState, from: string, to: string) {
   if (state.expandedParents.delete(categoryId(from))) {
     state.expandedParents.add(categoryId(to));
   }
-  const draft = state.drafts.get(categoryId(from));
-  if (draft !== undefined) {
-    state.drafts.delete(categoryId(from));
-    state.drafts.set(categoryId(to), draft);
-  }
+  renameSlot(state, categoryId(from), categoryId(to));
   moveColor(state, from, to);
   for (const [id, name] of state.categories) {
     if (name === from) {
@@ -1013,14 +1009,38 @@ function applyOther(state: TuiState, event: PanEvent) {
   if (event.type === "group") {
     state.groups = [event.group, ...state.groups.filter((g) => g.id !== event.group.id)];
   }
+  applyLink(state, event);
+}
+
+/** What reaches only this client's own connection. */
+function applyLink(state: TuiState, event: PanEvent) {
   if (event.type === "connection") {
     applyConnection(state, event);
   }
+  if (event.type === "bootstrap") {
+    applyReview(state, event);
+  }
+}
+
+/** The text opened from a review goes with it. */
+function setReviews(state: TuiState, reviews: SetupReview[]) {
+  const opened = state.output?.review;
+  if (opened && !reviews.some(({ id }) => id === opened)) {
+    state.output = null;
+  }
+  state.reviews = reviews;
+}
+
+/** A null project closes the review. */
+function applyReview(state: TuiState, { id, project }: Extract<PanEvent, { type: "bootstrap" }>) {
+  const rest = state.reviews.filter((review) => review.id !== id);
+  setReviews(state, project ? [...rest, { id, project }] : rest);
 }
 
 /** A client that stopped retrying says why at once, not on the next blocked action. */
 function applyConnection(state: TuiState, event: Extract<PanEvent, { type: "connection" }>) {
   state.connection = event.state;
+  setReviews(state, []);
   state.connectionReason = event.reason ?? "";
   if (event.state === "disconnected") {
     state.notice = blockedNotice(state);
@@ -1110,6 +1130,45 @@ function pruneSessions(state: TuiState, sessions: SessionInfo[]) {
   pruneOffers(state, known, attached);
 }
 
+/** What one refresh read besides the session list. */
+export interface HostSnapshot {
+  profiles: Profile[];
+  groups: Group[];
+  prompts: PendingPrompt[];
+  amphetamine: AmphetamineState;
+}
+
+const SNAPSHOT_EVENTS: ReadonlySet<PanEvent["type"]> = new Set([
+  "group",
+  "prompt",
+  "prompt_resolved",
+  "amphetamine",
+]);
+
+/** `events` arrived while the snapshot was on its way, so they are applied over it. */
+export function applySnapshot(state: TuiState, snapshot: HostSnapshot, events: PanEvent[]) {
+  const { profiles, groups, prompts, amphetamine } = snapshot;
+  state.profiles = profiles.map((p) => p.id);
+  state.profileProviders = new Map(profiles.map((p) => [p.id, p.provider]));
+  Object.assign(state, { groups, prompts, amphetamine });
+  for (const event of events.filter(({ type }) => SNAPSHOT_EVENTS.has(type))) {
+    applyEvent(state, event);
+  }
+}
+
+/** The listed sessions with the changes that arrived while the list was on its way. */
+export function withChanged(sessions: SessionInfo[], events: PanEvent[]) {
+  const changed = new Map(
+    events.flatMap((event) =>
+      event.type === "session" && !event.session.ephemeral
+        ? [[event.session.id, event.session] as const]
+        : [],
+    ),
+  );
+  const rest = sessions.filter(({ id }) => !changed.has(id));
+  return [...changed.values(), ...rest].toSorted((a, b) => b.updatedAt - a.updatedAt);
+}
+
 /** Take a sessions snapshot; turns of sessions that no longer run lost their `ended` event. */
 export function setSessions(state: TuiState, sessions: SessionInfo[]) {
   state.sessions = sessions;
@@ -1139,6 +1198,21 @@ export function targets(state: TuiState) {
 /** The prompt answers apply to: only ever the selected session's oldest one. */
 export function selectedPrompt(state: TuiState) {
   return state.selected ? state.prompts.find((p) => p.sessionId === state.selected) : undefined;
+}
+
+/** Something else on screen that the answer keys act on. */
+function answerKeysTaken(state: TuiState) {
+  const held = state.shell ? !state.shell.running : state.answers.length > 0;
+  return held || selectedPrompt(state) !== undefined;
+}
+
+/** The review to show: one on screen keeps its place, a new one waits until the answer keys are free. */
+export function activeReview(state: TuiState) {
+  if (state.enhanced) {
+    return undefined;
+  }
+  const shown = state.reviews.find(({ id }) => id === state.shownReview?.id);
+  return shown ?? (answerKeysTaken(state) ? undefined : state.reviews[0]);
 }
 
 /** Session ids with prompts waiting, each once, oldest prompt first. */
@@ -1226,107 +1300,53 @@ export function toggleGroupMarks(state: TuiState, group: Group) {
   return !all;
 }
 
-/**
- * Selects `id`: keeps the composer's `text` for the session left and returns the draft kept for `id`. Text written
- * with no listed session selected, to the marked sessions, or to the session selected again stays in the composer.
- */
+/** Selects `id`, whose text the composer then shows, unless it holds text for marked sessions. */
 export function selectDraft(state: TuiState, id: string | null) {
-  if (id === state.selected || state.focus === "orchestrate") {
-    state.selected = id;
-    return state.draft;
-  }
-  const unsent = unsentDraft(state.history, state.draft);
-  const owner = draftOwner(state);
   state.selected = id;
-  resetHistory(state.history);
-  const kept = (id && state.drafts.get(id)) ?? EMPTY_DRAFT;
-  if (owner === null) {
-    return unsent.text ? unsent : kept;
-  }
-  storeDraft(state.drafts, owner, unsent);
-  return kept;
+  settleDraft(state);
 }
 
-function resetHistory(history: History) {
-  history.at = history.lines.length;
-  history.draft = EMPTY_DRAFT;
-}
-
-function storeDraft(drafts: Map<string, SavedDraft>, id: string, draft: SavedDraft) {
-  drafts.delete(id);
-  if (draft.text) {
-    drafts.set(id, draft);
+/** The composer follows the focus, the selection and the marks. */
+export function settleDraft(state: TuiState) {
+  if (state.focus === "orchestrate") {
+    settle(state, ORCHESTRATE);
+  } else {
+    settle(state, state.marked.size > 0 ? null : (draftOwner(state) ?? NOBODY));
   }
 }
 
-/** The session the composer's text belongs to; none while nothing listed is selected or sessions are marked. */
+/** Text edited while sessions are marked is for them, no longer its session's. */
+export function editDraft(state: TuiState, next: SavedDraft) {
+  edit(state, next, state.marked.size > 0);
+}
+
+/** Shows the handyman's version, which can be undone. */
+export function enhanceDraft(state: TuiState, next: SavedDraft) {
+  enhance(state, next, state.marked.size > 0);
+}
+
+export function undoEnhancement(state: TuiState) {
+  undoEnhanced(state, state.marked.size > 0);
+}
+
+/** The composer's session left the list: its text stays its draft and joins the history. */
+export function orphanDraft(state: TuiState) {
+  remember(state, { ...slotText(state) });
+  if (state.marked.size === 0) {
+    selectDraft(state, null);
+  }
+}
+
+/** Takes in what another window did to a session's draft. */
+export function takeDraft(state: TuiState, [id, draft]: DraftChange) {
+  replaceSlot(state, id, draft ?? EMPTY_DRAFT);
+}
+
+/** The session the composer writes for; none while nothing listed is selected or sessions are marked. */
 export function draftOwner(state: TuiState) {
   const listed =
     categoryOf(state.selected) !== null || state.sessions.some((s) => s.id === state.selected);
   return listed && state.marked.size === 0 ? state.selected : null;
-}
-
-function restoreNonOrchestrate(state: TuiState, owner: string | null) {
-  if (owner) {
-    return state.drafts.get(owner) ?? EMPTY_DRAFT;
-  }
-  return takeUnownedDraft(state);
-}
-
-/** The text stashed from the composer when `orchestrate` was entered with sessions marked; cleared once taken. */
-export function takeUnownedDraft(state: TuiState) {
-  const restored = state.unownedDraft;
-  state.unownedDraft = EMPTY_DRAFT;
-  return restored;
-}
-
-/** Stash/restore composer text when entering or leaving `orchestrate` focus. */
-export function swapOrchestrateDraft(state: TuiState, entering: boolean) {
-  const unsent = unsentDraft(state.history, state.draft);
-  resetHistory(state.history);
-  const owner = draftOwner(state);
-  if (!entering) {
-    state.orchestrateDraft = unsent;
-    return restoreNonOrchestrate(state, owner);
-  }
-  if (owner) {
-    storeDraft(state.drafts, owner, unsent);
-  } else {
-    state.unownedDraft = unsent;
-  }
-  return state.orchestrateDraft;
-}
-
-/** The composer's text, or the text a recalled sent line stands in for. */
-function unsentDraft(history: History, draft: SavedDraft) {
-  const recalled = history.at < history.lines.length && draft.text === history.lines[history.at];
-  return recalled ? history.draft : draft;
-}
-
-/** Keep a sent line for recall; a repeat of the last one is kept once. */
-export function remember(history: History, line: string) {
-  if (line && history.lines.at(-1) !== line) {
-    history.lines.push(line);
-  }
-  history.at = history.lines.length;
-  history.draft = EMPTY_DRAFT;
-}
-
-/** Accept a search result, keeping any edits as the draft after the newest entry. */
-export function recallMatch(history: History, current: SavedDraft, index: number) {
-  history.draft = unsentDraft(history, current);
-  history.at = index;
-  const text = history.lines[index];
-  return text === undefined ? history.draft : { text, attachments: [] };
-}
-
-/** The composer text `delta` lines away in the history (past the newest: the unsent draft); null at either end. */
-export function recall(history: History, current: SavedDraft, delta: number) {
-  const at = Math.max(0, Math.min(history.lines.length, history.at + delta));
-  if (at === history.at) {
-    return null;
-  }
-  return recallMatch(history, history.at === history.lines.length ? current : history.draft, at);
 }
 
 /** "profile · title" of a session; the id when it is not listed. */

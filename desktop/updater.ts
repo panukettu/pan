@@ -1,5 +1,6 @@
 import type { Updater } from "electrobun/main";
 
+import { errorText } from "../src/shared/errors.ts";
 import { type Component, DESKTOP_VERSION } from "../src/shared/version.ts";
 import { wire } from "../src/shared/wire.ts";
 
@@ -54,10 +55,6 @@ function newer(latest: string | null, current: string | null) {
     .map((part, index) => Number(part) - (base[index] ?? 0))
     .find((delta) => delta !== 0);
   return (diff ?? 0) > 0;
-}
-
-function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
 }
 
 async function manifest(deps: UpdaterDeps): Promise<Manifest> {
@@ -115,7 +112,7 @@ async function desktop(deps: UpdaterDeps, latest: string | null) {
     };
   } catch (error) {
     const available = newer(latest, current);
-    return { current, latest, available, native: false, ready: false, note: message(error) };
+    return { current, latest, available, native: false, ready: false, note: errorText(error) };
   }
 }
 
@@ -139,7 +136,7 @@ async function check(deps: UpdaterDeps): Promise<UpdateSnapshot> {
   try {
     versions = await manifest(deps);
   } catch (error_) {
-    error = message(error_);
+    error = errorText(error_);
   }
   const [app, components] = await Promise.all([
     desktop(deps, versions?.desktop ?? null),

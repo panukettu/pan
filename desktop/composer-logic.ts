@@ -8,12 +8,12 @@ import {
   prepareSend,
   syncAttachments,
   type DraftAttachment,
-  type SavedDraft,
 } from "../src/shared/drafts.ts";
 import { nextPermissionMode } from "../src/shared/modes.ts";
 import { fromPath, pastedPaths, saveFiles } from "./composer-draft.ts";
+import { drop as dropHeld, giveBack, take } from "./composer-held.ts";
 import { complete, partial, route } from "./composer-slash.ts";
-import type { Composer, Suggestion } from "./composer-types.ts";
+import type { Composer, Held, Suggestion } from "./composer-types.ts";
 import type { Command } from "./keys.ts";
 
 type Key = KeyboardEvent<HTMLTextAreaElement>;
@@ -111,7 +111,7 @@ export function focusModel(c: Composer) {
   }
 }
 
-async function run(c: Composer, delivery: Delivery) {
+async function run(c: Composer, held: Held, delivery: Delivery) {
   const sent = request(c);
   if (!isCommand(c.entry.text)) {
     return { done: await c.desk.submit(sent, delivery) };
@@ -121,31 +121,54 @@ async function run(c: Composer, delivery: Delivery) {
     request: sent,
     cwd: c.cwd,
     pickModel: () => focusModel(c),
-    restore: () => c.edit((current) => (current === EMPTY_DRAFT ? c.entry : current), c.key),
+    restore: () => c.store.update((all) => giveBack(all, held)),
   });
 }
 
-/** A sent draft goes to history; its composer empties unless edited while the send was in flight. */
-function sent(c: Composer, entry: SavedDraft, key: string) {
-  c.store.remember(prepareSend(entry).text);
-  c.edit((current) => afterSend(current, entry), key);
+/** What the host delivers as a message; other commands act on the draft and leave it until they are done. */
+function delivers(text: string) {
+  return !isCommand(text) || /^\s*\/(?:new|steer)\s+\S/u.test(text);
+}
+
+function tidy(c: Composer) {
   c.setRecall({ index: -1, stash: EMPTY_DRAFT });
   c.setReview(null);
+}
+
+function begin(c: Composer, held: Held) {
+  c.setSending(true);
+  if (delivers(held.draft.text)) {
+    c.store.update((all) => take(all, held));
+    tidy(c);
+  }
+}
+
+function settle(c: Composer, held: Held, done: boolean) {
+  const { draft, key } = held;
+  if (done) {
+    c.store.remember(prepareSend(draft).text);
+  }
+  if (delivers(draft.text)) {
+    c.store.update((all) => (done ? dropHeld(all, held) : giveBack(all, held)));
+  } else if (done) {
+    c.edit((current) => afterSend(current, draft), key);
+    tidy(c);
+  }
 }
 
 export async function submit(c: Composer, delivery: Delivery = "queue") {
   if (!canSend(c)) {
     return;
   }
-  const { key, entry } = c;
-  c.setSending(true);
+  const target = { cwd: c.desk.snapshot().cwd, agents: c.store.agents };
+  const held = { key: c.key, draft: c.entry, target };
+  begin(c, held);
   try {
-    const outcome = await run(c, delivery);
-    if (outcome.done) {
-      sent(c, entry, key);
-    }
-    c.notify(outcome.notice ?? "");
+    const { done, notice = "" } = await run(c, held, delivery);
+    settle(c, held, done);
+    c.notify(notice);
   } catch (error) {
+    settle(c, held, false);
     c.desk.report(error);
   } finally {
     c.setSending(false);

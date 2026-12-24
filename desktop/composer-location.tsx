@@ -108,6 +108,7 @@ function TypedFolder({ c, onDone }: TypedProps) {
           event.preventDefault();
           void resolve(c, value, onDone);
         } else if (event.key === "Escape") {
+          event.preventDefault();
           onDone();
         }
       }}

@@ -13,7 +13,9 @@ import {
   isImgProvider,
   isPermissionMode,
   isProvider,
+  isWorktreeMode,
   parseAgent,
+  WORKTREE_MODES,
 } from "../shared/modes.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
@@ -24,9 +26,11 @@ import type {
   PanClient,
   PermissionMode,
   ProviderId,
+  PruneResult,
   SessionInfo,
   StartRequest,
   StartResult,
+  WorktreeMode,
 } from "../types.ts";
 import { reviewBootstrap } from "./bootstrap.ts";
 import { daemonVersion, ensureHost, healthy, killHost, liveDaemon, NO_HOST } from "./daemon.ts";
@@ -37,6 +41,7 @@ import {
   answerText,
   groupRef,
   groupTable,
+  hitLines,
   markdown,
   pendingLines,
   profileTable,
@@ -216,15 +221,23 @@ interface LsFlags {
   n?: string | undefined;
   p?: string | undefined;
   s?: string | undefined;
+  archived?: boolean | undefined;
+}
+
+const DEFAULT_COUNT = "40";
+
+function countOf(value = DEFAULT_COUNT) {
+  const count = Number(value);
+  if (!Number.isInteger(count) || count < 1) {
+    throw new UsageError(`-n takes a count, not "${value}"`);
+  }
+  return count;
 }
 
 function sessionQuery(values: LsFlags) {
-  const limit = Number(values.n ?? 40);
-  if (!Number.isInteger(limit) || limit < 1) {
-    throw new UsageError(`-n takes a count of sessions, not "${values.n}"`);
-  }
   return {
-    limit,
+    limit: countOf(values.n),
+    archived: Boolean(values.archived),
     ...(values.p ? { provider: providerOf(values.p) } : {}),
     ...(values.s ? { search: values.s } : {}),
   };
@@ -232,13 +245,14 @@ function sessionQuery(values: LsFlags) {
 
 const ls: Command = {
   group: "sessions",
-  args: "[-n N] [-p provider] [-s search] [--json]",
-  about: "sessions, most recent first",
+  args: "[-n N] [-p provider] [-s search] [--archived] [--json]",
+  about: "sessions, most recent first; --archived lists archived ones instead",
   run: async (argv, config) => {
     const { values } = parse(argv, {
       n: { type: "string" },
       p: { type: "string" },
       s: { type: "string" },
+      archived: { type: "boolean" },
       json: { type: "boolean" },
     });
     const query = sessionQuery(values);
@@ -255,11 +269,41 @@ const ls: Command = {
   },
 };
 
+const search: Command = {
+  group: "sessions",
+  args: "[-p provider] [-C dir] [-n N] [--json] TEXT",
+  about: "user and agent messages that contain TEXT, latest sessions first",
+  run: async (argv, config) => {
+    const { values, positionals } = parse(argv, {
+      p: { type: "string" },
+      C: { type: "string" },
+      n: { type: "string" },
+      json: { type: "boolean" },
+    });
+    const query = {
+      query: text(positionals),
+      limit: countOf(values.n),
+      ...(values.p ? { provider: providerOf(values.p) } : {}),
+      ...(values.C ? { cwd: nodePath.resolve(values.C) } : {}),
+    };
+    await withAny(config, async (client) => {
+      const hits = await client.searchTranscripts(query);
+      outLines(
+        values.json
+          ? [JSON.stringify(hits, null, 2)]
+          : hitLines({ items: hits, all: await allSessions(client), color: COLOR }),
+      );
+    });
+  },
+};
+
 interface StartFlags {
   p?: string[] | undefined;
   C?: string | undefined;
   perm?: string | undefined;
   i?: string[] | undefined;
+  worktree?: string | undefined;
+  "read-only"?: boolean | undefined;
 }
 
 function providerOf(value: string): ProviderId {
@@ -276,6 +320,13 @@ function permissionOf(value: string): PermissionMode {
   return value;
 }
 
+function worktreeOf(value: string): WorktreeMode {
+  if (!isWorktreeMode(value)) {
+    throw new UsageError(`unknown worktree mode "${value}" (${WORKTREE_MODES.join(", ")})`);
+  }
+  return value;
+}
+
 function startRequest(values: StartFlags, positionals: string[]): StartRequest {
   const agents = list(values.p).map(parseAgent);
   return {
@@ -284,6 +335,8 @@ function startRequest(values: StartFlags, positionals: string[]): StartRequest {
     text: text(positionals),
     images: list(values.i).map((p) => nodePath.resolve(p)),
     ...(values.perm ? { permissions: permissionOf(values.perm) } : {}),
+    ...(values.worktree === undefined ? {} : { worktree: worktreeOf(values.worktree) }),
+    ...(values["read-only"] ? { readOnly: true } : {}),
   };
 }
 
@@ -304,7 +357,7 @@ function printStart(result: StartResult) {
 
 const start: Command = {
   group: "sessions",
-  args: "[-p claude,codex/MODEL@EFFORT,agy|all] [-C dir] [--perm ask|auto|full] [-i image] [-w] PROMPT",
+  args: "[-p claude,codex/MODEL@EFFORT,agy|all] [-C dir] [--perm ask|auto|full] [--worktree none|worktree] [--read-only] [-i image] [-w] PROMPT",
   about: "start sessions; several profiles make a group",
   run: async (argv, config) => {
     const { values, positionals } = parse(argv, {
@@ -313,6 +366,8 @@ const start: Command = {
       perm: { type: "string" },
       i: { type: "string", multiple: true },
       w: { type: "boolean" },
+      worktree: { type: "string" },
+      "read-only": { type: "boolean" },
     });
     const request = startRequest(values, positionals);
     await withHost(config, async (client) => {
@@ -376,6 +431,14 @@ export function takesId(command: CommandInfo) {
 
 /** An option where the first argument goes; later ones may be free text that starts with a dash. */
 const OPTION = /^--?[a-z]/iu;
+
+function pruneText(verb: string, { removed, kept }: PruneResult) {
+  if (removed.length === 0) {
+    return `no merged worktrees to prune${kept > 0 ? ` (${kept} kept)` : ""}`;
+  }
+  const suffix = kept > 0 ? `\n(${kept} kept)` : "";
+  return `${verb} ${removed.length}:\n${removed.join("\n")}${suffix}`;
+}
 
 /** A host command that prints the string it returns; an `ID` first argument may be a unique id prefix. */
 function simple(
@@ -1074,6 +1137,7 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   ls,
+  search,
   new: start,
   send,
   show,
@@ -1115,23 +1179,21 @@ export const COMMANDS: Record<string, Command> = {
     { group: "sessions", args: "ID", about: "stop pan's process for a session" },
     async (c, a) => c.release(a[0] ?? ""),
   ),
-  prune: simple(
-    {
-      group: "sessions",
-      args: "",
-      about: "remove clean, unused pan worktrees and branches already merged into their base",
+  prune: {
+    group: "sessions",
+    args: "[--dry-run]",
+    about: "remove clean, unused pan worktrees and branches already merged into their base",
+    run: async (argv, config) => {
+      const { values } = parse(argv, { "dry-run": { type: "boolean" } });
+      await withHost(config, async (client) => {
+        out(
+          values["dry-run"]
+            ? pruneText("would prune", await client.previewPrune())
+            : pruneText("pruned", await client.pruneWorktrees()),
+        );
+      });
     },
-    async (c) => {
-      const result = await c.pruneWorktrees();
-      if (result.removed.length === 0) {
-        return result.kept > 0
-          ? `no merged worktrees to prune (${result.kept} kept)`
-          : "no merged worktrees to prune";
-      }
-      const suffix = result.kept > 0 ? `\n(${result.kept} kept)` : "";
-      return `pruned ${result.removed.length}:\n${result.removed.join("\n")}${suffix}`;
-    },
-  ),
+  },
   pending: listing({
     group: "sessions",
     about: "permission requests and questions waiting for you",

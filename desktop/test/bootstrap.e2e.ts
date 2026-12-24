@@ -66,7 +66,7 @@ test("desktop edits host setup and cancels without losing input, then approves o
   await withDesk(async (page, pan) => {
     const root = await repo();
     const file = pan.config.home + "/bootstrap.json";
-    await pan.settings({ worktree: "worktree", worktreeCleanup: "delete", permissions: "full" });
+    await pan.settings({ worktree: "worktree", worktreeCleanup: "delete", permissions: "ask" });
     await enterRepo(page, root);
     await configureDesktop(page, root, file);
     await submit(page, "FAST build once");
@@ -118,7 +118,7 @@ test("remote desktop reviews a worker request and cannot approve an edit made wh
       agents: [{ profile: "codex" }],
       text: "FAST worker",
       worktree: "worktree",
-      permissions: "full",
+      permissions: "ask",
       parentId: parent.sessions[0]!.id,
     });
     const modal = dialog(page);

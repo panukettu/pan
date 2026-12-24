@@ -58,3 +58,8 @@ export function restoreFocus(previous?: Element | null) {
   }
   focusComposer({ force: true });
 }
+
+/** Makes room where the files panel would lie over what opens. */
+export function hideFiles() {
+  document.querySelector<HTMLElement>("#files")?.hidePopover();
+}

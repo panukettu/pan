@@ -183,13 +183,26 @@ test("a worker update still reaches its parent after a queued user turn", async 
   expect(sent(id)[2]).toContain("agy heard: FAST child");
 });
 
-test("a process exit discards waiting work before the saved session is reopened", async () => {
+async function unsentNotices(id: string) {
+  const { items } = await client.detail(id);
+  return items.filter((item) => item.kind === "notice").map((item) => item.text);
+}
+
+test("a process exit keeps queued text in the transcript, never resends it, and a release drops it", async () => {
   const id = await start();
-  await queue(id, "retired");
+  await client.send({ ids: [id], text: "lost\nwork", images: ["/one.png"], delivery: "queue" });
+  await queue(id, "lost too");
   world.sinks.get(id)!({ type: "exit", error: "crash" });
+  const lost = [expect.stringMatching(/1\. lost\nwork\nimage: \/one\.png\n\n2\. lost too$/u)];
+  expect(await unsentNotices(id)).toEqual(lost);
   await queue(id, "FAST new process");
   expect(sent(id)).toEqual(["PERMIT", "FAST new process"]);
   expect((await client.detail(id)).followups?.messages).toEqual([]);
+  expect(await unsentNotices(id)).toEqual(lost);
+  await queue(id, "PERMIT again");
+  await queue(id, "dropped on purpose");
+  await client.release(id);
+  expect(await unsentNotices(id)).toEqual(lost);
 });
 
 function gatedSend() {
@@ -238,6 +251,33 @@ test("concurrent submissions can queue and edit while the first send awaits prov
     await first;
     await until(() => world.sent.length === 3);
     expect(world.sent.map((s) => s.text)).toEqual(["FAST initial", "FAST blocked", "FAST final"]);
+  } finally {
+    proceed();
+    await core.dispose();
+  }
+});
+
+test("a queued message the process never confirmed is kept too", async () => {
+  const { core, world, received, proceed } = gatedSend();
+  let asked = false;
+  core.subscribe((event) => {
+    asked ||= event.type === "prompt";
+  });
+  try {
+    const { sessions } = await core.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "PERMIT",
+    });
+    const id = sessions[0]!.id;
+    await until(() => asked);
+    await core.send({ ids: [id], delivery: "queue", text: "FAST blocked" });
+    await core.answer({ sessionId: id, promptId: "p1", optionId: "allow" });
+    await received;
+    world.sinks.get(id)!({ type: "exit", error: "crash" });
+    const { items } = await core.detail(id);
+    expect(items.at(-1)).toMatchObject({ kind: "notice", level: "error" });
+    expect(JSON.stringify(items.at(-1))).toContain("1. FAST blocked");
   } finally {
     proceed();
     await core.dispose();

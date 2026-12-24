@@ -48,6 +48,10 @@ export function isPermissionMode(value: string): value is PermissionMode {
   return PERMISSION_MODES.some((m) => m === value);
 }
 
+export function isWorktreeMode(value: string): value is WorktreeMode {
+  return WORKTREE_MODES.some((m) => m === value);
+}
+
 export function isHandoffWorkers(value: string): value is HandoffWorkers {
   return HANDOFF_WORKERS.some((w) => w === value);
 }

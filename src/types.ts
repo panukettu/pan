@@ -279,6 +279,8 @@ export interface SessionQuery {
   provider?: ProviderId;
   cwd?: string;
   search?: string;
+  /** only archived sessions, or only the rest; omitted lists both */
+  archived?: boolean;
 }
 
 /** Text to find in the user and agent messages of listed sessions, whatever its case. */
@@ -692,6 +694,8 @@ export interface PanApi {
   settings: (patch?: Partial<HostSettings>) => Promise<HostSettings>;
   /** removes clean, unused pan worktrees and branches already merged into their base */
   pruneWorktrees: () => Promise<PruneResult>;
+  /** what `pruneWorktrees` would return now, without changing anything */
+  previewPrune: () => Promise<PruneResult>;
   bootstrap: (request: BootstrapRequest) => Promise<BootstrapProject | null>;
   /** the models each profile offered when it last ran */
   catalog: () => Promise<ModelCatalogMap>;

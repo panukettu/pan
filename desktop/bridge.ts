@@ -35,7 +35,7 @@ interface Native {
   applyUpdate: (target: UpdateTarget) => Promise<UpdateSnapshot>;
   appIcon: (icon?: AppIcon) => Promise<AppIcon>;
 }
-type Actions = Omit<PanApi, "wait" | "terminal" | "mcpTools" | "mcpCall"> & Native;
+type Actions = Omit<PanApi, "wait" | "terminal" | "mcpTools" | "mcpCall" | "previewPrune"> & Native;
 export type DesktopApi = Actions & Pick<PanClient, "subscribe">;
 
 export type PromptTarget = Pick<PendingPrompt, "id" | "sessionId" | "at">;

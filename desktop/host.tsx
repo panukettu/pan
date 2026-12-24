@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useState, useTransition } from "react";
 
 import type { UsageReport, ModelCatalogMap, HostSettings } from "../src/client/client.ts";
+import { errorText } from "../src/shared/errors.ts";
 import {
   HOST_ROWS,
   settingLabel,
@@ -30,7 +31,7 @@ function Awake({ desk, report }: ReportProps) {
       try {
         await desk.api.amphetamine(active);
       } catch (error) {
-        report(String(error));
+        report(errorText(error));
       }
     });
   };
@@ -218,7 +219,7 @@ function useHostDefaults(desk: Workspace, report: (error: string) => void) {
         }
       } catch (error) {
         if (active) {
-          report(String(error));
+          report(errorText(error));
         }
       }
     };
@@ -245,7 +246,7 @@ function Defaults({ desk, panel, report }: DefaultsProps) {
     try {
       await desk.settings({ ...patch, ...dependentSettings(panel, patch) });
     } catch (error) {
-      report(String(error));
+      report(errorText(error));
     }
   };
   return HOST_ROWS.map((row) => (
@@ -310,7 +311,7 @@ function useUsage(desk: Workspace) {
         }
       } catch (error) {
         if (active) {
-          setError(String(error));
+          setError(errorText(error));
         }
       }
     };
@@ -419,7 +420,7 @@ function Updates({ desk, report }: ReportProps) {
           next === "check" ? await desk.api.checkUpdates() : await desk.api.applyUpdate(next),
         );
       } catch (error) {
-        report(String(error));
+        report(errorText(error));
       }
     });
   };

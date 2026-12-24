@@ -8,6 +8,7 @@ import Electrobun, {
   Screen,
 } from "electrobun/main";
 
+import { errorText } from "../src/shared/errors.ts";
 import { wire } from "../src/shared/wire.ts";
 
 interface Placement extends Rectangle {
@@ -92,7 +93,7 @@ export function rememberFrame(home: string, window: BrowserWindow) {
     try {
       save(home, window);
     } catch (error) {
-      process.stderr.write(`cannot remember window position: ${String(error)}\n`);
+      process.stderr.write(`cannot remember window position: ${errorText(error)}\n`);
     }
   };
   window.on("will-close", persist);

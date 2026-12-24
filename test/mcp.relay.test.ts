@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, setSystemTime, spyOn, test } from "bun:test";
 
 import { createMcpRelays, httpMcpClient, stdioMcpClient } from "../src/core/mcp-client.ts";
 import { VERSION } from "../src/shared/version.ts";
@@ -249,7 +249,7 @@ function pairedServer(first: Endpoint, second: Endpoint) {
   });
 }
 
-test("relays discover in parallel, cache only successes, route calls and dispose sessions", async () => {
+test("relays discover in parallel, skip a failed server for a minute, route calls and dispose sessions", async () => {
   const first = new Endpoint();
   const second = new Endpoint();
   second.failure = "unavailable";
@@ -269,10 +269,13 @@ test("relays discover in parallel, cache only successes, route calls and dispose
     },
   ]);
   second.failure = "";
+  expect((await pool.listTools()).map((item) => item.name)).toEqual(["first__echo"]);
+  setSystemTime(Date.now() + 61_000);
   expect((await pool.listTools()).map((item) => item.name)).toEqual([
     "first__echo",
     "second__echo",
   ]);
+  setSystemTime();
   expect(first.seen.filter((item) => item.method === "tools/list")).toHaveLength(1);
   expect(second.seen.filter((item) => item.method === "tools/list")).toHaveLength(2);
   expect(await pool.callTool({ server: "second", tool: "echo", arguments: {} })).toEqual(result);
@@ -285,6 +288,23 @@ test("relays discover in parallel, cache only successes, route calls and dispose
     "DELETE",
     "DELETE",
   ]);
+});
+
+test("a cancelled discovery or a new config does not keep a relay skipped", async () => {
+  const endpoint = new Endpoint();
+  using server = Bun.serve({ port: 0, fetch: (req) => endpoint.fetch(req) });
+  const pool = createMcpRelays({ mail: { type: "http", url: `${server.url}` } });
+  expect(await pool.listTools(AbortSignal.abort())).toEqual([]);
+  expect(await pool.listTools()).toHaveLength(1);
+
+  await Promise.all(pool.replace({ mail: { type: "http", url: `${server.url}v2` } }));
+  endpoint.failure = "unavailable";
+  expect(await pool.listTools()).toEqual([]);
+  endpoint.failure = "";
+  expect(await pool.listTools()).toEqual([]);
+  await Promise.all(pool.replace({ mail: { type: "http", url: `${server.url}v3` } }));
+  expect(await pool.listTools()).toHaveLength(1);
+  await pool.dispose();
 });
 
 test("aborting a caller during initialization leaves concurrent callers connected", async () => {

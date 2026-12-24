@@ -1,9 +1,20 @@
-import { useState } from "react";
+import {
+  type KeyboardEvent,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import type { Followups, QueuedMessage, QueueUpdate } from "../src/client/client.ts";
+import { addAttachment, type SavedDraft } from "../src/shared/drafts.ts";
+import { fromPath } from "./composer-draft.ts";
+import { closeEdit, drop, giveBack, restore, setEdit } from "./composer-held.ts";
 import { canSend, followupsOf, isCommand, readOnly, running, submit } from "./composer-logic.ts";
-import type { Composer } from "./composer-types.ts";
+import type { Composer, Drafts, QueueEdit } from "./composer-types.ts";
 import type { Workspace } from "./desk.ts";
+import { focusComposer } from "./focus.ts";
 
 interface RowProps {
   message: QueuedMessage;
@@ -51,40 +62,94 @@ function MoveButtons({ desk, message, position, last, id }: RowProps) {
   );
 }
 
-interface EditorProps extends RowProps {
-  close: () => void;
+interface EditorProps {
+  c: Composer;
+  edit: QueueEdit;
+  position: number;
+  /** false when a session switch brings the editor back */
+  opened: boolean;
 }
 
-function Editor({ desk, id, message, position, close }: EditorProps) {
-  const [draft, setDraft] = useState(message.text);
-  const save = async () => {
-    if (await update(desk, { id, messageId: message.id, action: "edit", text: draft })) {
+function editorKey(event: KeyboardEvent, save: () => void, close: () => void) {
+  if (event.nativeEvent.isComposing) {
+    return;
+  }
+  const enter = event.key === "Enter" && !event.shiftKey && !event.altKey;
+  if (enter || event.key === "Escape") {
+    event.preventDefault();
+    if (enter) {
+      save();
+    } else {
       close();
     }
+  }
+}
+
+function useEditor({ c: { desk, store }, edit, opened }: EditorProps) {
+  const { id, message, text } = edit;
+  const field = useRef<HTMLTextAreaElement>(null);
+  const focusOnOpen = useRef(opened);
+  useLayoutEffect(() => {
+    if (focusOnOpen.current) {
+      field.current?.focus();
+    }
+  }, []);
+  const change = (next: Partial<QueueEdit>) =>
+    store.update((all) => setEdit(all, { ...edit, ...next }));
+  const close = () => {
+    const force = field.current === document.activeElement;
+    store.update((all) => closeEdit(all, edit));
+    focusComposer({ force });
   };
+  const save = async () => {
+    change({ saving: true });
+    if (await update(desk, { id, messageId: message.id, action: "edit", text })) {
+      close();
+    } else {
+      change({ saving: false });
+    }
+  };
+  return { field, change, close, save: () => void save() };
+}
+
+function Editor(props: EditorProps) {
+  const { text, saving } = props.edit;
+  const { field, change, close, save } = useEditor(props);
   return (
     <div className="queued-line">
       <textarea
-        aria-label={`Edit follow-up ${position}`}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        ref={field}
+        aria-label={`Edit follow-up ${props.position}`}
+        value={text}
+        readOnly={saving}
+        onChange={(event) => change({ text: event.target.value })}
+        onKeyDown={(event) => !saving && editorKey(event, save, close)}
       />
-      <button type="button" onClick={() => void save()}>
+      <button type="button" disabled={saving} onClick={save}>
         Save
       </button>
-      <button type="button" onClick={close}>
+      <button type="button" disabled={saving} onClick={close}>
         Cancel
       </button>
     </div>
   );
 }
 
-function Message(props: RowProps) {
-  const { message, position } = props;
-  const [editing, setEditing] = useState(false);
-  if (editing) {
-    return <Editor {...props} close={() => setEditing(false)} />;
+interface MessageProps extends RowProps {
+  c: Composer;
+}
+
+function Message({ c, ...row }: MessageProps) {
+  const { id, message, position } = row;
+  const [opened, setOpened] = useState(false);
+  const edit = c.store.edits.find((e) => e.id === id && e.message.id === message.id);
+  if (edit) {
+    return <Editor c={c} edit={edit} position={position} opened={opened} />;
   }
+  const open = () => {
+    setOpened(true);
+    c.store.update((all) => setEdit(all, { id, message, text: message.text, saving: false }));
+  };
   return (
     <div className="queued-line">
       <span>{position}.</span>
@@ -94,12 +159,56 @@ function Message(props: RowProps) {
       {Boolean(message.images?.length) && (
         <span title={message.images?.join("\n")}>{message.images?.length} img</span>
       )}
-      <button type="button" aria-label={`Edit ${position}`} onClick={() => setEditing(true)}>
+      <button type="button" aria-label={`Edit ${position}`} onClick={open}>
         Edit
       </button>
-      <MoveButtons {...props} />
+      <MoveButtons {...row} />
     </div>
   );
+}
+
+function rewritten({ message, text }: QueueEdit) {
+  let draft: SavedDraft = { text, attachments: [] };
+  for (const path of message.images ?? []) {
+    draft = addAttachment(draft, { ...fromPath(path), kind: "image" });
+  }
+  return draft;
+}
+
+function changed({ message, text }: QueueEdit) {
+  return Boolean(text.trim()) && text !== message.text;
+}
+
+/** Closes the edit of a message that left the queue; a rewrite goes back to the composer. */
+function endEdit(all: Drafts, edit: QueueEdit): Drafts {
+  if (!all.edits.includes(edit)) {
+    return all;
+  }
+  const closed = closeEdit(all, edit);
+  return changed(edit) ? giveBack(closed, { key: edit.id, draft: rewritten(edit) }) : closed;
+}
+
+/** A message can leave the queue while it is edited: sent, removed elsewhere or lost with its session. */
+function useDepartures({ desk, store, entry }: Composer) {
+  const { detail } = desk.snapshot();
+  const messages = detail?.followups?.messages;
+  const gone = store.edits.filter(
+    ({ id, message, saving }) =>
+      id === detail?.session.id && !saving && !messages?.some((m) => m.id === message.id),
+  );
+  const end = useEffectEvent(() => {
+    for (const edit of gone) {
+      store.update((all) => endEdit(all, edit));
+    }
+    if (gone.some(changed) && !entry.text.trim()) {
+      focusComposer();
+    }
+  });
+  useEffect(() => {
+    if (gone.length) {
+      end();
+    }
+  });
 }
 
 interface QueueProps {
@@ -138,6 +247,7 @@ export function FollowupTray({ c }: { c: Composer }) {
   const { detail } = c.desk.snapshot();
   const queue = followupsOf(c);
   const busy = running(c) && !isCommand(c.entry.text);
+  useDepartures(c);
   if (!detail || !queue || readOnly(c)) {
     return null;
   }
@@ -151,12 +261,48 @@ export function FollowupTray({ c }: { c: Composer }) {
       {queue.messages.map((message, index) => (
         <Message
           key={message.id}
+          c={c}
           id={id}
           message={message}
           position={index + 1}
           last={index === queue.messages.length - 1}
           desk={c.desk}
         />
+      ))}
+    </section>
+  );
+}
+
+interface KeptProps {
+  c: Composer;
+}
+
+/** Drafts given back while the composer held newer text. */
+export function KeptDrafts({ c: { key, store } }: KeptProps) {
+  const kept = store.kept.filter((held) => held.key === key);
+  if (!kept.length) {
+    return null;
+  }
+  return (
+    <section className="followups" aria-label="kept drafts">
+      {kept.map((held, index) => (
+        <div className="queued-line" key={index}>
+          <span className="queued-text" title={held.draft.text}>
+            {held.draft.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              store.update((all) => restore(all, held));
+              focusComposer({ force: true });
+            }}
+          >
+            restore
+          </button>
+          <button type="button" onClick={() => store.update((all) => drop(all, held))}>
+            discard
+          </button>
+        </div>
       ))}
     </section>
   );

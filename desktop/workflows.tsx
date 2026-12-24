@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { errorText } from "../src/shared/errors.ts";
 import {
   IMG_ASPECT_RATIOS,
   isHandoffWorkers,
@@ -355,7 +356,7 @@ function LaunchForm({ desk, flow, choose, log }: FormProps & DialogProps) {
           log.start(readForm({ desk, flow }, event.currentTarget));
           choose(null);
         } catch (error_) {
-          setError(error_ instanceof Error ? error_.message : String(error_));
+          setError(errorText(error_));
         }
       }}
     >

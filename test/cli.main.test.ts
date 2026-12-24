@@ -391,7 +391,9 @@ describe("pan CLI", () => {
     expect(help.stdout).toMatch(/^multi-agent\n {2}groups +multi-agent launches$/mu);
     const ls = await cli(["ls", "--help"]);
     expect(ls.code).toBe(0);
-    expect(ls.stdout).toStartWith("usage: pan ls [-n N] [-p provider] [-s search] [--json]\n");
+    expect(ls.stdout).toStartWith(
+      "usage: pan ls [-n N] [-p provider] [-s search] [--archived] [--json]\n",
+    );
     const answer = await cli(["help", "answer"]);
     expect(answer.stdout).toStartWith("usage: pan answer ID PROMPT_ID OPTION_ID [TEXT]\n");
     const chest = await cli(["chestrator", "--help"]);
@@ -423,7 +425,9 @@ describe("pan CLI", () => {
     const bad = await cli(["ls", "-x"]);
     expect(bad.code).toBe(1);
     expect(bad.stderr).toContain("Unknown option '-x'");
-    expect(bad.stderr).toEndWith("\nusage: pan ls [-n N] [-p provider] [-s search] [--json]\n");
+    expect(bad.stderr).toEndWith(
+      "\nusage: pan ls [-n N] [-p provider] [-s search] [--archived] [--json]\n",
+    );
     const stop = await cli(["stop"]);
     expect(stop.stderr).toBe("pan: missing session ID\nusage: pan stop ID [--cascade]\n");
     expect(existsSync(path.join(stop.home, "daemon.json"))).toBe(false);

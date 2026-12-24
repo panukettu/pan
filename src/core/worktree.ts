@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync, type BigIntStats } from "node:fs";
 import nodePath from "node:path";
 
+import { errorText } from "../shared/errors.ts";
 import { twoDigits } from "../shared/format.ts";
-import type { PruneResult, Worktree } from "../types.ts";
+import type { BootstrapSetup, PermissionMode, PruneResult, Worktree } from "../types.ts";
 import { initializeCheckout, prepareDestination } from "./bootstrap-run.ts";
 import {
   approvedBootstrap,
@@ -12,11 +13,16 @@ import {
 } from "./bootstrap.ts";
 import { mapConcurrent } from "./proc.ts";
 
+/** Where setup is configured, and the mode of the session it runs for: full runs it unapproved. */
+export interface SetupHost {
+  home: string;
+  permissions: PermissionMode;
+}
+
 /** Where and for whom a new session's worktree is made. */
-export interface WorktreeSpec {
+export interface WorktreeSpec extends SetupHost {
   /** the folder the session was started in */
   cwd: string;
-  home: string;
   /** names the branch, e.g. the profile id */
   label: string;
   at: Date;
@@ -151,21 +157,33 @@ interface CheckoutAttempt {
   checkout: "absent" | "occupied" | BigIntStats;
 }
 
+/** A checkout made under the worktree lock; `setup`, when there is one, still has to run. */
+export interface Checkout {
+  tree: Worktree;
+  setup: BootstrapSetup | null;
+  attempt: CheckoutAttempt;
+}
+
 interface Registrations {
   registered: boolean;
   onBranch: boolean;
   inUse: boolean;
 }
 
+/** Every checkout of the repo as the fields `git worktree list` prints; null when Git fails. */
+async function worktreeRecords(repo: string) {
+  const list = await git(repo, ["worktree", "list", "--porcelain", "-z"]);
+  return list.ok ? list.out.split("\0\0").map((record) => record.split("\0")) : null;
+}
+
 async function registrations(
   { repo, branch }: Worktree,
   destination: string,
 ): Promise<Registrations | null> {
-  const list = await git(repo, ["worktree", "list", "--porcelain", "-z"]);
-  if (!list.ok) {
+  const records = await worktreeRecords(repo);
+  if (!records) {
     return null;
   }
-  const records = list.out.split("\0\0").map((record) => record.split("\0"));
   const atPath = records.find(([field]) => field === `worktree ${destination}`);
   const ref = `branch refs/heads/${branch}`;
   return {
@@ -207,13 +225,11 @@ function checkoutGone(
   return checkout === "occupied" || !existsSync(destination);
 }
 
-async function rollbackCheckout(tree: Worktree, attempt: CheckoutAttempt, cause: unknown) {
-  const message = cause instanceof Error ? cause.message : "Worktree creation failed";
+async function rollbackCheckout({ tree, attempt }: Checkout) {
   const remaining = await removeFailedCheckout(tree, attempt);
   if (!checkoutGone(attempt, remaining)) {
     throw new Error(
-      `${message}. Worktree cleanup failed at ${JSON.stringify(tree.path)}. Inspect it before retrying.`,
-      { cause },
+      `Worktree cleanup failed at ${JSON.stringify(tree.path)}. Inspect it before retrying.`,
     );
   }
   if (attempt.checkout !== "occupied") {
@@ -224,16 +240,35 @@ async function rollbackCheckout(tree: Worktree, attempt: CheckoutAttempt, cause:
     const removed = await git(tree.repo, ["update-ref", "-d", ref, tree.baseCommit]);
     if (!removed.ok) {
       throw new Error(
-        `${message}. Worktree branch cleanup failed for ${JSON.stringify(tree.branch)}. Inspect it before retrying.`,
-        { cause },
+        `Worktree branch cleanup failed for ${JSON.stringify(tree.branch)}. Inspect it before retrying.`,
       );
     }
   }
 }
 
-async function prepareCheckout(tree: Worktree, home: string, mode: CheckoutBranch) {
+/** Under the worktree lock: removes what `checkouts` still own, then throws `cause` with any cleanup failures. */
+export async function rollbackCheckouts(checkouts: Checkout[], cause: unknown): Promise<never> {
+  const failures: string[] = [];
+  for (const checkout of checkouts) {
+    try {
+      await rollbackCheckout(checkout);
+    } catch (error) {
+      failures.push(errorText(error));
+    }
+  }
+  if (failures.length === 0) {
+    throw cause;
+  }
+  throw new Error(`${errorText(cause)}. ${failures.join(" ")}`, { cause });
+}
+
+async function prepareCheckout(
+  tree: Worktree,
+  { home, permissions }: SetupHost,
+  mode: CheckoutBranch,
+) {
   const { repo, branch, baseCommit } = tree;
-  const setup = approvedBootstrap(home, repo);
+  const setup = approvedBootstrap(home, repo, permissions);
   const parent = nodePath.dirname(tree.path);
   if (setup) {
     prepareDestination(home, tree);
@@ -247,30 +282,59 @@ async function prepareCheckout(tree: Worktree, home: string, mode: CheckoutBranc
   return { setup, destination };
 }
 
-async function addCheckout(tree: Worktree, home: string, hasSetup: boolean) {
-  if (hasSetup) {
-    beginSetup(home, tree.path);
+async function addCheckout({ tree, setup, attempt }: Checkout) {
+  if (setup) {
+    beginSetup(attempt.home, tree.path);
   }
   await gitOrThrow(tree.repo, ["worktree", "add", "-q", tree.path, tree.branch]);
+  attempt.checkout = lstatSync(attempt.destination, { bigint: true });
+  if (!setup) {
+    mkdirSync(tree.cwd, { recursive: true });
+  }
 }
 
-async function checkout(tree: Worktree, home: string, mode: CheckoutBranch) {
-  const { setup, destination } = await prepareCheckout(tree, home, mode);
+async function checkout(tree: Worktree, host: SetupHost, mode: CheckoutBranch): Promise<Checkout> {
+  const { setup, destination } = await prepareCheckout(tree, host, mode);
   const attempt: CheckoutAttempt = {
-    home,
+    home: host.home,
     mode,
     destination,
     checkout: existsSync(destination) ? "occupied" : "absent",
   };
+  const added = { tree, setup, attempt };
   try {
-    await addCheckout(tree, home, Boolean(setup));
-    attempt.checkout = lstatSync(destination, { bigint: true });
-    await initializeCheckout(tree, setup);
-    clearSetupMarker(home, tree.path);
-    return tree;
+    await addCheckout(added);
   } catch (error) {
-    await rollbackCheckout(tree, attempt, error);
-    throw error;
+    await rollbackCheckouts([added], error);
+  }
+  return added;
+}
+
+async function setUpCheckout(
+  { tree, setup }: Checkout,
+  signal: AbortSignal,
+  failed: AbortController,
+) {
+  try {
+    if (setup) {
+      await initializeCheckout(tree, setup, signal);
+    }
+  } catch (error) {
+    failed.abort(error);
+  }
+}
+
+/**
+ * Outside the worktree lock: sets every checkout up at the same time. The first failure or shutdown stops the
+ * others, and it throws once all of them have settled, so nothing writes to a checkout its caller then rolls back.
+ */
+export async function setUpCheckouts(checkouts: Checkout[], shutdown: AbortSignal) {
+  const failed = new AbortController();
+  const signal = AbortSignal.any([shutdown, failed.signal]);
+  await Promise.all(checkouts.map(async (added) => setUpCheckout(added, signal, failed)));
+  signal.throwIfAborted();
+  for (const { tree, attempt } of checkouts) {
+    clearSetupMarker(attempt.home, tree.path);
   }
 }
 
@@ -278,7 +342,7 @@ async function checkout(tree: Worktree, home: string, mode: CheckoutBranch) {
  * A new branch `pan/<base>/<label>/<dd-mm>/<hh-mm>` off the current commit, checked out under
  * `<home>/worktrees/<repo>/`. Null outside a git repo or in one without commits: the session runs in place.
  */
-export async function createWorktree(spec: WorktreeSpec): Promise<Worktree | null> {
+export async function createWorktree(spec: WorktreeSpec): Promise<Checkout | null> {
   const repo = await git(spec.cwd, ["rev-parse", "--show-toplevel"]);
   const head = await git(spec.cwd, ["rev-parse", "--verify", "HEAD"]);
   if (!repo.ok || !head.ok) {
@@ -293,11 +357,7 @@ export async function createWorktree(spec: WorktreeSpec): Promise<Worktree | nul
   const path = worktreePath(spec.home, repo.out, branch);
   const prefix = await gitOrThrow(spec.cwd, ["rev-parse", "--show-prefix"]);
   const cwd = nodePath.join(path, prefix);
-  return checkout(
-    { repo: repo.out, path, cwd, branch, base, baseCommit: head.out },
-    spec.home,
-    "new",
-  );
+  return checkout({ repo: repo.out, path, cwd, branch, base, baseCommit: head.out }, spec, "new");
 }
 
 /** `<home>/worktrees/<repo folder>/<branch without pan/, slashes as dashes>` */
@@ -444,28 +504,68 @@ async function committedTip(tree: Worktree) {
   return tip.ok ? tip.out : null;
 }
 
-/** Removes the worktree, and its branch when that has no unmerged commits beyond the base. */
-export async function removeWorktree(tree: Worktree, keepHead: KeepHead) {
-  if (existsSync(tree.path)) {
-    await gitOrThrow(tree.repo, ["worktree", "remove", "--force", tree.path]);
-  }
+async function deleteBranch(tree: Worktree, keepHead: KeepHead) {
   if ((await branchExists(tree.repo, tree.branch)) && (await branchDeletable(tree))) {
     keepHead(tree, await committedTip(tree));
     await gitOrThrow(tree.repo, ["branch", "-D", tree.branch]);
   }
 }
 
+/** Removes a new worktree whose session failed to open, whatever setup left in it. */
+export async function discardWorktree(tree: Worktree, keepHead: KeepHead) {
+  if (existsSync(tree.path)) {
+    await gitOrThrow(tree.repo, ["worktree", "remove", "--force", tree.path]);
+  }
+  await deleteBranch(tree, keepHead);
+}
+
+/** Removes the worktree, and its branch when that has no unmerged commits beyond the base; false when Git refuses, say for a file saved just now. */
+async function removeWorktree(tree: Worktree, keepHead: KeepHead) {
+  if (existsSync(tree.path)) {
+    const removed = await git(tree.repo, ["worktree", "remove", tree.path]);
+    if (!removed.ok) {
+      return false;
+    }
+  }
+  await deleteBranch(tree, keepHead);
+  return true;
+}
+
 async function isClean(path: string) {
-  const status = await git(path, ["status", "--porcelain"]);
+  const status = await git(path, ["--no-optional-locks", "status", "--porcelain"]);
   return status.ok && !status.out;
 }
 
-/** `removeWorktree`, unless it has uncommitted changes or untracked files (ignored ones go with it). */
-export async function removeCleanWorktree(tree: Worktree, keepHead: KeepHead) {
+/** Whether a session, a restore or a shell command still works in the tree. */
+export type InUse = (tree: Worktree) => boolean;
+
+async function commonDir(cwd: string) {
+  return gitOrThrow(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+}
+
+/** The checkout's registration; undefined when a link, another repo or another branch's checkout is at its path. */
+async function ownRegistration({ repo, path, branch }: Worktree, records: string[][]) {
+  const folder = lstatSync(path, { throwIfNoEntry: false });
+  if (!folder?.isDirectory() || (await commonDir(path)) !== (await commonDir(repo))) {
+    return undefined;
+  }
+  const registered = `worktree ${realpathSync(path)}`;
+  return records.find(
+    (record) => record.includes(registered) && record.includes(`branch refs/heads/${branch}`),
+  );
+}
+
+async function ownsFolder(tree: Worktree) {
+  const records = await worktreeRecords(tree.repo);
+  return Boolean(records && (await ownRegistration(tree, records)));
+}
+
+/** `removeWorktree`, unless the folder is in use, no longer the tree's, or has changes or untracked files (ignored ones go with it). */
+export async function removeCleanWorktree(tree: Worktree, isInUse: InUse, keepHead: KeepHead) {
   if (!existsSync(tree.path)) {
     return;
   }
-  if (await isClean(tree.path)) {
+  if ((await isClean(tree.path)) && (await ownsFolder(tree)) && !isInUse(tree)) {
     await removeWorktree(tree, keepHead);
   }
 }
@@ -475,25 +575,51 @@ async function restoreCommit(tree: Worktree) {
   return base.ok ? base.out : tree.baseCommit;
 }
 
-/** Checks a removed worktree out again where it was, on its branch, or on a new one off current base. */
-export async function restoreWorktree(tree: Worktree, home: string): Promise<Worktree> {
+/** Checks a removed worktree out again where it was, on its branch, or on a new one off current base; null when it is still there. */
+export async function restoreWorktree(tree: Worktree, host: SetupHost): Promise<Checkout | null> {
   if (!existsSync(tree.path)) {
     await gitOrThrow(tree.repo, ["worktree", "prune"]);
     if (!(await branchExists(tree.repo, tree.branch))) {
-      return checkout({ ...tree, baseCommit: await restoreCommit(tree) }, home, "new");
+      return checkout({ ...tree, baseCommit: await restoreCommit(tree) }, host, "new");
     }
-    return checkout(tree, home, "existing");
+    return checkout(tree, host, "existing");
   }
-  if (incompleteCheckout(home, tree.path)) {
+  if (incompleteCheckout(host.home, tree.path)) {
     throw new Error(
       `Worktree setup is incomplete at ${JSON.stringify(tree.path)}. Inspect and remove the failed checkout before retrying.`,
     );
   }
   mkdirSync(tree.cwd, { recursive: true });
-  return tree;
+  return null;
 }
 
-async function pruneOne(tree: Worktree, keepHead: KeepHead): Promise<"removed" | "kept" | "skip"> {
+/** The folder is not the tree's own or is locked in Git, or another checkout has the branch. */
+async function heldByGit(tree: Worktree) {
+  const records = await worktreeRecords(tree.repo);
+  const hasDir = existsSync(tree.path);
+  const own = records && hasDir ? await ownRegistration(tree, records) : undefined;
+  if (!records || (hasDir && !own)) {
+    return true;
+  }
+  return records.some((record) =>
+    record === own
+      ? record.some((field) => field.startsWith("locked"))
+      : record.includes(`branch refs/heads/${tree.branch}`) &&
+        !record.some((field) => field.startsWith("prunable")),
+  );
+}
+
+async function mustKeep(tree: Worktree, hasDir: boolean, hasBranch: boolean) {
+  return (
+    (hasDir && !(await isClean(tree.path))) ||
+    (hasBranch && !(await branchDeletable(tree))) ||
+    heldByGit(tree)
+  );
+}
+
+type PruneOutcome = "removable" | "kept" | "skip";
+
+async function pruneOutcome(tree: Worktree): Promise<PruneOutcome> {
   if (!tree.branch.startsWith("pan/")) {
     return "skip";
   }
@@ -502,32 +628,18 @@ async function pruneOne(tree: Worktree, keepHead: KeepHead): Promise<"removed" |
   if (!hasDir && !hasBranch) {
     return "skip";
   }
-  if (hasDir && !(await isClean(tree.path))) {
-    return "kept";
-  }
-  if (hasBranch && !(await branchDeletable(tree))) {
-    return "kept";
-  }
-  await removeWorktree(tree, keepHead);
-  return "removed";
+  return (await mustKeep(tree, hasDir, hasBranch)) ? "kept" : "removable";
 }
 
-function uniqueByPath(trees: Worktree[]) {
+/** The unused trees, newest first: one started inside another goes before the repo and base it needs. */
+function pruneCandidates(trees: Worktree[], isInUse: InUse) {
   const seen = new Map<string, Worktree>();
   for (const tree of trees) {
     if (!seen.has(tree.path)) {
       seen.set(tree.path, tree);
     }
   }
-  return [...seen.values()];
-}
-
-async function safePruneOne(tree: Worktree, keepHead: KeepHead) {
-  try {
-    return await pruneOne(tree, keepHead);
-  } catch {
-    return "kept";
-  }
+  return [...seen.values()].filter((tree) => !isInUse(tree)).toReversed();
 }
 
 async function pruneRepoMetadata(trees: Worktree[]) {
@@ -537,23 +649,48 @@ async function pruneRepoMetadata(trees: Worktree[]) {
   }
 }
 
+type RemoveTree = (tree: Worktree) => Promise<boolean>;
+
+async function safePruneOne(tree: Worktree, isInUse: InUse, remove?: RemoveTree) {
+  try {
+    const outcome = await pruneOutcome(tree);
+    if (isInUse(tree)) {
+      return "skip";
+    }
+    if (outcome === "removable" && remove && !(await remove(tree))) {
+      return "kept";
+    }
+    return outcome;
+  } catch {
+    return "kept";
+  }
+}
+
+async function pruneEach(trees: Worktree[], isInUse: InUse, remove?: RemoveTree) {
+  const result: PruneResult = { removed: [], kept: 0 };
+  for (const tree of trees) {
+    const outcome = await safePruneOne(tree, isInUse, remove);
+    if (outcome === "removable") {
+      result.removed.push(tree.branch);
+    } else if (outcome === "kept") {
+      result.kept += 1;
+    }
+  }
+  return result;
+}
+
+/** What `pruneWorktrees` would return, without changing anything. */
+export async function previewPrune(trees: Worktree[], isInUse: InUse): Promise<PruneResult> {
+  return pruneEach(pruneCandidates(trees, isInUse), isInUse);
+}
+
 /** Removes clean, unused pan worktrees and branches already merged into their local base. */
 export async function pruneWorktrees(
   trees: Worktree[],
-  isInUse: (tree: Worktree) => boolean,
+  isInUse: InUse,
   keepHead: KeepHead,
 ): Promise<PruneResult> {
-  const removed: string[] = [];
-  let kept = 0;
-  const active = uniqueByPath(trees).filter((tree) => !isInUse(tree));
-  await pruneRepoMetadata(active);
-  for (const tree of active) {
-    const outcome = await safePruneOne(tree, keepHead);
-    if (outcome === "removed") {
-      removed.push(tree.branch);
-    } else if (outcome === "kept") {
-      kept += 1;
-    }
-  }
-  return { removed, kept };
+  const candidates = pruneCandidates(trees, isInUse);
+  await pruneRepoMetadata(candidates);
+  return pruneEach(candidates, isInUse, async (tree) => removeWorktree(tree, keepHead));
 }

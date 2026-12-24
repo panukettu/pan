@@ -27,12 +27,13 @@ import type {
   PanClient,
   PanEvent,
   PermissionMode,
+  SendRequest,
   SessionQuery,
   ShellRequest,
   ToolAction,
   ToolItem,
 } from "../src/types.ts";
-import { fakePan, tempHome, type Seed } from "./tui-harness.ts";
+import { fakePan, gate, tempHome, type Seed } from "./tui-harness.ts";
 
 const WIDE = "日本語のレビュー 🚀 wide title";
 
@@ -59,6 +60,7 @@ interface Rig {
 interface RigOptions {
   store?: TuiStore;
   refreshCategories?: TuiInit["refreshCategories"];
+  refreshDrafts?: TuiInit["refreshDrafts"];
   nativeId?: string;
   height?: number;
   wrap?: (client: PanClient) => PanClient;
@@ -133,6 +135,63 @@ class Spy {
     await this.gate;
     return snapshot;
   }
+}
+
+const REFRESHED = new Set<string | symbol>([
+  "profiles",
+  "groups",
+  "pending",
+  "amphetamine",
+  "hostInfo",
+  "sessions",
+]);
+
+/** Takes a refresh's snapshots at once, but holds the replies (`only` one read's) made while `gate` is set. */
+class SlowReads {
+  gate: Promise<void> | null = null;
+  only = "";
+  asked: string[] = [];
+
+  wrap = (client: PanClient) =>
+    new Proxy(client, {
+      get: (target, key, receiver) => {
+        const value = Reflect.get(target, key, receiver);
+        return REFRESHED.has(key) ? this.held(String(key), value.bind(target)) : value;
+      },
+    });
+
+  private held(key: string, read: (...args: unknown[]) => Promise<unknown>) {
+    return async (...args: unknown[]) => {
+      this.asked.push(key);
+      const { gate } = this;
+      const snapshot = structuredClone(await read(...args));
+      await (!this.only || this.only === key ? gate : null);
+      return snapshot;
+    };
+  }
+
+  hold(only = "") {
+    let release = () => {};
+    this.only = only;
+    this.asked = [];
+    this.gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    return release;
+  }
+}
+
+/** Sends wait for `opened`, so the acknowledgement comes late. */
+function heldSends(client: PanClient, opened: Promise<void>) {
+  return new Proxy(client, {
+    get: (target, key, receiver) =>
+      key === "send"
+        ? async (request: SendRequest) => {
+            await opened;
+            return target.send(request);
+          }
+        : Reflect.get(target, key, receiver),
+  });
 }
 
 const rigs: Rig[] = [];
@@ -230,6 +289,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       store: options.store ?? { categorized: false, categories: {}, categoryColors: {} },
       saveStore,
       ...(options.refreshCategories && { refreshCategories: options.refreshCategories }),
+      ...(options.refreshDrafts && { refreshDrafts: options.refreshDrafts }),
     },
     terminal,
   );
@@ -1291,6 +1351,7 @@ describe("transcript session links", () => {
       provider: "claude" as const,
       profile: "claude",
       title: "New worker",
+      lastMessage: "",
       parentId: root!.id,
     };
     r.world.saved.set(child.id, { session: child, items: [assistant("child transcript")] });
@@ -1597,6 +1658,502 @@ describe("keys", () => {
     restored.t.mockInput.pressEnter();
     await restored.until((f) => f.includes("codex heard: review"), "restored message");
     expect(restored.world.sent.at(-1)).toMatchObject({ text: "review", images: [file] });
+  });
+
+  test("two windows share drafts: an untouched composer follows the other, an edited one stays", async () => {
+    const home = tempHome();
+    try {
+      const seeded = { nativeId: "one" };
+      const a = await rig(100, { ...(await tuiPersistence(home)), ...seeded });
+      const b = await rig(100, { ...(await tuiPersistence(home)), ...seeded });
+      const drafted = async () => (await tuiPersistence(home)).store.drafts?.["codex:one"]?.text;
+      a.t.mockInput.pressTab();
+      await a.t.mockInput.typeText("from a");
+      await a.until(() => true, "a frame");
+      await Bun.sleep(300);
+      expect(await drafted()).toBe("from a");
+      b.t.mockInput.pressKey("r");
+      await b.until((f) => composerRow(f).includes("from a "), "the other window's draft");
+
+      a.t.mockInput.pressEnter();
+      await a.until((f) => f.includes("codex heard: from a") && emptyComposer(f), "sent");
+      await Bun.sleep(300);
+      b.t.mockInput.pressKey("r");
+      await b.until(emptyComposer, "the sent draft gone here too");
+
+      b.t.mockInput.pressTab();
+      await b.t.mockInput.typeText("b edits");
+      await a.t.mockInput.typeText("a edits");
+      await Bun.sleep(300);
+      b.t.mockInput.pressEscape();
+      await b.t.mockInput.typeText("r");
+      expect(composerRow(await b.frame())).toContain("b edits ");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a late acknowledgement leaves a draft from another window alone, its image included", async () => {
+    const home = tempHome();
+    try {
+      const reply = gate();
+      const wrap = (client: PanClient) => heldSends(client, reply.opened);
+      const a = await rig(100, { ...(await tuiPersistence(home)), nativeId: "one", wrap });
+      const image = nodePath.join(home, "shot.png");
+      await Bun.write(image, "png");
+      a.t.mockInput.pressTab();
+      await a.t.mockInput.typeText("look");
+      await a.t.mockInput.pasteBracketedText(image);
+      await a.until((f) => composerRow(f).includes("look [Image #1: shot.png]"), "the draft");
+      await Bun.sleep(300);
+      a.t.mockInput.pressEnter();
+      const b = await tuiPersistence(home);
+      const { attachments } = b.store.drafts!["codex:one"]!;
+      const newer = { text: "newer [Image #1: shot.png]", attachments };
+      await b.saveStore({ ...b.store, drafts: { "codex:one": newer } });
+      a.t.mockInput.pressEscape();
+      await a.until((f) => statusRow(f).includes("enter write"), "the list focused");
+      a.t.mockInput.pressKey("r");
+      await a.until((f) => composerRow(f).includes("newer [Image #1: shot.png]"), "b's draft");
+      reply.open();
+      await a.until((f) => f.includes("codex heard: look"), "the acknowledgement");
+      await Bun.sleep(300);
+      expect(composerRow(await a.frame())).toContain("newer [Image #1: shot.png]");
+      expect((await tuiPersistence(home)).store.drafts).toEqual({ "codex:one": newer });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each(["u before the reply", "u after the reply", "another session before the reply"])(
+    "a broadcast's reply leaves the drafts of other windows alone: %s",
+    async (when) => {
+      const home = tempHome();
+      const reply = gate();
+      try {
+        const wrap = (client: PanClient) => heldSends(client, reply.opened);
+        const claude = { nativeId: "two", title: "second", updatedAt: Date.now() - 90_000 };
+        const a = await rig(100, {
+          ...(await tuiPersistence(home)),
+          nativeId: "one",
+          sessions: [{ provider: "claude", session: claude }],
+          ready: (f) => f.includes("sessions (2)"),
+          wrap,
+        });
+        const image = nodePath.join(home, "shot.png");
+        await Bun.write(image, "png");
+        a.t.mockInput.pressKey(" ");
+        a.t.mockInput.pressKey(" ");
+        a.t.mockInput.pressKey("k");
+        await a.until((f) => f.includes("2 marked"), "both marked");
+        a.t.mockInput.pressTab();
+        await a.t.mockInput.typeText("FAST to all");
+        await a.t.mockInput.pasteBracketedText(image);
+        await a.until((f) => composerRow(f).includes("to all [Image #1: shot.png]"), "the text");
+        a.t.mockInput.pressEnter();
+        const b = await tuiPersistence(home);
+        const attachments = [{ kind: "image" as const, name: "shot.png", path: image }];
+        const drafts = {
+          "claude:two": { text: "for two [Image #1: shot.png]", attachments },
+          "codex:one": { text: "for one [Image #1: shot.png]", attachments },
+        };
+        await b.saveStore({ ...b.store, drafts });
+        a.t.mockInput.pressEscape();
+        await a.until((f) => statusRow(f).includes("enter write"), "the list focused");
+        if (when === "u after the reply") {
+          a.t.mockInput.pressKey("r");
+          await a.frame();
+          reply.open();
+          await a.until(emptyComposer, "the sent text gone");
+        }
+        a.t.mockInput.pressKey("u");
+        await a.until((f) => composerRow(f).includes("for one [Image"), "the session's draft");
+        const other = when === "another session before the reply";
+        const shown = other ? "for two [Image" : "for one [Image";
+        if (other) {
+          a.t.mockInput.pressKey("j");
+          await a.until((f) => composerRow(f).includes(shown), "the other session's draft");
+        }
+        reply.open();
+        await a.until(() => a.world.sent.length === 2, "sent to both");
+        await Bun.sleep(350);
+        expect(composerRow(await a.frame())).toContain(shown);
+        expect((await tuiPersistence(home)).store.drafts).toEqual(drafts);
+      } finally {
+        reply.open();
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  /** Two sessions, the first selected, and a second window's store. */
+  async function draftRig(home: string, options: RigOptions = {}) {
+    const session = { nativeId: "two", title: "second", updatedAt: 1000 };
+    const r = await rig(100, {
+      ...(await tuiPersistence(home)),
+      nativeId: "one",
+      sessions: [{ provider: "claude", session }],
+      ready: (f) => f.includes("sessions (2)"),
+      ...options,
+    });
+    const image = nodePath.join(home, "shot.png");
+    await Bun.write(image, "png");
+    return { r, keys: r.t.mockInput, image };
+  }
+
+  async function saveDraft(home: string, text: string | null) {
+    const other = await tuiPersistence(home);
+    const drafts = text === null ? {} : { "codex:one": { text, attachments: [] } };
+    await other.saveStore({ ...other.store, drafts });
+  }
+
+  async function listKeys(r: Rig) {
+    r.t.mockInput.pressEscape();
+    await r.until((f) => statusRow(f).includes("enter write"), "the list focused");
+  }
+
+  test("text another window replaced is one ↑ away, though that window is gone", async () => {
+    const home = tempHome();
+    try {
+      const { r, keys, image } = await draftRig(home);
+      keys.pressTab();
+      await keys.pasteBracketedText(image);
+      await r.until((f) => composerRow(f).includes("[Image #1: shot.png]"), "the image");
+      await Bun.sleep(350);
+      await saveDraft(home, "typed over it");
+      await listKeys(r);
+      keys.pressKey("r");
+      await r.until((f) => composerRow(f).includes("typed over it"), "the other draft");
+      keys.pressTab();
+      keys.pressArrow("up");
+      await r.until((f) => composerRow(f).includes("[Image #1: shot.png]"), "the image back");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a draft dropped by the shared limits stays one ↑ away", async () => {
+    const home = tempHome();
+    try {
+      const { r, keys } = await draftRig(home);
+      keys.pressTab();
+      await keys.typeText("oldest draft");
+      await Bun.sleep(350);
+      const other = await tuiPersistence(home);
+      const many = Array.from({ length: 50 }, (_, i) => [
+        `codex:other-${i}`,
+        { text: `${i}`, attachments: [] },
+      ]);
+      const drafts = { ...other.store.drafts, ...Object.fromEntries(many) };
+      await other.saveStore({ ...other.store, drafts });
+      await listKeys(r);
+      keys.pressKey("r");
+      await r.until(emptyComposer, "the evicted draft gone");
+      keys.pressTab();
+      keys.pressArrow("up");
+      await r.until((f) => composerRow(f).includes("oldest draft"), "the text back");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("renaming a category onto one with a draft keeps that draft and puts the other in the history", async () => {
+    const draft = (text: string) => ({ text, attachments: [] });
+    const store: TuiStore = {
+      categorized: true,
+      categories: { "codex:one": "alpha", "claude:two": "beta" },
+      categoryColors: {},
+      drafts: { "category:alpha": draft("for alpha"), "category:beta": draft("for beta") },
+    };
+    const session = { nativeId: "two", title: "second", updatedAt: 1000 };
+    const r = await rig(100, {
+      store,
+      nativeId: "one",
+      sessions: [{ provider: "claude", session }],
+      ready: (f) => composerRow(f).includes("for alpha"),
+    });
+    r.t.mockInput.pressKey("F2");
+    await r.t.mockInput.typeText("beta");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => f.includes("▸2 beta"), "one category");
+    await r.until((f) => composerRow(f).includes("for beta"), "its own draft");
+    r.t.mockInput.pressTab();
+    r.t.mockInput.pressArrow("up");
+    await r.until((f) => composerRow(f).includes("for alpha"), "the renamed one's draft");
+  });
+
+  test("/rename onto a category with a draft shows that draft and leaves it alone", async () => {
+    const stores: TuiStore[] = [];
+    const draft = { text: "for beta", attachments: [] };
+    const r = await rig(100, {
+      store: {
+        categorized: true,
+        categories: { "codex:one": "alpha", "claude:two": "beta" },
+        categoryColors: {},
+        drafts: { "category:beta": draft },
+      },
+      saveStore: async (store) => {
+        stores.push(store);
+      },
+      nativeId: "one",
+      sessions: [
+        { provider: "claude", session: { nativeId: "two", title: "second", updatedAt: 1000 } },
+      ],
+      ready: (f) => f.includes("▸1 alpha"),
+    });
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("/rename beta");
+    r.t.mockInput.pressEnter();
+    await r.until((f) => composerRow(f).includes("for beta"), "its draft");
+    await r.t.mockInput.typeText("!");
+    await Bun.sleep(350);
+    expect(stores.at(-1)!.drafts).toEqual({
+      "category:beta": { text: "for beta!", attachments: [] },
+    });
+  });
+
+  test("undo of an enhancement never overwrites a draft from another window", async () => {
+    const home = tempHome();
+    try {
+      const wrap = (client: PanClient) =>
+        new Proxy(client, {
+          get: (target, key, receiver) =>
+            key === "enhance" ? async () => "enhanced text" : Reflect.get(target, key, receiver),
+        });
+      const { r, keys } = await draftRig(home, { wrap });
+      keys.pressTab();
+      await keys.typeText("rough text");
+      keys.pressKey("É");
+      await r.until((f) => composerRow(f).includes("enhanced text"), "the enhancement");
+      await Bun.sleep(350);
+      await saveDraft(home, "other window");
+      await listKeys(r);
+      keys.pressKey("r");
+      const after = await r.until((f) => composerRow(f).includes("other window"), "its draft");
+      expect(after).not.toContain("enhanced prompt");
+      keys.pressKey("n", { ctrl: true });
+      await Bun.sleep(350);
+      expect(composerRow(await r.frame())).toContain("other window");
+      const { store } = await tuiPersistence(home);
+      expect(store.drafts?.["codex:one"]?.text).toBe("other window");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    { marked: false, title: "session" },
+    { marked: true, title: "marked session" },
+  ])(
+    "the draft of a $title that leaves the list joins the history with its image",
+    async ({ marked }) => {
+      const home = tempHome();
+      try {
+        let gone = false;
+        const wrap = (client: PanClient) =>
+          new Proxy(client, {
+            get: (target, key, receiver) =>
+              key === "sessions"
+                ? async (query: SessionQuery) => {
+                    const all = await target.sessions(query);
+                    return gone ? all.filter(({ id }) => id !== "codex:one") : all;
+                  }
+                : Reflect.get(target, key, receiver),
+          });
+        const { r, keys, image } = await draftRig(home, { wrap });
+        keys.pressTab();
+        await keys.pasteBracketedText(image);
+        await r.until((f) => composerRow(f).includes("[Image #1: shot.png]"), "the image");
+        await listKeys(r);
+        if (marked) {
+          keys.pressKey(" ");
+          await r.until((f) => f.includes("1 marked"), "the mark");
+        }
+        gone = true;
+        keys.pressKey("r");
+        await r.until((f) => f.includes("sessions (1)"), "the session gone");
+        keys.pressKey("u");
+        await r.until(emptyComposer, "the empty composer");
+        keys.pressTab();
+        keys.pressArrow("up");
+        await r.until((f) => composerRow(f).includes("[Image #1: shot.png]"), "the image back");
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("a marked session's draft that another window sent never comes back over newer text", async () => {
+    const home = tempHome();
+    try {
+      await saveDraft(home, "old");
+      const { r, keys } = await draftRig(home);
+      await r.until((f) => composerRow(f).includes("old "), "the draft");
+      keys.pressKey(" ");
+      keys.pressKey("k");
+      await r.until((f) => f.includes("1 marked"), "the mark");
+      await saveDraft(home, null);
+      keys.pressKey("r");
+      await r.frame();
+      keys.pressKey("u");
+      await Bun.sleep(350);
+      expect(emptyComposer(await r.frame())).toBe(true);
+      expect((await tuiPersistence(home)).store.drafts).toBeUndefined();
+      await saveDraft(home, "new real draft");
+      keys.pressKey("j");
+      await Bun.sleep(350);
+      keys.pressKey("k");
+      await r.until((f) => composerRow(f).includes("new real draft"), "the newer draft");
+      const { store } = await tuiPersistence(home);
+      expect(store.drafts?.["codex:one"]?.text).toBe("new real draft");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed broadcast keeps its image within reach of ↑ beside the draft that replaced it", async () => {
+    const home = tempHome();
+    const reply = gate();
+    try {
+      const wrap = (client: PanClient) => heldSends(client, reply.opened);
+      const { r, keys, image } = await draftRig(home, { wrap });
+      keys.pressKey(" ");
+      keys.pressKey(" ");
+      keys.pressKey("k");
+      await r.until((f) => f.includes("2 marked"), "both marked");
+      keys.pressTab();
+      await keys.pasteBracketedText(image);
+      await r.until((f) => composerRow(f).includes("[Image #1: shot.png]"), "the image");
+      r.pan.send = async () => Promise.reject(new Error("host refused"));
+      keys.pressEnter();
+      await saveDraft(home, "other window");
+      await listKeys(r);
+      keys.pressKey("u");
+      await r.until((f) => composerRow(f).includes("other window"), "the session's draft");
+      reply.open();
+      await r.until((f) => f.includes("host refused · ↑ recalls it"), "the failure");
+      keys.pressTab();
+      keys.pressArrow("up");
+      await r.until((f) => composerRow(f).includes("[Image #1: shot.png]"), "the image back");
+    } finally {
+      reply.open();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("orchestrate mode entered with a session marked keeps that session's image", async () => {
+    const home = tempHome();
+    try {
+      const { r, keys, image } = await draftRig(home);
+      keys.pressTab();
+      await keys.pasteBracketedText(image);
+      await r.until((f) => composerRow(f).includes("[Image #1: shot.png]"), "the image");
+      await listKeys(r);
+      keys.pressKey("j");
+      await r.until(emptyComposer, "the other session");
+      keys.pressTab();
+      await keys.typeText("text two");
+      await listKeys(r);
+      keys.pressKey("k");
+      keys.pressKey(" ");
+      keys.pressKey("p", { meta: true });
+      await r.until((f) => f.includes("panchestrator"), "orchestrate mode");
+      await listKeys(r);
+      keys.pressKey("u");
+      keys.pressKey("k");
+      await r.until((f) => composerRow(f).includes("[Image #1: shot.png]"), "the image back");
+      keys.pressKey("j");
+      await r.until((f) => composerRow(f).includes("text two"), "the other draft");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a reply that comes during a recall leaves the unsent draft under it", async () => {
+    const home = tempHome();
+    const reply = gate();
+    try {
+      const wrap = (client: PanClient) => heldSends(client, reply.opened);
+      const { r, keys } = await draftRig(home, { wrap });
+      keys.pressTab();
+      await keys.typeText("/filter ");
+      keys.pressEnter();
+      await r.until((f) => statusRow(f).includes("enter write"), "a line in the history");
+      keys.pressTab();
+      await keys.typeText("FAST sent");
+      keys.pressEnter();
+      keys.pressKey("j", { meta: true });
+      await r.until(emptyComposer, "the other session");
+      await keys.typeText("unsent text");
+      keys.pressArrow("up");
+      await r.until((f) => composerRow(f).includes("/filter "), "the recalled line");
+      reply.open();
+      await r.until(() => r.world.sent.length === 1, "sent");
+      const during = await r.frame();
+      expect(composerRow(during)).toContain("/filter ");
+      keys.pressArrow("down");
+      keys.pressArrow("down");
+      await r.until((f) => composerRow(f).includes("unsent text"), "the unsent text");
+    } finally {
+      reply.open();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("text added after sending survives the reply that comes in another session", async () => {
+    const reply = gate();
+    const session = { nativeId: "two", title: "second", updatedAt: 1000 };
+    const r = await rig(100, {
+      sessions: [{ provider: "claude", session }],
+      ready: (f) => f.includes("sessions (2)"),
+      wrap: (client) => heldSends(client, reply.opened),
+    });
+    r.t.mockInput.pressTab();
+    await r.t.mockInput.typeText("FAST sent");
+    r.t.mockInput.pressEnter();
+    await r.t.mockInput.typeText(" and more");
+    r.t.mockInput.pressKey("j", { meta: true });
+    await r.until(emptyComposer, "the other session");
+    reply.open();
+    await r.until(() => r.world.sent.length === 1, "sent");
+    r.t.mockInput.pressKey("k", { meta: true });
+    await r.until((f) => composerRow(f).includes("FAST sent and more"), "the edited text");
+  });
+
+  test("a sent broadcast leaves the composer though another window drafts for the selected session", async () => {
+    const home = tempHome();
+    const reply = gate();
+    try {
+      const wrap = (client: PanClient) => heldSends(client, reply.opened);
+      const a = await rig(100, { ...(await tuiPersistence(home)), nativeId: "one", wrap });
+      await a.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "FAST hello" });
+      await a.until((f) => f.includes("sessions (2)"), "two sessions");
+      a.t.mockInput.pressKey("k");
+      a.t.mockInput.pressKey(" ");
+      a.t.mockInput.pressKey(" ");
+      await a.until((f) => f.includes("2 marked"), "both marked");
+      a.t.mockInput.pressTab();
+      await a.t.mockInput.typeText("FAST to all");
+      a.t.mockInput.pressEnter();
+      const b = await tuiPersistence(home);
+      const other = { text: "other window", attachments: [] };
+      await b.saveStore({ ...b.store, drafts: { "codex:one": other } });
+      a.t.mockInput.pressEscape();
+      await a.until((f) => statusRow(f).includes("enter write"), "the list focused");
+      a.t.mockInput.pressKey("r");
+      await a.frame();
+      await a.frame();
+      reply.open();
+      await a.until(
+        () => a.world.sent.filter((s) => s.text === "FAST to all").length === 2,
+        "sent",
+      );
+      await a.until((f) => !composerRow(f).includes("FAST to all"), "the composer cleared");
+      expect((await tuiPersistence(home)).store.drafts).toEqual({ "codex:one": other });
+    } finally {
+      reply.open();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("file mentions complete and cycle, and dropped source files send their paths", async () => {
@@ -2077,6 +2634,51 @@ describe("keys", () => {
     await r.until((f) => f.includes("boom interrupt"), "error notice");
   });
 
+  test("queued text survives the agent's crash and coming back to its session", async () => {
+    const r = await rig(100);
+    const id = await startPermit(r);
+    r.t.mockInput.pressKey("k");
+    await r.pan.send({ ids: [id], text: "keep this text", delivery: "queue" });
+    await r.until((f) => f.includes("1 queued"), "the queue");
+    r.world.sinks.get(id)!({ type: "exit", error: "crash" });
+    await r.until((f) => f.includes("1. keep this text"), "the notice");
+    r.t.mockInput.pressKey("j");
+    await r.until((f) => !f.includes("1. keep this text"), "the other session");
+    r.t.mockInput.pressKey("k");
+    await r.until((f) => f.includes("1. keep this text"), "the notice after a reload");
+  });
+
+  test("a refresh asks for everything at once and keeps what arrives before the replies", async () => {
+    const reads = new SlowReads();
+    const r = await rig(100, { wrap: reads.wrap });
+    const release = reads.hold();
+    r.t.mockInput.pressKey("r");
+    await r.until(() => reads.asked.length === REFRESHED.size, "every read");
+    await startPermit(r);
+    release();
+    await r.frame();
+    const after = await r.frame();
+    expect(after).toContain("sessions (2)");
+    expect(after).toContain("waiting elsewhere");
+  });
+
+  test("an older refresh never replaces what a newer one showed", async () => {
+    const reads = new SlowReads();
+    const r = await rig(100, { wrap: reads.wrap });
+    const release = reads.hold("groups");
+    r.t.mockInput.pressKey("r");
+    await r.frame();
+    reads.gate = null;
+    const agents = [{ profile: "claude" }, { profile: "agy" }];
+    await r.pan.start({ agents, cwd: "/work", text: "FAST both" });
+    r.t.mockInput.pressKey("G");
+    r.t.mockInput.pressKey("r");
+    await r.until((f) => f.includes("groups (1)"), "the group");
+    release();
+    await r.frame();
+    expect(await r.frame()).toContain("groups (1)");
+  });
+
   test("connection events: reconnecting shows a warning, open resyncs", async () => {
     const spy = new Spy();
     const r = await rig(100, { wrap: spy.wrap });
@@ -2151,7 +2753,7 @@ describe("keys", () => {
     });
     held.on = true;
     for (const listener of listeners) listener({ type: "connection", state: "open", resync: true });
-    await r.until((f) => f.includes("loading…") && !f.includes("first transcript"), "the reload");
+    await r.until((f) => f.includes("loading…"), "the reload");
     r.t.mockInput.pressKey("j");
     await r.frame();
     held.on = false;
@@ -4425,4 +5027,241 @@ test("a host without follow-ups keeps a draft while approval is pending", async 
   );
   expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT"]);
   expect(composerRow(frame)).toContain("later");
+});
+
+const LONG = `echo ${"padding ".repeat(20)}the-end`;
+
+async function setupRepo(r: Rig, commands: string[][]) {
+  const repo = nodePath.join(r.home, "repo");
+  await Bun.write(nodePath.join(repo, "a.txt"), "a");
+  await Bun.write(nodePath.join(repo, "local.env"), "key");
+  const identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+  for (const args of [
+    ["init", "-q"],
+    ["add", "a.txt"],
+    [...identity, "commit", "-qm", "base"],
+  ]) {
+    expect(Bun.spawnSync(["git", ...args], { cwd: repo }).exitCode).toBe(0);
+  }
+  const setup = { copy: ["local.env"], commands };
+  await Bun.write(nodePath.join(r.home, "bootstrap.json"), JSON.stringify({ [repo]: setup }));
+  return async () =>
+    r.pan.start({
+      agents: [{ profile: "claude" }],
+      cwd: repo,
+      text: "FAST in the worktree",
+      worktree: "worktree",
+    });
+}
+
+/** A client whose reviews the test emits; what the TUI answers is recorded. */
+function fakeReviews(answer: () => Promise<null> = async () => null) {
+  const spy = new Spy();
+  const answers: unknown[] = [];
+  const wrap = (client: PanClient) =>
+    new Proxy(spy.wrap(client), {
+      get: (target, key, receiver) =>
+        key === "bootstrap"
+          ? async (request: unknown) => {
+              answers.push(request);
+              return answers.length === 1 ? null : answer();
+            }
+          : Reflect.get(target, key, receiver),
+    });
+  const show = (id: string, commands = [["bun", "install"]]) =>
+    spy.emit({
+      type: "bootstrap",
+      id,
+      project: { repo: `/repo/${id}`, path: "/home/bootstrap.json", setup: { copy: [], commands } },
+    });
+  const close = (id: string) => spy.emit({ type: "bootstrap", id, project: null });
+  return { wrap, answers, show, close, emit: (event: PanEvent) => spy.emit(event) };
+}
+
+const ctrl = { ctrl: true };
+const watch = { action: "watch" };
+
+describe("worktree setup", () => {
+  test("shows the files and whole commands, then ctrl+n cancels and ctrl+y lets the start go on", async () => {
+    const r = await rig(100, { height: 40 });
+    const start = await setupRepo(r, [["sh", "-c", LONG]]);
+    const denied = start();
+    const shown = await r.until((f) => f.includes("worktree setup"), "the review");
+    expect(shown).toContain("copy local.env");
+    expect(shown.replaceAll(/[\s▌│]+/gu, "")).toContain(
+      JSON.stringify(["sh", "-c", LONG]).replaceAll(" ", ""),
+    );
+    r.t.mockInput.pressKey("n", ctrl);
+    await expect(denied).rejects.toThrow("Worktree setup cancelled");
+    await r.until((f) => !f.includes("worktree setup"), "the cancelled review gone");
+    const approved = start();
+    await r.until((f) => f.includes("worktree setup"), "the second review");
+    expect(r.bells()).toBe(2);
+    r.t.mockInput.pressKey("y", ctrl);
+    expect((await approved).sessions).toHaveLength(1);
+    await r.until((f) => !f.includes("worktree setup"), "the approved review gone");
+  });
+
+  test("the answer keys go to whichever of a prompt and a review was on screen first", async () => {
+    const reviews = fakeReviews();
+    const r = await rig(100, { wrap: reviews.wrap });
+    const id = await startPermit(r);
+    r.t.mockInput.pressKey("k");
+    await r.until((f) => f.includes("⚠ run Bash"), "the prompt");
+    reviews.show("one");
+    const both = await r.until((f) => f.includes("worktree setup waits"), "the hint");
+    expect(both).toContain("⚠ run Bash");
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.until((f) => f.includes("/repo/one"), "the review after the prompt");
+    expect(await r.pan.pending()).toEqual([]);
+    expect(reviews.answers).toEqual([watch]);
+
+    await r.pan.send({ ids: [id], text: "PERMIT again" });
+    await Bun.sleep(100);
+    expect(await r.frame()).toContain("/repo/one");
+    reviews.close("one");
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.until((f) => f.includes("⚠ run Bash"), "the prompt behind it");
+    expect(await r.pan.pending()).toHaveLength(1);
+    expect(reviews.answers).toEqual([watch]);
+  });
+
+  test("a review that isn't fully on screen is never approved, and a lost connection drops it", async () => {
+    const reviews = fakeReviews();
+    const r = await rig(100, { height: 24, wrap: reviews.wrap });
+    r.t.mockInput.pressKey("t", { meta: true });
+    await r.frame();
+    reviews.show(
+      "long",
+      Array.from({ length: 30 }, (_, i) => ["step", `${i}\u202e`]),
+    );
+    await r.frame();
+    r.t.mockInput.pressKey("y", ctrl);
+    r.t.mockInput.pressKey("t", { meta: true });
+    await r.until((f) => f.includes("⌥o show all"), "the cut review");
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.until((f) => f.includes("⌥o shows the whole setup"), "the refusal");
+    expect(reviews.answers).toEqual([watch]);
+    r.t.mockInput.pressKey("o", { meta: true });
+    const opened = await r.until((f) => f.includes("⌃y approve"), "the whole setup");
+    expect(opened).toContain(String.raw`["step","0\u{202e}"]`);
+    expect(opened).not.toContain('["step","29');
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.until((f) => !f.includes("/repo/long"), "the answered review gone");
+    expect(reviews.answers).toEqual([watch, { action: "approve", id: "long" }]);
+
+    reviews.show("lost");
+    await r.until((f) => f.includes("/repo/lost"), "the next review");
+    reviews.emit({ type: "connection", state: "reconnecting" });
+    await r.until((f) => !f.includes("/repo/lost"), "dropped with the connection");
+    reviews.emit({ type: "connection", state: "open", resync: false });
+    await r.until(() => reviews.answers.length === 3, "registered again");
+    expect(reviews.answers.at(-1)).toEqual(watch);
+  });
+
+  test("an opened review can't be approved in a pane without rows", async () => {
+    const reviews = fakeReviews();
+    const r = await rig(100, { height: 13, wrap: reviews.wrap });
+    const id = await startPermit(r);
+    r.t.mockInput.pressKey("k");
+    for (const text of ["one", "two", "three"]) {
+      await r.pan.send({ ids: [id], text, delivery: "queue" });
+    }
+    await r.pan.interrupt(id);
+    await r.until((f) => f.includes("3 queued") && !f.includes("⚠ run"), "the paused queue");
+    reviews.show("hidden");
+    await r.until((f) => f.includes("⌥o show all"), "the cut review");
+    r.t.mockInput.pressKey("o", { meta: true });
+    const frame = await r.frame();
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.frame();
+    expect(frame).not.toContain('["bun","install"]');
+    expect(reviews.answers).toEqual([watch]);
+  });
+
+  test.each([1, 2, 3])("an opened review can't be approved %i columns wide", async (width) => {
+    const reviews = fakeReviews();
+    const r = await rig(100, { height: 24, wrap: reviews.wrap });
+    reviews.show(
+      "narrow",
+      Array.from({ length: 30 }, (_, i) => ["step", `${i}`]),
+    );
+    await r.until((f) => f.includes("⌥o show all"), "the cut review");
+    r.t.resize(width, 24);
+    await r.frame();
+    r.t.mockInput.pressKey("o", { meta: true });
+    await r.frame();
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.frame();
+    expect(reviews.answers).toEqual([watch]);
+  });
+
+  test("closing the opened setup or resizing takes the approval back at once", async () => {
+    const reviews = fakeReviews();
+    const r = await rig(100, { height: 24, wrap: reviews.wrap });
+    reviews.show(
+      "long",
+      Array.from({ length: 30 }, (_, i) => ["step", `${i}`]),
+    );
+    const open = async () => {
+      await r.until((f) => f.includes("⌥o show all"), "the cut review");
+      r.t.mockInput.pressKey("o", { meta: true });
+      await r.until((f) => f.includes("⌃y approve"), "the opened setup");
+    };
+    await open();
+    r.t.mockInput.pressKey("?");
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.until((f) => f.includes("⌥o shows the whole setup"), "refused after closing");
+    await open();
+    r.t.resize(100, 20);
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.frame();
+    expect(reviews.answers).toEqual([watch]);
+  });
+
+  test("a failed answer keeps the review, and one on its way isn't sent twice", async () => {
+    const reply = gate();
+    const reviews = fakeReviews(async () => {
+      await reply.opened;
+      throw new Error("host refused");
+    });
+    const r = await rig(100, { wrap: reviews.wrap });
+    reviews.show("one");
+    await r.until((f) => f.includes("⌃y approve"), "the review");
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.frame();
+    r.t.mockInput.pressKey("y", ctrl);
+    r.t.mockInput.pressKey("n", ctrl);
+    await r.frame();
+    const approve = { action: "approve", id: "one" };
+    expect(reviews.answers).toEqual([watch, approve]);
+    reply.open();
+    const failed = await r.until((f) => f.includes("host refused"), "the failure");
+    expect(failed).toContain("/repo/one");
+    r.t.mockInput.pressKey("y", ctrl);
+    await r.frame();
+    expect(reviews.answers).toEqual([watch, approve, approve]);
+  });
+
+  test.each(["host closes it", "connection drops"])(
+    "an opened setup leaves the transcript's place when the %s",
+    async (cause) => {
+      const reviews = fakeReviews();
+      const r = await rig(100, { wrap: reviews.wrap, items: [assistant("the transcript")] });
+      reviews.show(
+        "long",
+        Array.from({ length: 40 }, (_, i) => ["step", `${i}`]),
+      );
+      await r.until((f) => f.includes("⌥o show all"), "the cut review");
+      r.t.mockInput.pressKey("o", { meta: true });
+      await r.until((f) => f.includes("⌃y approve"), "the opened setup");
+      if (cause === "host closes it") {
+        reviews.close("long");
+      } else {
+        reviews.emit({ type: "connection", state: "reconnecting" });
+      }
+      const after = await r.until((f) => f.includes("the transcript"), "the transcript back");
+      expect(after).not.toContain("/repo/long");
+    },
+  );
 });

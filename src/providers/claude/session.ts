@@ -90,6 +90,8 @@ const PERMISSION_FLAGS: Record<OpenOptions["permissions"], string[]> = {
 };
 
 const CONTROL_TIMEOUT_MS = 30_000;
+/** The one request pan can do without: left unanswered, the session goes on. */
+const OPTIONAL_CONTROL = "get_settings";
 
 /** Control requests pan waits on; the CLI answers each with a `control_response`. */
 interface ControlWait {
@@ -510,14 +512,14 @@ export class ClaudeSession implements Handle {
   private async reportEffort() {
     const epoch = this.effortEpoch;
     try {
-      const response = await this.request({ subtype: "get_settings" });
+      const response = await this.request({ subtype: OPTIONAL_CONTROL });
       const effort = wire<{ effort?: unknown } | undefined>(response["applied"])?.effort;
       const current = epoch === this.effortEpoch && !this.exited;
       if (current && (typeof effort === "string" || effort === null)) {
         this.sink({ type: "meta", effort });
       }
     } catch {
-      // a CLI without get_settings, or one that exited
+      // a CLI without get_settings, one that didn't answer it, or one that exited
     }
   }
 
@@ -569,8 +571,10 @@ export class ClaudeSession implements Handle {
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.controls.delete(id);
-        this.exited = true;
-        this.proc.proc.kill();
+        if (request["subtype"] !== OPTIONAL_CONTROL) {
+          this.exited = true;
+          this.proc.proc.kill();
+        }
         reject(new Error("claude control request timed out"));
       }, CONTROL_TIMEOUT_MS);
       this.controls.set(id, { resolve, reject, timer });

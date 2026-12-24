@@ -216,7 +216,7 @@ interface MessageProps {
 function Entry({ item, profile, streaming }: MessageProps) {
   if (item.kind === "notice") {
     return (
-      <p data-find className={item.level}>
+      <p data-find className={`${item.level} thread-plain`}>
         {item.text}
       </p>
     );

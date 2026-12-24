@@ -9,9 +9,10 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
+import { errorText } from "../src/shared/errors.ts";
 import { dispatch, useAction } from "./actions.ts";
 import type { SelectionOptions, Workspace } from "./desk.ts";
-import { focusComposer } from "./focus.ts";
+import { focusComposer, hideFiles } from "./focus.ts";
 import {
   defaultText,
   isCommand,
@@ -32,7 +33,19 @@ export type Panel =
   | "session.switch"
   | "session.search"
   | "palette.commands";
-export type Run = (command: Command) => void;
+export type Run = (command: Command, args?: string) => void;
+const scrollCommands = new Set<Command>([
+  "thread.pageUp",
+  "thread.pageDown",
+  "thread.first",
+  "thread.latest",
+]);
+const repeating = new Set<Command>([
+  "session.next",
+  "session.previous",
+  "thread.pageUp",
+  "thread.pageDown",
+]);
 const narrow = matchMedia("(max-width:760px)");
 function watchWidth(notify: () => void) {
   narrow.addEventListener("change", notify);
@@ -60,7 +73,7 @@ function useFile(keys: KeyStore) {
         }
       } catch (error) {
         if (current === generation.current) {
-          setWarning(`keybindings.json · ${String(error)}`);
+          setWarning(`keybindings.json · ${errorText(error)}`);
         }
       }
     };
@@ -87,7 +100,20 @@ function ignoreKey(event: KeyboardEvent, id?: Command) {
     event.isComposing ||
     (event.target instanceof Element && event.target.matches("aside .rename")) ||
     blockedByDialog(id) ||
-    (event.key === "Escape" && closeTool(event))
+    (scrolls(id) && !besideThread(event.target))
+  );
+}
+
+function scrolls(id?: Command) {
+  return id !== undefined && scrollCommands.has(id);
+}
+
+/** Lists, menus and other fields keep their own Home, End and page keys. */
+function besideThread(target: EventTarget | null) {
+  return (
+    target instanceof Element &&
+    target.matches("body, .entry textarea, .thread-scroll, .thread-scroll *") &&
+    document.querySelector(".thread-scroll:not([hidden])") !== null
   );
 }
 
@@ -95,15 +121,20 @@ function historyShortcut(id?: Command) {
   return id === "prompt.history" && document.activeElement?.matches(".recall input");
 }
 
+/** Listens above the view and below the window: the composer takes Escape first, find and a running shell after. */
 function closeTool(event: KeyboardEvent) {
   const panel = document.querySelector<HTMLElement>(".tool-panel:popover-open");
-  if (!panel) {
-    return false;
+  if (
+    panel &&
+    event.key === "Escape" &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    !blockedByDialog()
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    panel.hidePopover();
   }
-  event.preventDefault();
-  event.stopPropagation();
-  panel.hidePopover();
-  return true;
 }
 
 function hideOverlay(event: KeyboardEvent, hide: () => void) {
@@ -119,7 +150,7 @@ function hideOverlay(event: KeyboardEvent, hide: () => void) {
 function runKey(run: Run, id: Command, repeat: boolean) {
   if (!repeat) {
     run(id);
-  } else if (id === "session.next" || id === "session.previous") {
+  } else if (repeating.has(id)) {
     dispatch(id, "repeat");
   }
 }
@@ -151,8 +182,10 @@ function useKeys(
   });
   useEffect(() => {
     globalThis.addEventListener("keydown", press, true);
+    document.addEventListener("keydown", closeTool);
     globalThis.addEventListener("pan-command", menu);
     return () => {
+      document.removeEventListener("keydown", closeTool);
       globalThis.removeEventListener("keydown", press, true);
       globalThis.removeEventListener("pan-command", menu);
     };
@@ -264,9 +297,9 @@ function isPanel(id: Command): id is Panel {
 
 function useRun({ desk, focus, overlay, setPanel, setVisible }: Actions): Run {
   return useCallback(
-    (id: Command) => {
+    (id: Command, args?: string) => {
       if (!isPanel(id)) {
-        setPanel(null);
+        flushSync(() => setPanel(null));
       }
       switch (id) {
         case "session.new": {
@@ -279,10 +312,13 @@ function useRun({ desk, focus, overlay, setPanel, setVisible }: Actions): Run {
           if (overlay) {
             return focus();
           }
+          if (narrow.matches) {
+            hideFiles();
+          }
           return setVisible((value) => !value);
         }
         default: {
-          dispatch(id);
+          dispatch(id, args);
         }
       }
     },

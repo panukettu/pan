@@ -44,8 +44,9 @@ pan usage                                             # check usages
 | `pan` / `pan --desktop`                          | TUI / desktop app (installs on first use)                                   |
 | `pan serve`                                      | foreground daemon (port 7433)                                               |
 | `pan --host ALIAS`                               | TUI here, host + agents on SSH alias                                        |
-| `pan ls`                                         | list sessions, latest first, short id                                       |
-| `pan new -p P1,P2 [-w] "TEXT"`                   | start group; agent as `profile[/model][@effort]`                            |
+| `pan ls`                                         | list sessions, latest first, short id; `--archived` for archived ones       |
+| `pan search "TEXT"`                              | messages containing TEXT (`-p`, `-C`, `-n`)                                 |
+| `pan new -p P1,P2 [-w] "TEXT"`                   | start group; agent `profile[/model][@effort]`; `--worktree`, `--read-only`  |
 | `pan send ID\|g:GROUP "TEXT"`                    | follow-up to one session or a group                                         |
 | `pan show ID -f`                                 | output + live follow                                                        |
 | `pan pending` / `pan answer ID p1 allow`         | list / answer permits, prompts, options                                     |
@@ -57,20 +58,21 @@ pan usage                                             # check usages
 | `pan chestrator "PROMPT"`                        | orchestrator coordinating workers (`-p`, `-m`, `--max-agents`, `--no-wait`) |
 | `pan ask -p P1,P2 "Q"` / `pan img PROMPT`        | one-shot answers / image → `~/.pan/img`                                     |
 | `pan open ID`                                    | native CLI                                                                  |
+| `pan prune [--dry-run]`                          | remove (or only list) merged, unused worktrees and their branches           |
 | `pan bootstrap [--revoke]`                       | review or revoke [worktree setup](docs/api.md#worktree-bootstrap)           |
 | `pan config [--write\|--edit]`                   | config with defaults                                                        |
 | `pan usage` / `version` / `kill`                 | usages / pan + host version / stop host and sessions                        |
 | `pan vscode [setup\|remove\|status]`             | register pan as VS Code remote agent host                                   |
 
-Scripts: `--json` on `ls`, `pending`, `profiles`, `groups`, `usage`. Per-command help: `pan ls --help`.
+Scripts: `--json` on `ls`, `search`, `pending`, `profiles`, `groups`, `usage`. Per-command help: `pan ls --help`.
 
 ## Steering and follow-ups
 
 In the desktop and TUI, Enter sends immediately to an idle session. While a turn runs or waits for approval, Enter queues the message for a new turn. Use **Steer** on desktop or `/steer TEXT` in either composer to redirect an active Claude or Codex turn. Antigravity queues the message instead.
 
-Desktop shows edit, move and remove controls above the composer. In the TUI, `/queue` lists the selected session's messages. Use `/queue edit 2 NEW TEXT`, `/queue up 2`, `/queue down 1` or `/queue remove 2`. Editing the text keeps attached images.
+Desktop shows edit, move and remove controls above the composer. In the TUI, `/queue` lists the selected session's messages. Use `/queue edit 2 NEW TEXT`, `/queue up 2`, `/queue down 1` or `/queue remove 2`. Editing the text keeps attached images. On desktop, `enter` saves an edit, `⇧enter` adds a line and `esc` cancels. If the message leaves the queue first, your changed text moves to the composer, or stays above it with a **restore** button when the composer holds other text.
 
-Interrupting a turn or encountering an error pauses pending messages. Choose **Resume** or type `/queue resume` to continue. The queue lives on the host while the session is attached. Releasing the session or losing its provider process clears it.
+Interrupting a turn or encountering an error pauses pending messages. Choose **Resume** or type `/queue resume` to continue. The queue lives on the host while the session is attached. Releasing the session clears it. If the agent's process dies, the transcript shows the unsent messages so you can copy them.
 
 ## TUI
 
@@ -137,7 +139,11 @@ Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITO
 | `Opt+C` in the timeline         | copy the full selected step          |
 | `Cmd+,`                         | settings, host, providers, keys      |
 
-Click the transcript and press `Fn+←` to jump to the start or `Fn+→` to follow new output. In the timeline, the same keys select the first and last steps. Use `Fn+↑` and `Fn+↓` to page through an expanded step.
+From the composer or the transcript, `Fn+↑` and `Fn+↓` scroll a page, `Fn+←` jumps to the start and `Fn+→` follows new output. In the timeline, `Fn+←` and `Fn+→` select the first and last steps, and `Fn+↑` and `Fn+↓` page through an expanded step.
+
+The files panel stays open while you write and refreshes after each turn. `Esc` closes it.
+
+`Ctrl+Y`, `Ctrl+N`, `/1` and the palette answer a request only when all of it is in view. Otherwise use the buttons.
 
 `Cmd+[` / `Cmd+]`, `Hyper+A` / `Hyper+D` and mouse buttons 4 / 5 go back / forward. `Hyper` = `Ctrl+Opt+Cmd+Shift`.
 
@@ -150,7 +156,7 @@ Remap in `~/.pan/desktop/keybindings.json` ([defaults](desktop/default-keybindin
 | tool                                                          | does                                                               |
 | ------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `start_sessions`                                              | spawn workers; `agents: [{profile, model?, effort?}]`              |
-| `list_sessions` / `read_session`                              | inspect sessions                                                   |
+| `list_sessions` / `read_session`                              | list unarchived sessions, read one                                 |
 | `search_transcripts`                                          | find text in all sessions' messages (`read_session` `around`)      |
 | `send_to_sessions` / `wait_sessions`                          | steer and await workers                                            |
 | `configure_session` / `interrupt_session` / `release_session` | adjust, stop, release                                              |

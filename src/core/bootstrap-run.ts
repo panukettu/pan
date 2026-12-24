@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { constants, lstatSync, mkdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
@@ -36,7 +37,12 @@ async function copyFile(tree: Worktree, relative: string) {
   await output.writeFile(input.createReadStream({ autoClose: false }));
 }
 
-function spawnCommand(cwd: string, argv: string[], number: number) {
+interface SetupLimits {
+  signal: AbortSignal;
+  timeoutMs: number;
+}
+
+function spawnCommand(cwd: string, argv: string[], step: string) {
   try {
     return Bun.spawn(argv, {
       cwd,
@@ -47,25 +53,24 @@ function spawnCommand(cwd: string, argv: string[], number: number) {
       detached: DETACHED,
     });
   } catch {
-    throw new Error(`Worktree setup command ${number} failed to start`);
+    throw new Error(`${step} failed to start`);
   }
 }
 
-async function runCommand(cwd: string, argv: string[], number: number, timeoutMs: number) {
-  const child = spawnCommand(cwd, argv, number);
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    terminate(child, "SIGKILL");
-  }, timeoutMs);
+async function runCommand(cwd: string, argv: string[], step: string, limits: SetupLimits) {
+  const { signal, timeoutMs } = limits;
+  signal.throwIfAborted();
+  const child = spawnCommand(cwd, argv, step);
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+  using _stop = addAbortListener(stop, () => terminate(child, "SIGKILL"));
   const code = await child.exited;
-  clearTimeout(timer);
-  if (timedOut) {
-    throw new Error(`Worktree setup command ${number} timed out`);
-  }
   terminate(child, "SIGKILL");
+  signal.throwIfAborted();
+  if (stop.aborted) {
+    throw new Error(`${step} timed out`);
+  }
   if (code !== 0) {
-    throw new Error(`Worktree setup command ${number} failed with exit code ${code}`);
+    throw new Error(`${step} failed with exit code ${code}`);
   }
 }
 
@@ -79,15 +84,13 @@ export function prepareDestination(home: string, tree: Worktree) {
 
 export async function initializeCheckout(
   tree: Worktree,
-  setup: BootstrapSetup | null,
+  setup: BootstrapSetup,
+  signal: AbortSignal,
   timeoutMs = 300_000,
 ) {
-  if (!setup) {
-    mkdirSync(tree.cwd, { recursive: true });
-    return;
-  }
   directory(tree.path, path.relative(tree.path, tree.cwd), true);
   for (const [i, file] of setup.copy.entries()) {
+    signal.throwIfAborted();
     try {
       await copyFile(tree, file);
     } catch {
@@ -97,6 +100,7 @@ export async function initializeCheckout(
     }
   }
   for (const [i, argv] of setup.commands.entries()) {
-    await runCommand(tree.path, argv, i + 1, timeoutMs);
+    const step = `Worktree setup command ${i + 1} (${path.basename(argv[0] ?? "")})`;
+    await runCommand(tree.path, argv, step, { signal, timeoutMs });
   }
 }

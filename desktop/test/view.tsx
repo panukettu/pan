@@ -67,8 +67,10 @@ window.providers = providerWorld({ supported: !location.search.includes("legacy-
 const providers = fakeProviders(window.providers);
 
 async function connectProfiles() {
-  if (location.search.includes("offline") && !sessionStorage.getItem("testedOffline")) {
-    sessionStorage.setItem("testedOffline", "yes");
+  const failures = new URLSearchParams(location.search).get("offline");
+  const failed = Number(sessionStorage.getItem("testedOffline"));
+  if (failures !== null && failed < (Number(failures) || 1)) {
+    sessionStorage.setItem("testedOffline", String(failed + 1));
     throw new Error("run pan serve");
   }
   return client.profiles();

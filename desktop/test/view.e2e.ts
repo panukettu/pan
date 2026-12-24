@@ -254,7 +254,8 @@ async function failedSend(page: Page) {
   const input = page.getByRole("textbox", { name: "message" });
   await input.fill("BADSEND");
   await input.press("Enter");
-  await page.getByText("send failed", { exact: false }).first().waitFor();
+  const alert = page.getByRole("alert");
+  await alert.getByRole("button", { name: /send failed$/ }).waitFor();
   expect(await input.inputValue()).toBe("BADSEND");
 }
 
@@ -272,4 +273,42 @@ async function checkTheme(page: Page) {
   await page.getByRole("searchbox").waitFor();
   await page.keyboard.press("Escape");
   expect(await page.getByRole("complementary").isVisible()).toBe(false);
+}
+
+for (const refreshMs of [1000, 0]) {
+  const cause = refreshMs ? "on the refresh timer" : "on focus with refresh off";
+  test(`an app started before its host connects ${cause}, keeping the reason up`, async () => {
+    const server = await serveView(keyStore(tempHome()));
+    const browser = await chromium.launch({ channel: "chrome" });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(4000);
+      await page.addInitScript(
+        (value) => localStorage.setItem("refreshMs", String(value)),
+        refreshMs,
+      );
+      await page.goto(server.url + "?offline=2&url=ws://127.0.0.1:" + daemon.port + "/ws");
+      const banner = page.getByRole("button", { name: /pan is offline · run pan serve/ });
+      await banner.waitFor();
+      await page.evaluate(() => {
+        const wide = window as unknown as { gaps: number };
+        wide.gaps = 0;
+        new MutationObserver(() => {
+          const offline = document.querySelector("button.error");
+          const connected = document.querySelector(".bar .connected");
+          wide.gaps += offline || connected ? 0 : 1;
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      });
+      for (let attempt = 0; attempt < 2 && !refreshMs; attempt += 1) {
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await Bun.sleep(100);
+      }
+      await page.getByText("connected", { exact: true }).waitFor();
+      await banner.waitFor({ state: "hidden" });
+      expect(await page.evaluate(() => (window as unknown as { gaps: number }).gaps)).toBe(0);
+    } finally {
+      await browser.close();
+      await server.stop(true);
+    }
+  }, 15_000);
 }

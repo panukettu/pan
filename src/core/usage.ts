@@ -14,12 +14,17 @@ async function fetchReport(source: string, fetcher: Fetcher, refresh: boolean) {
   }
 }
 
+/** Live windows that arrived while a fetch ran; they are newer than what it returns. */
+interface LiveWindows {
+  windows: Map<string, UsageWindow>;
+  at: number;
+}
+
 interface InflightFetch {
   promise: Promise<UsageReport>;
   refresh: boolean;
   gen: number;
-  merged: Map<string, UsageWindow>;
-  mergedAt: number;
+  live: LiveWindows;
 }
 
 interface LoadSpec {
@@ -27,27 +32,29 @@ interface LoadSpec {
   fetcher: Fetcher;
   refresh: boolean;
   gen: number;
-  entry: Omit<InflightFetch, "promise">;
+  live: LiveWindows;
 }
 
-function overlayWindows(report: UsageReport, merged: Map<string, UsageWindow>, mergedAt: number) {
-  if (merged.size === 0 || report.error) {
+function overlayWindows(report: UsageReport, live: LiveWindows) {
+  if (live.windows.size === 0 || report.error) {
     return report;
   }
   const windows = new Map(report.windows.map((w) => [w.label, w]));
-  for (const [label, window] of merged) {
+  for (const [label, window] of live.windows) {
     windows.set(label, window);
   }
   return {
     ...report,
     windows: [...windows.values()],
-    fetchedAt: Math.max(report.fetchedAt, mergedAt),
+    fetchedAt: Math.max(report.fetchedAt, live.at),
   };
 }
 
 /** Usage per source: one per provider, per claude config dir and per key. Cached briefly. */
 export class UsageBoard {
   private readonly cache = new Map<string, UsageReport>();
+  /** when each source was last fetched whole; live snapshots update the cache without counting as a fetch */
+  private readonly fetchedAt = new Map<string, number>();
   private readonly fetchers = new Map<string, Fetcher>();
   private readonly inflight = new Map<string, InflightFetch>();
   private readonly generations = new Map<string, number>();
@@ -103,9 +110,9 @@ export class UsageBoard {
       return;
     }
     for (const window of report.windows) {
-      running.merged.set(window.label, window);
+      running.live.windows.set(window.label, window);
     }
-    running.mergedAt = Math.max(running.mergedAt, report.fetchedAt);
+    running.live.at = Math.max(running.live.at, report.fetchedAt);
   }
 
   private nextGen(source: string) {
@@ -116,9 +123,8 @@ export class UsageBoard {
 
   private freshCache(source: string, refresh: boolean) {
     const cached = this.cache.get(source);
-    return cached && !cached.error && !refresh && Date.now() - cached.fetchedAt < TTL_MS
-      ? cached
-      : null;
+    const age = Date.now() - (this.fetchedAt.get(source) ?? 0);
+    return cached && !cached.error && !refresh && age < TTL_MS ? cached : null;
   }
 
   private async get(source: string, refresh: boolean) {
@@ -139,9 +145,9 @@ export class UsageBoard {
 
   private async startLoad(source: string, fetcher: Fetcher, refresh: boolean) {
     const gen = this.nextGen(source);
-    const entry = { refresh, gen, merged: new Map<string, UsageWindow>(), mergedAt: 0 };
-    const promise = this.load({ source, fetcher, refresh, gen, entry });
-    this.inflight.set(source, { ...entry, promise });
+    const live = { windows: new Map<string, UsageWindow>(), at: 0 };
+    const promise = this.load({ source, fetcher, refresh, gen, live });
+    this.inflight.set(source, { promise, refresh, gen, live });
     return promise;
   }
 
@@ -156,13 +162,10 @@ export class UsageBoard {
   private async load(spec: LoadSpec) {
     try {
       const fetched = await fetchReport(spec.source, spec.fetcher, spec.refresh);
-      const report = overlayWindows(
-        this.keepWindowsOnError(spec.source, fetched),
-        spec.entry.merged,
-        spec.entry.mergedAt,
-      );
+      const report = overlayWindows(this.keepWindowsOnError(spec.source, fetched), spec.live);
       if (this.generations.get(spec.source) === spec.gen) {
         this.cache.set(spec.source, report);
+        this.fetchedAt.set(spec.source, fetched.error ? 0 : fetched.fetchedAt);
       }
       return report;
     } finally {

@@ -8,6 +8,7 @@ import type {
   ShellResult,
   StartRequest,
 } from "../src/client/client.ts";
+import { errorText } from "../src/shared/errors.ts";
 import { parseHandoffArgs } from "../src/shared/slash.ts";
 import type { Workspace } from "./desk.ts";
 
@@ -225,7 +226,7 @@ export class WorkflowRuns {
     } catch (error) {
       restore?.();
       this.patch(run.id, {
-        result: { kind: "error", message: error instanceof Error ? error.message : String(error) },
+        result: { kind: "error", message: errorText(error) },
         busy: false,
       });
     }

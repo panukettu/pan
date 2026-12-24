@@ -734,7 +734,7 @@ test("the session title stays readable beside waiting controls at large type", a
   });
 }, 15000);
 
-function delayLaunch(pan: Pan) {
+function delayLaunch(pan: Pan, failure = "") {
   const start = pan.start.bind(pan);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -742,6 +742,7 @@ function delayLaunch(pan: Pan) {
   });
   pan.start = async (request) => {
     await gate;
+    if (failure) throw new Error(failure);
     return start(request);
   };
   return release;
@@ -820,12 +821,230 @@ test("a pending broadcast protects every recipient when switching sessions", asy
     try {
       await sidebar.getByText("title claude").click();
       await page.getByText("claude heard: FAST pair").waitFor();
-      expect(await input.isEditable()).toBe(false);
+      await input.fill("another draft");
+      expect(await page.getByRole("button", { name: "send", exact: true }).isDisabled()).toBe(true);
     } finally {
       release();
     }
     await page.getByText("claude heard: FAST team").waitFor();
-    await input.fill("another draft");
+    expect(await input.inputValue()).toBe("another draft");
+  });
+}, 15000);
+
+test("text typed while a send fails stays, and the failed message is kept with its image", async () => {
+  await withDesk(async (page, pan) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST first");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST first").waitFor();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let sends = 0;
+    pan.send = async () => {
+      sends += 1;
+      await gate;
+      throw new Error("send failed");
+    };
+    await page
+      .getByLabel("attach image")
+      .setInputFiles({ name: "mint.png", mimeType: "image/png", buffer: Buffer.from("PNG") });
+    const images = page.getByRole("list", { name: "attachments" });
+    await images.getByText("mint.png").waitFor();
+    await input.press("End");
+    await input.pressSequentially(" look");
+    await input.press("Enter");
+    await input.and(page.locator(":placeholder-shown")).waitFor();
+    await input.pressSequentially("next");
+    await input.press("Enter");
+    release();
+    await page.getByText("send failed").waitFor();
+    expect(await input.inputValue()).toBe("next");
+    expect(sends).toBe(1);
+    const kept = page.getByRole("region", { name: "kept drafts" });
+    await kept.getByText("[Image #1: mint.png] look").waitFor();
+    await input.fill("");
+    await kept.getByRole("button", { name: "restore" }).click();
+    expect(await input.inputValue()).toBe("[Image #1: mint.png] look");
+    await images.getByText("mint.png").waitFor();
+    await kept.waitFor({ state: "hidden" });
+  });
+}, 15000);
+
+test("text typed during a launch follows into the created session unless I leave the view", async () => {
+  await withDesk(async (page, pan) => {
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "FAST original" });
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    const start = pan.start.bind(pan);
+    let release = delayLaunch(pan);
+    await input.fill("FAST stay");
+    await input.press("Enter");
+    await input.and(page.locator(":placeholder-shown")).waitFor();
+    await input.pressSequentially("follow-up");
+    release();
+    await page.getByText("codex heard: FAST stay").waitFor();
+    expect(await input.inputValue()).toBe("follow-up");
+    await page.keyboard.press("Meta+n");
+    expect(await input.inputValue()).toBe("");
+
+    pan.start = start;
+    release = delayLaunch(pan);
+    await input.fill("FAST leave");
+    await input.press("Enter");
+    await input.pressSequentially("mine");
+    await page.locator("aside").getByText("title claude").click();
+    await page.getByText("claude heard: FAST original").waitFor();
+    release();
+    await page.locator("aside").getByText("title codex").nth(1).waitFor();
+    expect(await input.inputValue()).toBe("");
+    await page.keyboard.press("Meta+n");
+    expect(await input.inputValue()).toBe("mine");
+  });
+}, 15000);
+
+test("several failed messages survive a reload beside a newer draft, with their images", async () => {
+  await withDesk(async (page, pan) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("FAST first");
+    await input.press("Enter");
+    await page.getByText("codex heard: FAST first").waitFor();
+    const kept = page.getByRole("region", { name: "kept drafts" });
+    await page
+      .getByLabel("attach image")
+      .setInputFiles({ name: "mint.png", mimeType: "image/png", buffer: Buffer.from("PNG") });
+    await page.getByRole("list", { name: "attachments" }).getByText("mint.png").waitFor();
+    for (const next of ["second", "newest"]) {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      pan.send = async () => {
+        await gate;
+        throw new Error("send failed");
+      };
+      await input.press("Enter");
+      await input.and(page.locator(":placeholder-shown")).waitFor();
+      await input.fill(next);
+      release();
+      await kept
+        .locator(".queued-line")
+        .nth(next === "second" ? 0 : 1)
+        .waitFor();
+    }
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.getByRole("navigation").getByText("title codex").click();
+    await page.getByText("codex heard: FAST first").waitFor();
+    expect(await input.inputValue()).toBe("newest");
+    expect(await kept.locator(".queued-text").allInnerTexts()).toEqual([
+      "[Image #1: mint.png]",
+      "second",
+    ]);
+    await input.fill("  ");
+    await kept.getByRole("button", { name: "restore" }).first().click();
+    await page.getByRole("list", { name: "attachments" }).getByText("mint.png").waitFor();
+  });
+}, 15000);
+
+test("a failed message outlasts older drafts of other sessions when storage is full", async () => {
+  await withDesk(async (page, pan) => {
+    await page.evaluate(() => {
+      const old = Array.from({ length: 49 }, (_, n) => [
+        `old:${n}`,
+        { text: `old ${n}`, attachments: [] },
+      ]);
+      localStorage.setItem("pan.drafts.local", JSON.stringify(Object.fromEntries(old)));
+    });
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    const release = delayLaunch(pan, "launch failed");
+    await input.fill("FAST lost");
+    await input.press("Enter");
+    await input.and(page.locator(":placeholder-shown")).waitFor();
+    await input.fill("newer");
+    release();
+    const kept = page.getByRole("region", { name: "kept drafts" });
+    await kept.getByText("FAST lost").waitFor();
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await kept.getByText("FAST lost").waitFor();
+    expect(await input.inputValue()).toBe("newer");
+    const saved = await page.evaluate(() => localStorage.getItem("pan.drafts.local"));
+    expect(saved).not.toContain('"old:0"');
+    expect(saved).toContain('"old:1"');
+  });
+}, 15000);
+
+test("what I type now is stored even when held drafts fill the limits", async () => {
+  await withDesk(async (page) => {
+    await page.evaluate(() => {
+      const ids = Array.from({ length: 25 }, (_, n) => `old:${n}`);
+      const draft = (text: string) => ({ text, attachments: [] });
+      const saved = [
+        ...ids.map((id, n) => [`held:${n}:${id}`, draft(`held ${n}`)]),
+        ...ids.map((id, n) => [id, draft(`composer ${n}`)]),
+      ];
+      localStorage.setItem("pan.drafts.local", JSON.stringify(Object.fromEntries(saved)));
+    });
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("typed now");
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    expect(await input.inputValue()).toBe("typed now");
+    const saved = await page.evaluate(() => localStorage.getItem("pan.drafts.local"));
+    expect(saved).toContain('"held 24"');
+    expect(saved).not.toContain('"held 0"');
+  });
+}, 15000);
+
+test("restoring a kept draft over blank space leaves no blank row", async () => {
+  await withDesk(async (page, pan) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    const release = delayLaunch(pan, "launch failed");
+    await input.fill("FAST lost");
+    await input.press("Enter");
+    await input.and(page.locator(":placeholder-shown")).waitFor();
+    await input.fill("newer");
+    release();
+    const kept = page.getByRole("region", { name: "kept drafts" });
+    await kept.getByText("FAST lost").waitFor();
+    await input.fill("   ");
+    await kept.getByRole("button", { name: "restore" }).click();
+    expect(await input.inputValue()).toBe("FAST lost");
+    expect(await kept.count()).toBe(0);
+  });
+}, 15000);
+
+test("text typed after changing the launch folder or agent stays in the new-session view", async () => {
+  await withDesk(async (page, pan) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    const start = pan.start.bind(pan);
+    const change = {
+      folder: async () => {
+        await page.getByRole("button", { name: "choose folder" }).click();
+        await page.evaluate(() => dispatchEvent(new Event("folder-picked")));
+        await page.locator(".compose .path").getByText("/garden").waitFor();
+      },
+      agent: async () => page.getByRole("button", { name: "claude", exact: true }).click(),
+    };
+    for (const kind of ["folder", "agent"] as const) {
+      pan.start = start;
+      const release = delayLaunch(pan);
+      await input.fill(`FAST ${kind}`);
+      await input.press("Enter");
+      await input.and(page.locator(":placeholder-shown")).waitFor();
+      await change[kind]();
+      await input.fill(`after ${kind}`);
+      release();
+      await page.getByText(`codex heard: FAST ${kind}`).waitFor();
+      expect(await input.inputValue()).toBe("");
+      await page.keyboard.press("Meta+n");
+      expect(await input.inputValue()).toBe(`after ${kind}`);
+    }
   });
 }, 15000);
 

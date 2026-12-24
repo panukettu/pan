@@ -10,7 +10,7 @@ import {
 import path from "node:path";
 
 import { isJson, jsonText, type Json } from "../shared/config.ts";
-import type { BootstrapProject, BootstrapSetup } from "../types.ts";
+import type { BootstrapProject, BootstrapSetup, PermissionMode } from "../types.ts";
 import { run } from "./proc.ts";
 
 const BOOTSTRAP_FILE = "bootstrap.json";
@@ -182,11 +182,15 @@ export class BootstrapRequiredError extends Error {
   }
 }
 
-export function approvedBootstrap(home: string, repo: string) {
+/** The project's setup; unless `permissions` is full, only as last approved. */
+export function approvedBootstrap(home: string, repo: string, permissions: PermissionMode) {
   const project = readProject(home, realpathSync(repo));
   const { setup } = project;
   if (!setup.copy.length && !setup.commands.length) {
     return null;
+  }
+  if (permissions === "full") {
+    return setup;
   }
   const file = approvalPath(home, project.repo);
   const regular = lstatSync(file, { throwIfNoEntry: false });

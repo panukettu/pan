@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { dispatch, useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
 import { Files } from "./files.tsx";
+import { hideFiles } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { labels, type Command } from "./keys.ts";
 
@@ -126,7 +127,13 @@ export function ToolPanels({ desk }: Props) {
   return (
     <>
       {desk.snapshot().host?.capabilities.includes("files") && <Files desk={desk} />}
-      <div id="actions" className="tool-panel" popover="auto" ref={ref}>
+      <div
+        id="actions"
+        className="tool-panel"
+        popover="auto"
+        ref={ref}
+        onToggle={({ newState }) => newState === "open" && hideFiles()}
+      >
         {options(desk).map((group) => (
           <div key={group[0]?.[0]}>
             {group.map(([id, icon]) => (

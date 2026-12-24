@@ -15,6 +15,7 @@ import type {
   TranscriptHit,
 } from "../src/client/client.ts";
 import { categoryPatch, type CategoryPatch } from "../src/shared/categories.ts";
+import { errorText } from "../src/shared/errors.ts";
 import { deliveryOptions } from "../src/shared/followups.ts";
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
 import type { DesktopApi } from "./bridge.ts";
@@ -79,10 +80,6 @@ interface State {
   responding: boolean;
 }
 
-function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function recent(sessions: SessionInfo[]) {
   return sessions.toSorted((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -96,6 +93,10 @@ function placeRecent(sessions: SessionInfo[], session: SessionInfo) {
 
 export function title(session: SessionInfo) {
   return session.name || session.title || session.lastMessage || session.profile;
+}
+
+export function promptKey({ sessionId, id }: Pick<PendingPrompt, "sessionId" | "id">) {
+  return `${sessionId}:${id}`;
 }
 
 function pendingAfter(prompts: PendingPrompt[], event: PanEvent) {
@@ -168,10 +169,14 @@ export class Desk {
   private epoch = 0;
 
   private selectionHandler?: SelectionHandler;
+  private launchHandler?: (id: string) => void;
   private trail: string[] = [];
   private forward: string[] = [];
   private changes: PanEvent[] | null = null;
   private initialCategories: CategoryPatch | undefined;
+  /** unsent answers by `promptKey`, until their prompt is resolved */
+  readonly answers = new Map<string, string>();
+  private retrying = false;
   readonly api: DesktopApi;
   readonly providers: ProviderUpdates;
   constructor(api: DesktopApi, cwd: string, remote: string, refreshMs: number) {
@@ -274,6 +279,9 @@ export class Desk {
 
   private patch(changes: Partial<State>, mode: PatchMode = "now") {
     this.state = { ...this.state, ...changes };
+    if (changes.pending) {
+      this.forgetAnswers();
+    }
     if (mode === "now") {
       this.flush();
     } else if (mode === "microtask") {
@@ -290,12 +298,28 @@ export class Desk {
     }
   }
 
-  report = (error: unknown) => this.patch({ error: message(error) });
+  report = (error: unknown) => this.patch({ error: errorText(error) });
   dismiss = () => this.patch({ error: "" });
 
   connect = async () => {
     this.patch({ connection: "connecting", error: "" });
     await this.resync(true);
+  };
+
+  /** Tries an offline host again; the reason it is offline stays up until that works. */
+  retry = async () => {
+    if (this.state.connection !== "offline" || this.retrying) {
+      return;
+    }
+    this.retrying = true;
+    try {
+      await this.resync(true);
+      if (this.snapshot().connection === "connected") {
+        this.dismiss();
+      }
+    } finally {
+      this.retrying = false;
+    }
   };
 
   private async connectHost() {
@@ -394,6 +418,15 @@ export class Desk {
     this.patch(snapshot);
   }
 
+  private forgetAnswers() {
+    const open = new Set(this.state.pending.map(promptKey));
+    for (const key of this.answers.keys()) {
+      if (!open.has(key)) {
+        this.answers.delete(key);
+      }
+    }
+  }
+
   private canVisit(id: string) {
     return id === "" || this.state.sessions.some((session) => session.id === id);
   }
@@ -453,6 +486,14 @@ export class Desk {
     };
   }
 
+  /** Runs before a session launched from the new-session view replaces it. */
+  onLaunch(handler: (id: string) => void) {
+    this.launchHandler = handler;
+    return () => {
+      this.launchHandler = undefined;
+    };
+  }
+
   private async visit(selected: string, options: SelectionOptions = {}) {
     this.selectionHandler?.(selected, options);
     await this.load(selected, options.repeat);
@@ -503,7 +544,7 @@ export class Desk {
       if (this.state.detail) {
         this.report(error);
       } else {
-        this.patch({ selected: "", detail: null, error: message(error) });
+        this.patch({ selected: "", detail: null, error: errorText(error) });
       }
     }
   }
@@ -540,7 +581,7 @@ export class Desk {
       await this.synchronize(epoch);
     } catch (error) {
       if (epoch === this.epoch) {
-        this.patch({ connection: "offline", error: message(error) });
+        this.patch({ connection: "offline", error: errorText(error) });
       }
     }
   }
@@ -568,6 +609,9 @@ export class Desk {
     if (first && selection === this.selection) {
       if (this.state.marked.length) {
         this.mark([]);
+      }
+      if (!this.state.selected) {
+        this.launchHandler?.(first.id);
       }
       await this.select(first.id, { automatic: true });
     }
@@ -630,7 +674,7 @@ export class Desk {
       return true;
     } catch (error) {
       this.report(error);
-      if (answer && message(error).includes("no pending request")) {
+      if (answer && errorText(error).includes("no pending request")) {
         this.receive({
           type: "prompt_resolved",
           sessionId: answer.sessionId,

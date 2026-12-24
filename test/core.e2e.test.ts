@@ -12,7 +12,7 @@ import { gitSnapshot } from "../src/core/prompts.ts";
 import { Store } from "../src/core/store.ts";
 import { UsageBoard } from "../src/core/usage.ts";
 import { serve } from "../src/server/server.ts";
-import type { ClassifyRequest, PanClient, PanEvent } from "../src/types.ts";
+import type { ClassifyRequest, NativeSession, PanClient, PanEvent } from "../src/types.ts";
 import { FAKE_CONTEXT, fakeDrivers, pauseOpen, tempHome, testConfig } from "./fake-driver.ts";
 import { until } from "./fakes/harness.ts";
 
@@ -45,6 +45,24 @@ afterAll(async () => {
   await server.stop(true);
   await pan.dispose();
 });
+
+function savedSession(session: Partial<NativeSession>) {
+  return {
+    session: {
+      nativeId: "saved",
+      title: "saved",
+      lastMessage: "",
+      cwd: "/work",
+      updatedAt: Date.now(),
+      model: null,
+      effort: null,
+      context: null,
+      busyElsewhere: false,
+      ...session,
+    },
+    items: [],
+  };
+}
 
 async function turnsEnded(ids: string[]) {
   const deadline = Date.now() + 3000;
@@ -1467,10 +1485,102 @@ describe("pan core over the websocket API", () => {
     const core = new Pan({ config: testConfig(home), drivers: fakes.drivers });
     try {
       await core.sessions({ provider: "claude" });
-      expect(listed).toEqual(["claude"]);
-      listed.length = 0;
-      await core.detail("claude:missing-id");
-      expect(listed).toEqual(["claude"]);
+      await core.detail("codex:missing-id");
+      expect(listed).toEqual(["claude", "codex"]);
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("list, detail and search share one provider listing while names and archive stay current", async () => {
+    const fakes = fakeDrivers();
+    fakes.world.saved.set("claude:shared", savedSession({ nativeId: "shared" }));
+    const list = spyOn(fakes.drivers.claude, "list");
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    try {
+      await Promise.all([core.sessions(), core.sessions({ provider: "claude" })]);
+      await core.detail("claude:shared");
+      await core.searchTranscripts({ query: "anything" });
+      await core.rename({ id: "claude:shared", name: "renamed" });
+      expect(await core.sessions()).toMatchObject([{ name: "renamed" }]);
+      expect(list).toHaveBeenCalledTimes(1);
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("a session its CLI saved after the cached listing still opens by id", async () => {
+    const fakes = fakeDrivers();
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    try {
+      await core.sessions();
+      fakes.world.saved.set("codex:fresh", savedSession({ nativeId: "fresh", title: "Fresh" }));
+      expect((await core.detail("codex:fresh")).session.title).toBe("Fresh");
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("two details at once both find a session newer than the cached listing, and unknown ids reread it once", async () => {
+    const fakes = fakeDrivers();
+    const list = spyOn(fakes.drivers.claude, "list");
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    try {
+      await core.sessions();
+      fakes.world.saved.set("claude:fresh", savedSession({ nativeId: "fresh", cwd: "/work/new" }));
+      const both = await Promise.all([core.detail("claude:fresh"), core.detail("claude:fresh")]);
+      expect(both.map((d) => d.session.cwd)).toEqual(["/work/new", "/work/new"]);
+
+      list.mockClear();
+      await Promise.all([core.detail("claude:unknown"), core.detail("claude:unknown")]);
+      expect(list).toHaveBeenCalledTimes(1);
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("a failed listing is retried at once and one overtaken by a new session is not reused", async () => {
+    const fakes = fakeDrivers();
+    const saved = savedSession({ nativeId: "late" });
+    let finish = () => {};
+    const list = spyOn(fakes.drivers.claude, "list");
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    try {
+      list.mockRejectedValueOnce(new Error("busy"));
+      expect(await core.sessions()).toEqual([]);
+      fakes.world.saved.set("claude:late", saved);
+      expect(await core.sessions()).toHaveLength(1);
+
+      await core.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "FAST one" });
+      list.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return [];
+      });
+      const overtaken = core.sessions();
+      await core.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "FAST two" });
+      finish();
+      await overtaken;
+      const listed = await core.sessions();
+      expect(listed.map((s) => s.id)).toContain("claude:late");
+    } finally {
+      await core.dispose();
+    }
+  });
+
+  test("sessions filters archived ones before the limit and lists both when unasked", async () => {
+    const fakes = fakeDrivers();
+    fakes.world.saved.set("claude:new", savedSession({ nativeId: "new", updatedAt: 2 }));
+    fakes.world.saved.set("claude:old", savedSession({ nativeId: "old", updatedAt: 1 }));
+    const core = new Pan({ config: testConfig(tempHome()), drivers: fakes.drivers });
+    try {
+      await core.archive({ ids: ["claude:new"], archived: true });
+      expect(await core.sessions({ archived: false, limit: 1 })).toMatchObject([
+        { nativeId: "old" },
+      ]);
+      expect(await core.sessions({ archived: true })).toMatchObject([{ nativeId: "new" }]);
+      expect(await core.sessions()).toHaveLength(2);
     } finally {
       await core.dispose();
     }
@@ -1850,6 +1960,42 @@ describe("pan core over the websocket API", () => {
       { label: "5h", usedPercent: 95, resetsAt: null },
       { label: "week", usedPercent: 60, resetsAt: null },
     ]);
+  });
+
+  test("live usage events neither stand in for a full fetch nor postpone the next one", async () => {
+    const fakes = fakeDrivers();
+    const start = Date.now();
+    const usageAt = (label: string, fetchedAt: number) => ({
+      source: "claude",
+      label: "claude",
+      windows: [{ label, usedPercent: 50, resetsAt: null }],
+      note: null,
+      fetchedAt,
+      error: null,
+    });
+    const fetched = spyOn(fakes.drivers.claude, "usage").mockImplementation(async () =>
+      usageAt("week", Date.now()),
+    );
+    const profiles = [{ id: "claude", provider: "claude" as const }];
+    const board = new UsageBoard(profiles, fakes.drivers);
+    try {
+      board.merge(usageAt("5h", start));
+      expect((await board.all(false))[0]?.windows.map((w) => w.label)).toEqual(["week"]);
+      expect(fetched).toHaveBeenCalledTimes(1);
+
+      setSystemTime(start + 50_000);
+      board.merge(usageAt("5h", Date.now()));
+      await board.all(false);
+      expect(fetched).toHaveBeenCalledTimes(1);
+
+      setSystemTime(start + 70_000);
+      const running = board.all(false);
+      board.merge(usageAt("5h", start + 80_000));
+      expect((await running)[0]?.fetchedAt).toBe(start + 80_000);
+      expect(fetched).toHaveBeenCalledTimes(2);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("a lease heartbeat on a failing database warns instead of throwing", () => {

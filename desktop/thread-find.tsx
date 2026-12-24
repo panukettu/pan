@@ -112,18 +112,23 @@ interface Found {
   hits: Range[];
 }
 
+const REFRESH_MS = 250;
+
+/** Refreshes for changed output at most every REFRESH_MS, the last change included. */
 function observe(root: Element, refresh: () => void) {
-  let frame = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let next = 0;
   const observer = new MutationObserver(() => {
-    frame ||= requestAnimationFrame(() => {
-      frame = 0;
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      next = performance.now() + REFRESH_MS;
       refresh();
-    });
+    }, next - performance.now());
   });
   observer.observe(root, { childList: true, subtree: true, characterData: true });
   return () => {
     observer.disconnect();
-    cancelAnimationFrame(frame);
+    clearTimeout(timer);
   };
 }
 

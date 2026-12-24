@@ -694,7 +694,13 @@ button.error {
   width: calc(100% - 2 * var(--gutter));
   flex: none;
 }
-.home button.error {
+.problem {
+  display: flex;
+  justify-content: center;
+  flex: none;
+  width: 100%;
+}
+.home :is(.problem, > button.error) {
   margin-top: auto;
 }
 .identity,

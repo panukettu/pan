@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent } from "react";
 
-import type { StartRequest } from "../src/client/client.ts";
+import type { PendingPrompt, StartRequest } from "../src/client/client.ts";
 import { parseAgent } from "../src/shared/modes.ts";
-import type { Workspace } from "./desk.ts";
+import { promptKey, type Workspace } from "./desk.ts";
 import type { Command } from "./keys.ts";
 
 type Handler = (id: Command, args?: string) => void;
@@ -46,11 +46,47 @@ const commands = new Map<string, Command>([
   ["usage", "view.usage"],
 ]);
 
-export function requestVisible() {
+function overlaps(a: DOMRect, b: DOMRect) {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+/** Allows a pixel for fractional scroll positions. */
+function contains(frame: DOMRect, rect: DOMRect) {
   return (
-    !document.querySelector(".tool-panel:popover-open") &&
-    Boolean(document.querySelector("main:not([inert]) .thread-prompts:not([hidden])"))
+    rect.left >= frame.left - 1 &&
+    rect.right <= frame.right + 1 &&
+    rect.top >= frame.top - 1 &&
+    rect.bottom <= frame.bottom + 1
   );
+}
+
+/** Names a request by its content's arrival too, since a provider may use an ID again. */
+export function requestKey(prompt: PendingPrompt) {
+  return `${promptKey(prompt)}:${prompt.at}`;
+}
+
+/** Whether all of a request is on screen and uncovered; one taller than its list never is. */
+function inView(request: Element) {
+  const rect = request.getBoundingClientRect();
+  const frames = [request.closest(".thread-prompts"), request.closest(".thread")]
+    .filter((frame) => frame !== null)
+    .map((frame) => frame.getBoundingClientRect());
+  const popovers = [...document.querySelectorAll(":popover-open")];
+  return (
+    [...frames, new DOMRect(0, 0, innerWidth, innerHeight)].every((f) => contains(f, rect)) &&
+    !popovers.some((popover) => overlaps(popover.getBoundingClientRect(), rect))
+  );
+}
+
+/** The `requestKey` of the first request as rendered, if the user can see it. */
+export function visibleRequest() {
+  const request = document.querySelector<HTMLElement>(
+    "main:not([inert]) .thread-prompts:not([hidden]) .prompt",
+  );
+  if (!request || document.querySelector("dialog[open]")) {
+    return "";
+  }
+  return inView(request) ? (request.dataset["request"] ?? "") : "";
 }
 
 function currentPrompt(desk: Workspace, name: string) {
@@ -59,7 +95,7 @@ function currentPrompt(desk: Workspace, name: string) {
     desk.report("no pending request");
     return false;
   }
-  if (!requestVisible()) {
+  if (visibleRequest() !== requestKey(prompt)) {
     desk.report("show the request before answering");
     return false;
   }

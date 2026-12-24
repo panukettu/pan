@@ -16,6 +16,7 @@ type Json = Record<string, any>;
 const CAPABILITIES = ["interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"];
 const LEGACY = env["FAKE_CLAUDE_LEGACY"] === "1";
 const DEFER_INIT = env["FAKE_CLAUDE_DEFER_INIT"] === "1";
+const MUTE_SETTINGS = env["FAKE_CLAUDE_MUTE_SETTINGS"] === "1";
 
 interface QueuedSteer {
   text: string;
@@ -466,6 +467,9 @@ function onControl(requestId: string, request: Json) {
     return onInterrupt(requestId, request);
   }
   if (request["subtype"] === "get_settings") {
+    if (MUTE_SETTINGS) {
+      return undefined;
+    }
     return settle(requestId, null, { applied: { model, effort } });
   }
   if (request["subtype"] === "set_permission_mode") {

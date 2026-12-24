@@ -6,6 +6,7 @@ import type {
   FolderEntry,
   PreviewRequest,
 } from "../src/client/client.ts";
+import { errorText } from "../src/shared/errors.ts";
 import { useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
 import { Branch, BranchHeading, type BranchTarget } from "./files-branch.tsx";
@@ -50,7 +51,7 @@ function useRead<T>(revision: number, load: () => Promise<T>) {
       } catch (error_) {
         if (active) {
           setData(undefined);
-          setError(error_ instanceof Error ? error_.message : String(error_));
+          setError(errorText(error_));
         }
       }
     };
@@ -477,9 +478,23 @@ function workingFolder(desk: Workspace) {
   return { cwd: session?.cwd ?? desk.snapshot().cwd, session: session?.id ?? "" };
 }
 
+/** Counts refreshes: asked for, and after each turn of the selected session. */
+function useRevision(desk: Workspace) {
+  const [revision, setRevision] = useState(0);
+  const running = desk.snapshot().detail?.session.state === "running";
+  const [wasRunning, setWasRunning] = useState(running);
+  if (running !== wasRunning) {
+    setWasRunning(running);
+    if (!running) {
+      setRevision(revision + 1);
+    }
+  }
+  return { revision, refresh: () => setRevision(revision + 1) };
+}
+
 export function Files({ desk }: Props) {
   const [open, setOpen] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const { revision, refresh } = useRevision(desk);
   const panel = useRef<HTMLElement>(null);
   const folder = workingFolder(desk);
   useAction((id) => {
@@ -492,11 +507,11 @@ export function Files({ desk }: Props) {
       ref={panel}
       className="tool-panel"
       id="files"
-      popover="auto"
+      popover="manual"
       aria-label="working folder"
       onToggle={(event) => setOpen(event.newState === "open")}
     >
-      <FileActions onRefresh={() => setRevision(revision + 1)} />
+      <FileActions onRefresh={refresh} />
       {open && folder.cwd && (
         <Browser
           key={`${folder.session}:${folder.cwd}`}

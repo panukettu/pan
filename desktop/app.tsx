@@ -173,14 +173,16 @@ function Problem({ desk }: Pick<ContentProps, "desk">) {
     return null;
   }
   return (
-    <button
-      className="error"
-      type="button"
-      onClick={offline ? () => void desk.connect() : desk.dismiss}
-    >
-      {offline ? `pan is offline · ${error || "retry"}` : error}
-      <Icon name={offline ? "refresh" : "close"} />
-    </button>
+    <div className="problem" role="alert">
+      <button
+        className="error"
+        type="button"
+        onClick={offline ? () => void desk.connect() : desk.dismiss}
+      >
+        {offline ? `pan is offline · ${error || "retry"}` : error}
+        <Icon name={offline ? "refresh" : "close"} />
+      </button>
+    </div>
   );
 }
 
@@ -258,12 +260,16 @@ function useRefresh(desk: Workspace, refreshMs: number) {
       return undefined;
     }
     const timer = setInterval(() => {
-      if (!document.hidden && desk.snapshot().connection === "connected") {
-        void desk.refresh();
+      if (!document.hidden) {
+        void (desk.snapshot().connection === "offline" ? desk.retry() : desk.refresh());
       }
     }, refreshMs);
     return () => clearInterval(timer);
   }, [desk, refreshMs]);
+  useEffect(() => {
+    globalThis.addEventListener("focus", desk.retry);
+    return () => globalThis.removeEventListener("focus", desk.retry);
+  }, [desk]);
 }
 
 function useWaitingRequests(desk: Workspace, waiting: AppProps["waiting"]) {

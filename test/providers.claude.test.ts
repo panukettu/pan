@@ -1,5 +1,5 @@
-import { expect, jest, spyOn, test } from "bun:test";
-import { copyFileSync, mkdirSync, renameSync, symlinkSync, utimesSync } from "node:fs";
+import { expect, jest, test } from "bun:test";
+import { copyFileSync, mkdirSync, renameSync, rmSync, symlinkSync, utimesSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -173,6 +173,43 @@ test("claude listing skips dot-dirs and symlinked dirs, and refreshes sub-agent 
   expect(second.map((s) => [s.nativeId, s.title])).toEqual([["agent-a1", "Renamed title"]]);
 });
 
+test("transcripts and sub-agents added after a claude listing appear in the next one, removed folders go", async () => {
+  const dir = tempHome();
+  const project = path.join(dir, "projects", "app");
+  const subagents = path.join(project, "s1", "subagents");
+  mkdirSync(path.join(project, "s1"), { recursive: true });
+  copyFileSync(fixture, path.join(project, "s1.jsonl"));
+  const listed = async () => (await listClaude([dir])).map((s) => s.nativeId).toSorted();
+  expect(await listed()).toEqual(["s1"]);
+
+  copyFileSync(fixture, path.join(project, "s2.jsonl"));
+  expect(await listed()).toEqual(["s1", "s2"]);
+
+  mkdirSync(subagents);
+  await Bun.write(path.join(subagents, "agent-a1.jsonl"), SUB_AGENT.join("\n"));
+  expect(await listed()).toEqual(["agent-a1", "s1", "s2"]);
+
+  await Bun.write(path.join(subagents, "agent-a2.jsonl"), SUB_AGENT.join("\n"));
+  expect(await listed()).toEqual(["agent-a1", "agent-a2", "s1", "s2"]);
+
+  rmSync(project, { recursive: true });
+  expect(await listed()).toEqual([]);
+});
+
+test("a transcript added to a folder whose mtime is then restored still lists", async () => {
+  const dir = tempHome();
+  const project = path.join(dir, "projects", "app");
+  const mtime = new Date("2026-12-01T10:00:00Z");
+  mkdirSync(project, { recursive: true });
+  copyFileSync(fixture, path.join(project, "s1.jsonl"));
+  utimesSync(project, mtime, mtime);
+  expect(await listClaude([dir])).toHaveLength(1);
+
+  copyFileSync(fixture, path.join(project, "s2.jsonl"));
+  utimesSync(project, mtime, mtime);
+  expect(await listClaude([dir])).toHaveLength(2);
+});
+
 test("claude usage reset times are read in the zone they name, not the machine's", () => {
   const now = new Date("2026-12-06T10:00:00Z");
   expect(parseReset("3pm (Asia/Tokyo)", now)).toBe(Date.parse("2026-12-07T06:00:00Z"));
@@ -217,7 +254,7 @@ test("readClaudeHistory streams past progress lines and clips tool outputs clean
   expect(tool?.kind === "tool" && tool.output.length).toBe(4000);
 });
 
-test("findSessionFile reuses cached paths from listClaude, isolates config dirs, falls back on ENOENT, and clears on remove", async () => {
+test("findSessionFile keeps config dirs apart, follows a moved transcript and forgets a removed one", async () => {
   const dirA = tempHome();
   const dirB = tempHome();
   const fileA = path.join(dirA, "projects", "app", "s-cache.jsonl");
@@ -230,28 +267,14 @@ test("findSessionFile reuses cached paths from listClaude, isolates config dirs,
   copyFileSync(fixture, fileB);
 
   await listClaude([dirA]);
-  const scan = spyOn(Bun.Glob.prototype, "scan");
-  try {
-    // Cache hit skips Bun.Glob scan completely.
-    expect(await findSessionFile([dirA], "s-cache")).toBe(fileA);
-    expect(scan).toHaveBeenCalledTimes(0);
+  expect(await findSessionFile([dirA], "s-cache")).toBe(fileA);
+  expect(await findSessionFile([dirB], "s-cache")).toBe(fileB);
 
-    // Different config dir never gets dirA's cached path.
-    expect(await findSessionFile([dirB], "s-cache")).toBe(fileB);
-    expect(scan).toHaveBeenCalled();
+  renameSync(fileA, movedA);
+  expect(await findSessionFile([dirA], "s-cache")).toBe(movedA);
 
-    // Moving fileA invalidates stale cached path and falls back to Bun.Glob.
-    scan.mockClear();
-    renameSync(fileA, movedA);
-    expect(await findSessionFile([dirA], "s-cache")).toBe(movedA);
-    expect(scan).toHaveBeenCalled();
-
-    // Removing the session clears its cache entry.
-    await removeClaudeSession([dirA], "s-cache");
-    expect(await findSessionFile([dirA], "s-cache")).toBeNull();
-  } finally {
-    scan.mockRestore();
-  }
+  await removeClaudeSession([dirA], "s-cache");
+  expect(await findSessionFile([dirA], "s-cache")).toBeNull();
 });
 
 test("claude appends system instructions without an MCP bridge", async () => {
@@ -288,6 +311,41 @@ test("a timed-out permission change ends Claude before another turn can run", as
     await expect(changing).rejects.toThrow("control request timed out");
     await until(() => recorder.events.some((e) => e.type === "exit"), 1000);
     await expect(session.send({ text: "SETTINGS" })).rejects.toThrow("claude exited");
+  } finally {
+    jest.useRealTimers();
+    await session.close();
+    cli.remove();
+  }
+});
+
+test("an unanswered settings read leaves the Claude session running", async () => {
+  const cli = fakeCli("claude");
+  const recorder = new Recorder();
+  const profile = {
+    id: "claude",
+    provider: "claude" as const,
+    env: { FAKE_CLAUDE_MUTE_SETTINGS: "1" },
+  };
+  let ended = () => {};
+  const session = new ClaudeSession(openOptions(profile), (event) => {
+    recorder.sink(event);
+    if (event.type === "turn" && event.phase === "ended") {
+      ended();
+    }
+  });
+  try {
+    await until(() => recorder.events.some((e) => e.type === "models"));
+    jest.useFakeTimers();
+    const turn = new Promise<void>((resolve) => {
+      ended = resolve;
+    });
+    await session.send({ text: "first" });
+    await turn;
+    jest.advanceTimersByTime(30_001);
+    jest.useRealTimers();
+    await session.send({ text: "second" });
+    await recorder.reply(2);
+    expect(recorder.events.some((e) => e.type === "exit")).toBe(false);
   } finally {
     jest.useRealTimers();
     await session.close();

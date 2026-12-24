@@ -282,6 +282,11 @@ describe("the host alias", () => {
   });
 });
 
+/** Whether `text` shows below the session list, whose rows hold each session's last message. */
+function inTranscript(frame: string, text: string) {
+  return frame.split("\n").some((line) => !line.startsWith("│") && line.includes(text));
+}
+
 describe("connection gating", () => {
   test("reconnecting and disconnected block sends and host actions, keep the draft and let local commands run", async () => {
     const r = await rig(120);
@@ -389,7 +394,7 @@ describe("connection gating", () => {
     });
     r.remote.emit({ type: "connection", state: "open", resync: true });
     await r.until(
-      (f) => f.includes("syncing…") && !f.includes("cached answer"),
+      (f) => f.includes("syncing…") && !inTranscript(f, "cached answer"),
       "pending transcript",
     );
     r.remote.overrides.delete("detail");
@@ -397,7 +402,7 @@ describe("connection gating", () => {
     r.remote.emit({ type: "connection", state: "open", resync: false });
     const frame = await r.until((f) => f.includes("reconnected"), "the second reload");
     held.open();
-    expect(frame).toContain("cached answer");
+    expect(inTranscript(frame, "cached answer")).toBe(true);
     expect(await r.frame()).not.toContain("Delivery unknown");
   });
 
@@ -408,7 +413,7 @@ describe("connection gating", () => {
     });
     r.remote.emit({ type: "connection", state: "open", resync: true });
     const frame = await r.until(
-      (f) => !f.includes("syncing…") && !f.includes("cached answer"),
+      (f) => !f.includes("syncing…") && !inTranscript(f, "cached answer"),
       "reload failure",
     );
     expect(frame).toContain("Not sent — connection closed");

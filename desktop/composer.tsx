@@ -10,7 +10,7 @@ import {
 import { useAction } from "./actions.ts";
 import { useStore } from "./composer-draft.ts";
 import { Attachments, Glyph, HistorySearch, Review, Suggestions } from "./composer-extras.tsx";
-import { FollowupTray } from "./composer-followups.tsx";
+import { FollowupTray, KeptDrafts } from "./composer-followups.tsx";
 import { useGit } from "./composer-git.ts";
 import { Location } from "./composer-location.tsx";
 import {
@@ -231,7 +231,6 @@ function Input({ c }: { c: Composer }) {
         aria-controls={rows.length ? SUGGESTIONS_ID : undefined}
         spellCheck={!isCommand(entry.text)}
         value={entry.text}
-        readOnly={c.desk.sending()}
         onScroll={(event) => {
           if (mirror.current) {
             mirror.current.scrollTop = event.currentTarget.scrollTop;
@@ -417,6 +416,7 @@ function Tray({ c }: { c: Composer }) {
         />
       )}
       <FollowupTray c={c} />
+      <KeptDrafts c={c} />
       <TrayLine c={c} />
     </div>
   );

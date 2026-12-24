@@ -6,6 +6,7 @@ import type {
   Handle,
   Input,
   Item,
+  NoticeItem,
   PanEvent,
   PendingPrompt,
   PromptOutcome,
@@ -15,7 +16,7 @@ import type {
   SessionState,
 } from "../types.ts";
 import type { AppBinding } from "./app-mcp.ts";
-import { FollowupQueue } from "./followups.ts";
+import { FollowupQueue, unsentNotice } from "./followups.ts";
 import { lastReply as replyFromItems, latestMessage, liveStatus } from "./items.ts";
 
 const TITLE_CHARS = 80;
@@ -55,6 +56,8 @@ export class LiveSession {
     changed: (followups) => this.publish({ type: "followups", sessionId: this.info.id, followups }),
   });
   readonly token = crypto.randomUUID();
+  /** Queued messages lost with the process; the provider's saved history won't have them. */
+  unsent: NoticeItem | null = null;
   /** Whether the parent session gets the result of the work in progress. */
   owesParent = false;
   private readonly items: Item[] = [];
@@ -369,7 +372,7 @@ export class LiveSession {
     if (!this.info.attached) {
       return;
     }
-    this.followups.close();
+    this.reportUnsent();
     this.dropHandle();
     const reason = error ?? "session process exited";
     this.turnError = error ?? this.turnError;
@@ -380,6 +383,15 @@ export class LiveSession {
     this.dropPrompts();
     this.info = { ...this.info, attached: false };
     this.setState(error ? "error" : "closed");
+  }
+
+  /** A deliberate release closed the queue already, so it reports nothing. */
+  private reportUnsent() {
+    const messages = this.followups.close();
+    if (messages.length) {
+      this.unsent = unsentNotice(messages);
+      this.onItem(this.unsent);
+    }
   }
 
   /** An idle process that exits has nothing left to report. */

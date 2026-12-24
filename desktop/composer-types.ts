@@ -3,6 +3,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import type {
   GitInfo,
   PermissionMode,
+  QueuedMessage,
   SessionCommand,
   SessionModel,
   StartAgent,
@@ -69,9 +70,38 @@ export interface Highlight {
   index: number;
 }
 
-/** What lives across sessions: drafts, history, launch choices. */
-export interface Store {
+export interface LaunchTarget {
+  cwd: string;
+  agents: StartAgent[] | null;
+}
+
+/** A draft outside its composer; `key` is the session it belongs to, empty for a new one. */
+export interface Held {
+  key: string;
+  draft: SavedDraft;
+  /** what a new session would be launched with when this was sent */
+  target?: LaunchTarget;
+}
+
+/** The unsaved text of a queued message; `id` is its session. */
+export interface QueueEdit {
+  id: string;
+  message: QueuedMessage;
+  text: string;
+  saving: boolean;
+}
+
+export interface Drafts {
   drafts: Record<string, SavedDraft>;
+  sending: Held[];
+  /** given back while their composer held newer text */
+  kept: Held[];
+  edits: QueueEdit[];
+}
+
+/** What lives across sessions: drafts, history, launch choices. */
+export interface Store extends Drafts {
+  update: (change: (all: Drafts) => Drafts) => void;
   edit: (key: string, change: (entry: SavedDraft) => SavedDraft) => void;
   lines: string[];
   remember: (text: string) => void;

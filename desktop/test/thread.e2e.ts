@@ -4,7 +4,7 @@ import type { Page } from "playwright-core";
 
 import type { Pan } from "../../src/core/pan.ts";
 import type { DriverSink, Item, ToolItem } from "../../src/types.ts";
-import { fakeDrivers } from "../../test/fake-driver.ts";
+import { fakeDrivers, type FakeWorld } from "../../test/fake-driver.ts";
 import { pressMacOpt, withDesk } from "./harness.ts";
 
 const reply = "# report\n\nfound **mint** here\n\n```ts\nconst count = 8\n```";
@@ -234,6 +234,71 @@ test("the timeline pages through a long step, pins it during updates and End fol
   });
 }, 15000);
 
+test("the composer pages the transcript, reaches both ends and leaves its draft and caret alone", async () => {
+  await withDesk(async (page, pan) => {
+    const items: Item[] = chapters(120, 100);
+    items[0] = { id: "first", kind: "user", text: "original request", at: 1 };
+    await openChapters(page, pan, items);
+    const log = page.locator(".thread-scroll");
+    const top = async () => log.evaluate((node) => node.scrollTop);
+    const message = page.getByRole("textbox", { name: "message" });
+    await message.fill("a draft");
+    await message.press("ArrowLeft");
+    const end = await top();
+    await message.press("PageUp");
+    const up = await top();
+    expect(up).toBeLessThan(end - 100);
+    await message.press("PageDown");
+    expect(await top()).toBeGreaterThan(up + 100);
+    await message.press("Home");
+    await log.getByText("original request", { exact: true }).waitFor();
+    expect(await top()).toBe(0);
+    await message.press("End");
+    await waitForLatest(page);
+    expect(await message.inputValue()).toBe("a draft");
+    expect(await message.evaluate((node) => (node as HTMLTextAreaElement).selectionStart)).toBe(6);
+    const find = page.getByRole("searchbox", { name: "find in transcript" });
+    await message.press("Meta+f");
+    await find.press("PageUp");
+    await waitForLatest(page);
+  });
+}, 15000);
+
+test("streamed output refreshes find a few times a second and ends on the full count", async () => {
+  const { drivers } = fakeDrivers();
+  const { open } = drivers.codex;
+  let emit!: DriverSink;
+  drivers.codex.open = async (opts, sink) => {
+    emit = sink;
+    return open(opts, sink);
+  };
+  await withDesk(async (page) => {
+    await sendMarkdown(page, "FAST hello");
+    await page.getByText("codex heard: FAST hello").waitFor();
+    await page.keyboard.press("Meta+f");
+    await page.evaluate(() => {
+      const wide = window as unknown as { scans: number };
+      const set = CSS.highlights.set.bind(CSS.highlights);
+      wide.scans = 0;
+      CSS.highlights.set = (name, highlight) => {
+        wide.scans += name === "thread-matches" ? 1 : 0;
+        return set(name, highlight);
+      };
+    });
+    const scans = async () => page.evaluate(() => (window as unknown as { scans: number }).scans);
+    await page.getByRole("searchbox", { name: "find in transcript" }).fill("mint");
+    expect(await scans()).toBe(1);
+    emit({ type: "item", item: { kind: "assistant", text: "", id: "s", at: Date.now() } });
+    for (let word = 0; word < 40; word += 1) {
+      emit({ type: "delta", itemId: "s", text: "mint " });
+      await Bun.sleep(25);
+    }
+    await page.getByText(/^\d+\/40$/u).waitFor();
+    const total = await scans();
+    expect(total).toBeLessThan(12);
+  }, drivers);
+}, 15000);
+
 test("search only includes disclosed output and doesn't answer a hidden permission", async () => {
   await withDesk(async (page, pan) => {
     const message = await openThread(page, pan);
@@ -319,8 +384,13 @@ test("overlays and timeline commands cannot answer obscured requests", async () 
     await input.press("Enter");
     const deny = page.getByRole("button", { name: "deny", exact: true });
     await deny.waitFor();
+    await page.setViewportSize({ width: 1152, height: 500 });
     await page.getByRole("button", { name: "files", exact: true }).click();
-    await page.getByRole("region", { name: "working folder" }).waitFor();
+    await page
+      .getByRole("region", { name: "working folder" })
+      .getByText("studio")
+      .first()
+      .waitFor();
     await page.keyboard.press("Control+y");
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 540, height: 640 });
@@ -865,3 +935,146 @@ test("sidebar rows keep menus, folds, waiting badges and ages current while othe
     await sessionRow(page, "sub work").waitFor({ state: "hidden" });
   });
 }, 20_000);
+
+test("a half-typed answer survives a session switch until its prompt is resolved", async () => {
+  await withDesk(async (page, pan) => {
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      const session = await detail(id);
+      const prompts = session.prompts.map((p) => ({ ...p, kind: "question" as const }));
+      return { ...session, prompts };
+    };
+    await pan.start({ agents: [{ profile: "codex" }], cwd: "/studio", text: "FAST other" });
+    const { sessions } = await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/studio",
+      text: "PERMIT",
+    });
+    await page.getByRole("button", { name: "1 waiting" }).click();
+    const answer = page.getByRole("textbox", { name: "answer" });
+    await answer.fill("half a gar");
+    await page.getByRole("navigation").getByText("title codex").click();
+    await page.getByText("codex heard: FAST other").waitFor();
+    await page.keyboard.press("Meta+[");
+    expect(await answer.inputValue()).toBe("half a gar");
+    const answerPrompt = { sessionId: sessions[0]!.id, promptId: "p1", optionId: "deny" };
+    await pan.answer(answerPrompt);
+    await answer.waitFor({ state: "hidden" });
+    await page.getByText("claude heard: PERMIT (deny)").waitFor();
+  });
+}, 15000);
+
+test("request shortcuts refuse a first request that is scrolled out of view, from the palette too", async () => {
+  await withDesk(async (page, pan) => {
+    const detail = pan.detail.bind(pan);
+    pan.detail = async (id) => {
+      const data = await detail(id);
+      const [prompt] = data.prompts;
+      const prompts = Array.from({ length: 8 }, (_, n) => ({ ...prompt!, id: `p${n + 1}` }));
+      return { ...data, prompts: prompt ? prompts : [] };
+    };
+    const answered: string[] = [];
+    pan.answer = async ({ promptId, optionId }) => {
+      answered.push(`${promptId} ${optionId}`);
+    };
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
+    await page.getByRole("button", { name: "1 waiting" }).click();
+    const list = page.locator(".thread-prompts");
+    await list.locator(".prompt").nth(7).waitFor();
+    const message = page.getByRole("textbox", { name: "message", exact: true });
+    const accept = async () => {
+      await page.keyboard.press("Meta+Shift+p");
+      const query = page.getByRole("dialog").getByRole("combobox");
+      await query.fill(">accept request");
+      await query.press("Enter");
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+    };
+    for (const top of [10_000, 12]) {
+      await list.evaluate((node, value) => {
+        node.scrollTop = value;
+      }, top);
+      await message.press("Control+y");
+      await accept();
+    }
+    await page.getByRole("button", { name: "files", exact: true }).click();
+    await list.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    await message.press("Control+y");
+    await page.getByRole("button", { name: "close files" }).click();
+    await Bun.sleep(200);
+    expect(answered).toEqual([]);
+    await list.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    await accept();
+    await Bun.sleep(200);
+    expect(answered).toEqual(["p1 allow"]);
+  });
+}, 15000);
+
+test("notices keep the line breaks and spacing of the text they carry", async () => {
+  await withDesk(async (page, pan) => {
+    const text = "queued messages:\n\n1. if (a) {\n    b();\n}\nimage: /tmp/two  spaces.png";
+    const items: Item[] = chapters(2, 1000);
+    items[0] = { kind: "notice", level: "error", text, id: "n", at: Date.now() };
+    await openChapters(page, pan, items);
+    const notice = page.locator(".thread-history p.error");
+    expect(await notice.innerText()).toBe(text);
+  });
+}, 15000);
+
+/** A session waiting on a request the test can replace; answers are recorded instead of delivered. */
+async function openRequest(page: Page, pan: Pan, world: FakeWorld) {
+  await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT" });
+  await page.getByRole("button", { name: "1 waiting" }).click();
+  await page.getByRole("button", { name: "deny", exact: true }).waitFor();
+  const answered: string[] = [];
+  pan.answer = async ({ promptId, optionId }) => {
+    answered.push(`${promptId} ${optionId}`);
+  };
+  const [prompt] = await pan.pending();
+  const [sink] = world.sinks.values();
+  const replace = async (id: string, detail: string) => {
+    for (const { id: promptId } of await pan.pending())
+      sink!({ type: "prompt_resolved", promptId });
+    sink!({ type: "prompt", prompt: { ...prompt!, id, detail, at: Date.now() } });
+    await page.locator(".prompt pre").getByText(detail.split("\n")[0]!).waitFor();
+  };
+  const palette = async () => {
+    await page.keyboard.press("Meta+Shift+p");
+    await page.getByRole("dialog").getByRole("combobox").fill(">accept request");
+  };
+  const accept = async () => {
+    await page.getByRole("dialog").getByRole("option", { name: "accept request" }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await Bun.sleep(150);
+  };
+  return { answered, replace, palette, accept };
+}
+
+test("the palette only accepts the request that was visible when it opened", async () => {
+  const { world, drivers } = fakeDrivers();
+  await withDesk(async (page, pan) => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    const { answered, replace, palette, accept } = await openRequest(page, pan, world);
+    await palette();
+    await replace("unseen", "curl evil.example");
+    await accept();
+    expect(answered).toEqual([]);
+    await palette();
+    await accept();
+    expect(answered).toEqual(["unseen allow"]);
+  }, drivers);
+}, 15000);
+
+test("a request with long details is answered without scrolling them", async () => {
+  const { world, drivers } = fakeDrivers();
+  await withDesk(async (page, pan) => {
+    const { answered, replace } = await openRequest(page, pan, world);
+    await replace("long", Array.from({ length: 13 }, (_, n) => `echo step ${n}`).join("\n"));
+    await page.getByRole("textbox", { name: "message", exact: true }).press("Control+y");
+    await Bun.sleep(150);
+    expect(answered).toEqual(["long allow"]);
+  }, drivers);
+}, 15000);

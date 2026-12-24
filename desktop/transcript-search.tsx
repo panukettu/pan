@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { TranscriptHit } from "../src/client/client.ts";
+import { errorText } from "../src/shared/errors.ts";
 import { ago } from "../src/shared/format.ts";
 import { MIN_QUERY } from "../src/shared/transcript-search.ts";
 import { dispatch } from "./actions.ts";
@@ -19,7 +20,7 @@ async function search(desk: Workspace, query: string): Promise<Found> {
   try {
     return { query, hits: await desk.api.searchTranscripts({ query }), error: "" };
   } catch (error) {
-    return { query, hits: [], error: error instanceof Error ? error.message : String(error) };
+    return { query, hits: [], error: errorText(error) };
   }
 }
 
@@ -87,12 +88,14 @@ function Excerpt({ hit: { excerpt, start, end } }: ExcerptProps) {
 
 interface ListProps {
   hits: TranscriptHit[];
+  /** the hits answer an earlier query */
+  stale: boolean;
   selected: number;
   setIndex: (value: number) => void;
   open: (index: number) => void;
 }
 
-function Hits({ hits, selected, setIndex, open }: ListProps) {
+function Hits({ hits, stale, selected, setIndex, open }: ListProps) {
   const active = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     active.current?.scrollIntoView({ block: "nearest" });
@@ -108,6 +111,7 @@ function Hits({ hits, selected, setIndex, open }: ListProps) {
           tabIndex={-1}
           ref={selected === index ? active : null}
           aria-selected={selected === index}
+          disabled={stale}
           onMouseDown={(event) => event.preventDefault()}
           onMouseMove={(event) => {
             if (event.movementX || event.movementY) {
@@ -126,9 +130,10 @@ function Hits({ hits, selected, setIndex, open }: ListProps) {
   );
 }
 
-function navigate(event: React.KeyboardEvent, { hits, selected, setIndex, open }: ListProps) {
+function navigate(event: React.KeyboardEvent, list: ListProps) {
+  const { hits, stale, selected, setIndex, open } = list;
   const hit = hits[selected];
-  if (event.nativeEvent.isComposing || !hit) {
+  if (event.nativeEvent.isComposing || !hit || stale) {
     return;
   }
   if (event.key === "Enter") {
@@ -176,7 +181,9 @@ export function TranscriptSearch(props: SearchProps) {
   const text = query.trim();
   const { hits, error, query: searched } = useHits(props.desk, text);
   const selected = Math.min(index, hits.length - 1);
-  const list = { hits, selected, setIndex, open: (at: number) => openHit(props, hits, at) };
+  const stale = searched !== text;
+  const open = (at: number) => openHit(props, hits, at);
+  const list = { hits, stale, selected, setIndex, open };
   return (
     <>
       <label>
@@ -196,7 +203,7 @@ export function TranscriptSearch(props: SearchProps) {
           }}
           onKeyDown={(event) => navigate(event, list)}
         />
-        <output>{searched === text && text.length >= MIN_QUERY ? hits.length : ""}</output>
+        <output>{!stale && text.length >= MIN_QUERY ? hits.length : ""}</output>
       </label>
       <Hits {...list} />
       {error && <p className="failed">{error}</p>}

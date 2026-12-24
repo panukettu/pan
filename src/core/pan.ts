@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import nodePath from "node:path";
@@ -55,6 +56,7 @@ import type {
   McpServersPatch,
   NativeListMode,
   NativeSession,
+  NoticeItem,
   OpenOptions,
   OrchestrateRequest,
   OrchestratorPolicy,
@@ -102,6 +104,7 @@ import {
   withHostSettings,
 } from "./config.ts";
 import { fileChanges, listFiles, listFolder, previewFile } from "./files.ts";
+import { withNotices } from "./followups.ts";
 import { gitStatus } from "./git.ts";
 import {
   type AgyImageTarget,
@@ -155,13 +158,17 @@ import { type Seen, type SessionMeta, Store } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
 import { createWebService, WEB_RELAY_SERVERS, type WebService } from "./web.ts";
 import {
+  type Checkout,
   createWorktree,
+  discardWorktree,
   fetchBase,
+  previewPrune,
   pruneWorktrees,
   removeCleanWorktree,
-  removeWorktree,
   type KeepHead,
   restoreWorktree,
+  rollbackCheckouts,
+  setUpCheckouts,
   worktreeNotices,
   type WorktreeSpec,
 } from "./worktree.ts";
@@ -424,47 +431,37 @@ function inputOf({ text, images }: Input): Input {
   return { text, ...(images ? { images } : {}) };
 }
 
+type WorktreeSource = Pick<WorktreeSpec, "cwd" | "permissions">;
+
 /** A `WorktreeSpec` for every profile of one `start`: each new branch joins `reserved`. */
 interface WorktreeBatch extends Omit<WorktreeSpec, "label" | "reserved"> {
   reserved: Set<string>;
 }
 
-/** Fresh branches no session recorded: nothing to keep a review of. */
-const keepNothing: KeepHead = () => undefined;
-
-async function removeAll(trees: Worktree[]) {
-  for (const tree of trees) {
-    try {
-      await removeWorktree(tree, keepNothing);
-    } catch (error) {
-      process.stderr.write(`pan: worktree ${tree.path} left behind: ${errorText(error)}\n`);
-    }
-  }
-}
-
 async function addWorktree(batch: WorktreeBatch, profile: Profile) {
-  const tree = await createWorktree({ ...batch, label: profile.id });
-  if (tree) {
-    batch.reserved.add(tree.branch);
+  const added = await createWorktree({ ...batch, label: profile.id });
+  if (added) {
+    batch.reserved.add(added.tree.branch);
   }
-  return tree;
+  return added;
 }
 
 /** One worktree per profile, in order; when one fails, those made before it go too. */
 async function createWorktrees(batch: WorktreeBatch, profiles: Profile[]) {
-  const trees: (Worktree | null)[] = [];
+  const added: (Checkout | null)[] = [];
   try {
     for (const profile of profiles) {
-      trees.push(await addWorktree(batch, profile));
+      added.push(await addWorktree(batch, profile));
     }
   } catch (error) {
-    await removeAll(trees.filter((t) => t !== null));
-    if (trees.length && error instanceof BootstrapRequiredError) {
-      throw new Error(error.message, { cause: error });
-    }
-    throw error;
+    const unapproved = added.length > 0 && error instanceof BootstrapRequiredError;
+    const cause = unapproved ? new Error(error.message, { cause: error }) : error;
+    await rollbackCheckouts(
+      added.filter((checkout) => checkout !== null),
+      cause,
+    );
   }
-  return trees;
+  return added;
 }
 
 /** A failed close still ends pan's hold on the session; the failure becomes its exit error. */
@@ -754,14 +751,63 @@ async function emitWorktreeNotices(live: LiveSession, tree: Worktree) {
   }
 }
 
-function isInsideDir(dir: string, candidate: string) {
-  const root = nodePath.resolve(dir);
-  const target = nodePath.resolve(candidate);
+/** The folder `path` leads to now; a missing one stays as given for the caller's own error. */
+function realFolder(path: string) {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/** The path without symlinks, as far as it still exists. */
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return nodePath.join(canonicalPath(nodePath.dirname(path)), nodePath.basename(path));
+  }
+}
+
+/** Both paths canonical. */
+function isInsideDir(root: string, target: string) {
   const prefix = root.endsWith(nodePath.sep) ? root : `${root}${nodePath.sep}`;
   return target === root || target.startsWith(prefix);
 }
 
+/** One restore of a worktree path, shared by every session opening in it until the last is adopted. */
+interface Restore {
+  users: number;
+  tree: Promise<Worktree>;
+}
+
+interface NativeLoad {
+  at: number;
+  mode: NativeListMode;
+  pending: boolean;
+  list: Promise<NativeSession[]>;
+}
+
+/** A listing with fallback also answers a store-only request, never the reverse. */
+function canReuse(load: NativeLoad, mode: NativeListMode) {
+  const fresh = load.pending || Date.now() - load.at <= LIST_TTL_MS;
+  return fresh && (load.mode === mode || load.mode === "withFallback");
+}
+
+/** A folder that sessions are being opened from: a nested worktree's setup and rollback run Git in it. */
+interface OpeningSource {
+  cwd: string;
+}
+
+interface StartPlan {
+  groupId: string | null;
+  worktreeMode: WorktreeMode;
+  /** the real folder behind the request's `cwd` */
+  source: string;
+}
+
 interface ActiveShell {
+  cwd: string;
   cancel: () => void;
   done: Promise<unknown>;
 }
@@ -789,26 +835,29 @@ export class Pan implements PanClient {
   private worktreeLock: Promise<void> = Promise.resolve();
   /** last snapshot captured before a live session detached, for `wait` */
   private readonly exited = new Map<string, WaitEntry>();
+  /** per session id: the queued messages lost each time its process died */
+  private readonly unsent = new Map<string, NoticeItem[]>();
   /** per source session id: the consults its running turn waits on (`withTurn`) */
   private readonly turnConsults = new Map<string, Set<AbortController>>();
   /** per calling session id: in-flight `wait_sessions` calls (woken by `send`, suppress push dupes) */
   private readonly activeWaits = new Map<string, Set<ActiveWait>>();
   private readonly reviews = new BootstrapReviews();
-  private readonly restoring = new Set<string>();
+  /** by worktree path */
+  private readonly restoring = new Map<string, Restore>();
   private readonly notifier: WorkerNotifier;
   private readonly listeners = new Set<Listener>();
   private readonly shells = new Map<string, ActiveShell>();
+  private readonly sources = new Set<OpeningSource>();
   private readonly board: UsageBoard;
   private readonly modelCatalog: ModelCatalog;
-  private readonly providerShutdown = new AbortController();
+  private readonly shutdown = new AbortController();
   private readonly updatingProviders = new Map<ProviderId, Promise<ProviderStatus>>();
   private readonly awake: Amphetamine;
   private readonly bridge: ((token: string) => McpBridge) | null;
   private readonly classifier: Classifier | null;
   private readonly web: WebService;
   private readonly relays: McpRelayService;
-  private listCache: { at: number; list: Promise<SessionInfo[]> } | null = null;
-  private readonly providerLoads = new Map<ProviderId, Promise<SessionInfo[]>>();
+  private readonly nativeLoads = new Map<ProviderId, NativeLoad>();
   private disposed = false;
 
   constructor(options: PanOptions) {
@@ -856,7 +905,10 @@ export class Pan implements PanClient {
   async sessions(query: SessionQuery = {}) {
     const all = await this.allSessionInfos(query.provider);
     const limit = query.limit ?? DEFAULT_LIMIT;
-    return all.filter((s) => matches(s, query)).filter((s, i) => i < limit || s.id === query.keep);
+    return all
+      .filter((s) => matches(s, query))
+      .filter((s) => query.archived === undefined || s.archived === query.archived)
+      .filter((s, i) => i < limit || s.id === query.keep);
   }
 
   async searchTranscripts(query: TranscriptQuery) {
@@ -896,7 +948,8 @@ export class Pan implements PanClient {
       session.cwd,
       profile,
     );
-    return session.orchestrator ? stripOrchestratorItem(raw) : raw;
+    const items = session.orchestrator ? stripOrchestratorItem(raw) : raw;
+    return withNotices(items, this.unsent.get(`${session.provider}:${session.nativeId}`) ?? []);
   }
 
   private liveDetail(live: LiveSession, owner?: AbortSignal): SessionDetail {
@@ -967,13 +1020,14 @@ export class Pan implements PanClient {
     const worktreeMode =
       req.worktree ?? (req.readOnly ? "none" : (slots?.worktree ?? this.config.worktree));
     const group = profiles.length > 1 ? newGroup(req) : null;
-    const { lives, errors } = await this.openAll(
-      req,
-      profiles,
-      group?.id ?? null,
-      worktreeMode,
-      slots,
-      onOpening,
+    const { lives, errors } = await this.withSource(req.cwd, async (source) =>
+      this.openAll(
+        req,
+        profiles,
+        { groupId: group?.id ?? null, worktreeMode, source },
+        slots,
+        onOpening,
+      ),
     );
     return this.finishStart(req, group, lives, errors);
   }
@@ -1124,9 +1178,8 @@ export class Pan implements PanClient {
     if (live) {
       live.rename(name || null);
     } else {
-      this.emit({ type: "session", session: { ...(await this.findInfo(id)), name: name || null } });
+      this.emit({ type: "session", session: await this.findInfo(id) });
     }
-    this.invalidateListCache();
   }
 
   /** Archive or unarchive sessions and all of their descendants. */
@@ -1357,16 +1410,23 @@ export class Pan implements PanClient {
     const tree = this.store.worktree(live.info.id);
     const clean = forceClean || this.config.worktreeCleanup === "delete" || rootId !== null;
     if (tree && clean && !this.inUse(tree)) {
-      await this.withWorktreeLock(async () => removeCleanWorktree(tree, this.keepHead));
+      await this.withWorktreeLock(async () =>
+        removeCleanWorktree(tree, (used) => this.inUse(used), this.keepHead),
+      );
     }
   }
 
-  /** A live or restoring session (a handoff's, say) still works in the worktree. */
+  /** A live, opening or restoring session (a handoff's, say) or a shell command still needs the worktree. */
   private inUse(tree: Worktree) {
+    const root = canonicalPath(tree.path);
+    const folders = [
+      ...[...this.live.values()].map((live) => canonicalPath(live.info.cwd)),
+      ...[...this.shells.values(), ...this.sources].map((user) => user.cwd),
+    ];
     return (
       this.restoring.has(tree.path) ||
       incompleteCheckout(this.config.home, tree.path) ||
-      [...this.live.values()].some((l) => isInsideDir(tree.path, l.info.cwd))
+      folders.some((cwd) => isInsideDir(root, cwd))
     );
   }
 
@@ -1375,7 +1435,7 @@ export class Pan implements PanClient {
     const source = await this.contextOf(req.from, this.config.handoffChars);
     const target = this.profile(req.to);
     if (source.session.orchestrator) {
-      return this.handoffOrchestrator(source, target, req);
+      return this.trackOpen(this.handoffOrchestrator(source, target, req));
     }
     const live = await this.openHandoffReserved(source, target, req.permissions);
     return this.startHandoffSession(live, source, target, req.instruction);
@@ -1535,7 +1595,7 @@ export class Pan implements PanClient {
       const oldParent = old.info.parentId ?? plan.oldRootId;
       const parentId =
         oldParent === plan.oldRootId ? plan.newRootId : (replaced.get(oldParent) ?? oldParent);
-      const next = await this.withRestored(old.info.id, async (tree) =>
+      const next = await this.withRestored(old.info.id, plan.permissions, async (tree) =>
         this.openMigratedWorker(workerSource, plan, parentId, tree),
       );
       const prompt = handoffPrompt(
@@ -1660,19 +1720,50 @@ export class Pan implements PanClient {
     }
   }
 
-  private async withRestored<T>(id: string, fn: (tree: Worktree | undefined) => Promise<T>) {
+  /**
+   * Runs `fn` with the session's worktree checked out, safe from cleanup until `fn` settles. `permissions` is the mode
+   * of the session about to open there, by default the saved one's.
+   */
+  private async withRestored<T>(
+    id: string,
+    permissions: PermissionMode | undefined,
+    fn: (tree: Worktree | undefined) => Promise<T>,
+  ) {
     const existing = this.store.worktree(id);
-    if (existing) {
-      this.restoring.add(existing.path);
+    if (!existing) {
+      return fn(undefined);
     }
+    const meta = this.store.meta(id);
+    const mode = permissions ?? meta?.permissions ?? this.config.permissions;
+    const restore = this.joinRestore(existing, meta?.readOnly ? "ask" : mode);
     try {
-      const tree = await this.restoredWorktree(id);
-      return await fn(tree);
+      return await this.withSource(existing.repo, async () => fn(await restore.tree));
     } finally {
-      if (existing) {
+      restore.users -= 1;
+      if (restore.users === 0) {
         this.restoring.delete(existing.path);
       }
     }
+  }
+
+  private async withSource<T>(folder: string, run: (cwd: string) => Promise<T>) {
+    const source = { cwd: realFolder(folder) };
+    this.sources.add(source);
+    try {
+      return await run(source.cwd);
+    } finally {
+      this.sources.delete(source);
+    }
+  }
+
+  private joinRestore(tree: Worktree, permissions: PermissionMode) {
+    const restore = this.restoring.get(tree.path) ?? {
+      users: 0,
+      tree: this.restoredWorktree(tree, permissions),
+    };
+    restore.users += 1;
+    this.restoring.set(tree.path, restore);
+    return restore;
   }
 
   private async openHandoffReserved(
@@ -1683,7 +1774,7 @@ export class Pan implements PanClient {
     const rootId = orchestratorRoot(source.session.parentId, this.live, this.store);
     const slots = rootId ? this.reserveSlots(rootId, [target]) : undefined;
     try {
-      const opening = this.withRestored(source.session.id, async (tree) =>
+      const opening = this.withRestored(source.session.id, permissions, async (tree) =>
         this.openHandoff(source, target, permissions, tree, slots),
       );
       return await this.trackOpen(opening);
@@ -1840,7 +1931,7 @@ export class Pan implements PanClient {
   }
 
   private async runProviderUpdate(provider: ProviderId) {
-    await updateOnHost(provider, this.providerShutdown.signal);
+    await updateOnHost(provider, this.shutdown.signal);
     return this.readProvider(provider);
   }
 
@@ -1895,11 +1986,16 @@ export class Pan implements PanClient {
     if (this.shells.has(id)) {
       throw new Error(`shell already running: ${id}`);
     }
-    const shell = new Shell(req, (chunk) => this.emit({ type: "shell", id, chunk }));
+    const cwd = realFolder(req.cwd);
+    const shell = new Shell({ ...req, cwd }, (chunk) => this.emit({ type: "shell", id, chunk }));
     const done = shell.run();
-    this.shells.set(id, { cancel: () => shell.cancel(), done });
+    this.shells.set(id, {
+      cwd,
+      cancel: () => shell.cancel(),
+      done,
+    });
     try {
-      return await done;
+      return { ...(await done), cwd: req.cwd };
     } finally {
       this.shells.delete(id);
     }
@@ -1961,6 +2057,12 @@ export class Pan implements PanClient {
     return await this.reviews.handle(this.config.home, input, owner);
   }
 
+  async previewPrune(): Promise<PruneResult> {
+    return this.withWorktreeLock(async () =>
+      previewPrune(this.store.allWorktrees(), (tree) => this.inUse(tree)),
+    );
+  }
+
   async pruneWorktrees(): Promise<PruneResult> {
     return this.withWorktreeLock(async () =>
       pruneWorktrees(this.store.allWorktrees(), (tree) => this.inUse(tree), this.keepHead),
@@ -1974,11 +2076,18 @@ export class Pan implements PanClient {
   /** The native CLI command to continue a session; releases pan's process first so only one drives it. */
   async terminal(id: string): Promise<TerminalCommand> {
     const info = writable(await this.findInfo(id));
+    return this.trackOpen(
+      this.withRestored(info.id, undefined, async () => this.openTerminal(info)),
+    );
+  }
+
+  private async openTerminal(info: SessionInfo): Promise<TerminalCommand> {
     const live = this.live.get(info.id);
     if (live) {
       this.clearUpdates(live);
       await this.releaseLive(live);
     }
+    this.refuseDisposed();
     const profile = this.profile(info.profile);
     const argv = this.drivers[info.provider].terminal(info.nativeId, profile);
     return {
@@ -1997,7 +2106,7 @@ export class Pan implements PanClient {
     this.disposed = true;
     closeQueues(this.live.values());
     this.reviews.cancel();
-    this.providerShutdown.abort();
+    this.shutdown.abort(new Error("pan is shutting down"));
     await Promise.all([this.stopShells(), Promise.allSettled(this.updatingProviders.values())]);
     this.notifier.dispose();
     await Promise.allSettled([this.awake.disable(), this.web.dispose(), this.relays.dispose()]);
@@ -2046,74 +2155,45 @@ export class Pan implements PanClient {
   }
 
   private invalidateListCache() {
-    this.listCache = null;
-    this.providerLoads.clear();
+    this.nativeLoads.clear();
   }
 
-  private async nativeSessions(provider?: ProviderId, mode?: NativeListMode) {
-    const fresh = this.listCache && Date.now() - this.listCache.at <= LIST_TTL_MS;
-    if (fresh && this.listCache) {
-      return this.listCache.list;
-    }
-    if (mode === "storeOnly") {
-      return this.loadNative(mode, provider);
-    }
-    if (provider) {
-      return this.loadProviderCoalesced(provider);
-    }
-    return this.loadNativeCached();
-  }
-
-  private async loadProviderCoalesced(provider: ProviderId) {
-    const running = this.providerLoads.get(provider);
-    if (running) {
-      return running;
-    }
-    const load = this.loadNative("withFallback", provider);
-    this.providerLoads.set(provider, load);
-    try {
-      return await load;
-    } finally {
-      if (this.providerLoads.get(provider) === load) {
-        this.providerLoads.delete(provider);
-      }
-    }
-  }
-
-  private async loadNativeCached() {
-    const entry = { at: Date.now(), list: this.loadNative("withFallback") };
-    this.listCache = entry;
-    try {
-      return await entry.list;
-    } catch (error) {
-      if (this.listCache === entry) {
-        this.listCache = null;
-      }
-      throw error;
-    }
-  }
-
-  private async loadProvider(
-    driver: Driver,
-    meta: Map<string, MetaFields>,
-    memory: Memory,
-    mode: NativeListMode,
-  ) {
-    const sessions = await orEmpty(async () => driver.list(mode));
-    return sessions.map((s) => {
-      const found = meta.get(`${driver.provider}:${s.nativeId}`) ?? this.ownerMeta(s);
-      return nativeInfo(driver.provider, s, found, memory);
-    });
-  }
-
-  private async loadNative(mode: NativeListMode, provider?: ProviderId) {
-    const meta = this.store.allMeta();
-    const memory = this.memory();
+  /** Providers' saved sessions, cached briefly, with what pan knows of them now. */
+  private async nativeSessions(provider?: ProviderId, mode: NativeListMode = "withFallback") {
     const drivers = provider ? [this.drivers[provider]] : Object.values(this.drivers);
     const lists = await Promise.all(
-      drivers.map(async (driver) => this.loadProvider(driver, meta, memory, mode)),
+      drivers.map(async (driver) => ({
+        driver,
+        sessions: await orEmpty(async () => this.providerSessions(driver, mode)),
+      })),
     );
-    return lists.flat();
+    const meta = this.store.allMeta();
+    const memory = this.memory();
+    return lists.flatMap(({ driver, sessions }) =>
+      sessions.map((s) => {
+        const found = meta.get(`${driver.provider}:${s.nativeId}`) ?? this.ownerMeta(s);
+        return nativeInfo(driver.provider, s, found, memory);
+      }),
+    );
+  }
+
+  private async providerSessions(driver: Driver, mode: NativeListMode) {
+    const cached = this.nativeLoads.get(driver.provider);
+    if (cached && canReuse(cached, mode)) {
+      return cached.list;
+    }
+    const load: NativeLoad = { at: Date.now(), mode, pending: true, list: driver.list(mode) };
+    this.nativeLoads.set(driver.provider, load);
+    try {
+      return await load.list;
+    } catch (error) {
+      if (this.nativeLoads.get(driver.provider) === load) {
+        this.nativeLoads.delete(driver.provider);
+      }
+      throw error;
+    } finally {
+      load.pending = false;
+    }
   }
 
   /** A session found in a claude profile's config dir belongs to that profile even if pan didn't start it. */
@@ -2184,10 +2264,24 @@ export class Pan implements PanClient {
     return this.savedInfo(resolved);
   }
 
+  /** An id missing from a cached listing may be newer than it, so the provider is read again. */
+  private async findNative(provider: ProviderId, id: string) {
+    const cached = this.nativeLoads.get(provider);
+    const native = await this.nativeSessions(provider);
+    const found = native.find((s) => s.id === id);
+    if (found || !cached) {
+      return found;
+    }
+    if (this.nativeLoads.get(provider) === cached) {
+      this.nativeLoads.delete(provider);
+    }
+    const reread = await this.nativeSessions(provider);
+    return reread.find((s) => s.id === id);
+  }
+
   private async savedInfo(resolved: string) {
     const { provider, nativeId } = splitId(resolved);
-    const native = await this.nativeSessions(provider);
-    const found = native.find((s) => s.id === resolved);
+    const found = await this.findNative(provider, resolved);
     if (found) {
       return found;
     }
@@ -2246,7 +2340,9 @@ export class Pan implements PanClient {
     const rootId = orchestratorRoot(info.parentId, this.live, this.store);
     const slots = rootId ? this.reserveSlots(rootId, [profile]) : undefined;
     try {
-      return await this.withRestored(info.id, async () => this.openResume(info, profile, slots));
+      return await this.withRestored(info.id, undefined, async () =>
+        this.openResume(info, profile, slots),
+      );
     } finally {
       this.releaseSlots(slots, 1);
     }
@@ -2274,8 +2370,7 @@ export class Pan implements PanClient {
   private async openAll(
     req: StartRequest,
     profiles: Profile[],
-    groupId: string | null,
-    worktreeMode: WorktreeMode,
+    { groupId, worktreeMode, source }: StartPlan,
     slots: WorkerSlots | undefined,
     onOpening?: OnOpening,
   ) {
@@ -2287,8 +2382,13 @@ export class Pan implements PanClient {
       model: null,
       ...this.lineage(req),
     };
-    const trees = await this.openWorktrees(req.cwd, profiles, worktreeMode, slots);
     const readOnly = Boolean(req.readOnly);
+    const trees = await this.openWorktrees(
+      { cwd: source, permissions: readOnly ? "ask" : spec.permissions },
+      profiles,
+      worktreeMode,
+      slots,
+    );
     const opened = await Promise.allSettled(
       profiles.map(async (profile, i) =>
         this.openReserved(
@@ -2305,13 +2405,13 @@ export class Pan implements PanClient {
   }
 
   private async openWorktrees(
-    cwd: string,
+    source: WorktreeSource,
     profiles: Profile[],
     mode: WorktreeMode,
     slots: WorkerSlots | undefined,
   ) {
     try {
-      return await this.newWorktrees(cwd, profiles, mode);
+      return await this.newWorktrees(source, profiles, mode);
     } catch (error) {
       this.releaseSlots(slots, profiles.length);
       throw error;
@@ -2326,33 +2426,50 @@ export class Pan implements PanClient {
     }
   }
 
-  /** The session's worktree, checked out again if `release` removed it. */
-  private async restoredWorktree(id: string) {
-    const tree = this.store.worktree(id);
-    if (!tree) {
-      return undefined;
-    }
-    const updated = await this.withCheckout(async () => restoreWorktree(tree, this.config.home));
+  /** The worktree, checked out again if `release` removed it. */
+  private async restoredWorktree(tree: Worktree, permissions: PermissionMode) {
+    const [restored] = await this.checkOut(async () => [
+      await restoreWorktree(tree, { home: this.config.home, permissions }),
+    ]);
+    const updated = restored ?? tree;
     this.store.updateWorktreeBase(tree.repo, tree.branch, updated.baseCommit);
     return updated;
   }
 
-  /** One worktree per new session in `worktree` mode, serialized so parallel `start` calls don't race git. */
-  private async newWorktrees(cwd: string, profiles: Profile[], mode: WorktreeMode) {
+  /** One worktree per new session in `worktree` mode. */
+  private async newWorktrees(source: WorktreeSource, profiles: Profile[], mode: WorktreeMode) {
     if (mode !== "worktree") {
       return [];
     }
-    await fetchBase(cwd);
-    return this.withCheckout(async () =>
+    await fetchBase(source.cwd);
+    return this.checkOut(async () =>
       createWorktrees(
-        { cwd, home: this.config.home, at: new Date(), reserved: this.store.worktreeBranches() },
+        {
+          ...source,
+          home: this.config.home,
+          at: new Date(),
+          reserved: this.store.worktreeBranches(),
+        },
         profiles,
       ),
     );
   }
 
-  private async withCheckout<T>(fn: () => Promise<T>) {
-    return this.reviews.checkout(this.config.home, async () => this.withWorktreeLock(fn));
+  /** Adds checkouts under the lock so parallel calls don't race git, and runs their setup outside it. */
+  private async checkOut(add: () => Promise<(Checkout | null)[]>) {
+    const added = await this.reviews.checkout(this.config.home, async () =>
+      this.withWorktreeLock(async () => {
+        this.refuseDisposed();
+        return add();
+      }),
+    );
+    const checkouts = added.filter((checkout) => checkout !== null);
+    try {
+      await setUpCheckouts(checkouts, this.shutdown.signal);
+    } catch (error) {
+      await this.withWorktreeLock(async () => rollbackCheckouts(checkouts, error));
+    }
+    return added.map((checkout) => checkout?.tree ?? null);
   }
 
   private async withWorktreeLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -2379,7 +2496,7 @@ export class Pan implements PanClient {
       live = await this.open({ ...spec, cwd: tree.cwd });
       this.store.putWorktree(live.info.id, tree);
     } catch (error) {
-      await this.withWorktreeLock(async () => removeWorktree(tree, this.keepHead));
+      await this.withWorktreeLock(async () => discardWorktree(tree, this.keepHead));
       throw error;
     }
     await emitWorktreeNotices(live, tree);
@@ -2690,8 +2807,12 @@ export class Pan implements PanClient {
   private evictLive(live: LiveSession) {
     const { id } = live.info;
     live.app?.close();
+    if (live.unsent && !live.app) {
+      this.unsent.set(id, [...(this.unsent.get(id) ?? []), live.unsent]);
+    }
     this.rememberExited(live);
     this.live.delete(id);
+    this.invalidateListCache();
     this.policies.delete(id);
     this.notifier.drop(id);
     this.cancelTurn(id);

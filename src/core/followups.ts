@@ -1,5 +1,6 @@
 import { errorText } from "../shared/errors.ts";
-import type { Followups, Input, QueuedMessage, QueueUpdate } from "../types.ts";
+import type { Followups, Input, Item, NoticeItem, QueuedMessage, QueueUpdate } from "../types.ts";
+import { notice } from "./items.ts";
 
 type Deliver = (input: Input) => Promise<void>;
 
@@ -20,11 +21,34 @@ function checkContent({ text, images }: Input) {
   }
 }
 
+/** The whole text and image paths, so the user can send them again. */
+export function unsentNotice(messages: QueuedMessage[]) {
+  const texts = messages.map(({ text, images = [] }, i) =>
+    [`${i + 1}. ${text}`, ...images.map((path) => `image: ${path}`)].join("\n"),
+  );
+  return notice(
+    ["the agent exited before it confirmed these queued messages:", ...texts].join("\n\n"),
+    "error",
+  );
+}
+
+/** Notices go where they happened among a provider's saved items. */
+export function withNotices(items: Item[], notices: NoticeItem[]) {
+  const all = [...items];
+  for (const item of notices) {
+    const next = all.findIndex(({ at }) => at > item.at);
+    all.splice(next === -1 ? all.length : next, 0, item);
+  }
+  return all;
+}
+
 export class FollowupQueue {
   private readonly host: Host;
   private readonly entries: Entry[] = [];
   private paused: string | null = null;
   private dispatching = false;
+  /** left the queue, not yet confirmed by the provider */
+  private sending: Entry | null = null;
   private closed = false;
 
   constructor(host: Host) {
@@ -108,13 +132,17 @@ export class FollowupQueue {
     }
   }
 
+  /** Returns the messages it drops. */
   close() {
+    const entries = this.closed || !this.sending ? this.entries : [this.sending, ...this.entries];
+    const dropped = entries.map(({ message }) => message);
     this.closed = true;
     if (this.entries.length) {
       this.entries.length = 0;
       this.paused = null;
       this.publish();
     }
+    return dropped;
   }
 
   drain() {
@@ -143,6 +171,7 @@ export class FollowupQueue {
 
   private async dispatch(input: Input, deliver: Deliver, queued?: Entry) {
     this.dispatching = true;
+    this.sending = queued ?? null;
     try {
       if (queued) {
         this.publish();
@@ -152,6 +181,7 @@ export class FollowupQueue {
       this.failed(queued, error);
     } finally {
       this.dispatching = false;
+      this.sending = null;
       this.drain();
     }
   }

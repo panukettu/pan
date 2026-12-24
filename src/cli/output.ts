@@ -25,6 +25,7 @@ import type {
   SessionDetail,
   SessionInfo,
   Style,
+  TranscriptHit,
   UsageReport,
   UsageWindow,
 } from "../types.ts";
@@ -117,6 +118,27 @@ export function sessionTable(view: SessionView) {
     seg(clipCells(stripTerminalEscapes(s.name || s.title || s.id), widths.title)),
   ]);
   return aligned([SESSION_HEADER, ...rows], painter(view.color));
+}
+
+function hitCells(hit: TranscriptHit, all: SessionInfo[]) {
+  const session = all.find((s) => s.id === hit.sessionId);
+  return [
+    seg(stripTerminalEscapes(session ? shortId(session, all) : hit.sessionId)),
+    seg(hit.at ? ago(hit.at) : "", "dim"),
+    seg(stripTerminalEscapes(tildify(hit.cwd)), "dim"),
+  ];
+}
+
+/** `search`: per message its session's short id, its age and folder, then the text around the match. */
+export function hitLines(view: ListView<TranscriptHit>) {
+  const rows = aligned(
+    view.items.map((hit) => hitCells(hit, view.all)),
+    painter(view.color),
+  );
+  return view.items.flatMap((hit, i) => [
+    rows[i] ?? "",
+    `${INDENT}${stripTerminalEscapes(hit.excerpt)}`,
+  ]);
 }
 
 export function profileTable(profiles: Profile[], color: ColorMode) {

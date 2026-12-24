@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { SessionInfo } from "../src/client/client.ts";
 import { shortcutLabel } from "../src/shared/format.ts";
+import { visibleRequest } from "./actions.ts";
 import type { Controls } from "./controls.ts";
 import { title } from "./desk.ts";
 import { Icon, Mark } from "./icons.tsx";
-import { commands, labels } from "./keys.ts";
+import { commands, labels, type Command } from "./keys.ts";
 
 interface PaletteProps {
   commandsFirst: boolean;
@@ -20,7 +21,10 @@ interface Choice {
   action: () => void;
 }
 
-function choices({ controls, sessions }: PaletteProps, mode: boolean): Choice[] {
+const answers = new Set<Command>(["prompt.accept", "prompt.deny"]);
+
+/** Answers go only to the request `seen` before the palette covered it. */
+function choices({ controls, sessions }: PaletteProps, mode: boolean, seen: string): Choice[] {
   if (mode) {
     return commands
       .filter((id) => id !== "palette.commands")
@@ -28,7 +32,7 @@ function choices({ controls, sessions }: PaletteProps, mode: boolean): Choice[] 
         id,
         name: labels[id],
         extra: shortcutLabel(controls.bindings[id]),
-        action: () => controls.run(id),
+        action: () => controls.run(id, answers.has(id) ? seen : undefined),
       }));
   }
   return sessions.map((session) => ({
@@ -134,9 +138,10 @@ function navigate(event: React.KeyboardEvent, list: ListProps) {
 export function Palette(props: PaletteProps) {
   const [query, setQuery] = useState(props.commandsFirst ? ">" : "");
   const [index, setIndex] = useState(0);
+  const seen = useMemo(() => visibleRequest(), []);
   const mode = query.startsWith(">");
   const term = query.replace(/^>/u, "").trim().toLowerCase();
-  const options = results(choices(props, mode), term);
+  const options = results(choices(props, mode, seen), term);
   const selected = Math.min(index, options.length - 1);
   const list = { options, selected, setIndex };
   return (

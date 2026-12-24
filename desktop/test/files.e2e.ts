@@ -125,3 +125,49 @@ test("files panel toggles via Ctrl+X and /files", async () => {
     await files.waitFor({ state: "visible" });
   });
 }, 15000);
+
+test("the files panel stays while I write, yields Escape to suggestions and lists a turn's files", async () => {
+  await withDesk(async (page, pan) => {
+    const cwd = tempHome();
+    await Bun.write(cwd + "/plan.md", "plants");
+    await pan.start({ agents: [{ profile: "codex" }], cwd, text: "FAST" });
+    await page.getByRole("navigation").getByText("title codex").click();
+    const files = await openFiles(page);
+    await files.getByText("plan.md").click();
+    const preview = files.getByText("plants", { exact: true });
+    await preview.waitFor();
+    const prompt = page.getByRole("textbox", { name: "message", exact: true });
+    await prompt.click();
+    await prompt.fill("/mo");
+    const suggestions = page.getByRole("listbox", { name: "suggestions" });
+    await suggestions.waitFor();
+    await prompt.press("Escape");
+    await suggestions.waitFor({ state: "hidden" });
+    expect(await preview.isVisible()).toBe(true);
+    await Bun.write(cwd + "/made.txt", "by the turn");
+    await prompt.fill("SLOW write it");
+    await prompt.press("Enter");
+    await page.getByText("codex heard: SLOW write it").waitFor();
+    await files.getByText("made.txt").waitFor();
+    expect(await preview.isVisible()).toBe(true);
+    await prompt.press("Escape");
+    await files.waitFor({ state: "hidden" });
+  });
+}, 15000);
+
+test("request shortcuts answer beside an open files panel but not under it", async () => {
+  await withDesk(async (page, pan) => {
+    const prompt = page.getByRole("textbox", { name: "message", exact: true });
+    await prompt.fill("PERMIT");
+    await prompt.press("Enter");
+    await page.getByRole("button", { name: "deny", exact: true }).waitFor();
+    await (await openFiles(page)).getByText("studio").first().waitFor();
+    await page.setViewportSize({ width: 1152, height: 500 });
+    await prompt.press("Control+n");
+    await Bun.sleep(200);
+    expect(await pan.pending()).toHaveLength(1);
+    await page.setViewportSize({ width: 1152, height: 900 });
+    await prompt.press("Control+n");
+    await page.getByText("codex heard: PERMIT (deny)").waitFor();
+  });
+}, 15000);

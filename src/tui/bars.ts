@@ -4,11 +4,12 @@ import { cells, clipCells, wrapCells } from "../native/cells.ts";
 import { queuedLabel } from "../shared/followups.ts";
 import { PROVIDER_COLOR, modelName } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
-import type { PendingPrompt } from "../types.ts";
+import type { BootstrapProject, PendingPrompt } from "../types.ts";
 import type { Command } from "./keybindings.ts";
 import { wrappedMarkdownRows } from "./md.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
+  activeReview,
   launchAllowedProfiles,
   launchMaxAgents,
   launchProfile,
@@ -47,6 +48,8 @@ const INDENT = "  ";
 /** the bar down the left of a prompt's rows */
 const RAIL = "▌ ";
 const LABEL_CELLS = 32;
+/** The narrowest text that cuts nothing: a wide character takes two cells. */
+export const READABLE_CELLS = 2;
 const DETAIL_ROWS = 3;
 const ANSWER_ROWS = 8;
 const SHELL_ROWS = 8;
@@ -190,6 +193,78 @@ function answerHead({ question, result }: Answer, tone: Tone, aside: string, wid
     bold(TONE.cream.fg(clipCells(question, width - cells(mark + aside)))),
     TONE.subtle.fg(aside),
   ];
+}
+
+/** Characters that would hide or reorder what is approved show as their code points. */
+function printable(text: string) {
+  return text.replaceAll(
+    /[\p{C}\p{Zl}\p{Zp}]/gu,
+    (char) => String.raw`\u{${char.codePointAt(0)?.toString(16)}}`,
+  );
+}
+
+/** Everything approving allows, a line each. */
+export function setupText({ repo, path, setup }: BootstrapProject) {
+  const lines = [
+    repo,
+    `from ${path}`,
+    ...setup.copy.map((file) => `copy ${file}`),
+    ...setup.commands.map((argv) => `run ${JSON.stringify(argv)}`),
+  ];
+  return lines.map(printable).join(NL);
+}
+
+function reviewKeys(state: TuiState, whole: boolean, opened: boolean) {
+  const approve = shortcut(state, "prompt.accept", "approve");
+  const expand = shortcut(state, "prompt.continue", "show all");
+  return [whole || opened ? approve : expand, shortcut(state, "prompt.deny", "cancel")]
+    .filter(Boolean)
+    .join("   ");
+}
+
+function reviewHead(state: TuiState, hidden: number): Row {
+  return [
+    ...hostChunks(state),
+    TONE.yellow.fg(bold("⚠ worktree setup for this and later checkouts")),
+    TONE.subtle.fg(hidden ? `  (+${hidden} lines)` : ""),
+  ];
+}
+
+interface ReviewBlock {
+  rows: Row[];
+  shown: TuiState["shownReview"];
+}
+
+/** Worktree setup behind a rail. What `rows` can't hold opens in the transcript's place before it can be approved. */
+function reviewBlock(state: TuiState, width: number, rows: number): ReviewBlock {
+  const review = activeReview(state);
+  // the head and the keys take a row each
+  const room = rows - 2;
+  if (!review || room < 0) {
+    return { rows: [], shown: null };
+  }
+  const inner = width - cells(RAIL);
+  const opened = state.output?.review === review.id;
+  const textWidth = inner - INDENT.length;
+  const all = lineRows(setupText(review.project), textWidth);
+  const whole = textWidth >= READABLE_CELLS && all.length <= room;
+  const body = whole || !opened ? all.slice(0, room) : [];
+  const block = [
+    reviewHead(state, opened ? 0 : all.length - body.length),
+    ...body.map((line) => [chunk(INDENT + line)]),
+    [chunk(INDENT), TONE.subtle.fg(reviewKeys(state, whole, opened))],
+  ];
+  return {
+    rows: block.map((row) => [TONE.yellow.fg(RAIL), ...tinted(clipRow(row, inner), inner)]),
+    shown: { id: review.id, whole },
+  };
+}
+
+function waitingReviewRows(state: TuiState, width: number): Row[] {
+  const waits = state.reviews.length > 0 && !activeReview(state);
+  return waits
+    ? [[TONE.orange.fg(bold(clipCells("⚑ worktree setup waits for approval", width)))]]
+    : [];
 }
 
 interface AnswerRowsCache {
@@ -542,19 +617,27 @@ function queueRows(state: TuiState, width: number): Row[] {
   ];
 }
 
+/** What the answer keys act on: an enhanced draft, a setup review or the selected session's prompt. */
+function activeBlock(state: TuiState, width: number, rows: number): ReviewBlock {
+  const enhance = enhanceBlock(state, width);
+  if (enhance.length > 0) {
+    return { rows: enhance, shown: null };
+  }
+  const review = reviewBlock(state, width, rows);
+  return review.shown ? review : { rows: promptBlock(state, width, rows), shown: null };
+}
+
 export function promptBar(state: TuiState, room: BarRoom) {
-  const foot = elsewhereRows(state, room.width);
+  const foot = [...waitingReviewRows(state, room.width), ...elsewhereRows(state, room.width)];
   const rows = room.rows - foot.length;
-  const enhance = enhanceBlock(state, room.width);
-  const prompt = enhance.length > 0 ? [] : promptBlock(state, room.width, rows);
-  const active = enhance.length > 0 ? enhance : prompt;
+  const { rows: active, shown: review } = activeBlock(state, room.width, rows);
   const hints = composerHints(state, room.width, room.spare - foot.length, active.length);
   // A shell run or an answer waits until dismissed, so it takes the rows the hints leave.
   const block = active.length > 0 ? active : heldBlock(state, room.width, rows - hints.length);
   const content = [...block, ...hints, ...foot, ...queueRows(state, room.width)];
   const shown = content.slice(0, room.most);
   const chunks = shown.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));
-  return { content: new StyledText(chunks), lines: shown.length };
+  return { content: new StyledText(chunks), lines: shown.length, review };
 }
 
 function followupHint(state: TuiState, id: string) {

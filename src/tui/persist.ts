@@ -1,8 +1,10 @@
 import { rename } from "node:fs/promises";
 import nodePath from "node:path";
 
-import { categoryStore } from "../native/categories.ts";
+import { categoryStore, draftStore } from "../native/categories.ts";
 import { categoryPatch } from "../shared/categories.ts";
+import type { SavedDraft } from "../shared/drafts.ts";
+import { DraftSync } from "./draft-sync.ts";
 import type { TuiStore } from "./state.ts";
 
 function storePath(home: string) {
@@ -11,23 +13,30 @@ function storePath(home: string) {
 
 export async function tuiPersistence(home: string) {
   const sync = await categoryStore(home);
+  const shared = new DraftSync(await draftStore(home));
   const file = Bun.file(storePath(home));
   const saved: Partial<TuiStore> = (await file.exists()) ? await file.json() : {};
+  const drafts = shared.drafts();
   let current = sync();
+  let categorized = saved.categorized ?? false;
   return {
-    store: { categorized: false, ...saved, ...current },
+    store: { categorized, ...(Object.keys(drafts).length && { drafts }), ...current },
     refreshCategories: () => {
       current = sync();
       return current;
     },
+    refreshDrafts: (held: Record<string, SavedDraft>) => shared.refresh(held),
     saveStore: async (store: TuiStore) => {
       const patch = categoryPatch(current, store);
       if (patch) {
         sync(patch);
         current = store;
       }
-      const { drafts, categorized } = store;
-      await saveTuiStore(home, { ...(drafts && { drafts }), categorized });
+      shared.save(store.drafts ?? {});
+      if (store.categorized !== categorized) {
+        ({ categorized } = store);
+        await saveTuiStore(home, { categorized });
+      }
     },
   };
 }
@@ -50,7 +59,7 @@ async function afterSaving(previous: Promise<void>, home: string, text: string) 
 }
 
 /** One write at a time, each whole: written aside, then renamed over the store. */
-async function saveTuiStore(home: string, store: Pick<TuiStore, "drafts" | "categorized">) {
+async function saveTuiStore(home: string, store: Pick<TuiStore, "categorized">) {
   saving = afterSaving(saving, home, `${JSON.stringify(store, null, 2)}\n`);
   await saving;
 }

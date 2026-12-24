@@ -6,6 +6,7 @@ import type {
   McpServerStatus,
   McpServersPatch,
 } from "../src/client/client.ts";
+import { errorText } from "../src/shared/errors.ts";
 import type { Workspace } from "./desk.ts";
 import { TextField } from "./mcp-fields.tsx";
 import { OAuthFields, SignInButtons } from "./mcp-oauth-fields.tsx";
@@ -137,10 +138,6 @@ function targetOf(config: McpRelayConfig) {
   return config.type === "http" ? config.url : [config.command, ...(config.args ?? [])].join(" ");
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
-
 const SIGN_IN_POLL_MS = 1000;
 
 interface ServerView {
@@ -163,7 +160,7 @@ function useServerView(desk: Workspace) {
     try {
       changes = { servers: await desk.api.mcpServers(), loadError: "" };
     } catch (error) {
-      changes = { loadError: errorMessage(error) };
+      changes = { loadError: errorText(error) };
     }
     if (seq === latest.current) {
       show(changes);
@@ -204,7 +201,7 @@ function useMcpServers(desk: Workspace) {
       setBusy(false);
       return true;
     } catch (error_) {
-      setError(errorMessage(error_));
+      setError(errorText(error_));
       setBusy(false);
       return false;
     }
@@ -444,7 +441,7 @@ async function saveDraft(
       setDraft(null);
     }
   } catch (error_) {
-    setError(errorMessage(error_));
+    setError(errorText(error_));
   }
 }
 

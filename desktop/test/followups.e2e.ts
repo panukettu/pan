@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import type { Locator } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 
 import { CodexHost } from "../../src/providers/codex/host.ts";
 import { codexDriver } from "../../src/providers/codex/index.ts";
@@ -132,3 +132,89 @@ test("detach clears a cached queue even without a separate empty queue event", a
     expect(await queue.count()).toBe(0);
   });
 });
+
+async function queueWhileWaiting(page: Page, text: string) {
+  const input = page.getByRole("textbox", { name: "message", exact: true });
+  await input.fill("PERMIT");
+  await input.press("Enter");
+  await page.getByRole("button", { name: "deny", exact: true }).waitFor();
+  await input.fill(text);
+  await input.press("Enter");
+  const queue = page.getByRole("region", { name: "Follow-ups" });
+  await queue.getByText(text, { exact: true }).waitFor();
+  return { input, queue, edit: queue.getByRole("textbox", { name: "Edit follow-up 1" }) };
+}
+
+test("queue edits take the keyboard, survive a session switch and close once saved", async () => {
+  await withDesk(async (page, pan) => {
+    await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "FAST other" });
+    const { input, queue, edit } = await queueWhileWaiting(page, "original");
+    await queue.getByRole("button", { name: "Edit 1" }).click();
+    expect(await edit.evaluate((node) => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("Escape");
+    await edit.waitFor({ state: "hidden" });
+    await queue.getByRole("button", { name: "Edit 1" }).click();
+    await edit.fill("one");
+    await edit.press("Shift+Enter");
+    await edit.pressSequentially("two");
+    await page.getByRole("navigation").getByText("title claude").click();
+    await page.getByText("claude heard: FAST other").waitFor();
+    await page.keyboard.press("Meta+[");
+    expect(await edit.inputValue()).toBe("one\ntwo");
+    await edit.press("Enter");
+    await edit.waitFor({ state: "hidden" });
+    await queue.getByText("one two").waitFor();
+    expect(await input.inputValue()).toBe("");
+  });
+}, 15000);
+
+test("a queue edit moves to the composer when its message leaves, even if delivery is rejected", async () => {
+  await withDesk(async (page) => {
+    const { input, queue, edit } = await queueWhileWaiting(page, "BADSEND original");
+    await queue.getByRole("button", { name: "Edit 1" }).click();
+    await edit.fill("rewritten");
+    await page.getByRole("button", { name: "deny", exact: true }).click();
+    await queue.getByText("BADSEND original", { exact: true }).waitFor();
+    await queue.getByText(/Paused/).waitFor();
+    expect(await input.inputValue()).toBe("rewritten");
+    expect(await input.evaluate((node) => node === document.activeElement)).toBe(true);
+  });
+}, 15000);
+
+test("a queue edit stays recoverable beside a composer that already holds text", async () => {
+  await withDesk(async (page) => {
+    const { input, queue, edit } = await queueWhileWaiting(page, "original");
+    await queue.getByRole("button", { name: "Edit 1" }).click();
+    await edit.fill("rewritten");
+    await input.fill("newer");
+    await page.getByRole("button", { name: "deny", exact: true }).click();
+    const kept = page.getByRole("region", { name: "kept drafts" });
+    await kept.getByText("rewritten", { exact: true }).waitFor();
+    expect(await input.inputValue()).toBe("newer");
+    await kept.getByRole("button", { name: "restore" }).click();
+    expect(await input.inputValue()).toBe("rewritten");
+    await kept.getByText("newer", { exact: true }).waitFor();
+    await kept.getByRole("button", { name: "discard" }).click();
+    await kept.waitFor({ state: "hidden" });
+  });
+}, 15000);
+
+test("a saved queue edit closes without a copy when the message leaves before the reply", async () => {
+  await withDesk(async (page, pan) => {
+    const { input, queue, edit } = await queueWhileWaiting(page, "original");
+    const update = pan.updateQueue.bind(pan);
+    pan.updateQueue = async (request) => {
+      await update(request);
+      const [prompt] = await pan.pending();
+      await pan.answer({ sessionId: request.id, promptId: prompt!.id, optionId: "deny" });
+      await Bun.sleep(300);
+    };
+    await queue.getByRole("button", { name: "Edit 1" }).click();
+    await edit.fill("FAST saved");
+    await edit.press("Enter");
+    await page.getByText("codex heard: FAST saved").waitFor();
+    await Bun.sleep(500);
+    expect(await input.inputValue()).toBe("");
+    expect(await page.getByRole("region", { name: "kept drafts" }).count()).toBe(0);
+  });
+}, 15000);

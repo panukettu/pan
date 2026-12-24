@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
 import nodePath from "node:path";
 
@@ -38,8 +39,22 @@ interface CachedSession {
   session: NativeSession | null;
 }
 
+/** What a project folder holds, valid while the folder keeps its identity. */
+interface ProjectDir {
+  /** its device, inode, mtime and ctime; a tool can restore an mtime, not a ctime */
+  identity: string;
+  transcripts: string[];
+  /** its subfolders, any of which can hold `subagents/`; adding that doesn't change this folder's mtime */
+  sessionDirs: string[];
+}
+
+/** Claude Code's memory folder, in nearly every project; it never holds sub-agents. */
+const MEMORY_DIR = "memory";
+
 const catalogCache = new Map<string, CachedSession>();
 const pathCache = new Map<string, Map<string, string>>();
+/** by config dir, then project folder */
+const projectCache = new Map<string, Map<string, ProjectDir>>();
 
 interface AgentMeta {
   description?: string;
@@ -78,27 +93,64 @@ async function readJson<T extends object>(path: string): Promise<Partial<T>> {
   }
 }
 
-function cacheDirPaths(dir: string, files: SessionFile[]) {
-  pathCache.set(nodePath.resolve(dir), new Map(files.map((f) => [f.nativeId, f.path])));
+async function readProject(dir: string, cached?: ProjectDir): Promise<ProjectDir | null> {
+  try {
+    // sync: an async stat per folder costs ten times the CPU over thousands of folders
+    const { dev, ino, mtimeMs, ctimeMs } = statSync(dir);
+    const identity = `${dev}:${ino}:${mtimeMs}:${ctimeMs}`;
+    if (cached?.identity === identity) {
+      return cached;
+    }
+    const entries = await readdir(dir, { withFileTypes: true });
+    const folders = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+    return {
+      identity,
+      transcripts: entries
+        .filter((e) => !e.isDirectory() && e.name.endsWith(".jsonl"))
+        .map((e) => nodePath.join(dir, e.name)),
+      sessionDirs: folders
+        .filter((name) => !name.startsWith(".") && name !== MEMORY_DIR)
+        .map((name) => nodePath.join(dir, name)),
+    };
+  } catch {
+    return null;
+  }
 }
 
-function rememberSessionPath(dir: string, nativeId: string, path: string) {
-  const key = nodePath.resolve(dir);
-  const map = pathCache.get(key) ?? new Map<string, string>();
-  map.set(nativeId, path);
-  pathCache.set(key, map);
+/** Every project folder of a config dir, reading only those that changed since the last scan. */
+async function readProjects(dir: string) {
+  const root = nodePath.join(dir, "projects");
+  const entries = await entriesIn(root);
+  const folders = entries
+    .filter((e) => e.isDirectory() || e.isSymbolicLink())
+    .map((e) => nodePath.join(root, e.name));
+  const known = projectCache.get(dir);
+  const read = new Map<string, ProjectDir>();
+  await mapLimit(folders, SCAN_CONCURRENCY, async (folder) => {
+    const project = await readProject(folder, known?.get(folder));
+    if (project) {
+      read.set(folder, project);
+    }
+  });
+  projectCache.set(dir, read);
+  return [...read.values()];
+}
+
+/** The transcripts of a config dir's sessions, and of the sub-agents they ran (`<session>/subagents/agent-<id>.jsonl`). */
+async function transcriptPaths(configDir: string) {
+  const dir = nodePath.resolve(configDir);
+  const projects = await readProjects(dir);
+  const sessionDirs = projects.flatMap((p) => p.sessionDirs);
+  const agents = await mapLimit(sessionDirs, SCAN_CONCURRENCY, subAgentPaths);
+  const paths = [...projects.flatMap((p) => p.transcripts), ...agents.flat()];
+  pathCache.set(dir, new Map(paths.map((path) => [nodePath.basename(path, ".jsonl"), path])));
+  return paths;
 }
 
 async function listFiles(dir: string): Promise<SessionFile[]> {
-  const root = nodePath.join(dir, "projects");
-  const entries = await entriesIn(root);
-  const projects = entries.filter((e) => e.isDirectory() || e.isSymbolicLink()).map((e) => e.name);
-  const nested = await mapLimit(projects, SCAN_CONCURRENCY, async (p) =>
-    sessionFiles(dir, nodePath.join(root, p)),
-  );
-  const files = nested.flat();
-  cacheDirPaths(dir, files);
-  return files;
+  const paths = await transcriptPaths(dir);
+  const files = await mapLimit(paths, SCAN_CONCURRENCY, async (path) => sessionFile(dir, path));
+  return files.filter((f): f is SessionFile => f !== null);
 }
 
 async function metaMtime(path: string) {
@@ -151,27 +203,12 @@ function isSubAgentFile(name: string) {
   return name.startsWith("agent-") && name.endsWith(".jsonl");
 }
 
-async function subAgentPaths(projectDir: string, dirName: string) {
-  const dir = nodePath.join(projectDir, dirName, "subagents");
+async function subAgentPaths(sessionDir: string) {
+  const dir = nodePath.join(sessionDir, "subagents");
   const entries = await entriesIn(dir);
   return entries
     .filter((e) => e.isFile() && isSubAgentFile(e.name))
     .map((e) => nodePath.join(dir, e.name));
-}
-
-/** A project's sessions, and the sub-agents they ran (`<session>/subagents/agent-<id>.jsonl`). */
-async function sessionFiles(configDir: string, projectDir: string): Promise<SessionFile[]> {
-  const entries = await entriesIn(projectDir);
-  const jsonl = entries
-    .filter((e) => !e.isDirectory() && e.name.endsWith(".jsonl"))
-    .map((e) => nodePath.join(projectDir, e.name));
-  const subDirs = entries.filter((e) => e.isDirectory() && !e.name.startsWith("."));
-  const nested = await Promise.all(subDirs.map(async (d) => subAgentPaths(projectDir, d.name)));
-  const agents = nested.flat();
-  const files = await Promise.all(
-    [...jsonl, ...agents].map(async (p) => sessionFile(configDir, p)),
-  );
-  return files.filter((f): f is SessionFile => f !== null);
 }
 
 function isAlive(pid: number) {
@@ -392,29 +429,14 @@ export async function findSessionFile(dirs: string[], nativeId: string) {
   if (cached) {
     return cached;
   }
-  const places = [`projects/*/${nativeId}.jsonl`, `projects/*/*/subagents/${nativeId}.jsonl`];
-  const found = dirs.flatMap((dir) => places.map((place) => ({ dir, place })));
-  for (const { dir, place } of found) {
-    const [match] = await matchesIn(dir, place);
-    if (match) {
-      const path = nodePath.join(dir, match);
-      rememberSessionPath(dir, nativeId, path);
-      return path;
+  for (const dir of dirs) {
+    await transcriptPaths(dir);
+    const found = await cachedInDir(dir, nativeId);
+    if (found) {
+      return found;
     }
   }
   return null;
-}
-
-/** None while the dir doesn't exist: a profile's config dir appears when its agent first runs. */
-async function matchesIn(dir: string, place: string) {
-  try {
-    return await Array.fromAsync(new Bun.Glob(place).scan({ cwd: dir, onlyFiles: true }));
-  } catch (error) {
-    if (Error.isError(error) && "code" in error && error.code === "ENOENT") {
-      return [];
-    }
-    throw error;
-  }
 }
 
 /** A session's file and the folder of its sub-agents and tool results. */

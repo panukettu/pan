@@ -2,7 +2,6 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -13,8 +12,8 @@ import { flushSync } from "react-dom";
 import type { Item, PendingPrompt, SessionDetail } from "../src/client/client.ts";
 import { twoDigits } from "../src/shared/format.ts";
 import { locateHit } from "../src/shared/transcript-search.ts";
-import { dispatch, requestVisible, useAction } from "./actions.ts";
-import type { Opened, Workspace } from "./desk.ts";
+import { dispatch, requestKey, useAction, visibleRequest } from "./actions.ts";
+import { promptKey, type Opened, type Workspace } from "./desk.ts";
 import { focusComposer } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { Mascot, type Mood } from "./mascot.tsx";
@@ -261,7 +260,7 @@ function useFollow(items: Item[], sending: boolean, opening: number) {
     pinnedRef.current = live ? current : null;
     setPaused((before) => (live ? null : (before ?? items)));
   };
-  return { pane, paused, jump, check, pinnedRef };
+  return { pane, paused, jump, check, pinnedRef, heldRef };
 }
 
 interface StatusProps extends Pick<ThreadProps, "detail" | "mood"> {
@@ -391,6 +390,9 @@ function Jump({ onClick, updated }: JumpProps) {
   );
 }
 
+/** Part of the pane a page key scrolls by; the rest stays in view. */
+const PAGE_SHARE = 0.9;
+
 interface LogProps extends StatusProps {
   hidden: boolean;
   sending: boolean;
@@ -405,38 +407,34 @@ function pauseForToggle(event: React.MouseEvent, pin: Hold["pinnedRef"], check: 
   }
 }
 
-function useScrollKeys({ pane, pinnedRef, jump, check }: ReturnType<typeof useFollow>) {
+function useScrollCommands(follow: ReturnType<typeof useFollow>) {
+  const { pane, pinnedRef, heldRef, jump, check } = follow;
   const showPage = useRef<ShowPage>(null);
   const latest = useCallback(() => {
     showPage.current?.("latest");
     jump();
   }, [jump]);
-  const first = useEffectEvent((node: HTMLDivElement) => {
-    pinnedRef.current = null;
-    flushSync(() => showPage.current?.("first"));
-    node.scrollTop = 0;
+  const scrollTo = (node: HTMLDivElement, top: number) => {
+    heldRef.current = false;
+    node.scrollTop = top;
     check();
-  });
-  useEffect(() => {
+  };
+  useAction((id) => {
     const node = pane.current;
-    if (!node) {
-      return undefined;
+    if (!node?.clientHeight) {
+      return;
     }
-    const keydown = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-        return;
-      }
-      if (event.key === "Home") {
-        event.preventDefault();
-        first(node);
-      } else if (event.key === "End") {
-        event.preventDefault();
-        latest();
-      }
-    };
-    node.addEventListener("keydown", keydown);
-    return () => node.removeEventListener("keydown", keydown);
-  }, [pane, latest]);
+    if (id === "thread.pageUp" || id === "thread.pageDown") {
+      const page = node.clientHeight * PAGE_SHARE;
+      scrollTo(node, node.scrollTop + (id === "thread.pageUp" ? -page : page));
+    } else if (id === "thread.first") {
+      pinnedRef.current = null;
+      flushSync(() => showPage.current?.("first"));
+      scrollTo(node, 0);
+    } else if (id === "thread.latest") {
+      latest();
+    }
+  });
   return { showPage, latest };
 }
 
@@ -444,7 +442,7 @@ function Log({ detail, notice, mood, expanded, hidden, sending, finding, opening
   const { items, session } = detail;
   const follow = useFollow(items, sending, opening);
   const { pane, paused, check, pinnedRef } = follow;
-  const { showPage, latest } = useScrollKeys(follow);
+  const { showPage, latest } = useScrollCommands(follow);
   return (
     <div
       className="scroll thread-scroll"
@@ -519,11 +517,14 @@ interface PromptProps {
   first: boolean;
 }
 
-function useChoice({ prompt, desk, first }: PromptProps) {
+function useChoice({ prompt, desk }: PromptProps) {
   const { sessionId, id: promptId, options } = prompt;
   const choose = (optionId: string) => void desk.respond({ sessionId, promptId, optionId });
-  useAction((id) => {
-    if (first && (id === "prompt.accept" || id === "prompt.deny") && requestVisible()) {
+  useAction((id, seen = requestKey(prompt)) => {
+    if (id !== "prompt.accept" && id !== "prompt.deny") {
+      return;
+    }
+    if (seen === requestKey(prompt) && seen === visibleRequest()) {
       const kinds = id === "prompt.accept" ? ["allow", "answer"] : ["deny"];
       const option = options.find((entry) => kinds.includes(entry.kind));
       if (option) {
@@ -538,7 +539,7 @@ function Prompt(props: PromptProps) {
   const { prompt, desk, first } = props;
   const choose = useChoice(props);
   return (
-    <section className="prompt">
+    <section className="prompt" data-request={requestKey(prompt)}>
       <strong>
         {prompt.kind === "permission" ? (
           <Icon name="shield" size={16} />
@@ -581,7 +582,14 @@ function Answer({ prompt, desk }: Pick<PromptProps, "prompt" | "desk">) {
         }
       }}
     >
-      <input required name="answer" aria-label="answer" placeholder="answer…" />
+      <input
+        required
+        name="answer"
+        aria-label="answer"
+        placeholder="answer…"
+        defaultValue={desk.answers.get(promptKey(prompt))}
+        onChange={(event) => desk.answers.set(promptKey(prompt), event.target.value)}
+      />
       <button type="submit" disabled={!desk.canRespond()}>
         reply
       </button>

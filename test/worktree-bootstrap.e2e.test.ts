@@ -50,7 +50,7 @@ async function project(home = tempHome(), name = "repo") {
     config: testConfig(home, {
       worktree: "worktree",
       worktreeCleanup: "delete",
-      permissions: "full",
+      permissions: "ask",
     }),
   });
   hosts.push(pan);
@@ -91,7 +91,7 @@ async function review({ cwd, home }: Project, answer = "yes") {
   return screen;
 }
 
-test("unapproved and denied setup blocks even full-permission starts without creating a checkout", async () => {
+test("unapproved and denied setup blocks a start without creating a checkout", async () => {
   const p = await project();
   await expect(start(p)).rejects.toThrow("pan bootstrap");
   const noninteractive = Bun.spawnSync(cli, {
@@ -110,6 +110,22 @@ test("unapproved and denied setup blocks even full-permission starts without cre
   expect(p.world.opened).toHaveLength(0);
   expect(git(p.repo, "branch", "--list", "pan/*")).toBe("");
   expect(git(p.repo, "worktree", "list").split("\n")).toHaveLength(1);
+});
+
+test("full permission mode runs setup without approval, on create and on restore; read-only sessions still ask", async () => {
+  const p = await project();
+  const agents = [{ profile: "codex" }];
+  const request = { agents, cwd: p.cwd, text: "FAST", permissions: "full" as const };
+  const [session] = (await p.pan.start(request)).sessions;
+  const ready = () => Bun.file(path.join(path.dirname(session!.cwd), "ready"));
+  expect(await ready().text()).toBe(secret + "done\n");
+  await p.pan.release(session!.id);
+  expect(await ready().exists()).toBe(false);
+  await p.pan.send({ ids: [session!.id], text: "FAST" });
+  expect(await ready().text()).toBe(secret + "done\n");
+  const readOnly = { ...request, readOnly: true, worktree: "worktree" as const };
+  await expect(p.pan.start(readOnly)).rejects.toThrow("pan bootstrap");
+  await expect(start(p)).rejects.toThrow("pan bootstrap");
 });
 
 test("approved files and commands run at checkout root on create and after clean release", async () => {
@@ -200,7 +216,7 @@ test("changed setup blocks restore, failed setup preserves the saved branch and 
   await expect(p.pan.send(message)).rejects.toThrow("pan bootstrap");
   await review(p);
   await expect(p.pan.send(message)).rejects.toEqual(
-    new Error(`${session!.id}: Worktree setup command 1 failed with exit code 7`),
+    new Error(`${session!.id}: Worktree setup command 1 (sh) failed with exit code 7`),
   );
   expect(existsSync(root)).toBe(false);
   expect(git(p.repo, "rev-parse", branch)).toBe(saved);
@@ -218,7 +234,17 @@ test("setup failures on creation stop later commands and remove the new branch a
   const marker = path.join(p.home, "ran");
   await configure(p, { commands: [["git", "switch", "--detach"], ["false"], ["touch", marker]] });
   await review(p);
-  await expect(start(p)).rejects.toThrow("command 2 failed");
+  await expect(start(p)).rejects.toThrow("command 2 (false) failed with exit code 1");
+  await configure(p, {
+    commands: [
+      ["/missing/installer", "--hidden"],
+      ["touch", marker],
+    ],
+  });
+  await review(p);
+  await expect(start(p)).rejects.toEqual(
+    new Error("Worktree setup command 1 (installer) failed to start"),
+  );
   expect(existsSync(marker)).toBe(false);
   expect(git(p.repo, "branch", "--list", "pan/*")).toBe("");
   expect(git(p.repo, "worktree", "list").split("\n")).toHaveLength(1);
@@ -384,8 +410,9 @@ test.skipIf(process.platform === "win32")(
       baseCommit: git(p.repo, "rev-parse", "HEAD"),
     };
     const commands = [["sh", "-c", "(sleep 0.6 && touch survived) & echo started > started; wait"]];
-    await expect(initializeCheckout(tree, { copy: [], commands }, 150)).rejects.toThrow(
-      "command 1 timed out",
+    const { signal } = new AbortController();
+    await expect(initializeCheckout(tree, { copy: [], commands }, signal, 150)).rejects.toThrow(
+      "command 1 (sh) timed out",
     );
     expect(existsSync(path.join(p.repo, "started"))).toBe(true);
     await Bun.sleep(700);

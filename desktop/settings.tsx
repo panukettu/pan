@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { errorText } from "../src/shared/errors.ts";
 import { tildify } from "../src/shared/format.ts";
 import { LIST_REFRESHES, counts } from "../src/shared/settings.ts";
 import { AppIconChoice, FontFace, Typography, Layout } from "./appearance.tsx";
@@ -142,7 +143,7 @@ function useSave({ controls, original, text, change: propsChange }: EditorProps)
       await controls.save(original.text, text);
       controls.close();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
       setBusy(false);
     }
   };

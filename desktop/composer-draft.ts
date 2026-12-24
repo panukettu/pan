@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
 
 import type { PermissionMode, StartAgent } from "../src/client/client.ts";
 import {
@@ -8,7 +9,8 @@ import {
   savedDrafts,
 } from "../src/shared/drafts.ts";
 import { imageType } from "../src/shared/images.ts";
-import type { Store } from "./composer-types.ts";
+import { editDraft, follow, pack, unpack } from "./composer-held.ts";
+import type { Drafts, Store } from "./composer-types.ts";
 import type { Workspace } from "./desk.ts";
 
 export const MODES: PermissionMode[] = ["ask", "auto", "full"];
@@ -55,33 +57,37 @@ function persist(key: string, drafts: Store["drafts"]) {
   }
 }
 
-function editDraft(all: Store["drafts"], key: string, next: SavedDraft) {
-  const { [key]: previous, ...updated } = all;
-  if (next === previous) {
-    return all;
-  }
-  return next.text ? { ...updated, [key]: next } : updated;
-}
-
 export function useStore(desk: Workspace): Store {
   const { remote } = desk.snapshot();
   const storage = remote ? `pan.drafts.remote:${remote}` : "pan.drafts.local";
-  const [drafts, setDrafts] = useState(() => loadDrafts(storage));
+  const [state, setState] = useState<Drafts>(() => unpack(loadDrafts(storage)));
+  const { drafts, sending, kept } = state;
   useEffect(() => {
     try {
-      persist(storage, drafts);
+      persist(storage, pack({ drafts, sending, kept }));
     } catch (error) {
       desk.report(error);
     }
-  }, [desk, storage, drafts]);
+  }, [desk, storage, drafts, sending, kept]);
   const [agents, setAgents] = useState<StartAgent[] | null>(null);
+  useLayoutEffect(
+    () =>
+      desk.onLaunch((id) => {
+        const { cwd } = desk.snapshot();
+        flushSync(() => setState((current) => follow(current, id, { cwd, agents })));
+      }),
+    [desk, agents],
+  );
   const { lines, remember } = useHistory();
   const edit = useCallback(
     (key: string, change: (entry: SavedDraft) => SavedDraft) =>
-      setDrafts((all) => editDraft(all, key, change(all[key] ?? EMPTY_DRAFT))),
+      setState((current) => ({
+        ...current,
+        drafts: editDraft(current.drafts, key, change(current.drafts[key] ?? EMPTY_DRAFT)),
+      })),
     [],
   );
-  return { drafts, edit, lines, remember, agents, setAgents };
+  return { ...state, update: setState, edit, lines, remember, agents, setAgents };
 }
 
 function decode(path: string) {

@@ -509,7 +509,8 @@ function checkoutFixture() {
   const home = tempHome();
   const repo = path.join(home, "repo");
   makeRepo(repo);
-  const spec = { home, cwd: repo, label: "worker", at: new Date(2026, 0, 1, 12, 0) };
+  const permissions = "ask" as const;
+  const spec = { home, permissions, cwd: repo, label: "worker", at: new Date(2026, 0, 1, 12, 0) };
   const branch = "pan/main/worker/01-01/12-00";
   const dir = path.join(home, "worktrees", "repo", "main-worker-01-01-12-00");
   return { repo, spec, branch, dir };
@@ -589,7 +590,7 @@ for (const operation of ["create", "restore"]) {
       baseCommit: git(repo, "rev-parse", "HEAD"),
     };
     const checkout =
-      operation === "create" ? createWorktree({ ...spec, cwd }) : restoreWorktree(tree, spec.home);
+      operation === "create" ? createWorktree({ ...spec, cwd }) : restoreWorktree(tree, spec);
     await expect(checkout).rejects.toThrow();
     expect(existsSync(dir)).toBe(false);
     expect(git(repo, "branch", "--list", branch)).toBe("");

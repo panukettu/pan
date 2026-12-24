@@ -121,6 +121,7 @@ async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
   const search = typeof args["search"] === "string" ? args["search"] : undefined;
   const list = await ctx.api.sessions({
     limit: optionalInt(args["limit"], "limit", 1) ?? 20,
+    archived: false,
     ...(search ? { search } : {}),
   });
   return list
@@ -489,7 +490,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "list_sessions",
     description:
-      "List recent agent sessions (id, state, folder, title), newest first. * marks sessions pan is running.",
+      "List recent agent sessions (id, state, folder, title), newest first, without archived ones. * marks sessions pan is running.",
     inputSchema: {
       type: "object",
       properties: { limit: { type: "integer", minimum: 1 }, search: { type: "string" } },

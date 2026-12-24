@@ -84,6 +84,7 @@ interface InitResult {
 
 const PROTOCOL_VERSION = "2025-06-18";
 const SUPPORTED_VERSIONS = new Set(["2024-11-05", "2025-03-26", PROTOCOL_VERSION]);
+const RETRY_FAILED_MS = 60_000;
 const MAX_TOOL_PAGES = 50;
 const MAX_REDIRECTS = 3;
 const MAX_EVENT_BYTES = 16 * 1024 * 1024;
@@ -686,6 +687,8 @@ interface Relay {
   client: McpUpstreamClient;
   oauth?: McpOAuth;
   cache?: { generation: number; tools: McpRelayTool[] };
+  /** when discovery last failed; listings leave the server out for `RETRY_FAILED_MS` */
+  failedAt?: number;
 }
 
 function relayEnvRefs(config: McpRelayConfig) {
@@ -701,6 +704,37 @@ function missingEnvOf(config: McpRelayConfig, env: Env) {
   return unique.filter((name) => !env[name]?.trim());
 }
 
+/** A caller that gave up, or a sign-in still under way, says nothing about the server. */
+async function upstreamTools(relay: Relay, signal?: AbortSignal) {
+  const { client, oauth } = relay;
+  try {
+    const tools = await client.listTools(signal);
+    delete relay.failedAt;
+    return tools;
+  } catch (error) {
+    const signingIn = oauth?.status().state === "pending";
+    if (!signal?.aborted && !signingIn && relay.client === client) {
+      relay.failedAt = Date.now();
+    }
+    throw error;
+  }
+}
+
+function relayTool(server: string, tool: McpUpstreamTool): McpRelayTool {
+  const { name, description, inputSchema } = tool;
+  return {
+    name: `${server}__${name}`,
+    server,
+    tool: name,
+    description: description ? `[${server}] ${description}` : `[${server}]`,
+    inputSchema,
+  };
+}
+
+function failedLately({ failedAt }: Relay) {
+  return failedAt !== undefined && Date.now() - failedAt < RETRY_FAILED_MS;
+}
+
 async function discover(relay: Relay, signal?: AbortSignal) {
   const { server, client, cache, oauth } = relay;
   if (oauth && !oauth.hasGrant()) {
@@ -709,19 +743,18 @@ async function discover(relay: Relay, signal?: AbortSignal) {
   if (cache && cache.generation === client.generation) {
     return cache.tools;
   }
-  const tools = await client.listTools(signal);
+  if (failedLately(relay)) {
+    return [];
+  }
+  const tools = await upstreamTools(relay, signal);
   if (relay.client !== client) {
     return [];
   }
-  const mapped = tools.map(({ name, description, inputSchema }) => ({
-    name: `${server}__${name}`,
-    server,
-    tool: name,
-    description: description ? `[${server}] ${description}` : `[${server}]`,
-    inputSchema,
-  }));
-  relay.cache = { generation: client.generation, tools: mapped };
-  return mapped;
+  relay.cache = {
+    generation: client.generation,
+    tools: tools.map((tool) => relayTool(server, tool)),
+  };
+  return relay.cache.tools;
 }
 
 function buildRelay(server: string, config: McpRelayConfig, options: McpRelayOptions): Relay {
@@ -772,6 +805,7 @@ async function authorizeRelay(
   const { relay, oauth, config, client } = oauthRelay(target, action, env);
   relay.client = new HttpClient(config, env, oauth);
   delete relay.cache;
+  delete relay.failedAt;
   const closing = client.close();
   try {
     if (action === "login") {

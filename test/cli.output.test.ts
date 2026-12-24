@@ -2,9 +2,10 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import path from "node:path";
 
 import { writeDaemonInfo } from "../src/cli/daemon.ts";
+import { hitLines } from "../src/cli/output.ts";
 import { Pan } from "../src/core/pan.ts";
 import { serve } from "../src/server/server.ts";
-import type { SessionInfo, StartResult } from "../src/types.ts";
+import type { SessionInfo, StartResult, TranscriptHit } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const CLI = path.join(import.meta.dir, "..", "src", "cli", "cli.ts");
@@ -272,6 +273,59 @@ describe("pan chestrator", () => {
     expect(detached.stdout).toMatch(/^orchestrator\tclaude:/mu);
     expect(detached.stdout).not.toContain("turn ended");
   });
+});
+
+test("pan ls hides archived sessions, --archived lists only them, and their short ids still resolve", async () => {
+  await pan.archive({ ids: ["claude:wide-title"], archived: true });
+  try {
+    expect((await cli(["ls"])).stdout).not.toContain("/work/wide");
+    const archived = await cli(["ls", "--archived"]);
+    expect(archived.stdout).toContain("/work/wide");
+    expect(archived.stdout).not.toContain("/work/esc");
+    expect((await cli(["show", "wide"])).stdout).toContain("claude:wide-title");
+  } finally {
+    await pan.archive({ ids: ["claude:wide-title"], archived: false });
+  }
+});
+
+test("pan search prints short id, age, folder and excerpt without terminal escapes", async () => {
+  const found = await cli(["search", "-p", "claude", "-C", "/work/esc", "THERE"]);
+  expect(found.stdout.trimEnd().split("\n")).toEqual([
+    expect.stringMatching(/^esc-se\S* +now +\/work\/esc$/u),
+    "    hi there [ok](https://example.com)",
+  ]);
+  const json = await cli(["search", "--json", "-n", "1", "there"]);
+  expect(JSON.parse(json.stdout)).toMatchObject([{ sessionId: ESC_ID, kind: "assistant" }]);
+  expect((await cli(["search", "-p", "codex", "there"])).stdout).toBe("");
+  expect((await cli(["search", "-n", "0", "there"])).stderr).toContain("-n takes a count");
+});
+
+test("search results strip terminal escapes from session ids", () => {
+  const hit: TranscriptHit = {
+    sessionId: `claude:ab${CLEAR}cdef`,
+    provider: "claude",
+    title: "",
+    cwd: "/work",
+    kind: "user",
+    at: 0,
+    excerpt: "found",
+    start: 0,
+    end: 5,
+  };
+  expect(hitLines({ items: [hit], all: [], color: "none" })[0]).toStartWith("claude:abcdef ");
+});
+
+test("pan new passes --worktree and --read-only to the host and refuses an unknown mode", async () => {
+  const start = spyOn(pan, "start");
+  try {
+    await cli(["new", "--worktree", "none", "--read-only", "FAST look"]);
+    expect(start.mock.calls[0]?.[0]).toMatchObject({ worktree: "none", readOnly: true });
+    const bad = await cli(["new", "--worktree", "yes", "look"]);
+    expect(bad.stderr).toContain('unknown worktree mode "yes" (none, worktree)');
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally {
+    start.mockRestore();
+  }
 });
 
 test("send and archive resolve a batch against one session listing each", async () => {

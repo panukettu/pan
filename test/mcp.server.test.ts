@@ -619,6 +619,13 @@ test("session tools reject invalid limits before looking up transcripts", async 
   expect(detail).not.toHaveBeenCalled();
 });
 
+test("list_sessions leaves archived sessions out", async () => {
+  const { pan, token, handle, source } = await rig();
+  await pan.archive({ ids: [source], archived: true });
+  const { replies } = await send(handle, token, call(1, "list_sessions", {}));
+  expect(JSON.stringify(replies[0]?.result)).not.toContain(source);
+});
+
 test("starting and messaging a worker without images only reads the caller once for cwd", async () => {
   const { pan, token, handle, self } = await rig();
   const detail = spyOn(pan, "detail");

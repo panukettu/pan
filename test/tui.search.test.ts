@@ -5,7 +5,7 @@ import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testin
 
 import { TuiApp } from "../src/tui/app.ts";
 import type { Item } from "../src/types.ts";
-import { fakePan, type Seed, tempHome } from "./tui-harness.ts";
+import { fakePan, gate as heldReply, type Seed, tempHome } from "./tui-harness.ts";
 
 interface Rig {
   home: string;
@@ -176,7 +176,7 @@ test("a hit in a session older than the listed ones opens that session and keeps
   keys.pressKey("r");
   await Bun.sleep(400);
   const refreshed = await shown(r, (f) => f.includes("Login fix"));
-  expect(rowWith(refreshed, "│▌")).toContain("Login fix");
+  expect(rowWith(refreshed, "│▌")).toContain("filler reply 59");
   expect(refreshed).toContain("Why does the Kettle Flag break login?");
 });
 
@@ -413,6 +413,28 @@ test("moving the selection while a hit's session is being listed keeps it and op
   await Bun.sleep(400);
   const frame = await shown(r, (f) => rowWith(f, "│▌").includes("newer 298"));
   expect(frame).not.toContain("find ›");
+});
+
+test("a session started while a hit's session is being listed stays in the list", async () => {
+  const r = await rig([LOGIN_FIX, ...newerSessions()], "newer session 299");
+  const all = await r.pan.sessions({ limit: 1000 });
+  const login = all.find((s) => s.title === "Login fix")!.id;
+  const reply = heldReply();
+  const list = r.pan.sessions.bind(r.pan);
+  spyOn(r.pan, "sessions").mockImplementation(async (query) => {
+    const sessions = structuredClone(await list(query));
+    if (query?.keep) await reply.opened;
+    return sessions;
+  });
+  r.t.mockInput.pressKey("r");
+  await pickHit(r, "kettle flag", 0);
+  await Bun.sleep(200);
+  await r.pan.start({ agents: [{ profile: "agy" }], cwd: r.home, text: "FAST started meanwhile" });
+  await shown(r, (f) => f.includes("FAST started"));
+  expect(r.pan.sessions).toHaveBeenCalledWith(expect.objectContaining({ keep: login }));
+  reply.open();
+  const opened = await shown(r, (f) => f.includes("find ›"));
+  expect(opened).toContain("sessions (302)");
 });
 
 test("a hit whose session fails to load opens no find", async () => {

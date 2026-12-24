@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 
 import type { BootstrapProject } from "../src/client/client.ts";
+import { errorText } from "../src/shared/errors.ts";
 import type { Workspace } from "./desk.ts";
 
 interface Props {
@@ -121,7 +122,7 @@ function useSetupEditor({ desk, project }: EditorProps) {
         await desk.api.bootstrap({ action: "edit", cwd: project.repo, json });
         setStatus("Setup saved");
       } catch (error) {
-        setStatus(String(error));
+        setStatus(errorText(error));
       }
     });
   return { busy, json, setJson, status, setStatus, save };
@@ -168,7 +169,7 @@ export function BootstrapSettings({ desk }: Props) {
         setProblem("");
         setProject(project ? null : await desk.api.bootstrap({ action: "edit", cwd }));
       } catch (error) {
-        setProblem(String(error));
+        setProblem(errorText(error));
       }
     });
   if (!host?.capabilities.includes("bootstrap")) {
