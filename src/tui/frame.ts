@@ -221,24 +221,31 @@ function modelSegments(state: TuiState): Segment[] {
 interface LineInput {
   state: TuiState;
   width: number;
+  screen: number;
   now: number;
 }
 
-function headed(look: Look, { state, width, now }: LineInput): Segment[] {
+function headed(look: Look, { state, width, screen, now }: LineInput): Segment[] {
   return [
     ...chipSegments(state, look),
     { ...targetSegment(state, width), glue: GAP },
-    ...stateSegments(state, now),
+    ...stateSegments(state, now, screen),
   ];
 }
 
 const LINES: Record<LineKind, (input: LineInput) => Segment[]> = {
   chips: (input) => headed("solid", input),
   soft: (input) => headed("soft", input),
-  title: ({ state, width, now }) => [targetSegment(state, width), ...stateSegments(state, now)],
+  title: ({ state, width, screen, now }) => [
+    targetSegment(state, width),
+    ...stateSegments(state, now, screen),
+  ],
   keys: ({ state, width }) => keySegments(state, width),
   "where-keys": ({ state, width }) => [...whereSegments(state), ...keySegments(state, width)],
-  where: ({ state, now }) => [...whereSegments(state), ...stateSegments(state, now)],
+  where: ({ state, screen, now }) => [
+    ...whereSegments(state),
+    ...stateSegments(state, now, screen),
+  ],
   "model-session": ({ state, width }) => [
     ...modelSegments(state),
     { ...profileSegment(state), glue: DOT },
@@ -248,19 +255,25 @@ const LINES: Record<LineKind, (input: LineInput) => Segment[]> = {
   plain: () => [],
 };
 
-function segmentsOf(kind: LineKind, state: TuiState, width: number, now: number) {
-  return LINES[kind]({ state, width, now });
+function segmentsOf(kind: LineKind, input: LineInput) {
+  return LINES[kind](input);
 }
 
 /** A line `width` cells wide, a space each side. */
-function padded(kind: LineKind, state: TuiState, width: number, now: number): Row {
-  const inner = Math.max(0, width - 2);
-  return [chunk(" "), ...plainLine(segmentsOf(kind, state, inner, now), inner), chunk(" ")];
+function padded(kind: LineKind, input: LineInput): Row {
+  const inner = Math.max(0, input.width - 2);
+  return [
+    chunk(" "),
+    ...plainLine(segmentsOf(kind, { ...input, width: inner }), inner),
+    chunk(" "),
+  ];
 }
 
 /** Cells across the composer's parts for a frame `width` wide with the mascot's `side` slot. */
 export interface FootGeometry {
   shape: FootShape;
+  /** terminal width the footer was made for */
+  screen: number;
   /** the frame and the lines above and under it */
   width: number;
   /** cells left of the draft's column inside the frame: the mascot's padding */
@@ -298,7 +311,7 @@ export function footGeometry(
     const own = width - side.width;
     const shape = classicShape(rows, side.rows);
     const text = Math.max(0, own - CLASSIC_CHROME);
-    return { shape, width: own, inset: 0, rule: 0, content: own, text };
+    return { shape, screen: width, width: own, inset: 0, rule: 0, content: own, text };
   }
   return framedGeometry(spec, width, side);
 }
@@ -310,7 +323,7 @@ function framedGeometry(spec: FrameSpec, width: number, side: SideSlot): FootGeo
   const rule = mascot && spec.rule ? 1 : 0;
   const content = Math.max(0, own - BORDER - inset - (spec.docked ? side.width : 0) - rule);
   const text = Math.max(0, content - GLYPH - (spec.tint ? 2 * TINT_PAD : 0));
-  return { shape: frameShape(spec, side), width: own, inset, rule, content, text };
+  return { shape: frameShape(spec, side), screen: width, width: own, inset, rule, content, text };
 }
 
 /** Rows inside the frame and of the draft's area for a draft `lines` rows long beside a mascot `side` tall. */
@@ -324,17 +337,12 @@ export function frameRows(spec: FrameSpec, lines: number, side: SideSlot) {
 
 /** A border `input.width` wide in `frame`, the segments fitted to the room between its corners. */
 function borderText(kind: LineKind, corners: Corners, input: LineInput, frame: Tone) {
-  const { state, width, now } = input;
-  return borderLine(
-    segmentsOf(kind, state, titleWidth(width, corners), now),
-    width,
-    frame,
-    corners,
-  );
+  const width = titleWidth(input.width, corners);
+  return borderLine(segmentsOf(kind, { ...input, width }), input.width, frame, corners);
 }
 
-function lineText(kind: LineKind | null, state: TuiState, width: number, now: number) {
-  return new StyledText(kind ? padded(kind, state, width, now) : []);
+function lineText(kind: LineKind | null, input: LineInput) {
+  return new StyledText(kind ? padded(kind, input) : []);
 }
 
 /** The texts around and inside the frame, `frame` its border's tone. */
@@ -345,16 +353,18 @@ export function frameTexts(
   frame: Tone,
   now = Date.now(),
 ) {
-  const { width, content } = geometry;
+  const { screen, width, content } = geometry;
+  const input = { state, width, screen, now };
   const extra = spec.extra.map((kind) =>
-    kind === DIVIDER ? [TONE.faint.fg("─".repeat(content))] : padded(kind, state, content, now),
+    kind === DIVIDER
+      ? [TONE.faint.fg("─".repeat(content))]
+      : padded(kind, { ...input, width: content }),
   );
-  const input = { state, width, now };
   return {
-    header: lineText(spec.header, state, width, now),
+    header: lineText(spec.header, input),
     top: borderText(spec.top, TOP, input, frame),
     bottom: borderText(spec.bottom, BOTTOM, input, frame),
-    status: lineText(spec.status, state, width, now),
+    status: lineText(spec.status, input),
     extra: new StyledText(extra.flatMap((row, i) => (i > 0 ? [chunk("\n"), ...row] : row))),
   };
 }

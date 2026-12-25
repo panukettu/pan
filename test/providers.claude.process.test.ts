@@ -272,8 +272,8 @@ test("rate limits from another account's session update its own report, not the 
     ]);
     const report = (await pan.usage()).find((u) => u.source === "claude");
     expect(report?.windows.map((w) => [w.label, w.usedPercent, typeof w.resetsAt])).toEqual([
-      ["5h", 24, "number"],
       ["7d", 10, "number"],
+      ["5h", 24, "number"],
       ["7d Fable", 8, "number"],
     ]);
     await pan.start({ agents: [{ profile: "claude" }], cwd: home, text: "hello" });

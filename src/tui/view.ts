@@ -790,6 +790,75 @@ function itemsChunks(items: Item[], view: TranscriptView) {
   return shownEntries(items, view).flatMap((shown) => shown.chunks);
 }
 
+function chunkNewlines(chunks: readonly TextChunk[]) {
+  let count = 0;
+  for (const part of chunks) {
+    for (let at = part.text.indexOf(NL); at !== -1; at = part.text.indexOf(NL, at + 1)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+interface RowRange {
+  start: number;
+  end: number;
+  lead: number;
+}
+
+function entryRanges(state: TuiState, width: number): RowRange[] | null {
+  const id = state.selected ?? "";
+  if (state.settings !== null || state.output !== null || categoryOf(id) !== null) {
+    return null;
+  }
+  const timeline = state.timelines.get(id);
+  if (!timeline?.loaded) {
+    return null;
+  }
+  let row = 0;
+  return shownEntries(timeline.items, transcriptView(state, id, width)).map(({ entry, chunks }) => {
+    const start = row + (chunks[0]?.text === NL ? 1 : 0);
+    row += chunkNewlines(chunks);
+    return { start, end: row, lead: entry.kind === "assistant" ? 1 : 0 };
+  });
+}
+
+function mappedRow(from: RowRange, to: RowRange, row: number) {
+  const offset = Math.max(0, row - from.start);
+  if (offset < from.lead) {
+    return to.start + offset;
+  }
+  const prevSpan = Math.max(1, from.end - from.start);
+  const nextSpan = Math.max(1, to.end - to.start);
+  if (offset >= prevSpan - 1) {
+    return to.start + nextSpan - 1;
+  }
+  const prevBody = Math.max(1, prevSpan - from.lead - 1);
+  const nextBody = Math.max(1, nextSpan - to.lead - 1);
+  return to.start + to.lead + Math.floor(((offset - from.lead) * nextBody) / prevBody);
+}
+
+/** Row in `toWidth` matching `row` in `fromWidth`, keeping the same message at the top across rewraps. */
+export function remapTranscriptRow(
+  state: TuiState,
+  fromWidth: number,
+  toWidth: number,
+  row: number,
+) {
+  const prev = entryRanges(state, fromWidth);
+  const next = prev ? entryRanges(state, toWidth) : null;
+  if (!prev || !next || prev.length === 0 || prev.length !== next.length) {
+    return null;
+  }
+  const index = Math.max(
+    0,
+    prev.findLastIndex((range) => range.start <= row),
+  );
+  const from = prev[index];
+  const to = next[index];
+  return from && to ? mappedRow(from, to, row) : null;
+}
+
 /**
  * Where the message a search hit came from sits in the selected transcript's text, `width` cells wide; `nth` alike
  * hits came before it.
@@ -849,9 +918,6 @@ function sessionIds(state: TuiState) {
 
 /** Everything the transcript is drawn from: equal keys draw the same transcript. */
 export function transcriptKey(state: TuiState, width: number): unknown[] {
-  if (state.files) {
-    return [state.files, width];
-  }
   const id = state.selected ?? "";
   const timeline = state.timelines.get(id);
   const provider = selectedSession(state)?.provider;

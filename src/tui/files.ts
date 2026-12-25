@@ -1,6 +1,6 @@
 import { bold, StyledText, type TextChunk } from "@opentui/core";
 
-import { cells, clipCells, clipStart, wrapCells } from "../native/cells.ts";
+import { cells, clipCells, clipStart, wrapCells, wrapWords } from "../native/cells.ts";
 import { stripTerminalEscapes } from "../shared/ansi.ts";
 import { shortCommit } from "../shared/git.ts";
 import type { FileChange, FolderEntry, PanClient } from "../types.ts";
@@ -12,6 +12,7 @@ import {
   readReview,
   reviewOf,
 } from "./files-branch.ts";
+import { BOTTOM, TOP, borderLine, titleWidth } from "./lines.ts";
 import { TAB } from "./md.ts";
 import { chunk, clipRow, TONE, type Tone } from "./theme.ts";
 import { windowStart } from "./view.ts";
@@ -291,13 +292,19 @@ function clamp(index: number, limit: number) {
   return Math.max(0, Math.min(index, limit));
 }
 
+const MARGIN = 2;
+
 function bodyHeight(size: FilesSize) {
-  return Math.max(1, size.height - 1);
+  return Math.max(1, size.height);
+}
+
+function contentWidth(size: FilesSize) {
+  return Math.max(1, size.width - MARGIN);
 }
 
 function move(panel: FilesPanel, delta: number, size: FilesSize): FilesPanel {
   if (panel.preview) {
-    const limit = previewRows(panel.preview, size.width).length - bodyHeight(size);
+    const limit = previewRows(panel.preview, contentWidth(size)).length - bodyHeight(size);
     const offset = clamp(clamp(panel.offset, limit) + delta, limit);
     return { ...panel, offset };
   }
@@ -405,17 +412,26 @@ function location(panel: FilesPanel) {
   return tab === "files" && folder ? `${root}/${folder}` : root;
 }
 
-function title(panel: FilesPanel, width: number) {
-  const labels = tabsOf(panel).map((tab) => ({ tab, text: tabLabel(panel, tab) }));
-  const used = labels.reduce((sum, { text }) => sum + cells(text) + 2, 0);
+function tabsRow(panel: FilesPanel, width: number) {
+  const items = tabsOf(panel).map((tab) => ({ tab, text: tabLabel(panel, tab) }));
+  const wide = items.reduce((sum, { text }) => sum + cells(text), 0) + (items.length - 1) * 2;
+  const gap = wide <= width ? "  " : " ";
+  return items.flatMap(({ tab, text }, i) => {
+    const label = tab === panel.tab ? bold(TONE.accent.fg(text)) : TONE.subtle.fg(text);
+    return i ? [chunk(gap), label] : [label];
+  });
+}
+
+export function filesHeadBorder(panel: FilesPanel, width: number, frame: Tone) {
+  const room = Math.max(1, width - 6);
+  return borderLine([{ chunks: tabsRow(panel, room), rank: 0 }], width, frame, TOP);
+}
+
+export function filesFootBorder(panel: FilesPanel, width: number, frame: Tone) {
   const clip = panel.preview?.entry.kind === "commit" ? clipCells : clipStart;
-  return [
-    ...labels.flatMap(({ tab, text }) => [
-      tab === panel.tab ? bold(TONE.accent.fg(text)) : TONE.subtle.fg(text),
-      chunk("  "),
-    ]),
-    TONE.cream.fg(clip(singleLine(location(panel)), width - used)),
-  ];
+  const room = Math.max(1, titleWidth(width, BOTTOM) + 2);
+  const label = TONE.cream.fg(clip(singleLine(location(panel)), room));
+  return borderLine([{ chunks: [label], rank: 0 }], width, frame, BOTTOM);
 }
 
 function diffTone(line: string, header: boolean) {
@@ -462,12 +478,15 @@ function previewRows(preview: Preview, width: number) {
 }
 
 function body(panel: FilesPanel, size: FilesSize) {
+  const width = contentWidth(size);
   const height = bodyHeight(size);
   if (panel.loading || panel.message) {
-    return [[TONE.subtle.fg(clipCells(singleLine(panel.message || "loading…"), size.width))]];
+    return wrapWords(singleLine(panel.message || "loading…"), width)
+      .slice(0, height)
+      .map((line) => [TONE.subtle.fg(line)]);
   }
   if (panel.preview) {
-    const rows = previewRows(panel.preview, size.width);
+    const rows = previewRows(panel.preview, width);
     const start = clamp(panel.offset, rows.length - height);
     return rows.slice(start, start + height).map((row) => [row]);
   }
@@ -478,11 +497,7 @@ function body(panel: FilesPanel, size: FilesSize) {
 }
 
 export function filesText(panel: FilesPanel, size: FilesSize) {
+  const width = contentWidth(size);
   const rows = body(panel, size);
-  if (size.height > 1) {
-    rows.unshift(title(panel, size.width));
-  }
-  return new StyledText(
-    rows.flatMap((row, i) => [chunk(i ? "\n " : " "), ...clipRow(row, size.width)]),
-  );
+  return new StyledText(rows.flatMap((row, i) => [chunk(i ? "\n " : " "), ...clipRow(row, width)]));
 }

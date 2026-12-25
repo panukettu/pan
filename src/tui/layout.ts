@@ -23,6 +23,12 @@ import type { UsageView } from "./state.ts";
  * the list's bottom border (also without the rows for the panel); or nowhere.
  */
 export type UsagePlace = "beside" | "above" | "border" | "off";
+export type FilesPlace = "beside" | "full";
+
+export interface FilesLayout {
+  place: FilesPlace;
+  width: number;
+}
 
 export interface Layout {
   /** terminal width the layout was made for */
@@ -38,6 +44,7 @@ const USAGE_FULL = 42;
 const USAGE_SHORT = 36;
 const FULL_FROM = 130;
 const SHORT_FROM = 100;
+const FILES_BESIDE_FROM = 72;
 /** a box's two borders */
 export const BORDER = 2;
 /** mark, state, space */
@@ -48,6 +55,16 @@ function usageFor(width: number): Layout["usage"] {
     return { place: "beside", width: USAGE_FULL };
   }
   return width >= SHORT_FROM ? { place: "beside", width: USAGE_SHORT } : { place: "above", width };
+}
+
+export function filesLayout(width: number): FilesLayout {
+  if (width >= FULL_FROM) {
+    return { place: "beside", width: USAGE_FULL };
+  }
+  if (width >= FILES_BESIDE_FROM) {
+    return { place: "beside", width: USAGE_SHORT };
+  }
+  return { place: "full", width };
 }
 
 const TITLE = 33;

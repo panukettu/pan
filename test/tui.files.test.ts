@@ -110,6 +110,24 @@ function toggle({ t }: Rig) {
 const pageDown = "\u001b[6~";
 const pageUp = "\u001b[5~";
 
+test("files opens as a bordered widget beside the transcript without hiding it", async () => {
+  const r = await rig();
+  await Bun.write(path.join(r.cwd, "alpha.txt"), "hello");
+  toggle(r);
+  const frame = await shown(r, "alpha.txt");
+  expect(frame).toContain("saved reply");
+  expect(frame).toContain("╭─ Files ");
+  expect(frame).toContain("╰─ project ");
+  expect(frame.indexOf("saved reply")).toBeLessThan(frame.indexOf("alpha.txt"));
+  toggle(r);
+  await Bun.sleep(100);
+  await r.t.renderOnce();
+  const closed = r.t.captureCharFrame();
+  expect(closed).toContain("saved reply");
+  expect(closed).not.toContain("╭─ Files ");
+  expect(closed).not.toContain("alpha.txt");
+});
+
 test("/files browses directories first, remembers the folder across tabs and returns to the composer", async () => {
   const r = await rig();
   const keys = r.t.mockInput;
@@ -375,4 +393,149 @@ test("the cursor stays visible in a short pane and a long line rewraps when resi
   await shown(r, "last word");
   keys.pressEscape();
   await shown(r, "› file-159");
+});
+
+function wrappedItems(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `m-${i + 1}`,
+    at: i + 1,
+    kind: "assistant" as const,
+    text: `MSG-${String(i + 1).padStart(2, "0")} ${"alpha beta gamma delta ".repeat(6)}`,
+  }));
+}
+
+function topMessage(frame: string) {
+  const match = frame.match(/MSG-\d{2}/u);
+  return match?.[0] ?? null;
+}
+
+async function longRig(width: number) {
+  const home = tempHome("tui-files-scroll-");
+  const cwd = path.join(home, "project");
+  mkdirSync(cwd);
+  const { pan } = fakePan(home, [
+    {
+      provider: "codex",
+      session: { cwd, title: "long" },
+      items: wrappedItems(40),
+    },
+  ]);
+  const listeners = new Set<(event: import("../src/types.ts").PanEvent) => void>();
+  const subscribe = pan.subscribe.bind(pan);
+  const client = Object.assign(Object.create(Object.getPrototypeOf(pan)), pan, {
+    subscribe: (listener: (event: import("../src/types.ts").PanEvent) => void) => {
+      listeners.add(listener);
+      const off = subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        off();
+      };
+    },
+  }) as typeof pan;
+  const emit = (event: import("../src/types.ts").PanEvent) => {
+    for (const listener of listeners) listener(event);
+  };
+  const t = await createTestRenderer({ width, height: 28, exitOnCtrlC: false });
+  const app = new TuiApp(
+    client,
+    t.renderer,
+    {
+      ...pan.config,
+      cwd: home,
+      remote: null,
+      filter: "",
+      store: { categorized: false, categories: {}, categoryColors: {} },
+      saveConfig: async () => {},
+      saveStore: async () => {},
+    },
+    {
+      title: () => {},
+      bell: () => {},
+      status: () => {},
+      beside: null,
+      openLink: async () => {},
+      clipboardImage: async () => null,
+    },
+  );
+  const r = { home, cwd, pan, emit, t, done: app.run() };
+  rigs.push(r);
+  await shown(r, "MSG-40");
+  return r;
+}
+
+test("opening and closing files keeps the top visible message when scrolled up and stays at bottom otherwise", async () => {
+  for (const width of [140, 100, 80]) {
+    const r = await longRig(width);
+    await Bun.write(path.join(r.cwd, "a.txt"), "hi");
+    // At bottom: opening and closing files keeps the latest message in view.
+    toggle(r);
+    expect(await shown(r, "a.txt")).toContain("MSG-40");
+    toggle(r);
+    await Bun.sleep(100);
+    await r.t.renderOnce();
+    expect(r.t.captureCharFrame()).toContain("MSG-40");
+
+    // Scroll up ~60% from the top.
+    for (let i = 0; i < 6; i++) r.t.mockInput.pressKey(pageUp);
+    await Bun.sleep(120);
+    await r.t.renderOnce();
+    const before = topMessage(r.t.captureCharFrame());
+    expect(before).not.toBeNull();
+    expect(before).not.toBe("MSG-40");
+
+    toggle(r);
+    const opened = await shown(r, "a.txt");
+    expect(topMessage(opened)).toBe(before);
+
+    toggle(r);
+    await Bun.sleep(120);
+    await r.t.renderOnce();
+    expect(topMessage(r.t.captureCharFrame())).toBe(before);
+  }
+});
+
+test("new output hint shows without a shortcut beside files and hides in full-width files", async () => {
+  const r = await longRig(96);
+  await Bun.write(path.join(r.cwd, "a.txt"), "hi");
+  const session = (await r.pan.sessions())[0]!;
+  r.t.mockInput.pressKey(pageUp);
+  r.t.mockInput.pressKey(pageUp);
+  await Bun.sleep(100);
+  await r.t.renderOnce();
+
+  toggle(r);
+  await shown(r, "a.txt");
+  r.emit({
+    type: "item",
+    sessionId: session.id,
+    item: { id: "m-41", at: 99, kind: "assistant", text: "NEWEST" },
+  });
+  const beside = await shown(r, "↓ new output");
+  expect(beside).not.toContain("↓ new output ·");
+
+  r.t.resize(60, 28);
+  await Bun.sleep(120);
+  await r.t.renderOnce();
+  expect(r.t.captureCharFrame()).not.toContain("↓ new output");
+
+  r.t.resize(96, 28);
+  const backBeside = await shown(r, "↓ new output");
+  expect(backBeside).not.toContain("↓ new output ·");
+
+  toggle(r);
+  await shown(r, "↓ new output ·");
+});
+
+test("opening files from scrolled /help lands the transcript at the bottom, not at help's scroll row", async () => {
+  const r = await longRig(100);
+  await Bun.write(path.join(r.cwd, "a.txt"), "hi");
+  r.t.mockInput.pressKey("?");
+  await shown(r, "keys and commands");
+  r.t.mockInput.pressKey(pageDown);
+  await Bun.sleep(100);
+  await r.t.renderOnce();
+
+  toggle(r);
+  const frame = await shown(r, "a.txt");
+  expect(frame).toContain("MSG-40");
 });

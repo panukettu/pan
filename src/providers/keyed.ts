@@ -24,7 +24,16 @@ interface OpenRouterKey {
   };
 }
 
-const ZAI_UNITS: Record<number, string> = { 1: "min", 2: "d", 3: "h", 4: "d", 5: "mo", 6: "w" };
+const ZAI_UNITS: Record<number, string> = { 1: "min", 2: "d", 3: "h", 4: "d", 5: "mo" };
+const ZAI_WEEK_UNIT = 6;
+const DAYS_PER_WEEK = 7;
+
+function zaiLabel({ unit, number }: ZaiLimit) {
+  if (unit === ZAI_WEEK_UNIT) {
+    return `${number * DAYS_PER_WEEK}d`;
+  }
+  return `${number}${ZAI_UNITS[unit] ?? "?"}`;
+}
 
 function report(
   source: string,
@@ -53,7 +62,7 @@ async function getJson<T>(url: string, authorization: string): Promise<T> {
 
 export function zaiWindows(quota: ZaiQuota): UsageWindow[] {
   return (quota.data?.limits ?? []).map((limit) => ({
-    label: `${limit.number}${ZAI_UNITS[limit.unit] ?? "?"}`,
+    label: zaiLabel(limit),
     usedPercent: limit.percentage,
     resetsAt: limit.nextResetTime ?? null,
   }));

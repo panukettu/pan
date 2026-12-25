@@ -5,6 +5,7 @@ import path from "node:path";
 import { claudeDirs, loadConfig, profileEnv } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import { claudeDriver } from "../src/providers/claude/index.ts";
+import { zaiWindows } from "../src/providers/keyed.ts";
 import type { Profile } from "../src/types.ts";
 import { fakeDrivers, tempHome } from "./fake-driver.ts";
 
@@ -139,4 +140,17 @@ test("a session found in an isolated profile's config dir is listed under that p
   const sessions = await pan.sessions({ provider: "claude", limit: 500 });
   expect(sessions.find((s) => s.nativeId === "zai-1")?.profile).toBe("zai");
   await pan.dispose();
+});
+
+test("zaiWindows maps weekly quota unit to 7d instead of 1w", () => {
+  const windows = zaiWindows({
+    data: {
+      limits: [
+        { type: "TOKENS_LIMIT", unit: 3, number: 5, percentage: 12, nextResetTime: 1000 },
+        { type: "TOKENS_LIMIT", unit: 6, number: 1, percentage: 45, nextResetTime: 2000 },
+        { type: "TIME_LIMIT", unit: 5, number: 1, percentage: 8, nextResetTime: 3000 },
+      ],
+    },
+  });
+  expect(windows.map((w) => w.label)).toEqual(["5h", "7d", "1mo"]);
 });

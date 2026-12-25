@@ -1962,6 +1962,70 @@ describe("pan core over the websocket API", () => {
     ]);
   });
 
+  test("UsageBoard orders windows 7d, 5h, ext · 7d, ext · 5h, then others across fetches, stale errors and live merges", async () => {
+    const fakes = fakeDrivers();
+    let fail = false;
+    fakes.drivers.agy.usage = async () => {
+      if (fail) {
+        return {
+          source: "agy",
+          label: "Antigravity",
+          windows: [],
+          note: null,
+          error: "network down",
+          fetchedAt: Date.now(),
+        };
+      }
+      return {
+        source: "agy",
+        label: "Antigravity",
+        windows: [
+          { label: "ext · 5h", usedPercent: 10, resetsAt: null },
+          { label: "5h", usedPercent: 20, resetsAt: null },
+          { label: "1mo", usedPercent: 30, resetsAt: null },
+          { label: "7d", usedPercent: 40, resetsAt: null },
+          { label: "ext · 7d", usedPercent: 50, resetsAt: null },
+        ],
+        note: null,
+        error: null,
+        fetchedAt: Date.now(),
+      };
+    };
+    const board = new UsageBoard(testConfig(tempHome()).profiles, fakes.drivers);
+    const expected = ["7d", "5h", "ext · 7d", "ext · 5h", "1mo"];
+
+    const fresh = (await board.all(true)).find((r) => r.source === "agy");
+    expect(fresh?.windows.map((w) => w.label)).toEqual(expected);
+
+    fail = true;
+    const stale = (await board.all(true)).find((r) => r.source === "agy");
+    expect(stale?.error).toBe("network down");
+    expect(stale?.windows.map((w) => w.label)).toEqual(expected);
+
+    const liveFirst = board.merge({
+      source: "claude",
+      label: "claude",
+      windows: [
+        { label: "7d Opus", usedPercent: 5, resetsAt: null },
+        { label: "5h", usedPercent: 15, resetsAt: null },
+      ],
+      note: null,
+      error: null,
+      fetchedAt: Date.now(),
+    });
+    expect(liveFirst?.windows.map((w) => w.label)).toEqual(["5h", "week", "7d Opus"]);
+
+    const liveSecond = board.merge({
+      source: "claude",
+      label: "claude",
+      windows: [{ label: "7d", usedPercent: 25, resetsAt: null }],
+      note: null,
+      error: null,
+      fetchedAt: Date.now(),
+    });
+    expect(liveSecond?.windows.map((w) => w.label)).toEqual(["7d", "5h", "week", "7d Opus"]);
+  });
+
   test("live usage events neither stand in for a full fetch nor postpone the next one", async () => {
     const fakes = fakeDrivers();
     const start = Date.now();

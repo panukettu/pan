@@ -35,9 +35,33 @@ interface LoadSpec {
   live: LiveWindows;
 }
 
+function windowRank(label: string) {
+  if (label === "7d") {
+    return 0;
+  }
+  if (label === "5h") {
+    return 1;
+  }
+  if (label.endsWith("· 7d")) {
+    return 2;
+  }
+  if (label.endsWith("· 5h")) {
+    return 3;
+  }
+  return 4;
+}
+
+function orderUsageWindows(windows: UsageWindow[]) {
+  return windows.toSorted((a, b) => windowRank(a.label) - windowRank(b.label));
+}
+
+function ordered(report: UsageReport): UsageReport {
+  return { ...report, windows: orderUsageWindows(report.windows) };
+}
+
 function overlayWindows(report: UsageReport, live: LiveWindows) {
   if (live.windows.size === 0 || report.error) {
-    return report;
+    return ordered(report);
   }
   const windows = new Map(report.windows.map((w) => [w.label, w]));
   for (const [label, window] of live.windows) {
@@ -45,7 +69,7 @@ function overlayWindows(report: UsageReport, live: LiveWindows) {
   }
   return {
     ...report,
-    windows: [...windows.values()],
+    windows: orderUsageWindows([...windows.values()]),
     fetchedAt: Math.max(report.fetchedAt, live.at),
   };
 }
@@ -95,7 +119,7 @@ export class UsageBoard {
       ...(current ?? report),
       source,
       label: current?.label ?? source,
-      windows: [...windows.values()],
+      windows: orderUsageWindows([...windows.values()]),
       fetchedAt: report.fetchedAt,
       error: null,
     };

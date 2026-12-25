@@ -97,9 +97,12 @@ import { cleanSelectionText } from "./copy.ts";
 import {
   checkedOut,
   editorEntry,
+  filesFootBorder,
+  filesHeadBorder,
   filesKey,
   filesText,
   type FilesPanel,
+  type FilesSize,
   openFiles,
   readFiles,
 } from "./files.ts";
@@ -126,6 +129,7 @@ import {
   BORDER,
   COMPOSER_ROWS,
   draftRows,
+  filesLayout,
   fitUsage,
   type Layout,
   layoutFor,
@@ -231,6 +235,7 @@ import {
   hitSpan,
   listRowId,
   placeRename,
+  remapTranscriptRow,
   sameKey,
   sessionList,
   transcript,
@@ -269,9 +274,15 @@ interface Widgets {
   usageBox: BoxRenderable;
   usage: TextRenderable;
   settingsHead: TextRenderable;
+  body: BoxRenderable;
   scroll: ScrollBoxRenderable;
   log: TextRenderable;
   timeline: TextRenderable;
+  filesCol: BoxRenderable;
+  filesBox: BoxRenderable;
+  filesHead: TextRenderable;
+  filesFoot: TextRenderable;
+  files: TextRenderable;
   prompt: TextRenderable;
   search: ReturnType<typeof searchPane>;
   info: TextRenderable;
@@ -426,12 +437,36 @@ function topPane(ctx: RenderContext) {
   return { top, ...listParts, usageBox, usage };
 }
 
-function transcriptPane(ctx: RenderContext) {
+function filesPane(ctx: RenderContext) {
+  const filesCol = new BoxRenderable(ctx, {
+    id: "files-col",
+    flexDirection: "column",
+    visible: false,
+    flexShrink: 0,
+  });
+  const filesBox = new BoxRenderable(ctx, {
+    ...PANEL,
+    id: "files-box",
+    border: ["left", "right"],
+    flexGrow: 1,
+  });
+  const files = new TextRenderable(ctx, { id: "files", content: "", wrapMode: "none" });
+  const filesHead = borderRow(ctx, "files-head");
+  const filesFoot = borderRow(ctx, "files-foot");
+  filesBox.add(files);
+  filesCol.add(filesHead);
+  filesCol.add(filesBox);
+  filesCol.add(filesFoot);
+  return { filesCol, filesBox, filesHead, filesFoot, files };
+}
+
+function logPane(ctx: RenderContext) {
   const scroll = new ScrollBoxRenderable(ctx, {
     id: "log-box",
     paddingLeft: 1,
     flexGrow: 1,
     flexShrink: 1,
+    minWidth: 0,
     minHeight: 0,
     stickyScroll: true,
     stickyStart: "bottom",
@@ -441,16 +476,33 @@ function transcriptPane(ctx: RenderContext) {
   });
   const log = new TextRenderable(ctx, { id: "log", content: "" });
   scroll.add(log);
+  return { scroll, log };
+}
+
+function transcriptPane(ctx: RenderContext) {
+  const body = new BoxRenderable(ctx, {
+    id: "body",
+    flexDirection: "row",
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 0,
+  });
+  const { scroll, log } = logPane(ctx);
   const timeline = new TextRenderable(ctx, {
     id: "timeline",
     visible: false,
     flexGrow: 1,
-    height: 0,
+    flexShrink: 1,
+    minWidth: 0,
     wrapMode: "none",
   });
+  const files = filesPane(ctx);
+  body.add(scroll);
+  body.add(timeline);
+  body.add(files.filesCol);
   const settingsHead = oneLine(ctx, "settings-head");
   settingsHead.visible = false;
-  return { settingsHead, scroll, log, timeline };
+  return { settingsHead, body, scroll, log, timeline, ...files };
 }
 
 /** Enter sends; alt+enter (shift+enter where the terminal tells it apart) starts a new line. */
@@ -641,14 +693,7 @@ function layout(renderer: CliRenderer, spec: FrameSpec | null, pan: PanLocation)
   const log = transcriptPane(ctx);
   const lines = linePanes(ctx);
   const search = searchPane(ctx);
-  for (const child of [
-    top.top,
-    log.settingsHead,
-    log.scroll,
-    log.timeline,
-    lines.prompt,
-    search.bar,
-  ]) {
+  for (const child of [top.top, log.settingsHead, log.body, lines.prompt, search.bar]) {
     root.add(child);
   }
   const input = composerArea(ctx, root, lines.status, spec, pan);
@@ -784,6 +829,11 @@ export class TuiApp {
   private status: ProgramStatus;
   /** what the transcript was last drawn from: a redraw that changes none of it (a keystroke) skips the markdown work */
   private drawn: unknown[] = [];
+  private drawnFiles: unknown[] = [];
+  private filesSize: FilesSize = { width: 1, height: 1 };
+  private logWidth: number | null = null;
+  private logSession: string | null = null;
+  private remappingScroll = false;
   /** the output drawn last, to scroll when it opens or closes */
   private drawnOutput: Output | null = null;
   /** the frame on screen; null once a resize made it stale */
@@ -808,7 +858,7 @@ export class TuiApp {
   }
 
   private wirePanes() {
-    const { scroll, listBox, timeline, log } = this.w;
+    const { scroll, listBox, timeline, log, filesCol } = this.w;
     log.onMouseDown = (event) => {
       this.logPress = event.button === LEFT_BUTTON ? event : null;
     };
@@ -822,6 +872,11 @@ export class TuiApp {
       if (wheel?.direction === "up" || wheel?.direction === "down") {
         this.state.timelinePanel?.scroll(wheel.direction === "up" ? -1 : 1);
         this.drawTimeline();
+      }
+    };
+    filesCol.onMouseScroll = ({ scroll: wheel }) => {
+      if (this.state.files && (wheel?.direction === "up" || wheel?.direction === "down")) {
+        this.updateFiles(filesKey(this.state.files, wheel.direction, this.filesSize));
       }
     };
   }
@@ -2531,6 +2586,7 @@ export class TuiApp {
       return;
     }
     this.closeOutput();
+    this.state.timelinePanel = null;
     this.w.composer.blur();
     const session = composerSession(this.state)?.id ?? "";
     this.updateFiles(openFiles(composerCwd(this.state), session));
@@ -2575,8 +2631,7 @@ export class TuiApp {
     if (name === "o" && !panel.loading && checkedOut(panel)) {
       return this.editSelection(panel);
     }
-    const size = { width: this.renderer.width - LOG_CHROME, height: this.w.timeline.height };
-    this.updateFiles(filesKey(panel, name, size));
+    this.updateFiles(filesKey(panel, name, this.filesSize));
   }
 
   private async editSelection(panel: FilesPanel) {
@@ -3659,7 +3714,7 @@ export class TuiApp {
     const { top, log, lines } = paneFit(height, pane, bar, foot.shape, draft);
     const layout = fitUsage(wide, top, rows);
     this.placeTop(layout, top, rows);
-    this.drawTranscript(layout.width - LOG_CHROME, log);
+    this.drawBody(layout.width, log);
     this.drawFooter(layout, foot, lines, side);
   }
 
@@ -3682,14 +3737,24 @@ export class TuiApp {
     );
   }
 
+  private focusTones() {
+    const { state } = this;
+    const tone = FOCUS_TONE[state.focus === "list" ? state.view : state.focus];
+    if (state.files !== null) {
+      return { list: null, composer: null, files: TONE.accent };
+    }
+    const composing = state.focus === "composer" || state.focus === "orchestrate";
+    return { list: composing ? null : tone, composer: composing ? tone : null, files: null };
+  }
+
   /** Around the panes: the focus colors, the info line in the composer's top border, the status line, the terminal title. */
   private drawChrome(layout: Layout, foot: FootGeometry) {
     const { w, state } = this;
-    const composing = state.focus === "composer" || state.focus === "orchestrate";
-    const tone = FOCUS_TONE[state.focus === "list" ? state.view : state.focus];
-    const frame = composing ? tone : TONE.faint;
-    this.drawListChrome(layout, composing ? null : tone);
-    paintFrame(w.composerBox, composing ? tone : null);
+    const tones = this.focusTones();
+    const frame = tones.composer ?? TONE.faint;
+    this.drawListChrome(layout, tones.list);
+    paintFrame(w.filesBox, tones.files);
+    paintFrame(w.composerBox, tones.composer);
     if (w.frame) {
       drawFrameTexts(w, w.frame, frameTexts(w.frame.spec, state, foot, frame));
     } else {
@@ -3769,18 +3834,63 @@ export class TuiApp {
 
   /** Panels and transcript search also depend on the height of the pane. */
   private inspectingTranscript() {
-    const { timelinePanel, search, settings, files } = this.state;
-    return files !== null || timelinePanel !== null || search?.mode === "find" || settings !== null;
+    const { timelinePanel, search, settings } = this.state;
+    return timelinePanel !== null || search?.mode === "find" || settings !== null;
   }
 
   private transcriptLoaded() {
     return this.state.timelines.get(this.state.selected ?? "")?.loaded === true;
   }
 
+  private drawBody(width: number, rows: number) {
+    const { files } = this.state;
+    const filesGeo = files ? filesLayout(width) : null;
+    const beside = filesGeo?.place === "beside" ? filesGeo.width : 0;
+    this.w.body.visible = rows > 0;
+    this.drawFiles(files, filesGeo?.width ?? 0, rows);
+    if (filesGeo?.place === "full") {
+      this.w.scroll.visible = false;
+      this.w.timeline.visible = false;
+      this.w.settingsHead.visible = false;
+      return;
+    }
+    this.drawTranscript(Math.max(1, width - beside - LOG_CHROME), rows);
+  }
+
+  private drawFiles(files: FilesPanel | null, width: number, rows: number) {
+    const visible = files !== null && rows > 0;
+    this.w.filesCol.visible = visible;
+    if (!visible) {
+      this.drawnFiles = [];
+      return;
+    }
+    const boxWidth = Math.max(1, width);
+    this.w.filesCol.width = boxWidth;
+    this.w.filesHead.visible = rows > 1;
+    this.w.filesFoot.visible = rows > BORDER;
+    this.paintFiles(files, boxWidth, rows);
+  }
+
+  private paintFiles(files: FilesPanel, boxWidth: number, rows: number) {
+    const size: FilesSize = {
+      width: Math.max(1, boxWidth - BORDER),
+      height: Math.max(1, rows - BORDER),
+    };
+    this.filesSize = size;
+    const key = [files, boxWidth, rows];
+    if (sameKey(key, this.drawnFiles)) {
+      return;
+    }
+    this.drawnFiles = key;
+    this.w.filesHead.content = filesHeadBorder(files, boxWidth, TONE.accent);
+    this.w.files.content = filesText(files, size);
+    this.w.filesFoot.content = filesFootBorder(files, boxWidth, TONE.accent);
+  }
+
   private drawTranscript(width: number, rows: number) {
-    const panel = this.state.timelinePanel ?? this.state.files;
-    this.w.scroll.visible = rows > 0 && !panel;
-    this.w.timeline.visible = rows > 0 && panel !== null;
+    const { timelinePanel } = this.state;
+    this.w.scroll.visible = rows > 0 && !timelinePanel;
+    this.w.timeline.visible = rows > 0 && timelinePanel !== null;
     const key = transcriptKey(this.state, width);
     key.push(this.inspectingTranscript() ? rows : 0);
     if (sameKey(key, this.drawn)) {
@@ -3791,14 +3901,10 @@ export class TuiApp {
   }
 
   private showTranscript(width: number, rows: number) {
-    const { timelinePanel, files, settings } = this.state;
+    const { timelinePanel, settings } = this.state;
     this.w.settingsHead.visible = settings !== null && rows > 1;
     if (settings) {
       this.w.settingsHead.content = settingsTabs(settings.tab, this.renderer.width);
-    }
-    if (files) {
-      this.w.timeline.content = filesText(files, { width, height: rows });
-      return;
     }
     if (timelinePanel) {
       return this.drawTimeline(width, rows);
@@ -3806,16 +3912,68 @@ export class TuiApp {
     this.drawLog(width);
   }
 
+  private transcriptVisible() {
+    const { selected: id, output, settings, timelines } = this.state;
+    return (
+      id !== null &&
+      categoryOf(id) === null &&
+      output === null &&
+      settings === null &&
+      timelines.get(id)?.loaded === true
+    );
+  }
+
+  private rewrappedFrom(width: number) {
+    const prev = this.logWidth;
+    const prevSession = this.logSession;
+    const showing = this.transcriptVisible();
+    this.logWidth = showing ? width : null;
+    this.logSession = showing ? this.state.selected : null;
+    return showing && prevSession === this.state.selected && prev !== null && prev !== width
+      ? prev
+      : null;
+  }
+
+  private scrollForWidth(width: number) {
+    const prev = this.rewrappedFrom(width);
+    if (prev === null) {
+      return null;
+    }
+    if (this.atBottom()) {
+      return () => this.toBottom();
+    }
+    const top = this.w.scroll.scrollTop;
+    const target = top > 0 ? remapTranscriptRow(this.state, prev, width, top) : null;
+    return target === null ? null : () => this.w.scroll.scrollTo(target);
+  }
+
+  private applyLogContent(content: StyledText, width: number, restore: (() => void) | null) {
+    if (restore) {
+      this.remappingScroll = true;
+    }
+    this.w.log.content = content;
+    if (restore) {
+      const id = this.state.selected;
+      this.w.scroll.afterLayout(() => {
+        this.remappingScroll = false;
+        if (this.state.selected === id && this.logWidth === width) {
+          restore();
+        }
+      });
+    }
+    this.scrollForOutput();
+    this.followSetting();
+  }
+
   private drawLog(width: number) {
-    const content = transcript(this.state, width);
     if (this.state.search?.mode === "find") {
-      this.state.search.refresh(content, this.transcriptLoaded());
+      this.rewrappedFrom(width);
+      this.state.search.refresh(transcript(this.state, width), this.transcriptLoaded());
       this.seekFound(this.state.search);
       this.showMatch(this.state.search);
     } else {
-      this.w.log.content = content;
-      this.scrollForOutput();
-      this.followSetting();
+      const restore = this.scrollForWidth(width);
+      this.applyLogContent(transcript(this.state, width), width, restore);
     }
     if (this.pendingOutput) {
       this.checkOutput(this.pendingOutput);
@@ -3996,7 +4154,7 @@ export class TuiApp {
   }
 
   private onScrolled() {
-    if (this.state.unseen && this.atBottom()) {
+    if (!this.remappingScroll && this.state.unseen && this.atBottom()) {
       this.state.unseen = false;
       this.scheduleRedraw();
     }
@@ -4078,7 +4236,7 @@ function drawClassicTexts(
 ) {
   w.composerBox.titleColor = TONE.yellow.color;
   w.composerBox.bottomTitle = noticeTitle(state.notice, foot.width);
-  w.info.content = infoBorder(state, { ...layout, width: foot.width }, frame);
+  w.info.content = infoBorder(state, layout, frame, undefined, foot.width);
   w.status.content = statusLine(state, layout);
 }
 

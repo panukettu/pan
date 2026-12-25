@@ -16,7 +16,7 @@ import { coordinatorLabel, type Row, widthOf } from "./bars.ts";
 import { checkedOut } from "./files.ts";
 import type { Command } from "./keybindings.ts";
 import { pageKeys } from "./keys.ts";
-import type { Layout } from "./layout.ts";
+import { filesLayout, type Layout } from "./layout.ts";
 import { signInKeys } from "./settings-mcp.ts";
 import { selectedMcpServer } from "./settings.ts";
 import {
@@ -196,9 +196,9 @@ function targetChunks(state: TuiState, width: number): TextChunk[] {
 }
 
 function newOutput(state: TuiState) {
-  const { bindings, focus, search } = state;
+  const { bindings, focus, search, files } = state;
   const key = bindings.hint("thread.latest");
-  if (search || !key) {
+  if (search || files || !key) {
     return "↓ new output";
   }
   const shortcut = focus === "list" ? key : bindings.hint("thread.latest", true) || `esc ${key}`;
@@ -224,13 +224,20 @@ export function whereSegments(state: TuiState): Segment[] {
   return placeSegments(state, composerCwd(state), composerGit(state));
 }
 
+function transcriptCovered(state: TuiState, screenWidth: number) {
+  return (
+    state.timelinePanel !== null ||
+    (state.files !== null && filesLayout(screenWidth).place === "full")
+  );
+}
+
 /** At the line's right end: a hint while the transcript is scrolled up past new output, then the target's state. */
-export function stateSegments(state: TuiState, now: number): Segment[] {
+export function stateSegments(state: TuiState, now: number, screenWidth: number): Segment[] {
   return [
     {
       chunks: [
         TONE.accent.fg(
-          state.unseen && !state.timelinePanel && !state.files ? newOutput(state) : "",
+          state.unseen && !transcriptCovered(state, screenWidth) ? newOutput(state) : "",
         ),
       ],
       rank: 0,
@@ -263,12 +270,12 @@ function led(segments: Segment[], glue: string): Segment[] {
   return segments.map((s, i) => (i === 0 ? { ...s, glue } : s));
 }
 
-function infoSegments(state: TuiState, width: number, now: number): Segment[] {
+function infoSegments(state: TuiState, width: number, now: number, screenWidth: number): Segment[] {
   return [
     profileSegment(state),
     ...led(whereSegments(state), DOT),
     { ...targetSegment(state, width), glue: DOT },
-    ...stateSegments(state, now),
+    ...stateSegments(state, now, screenWidth),
   ];
 }
 
@@ -294,9 +301,15 @@ function titled(row: Row): Row {
  * its branch, the target's name; at the right, a hint while the transcript is scrolled up past new output, then
  * the target's state.
  */
-export function infoBorder(state: TuiState, layout: Layout, frame: Tone, now = Date.now()) {
-  const width = titleWidth(layout.width, TOP);
-  return borderLine(infoSegments(state, width, now), layout.width, frame, TOP);
+export function infoBorder(
+  state: TuiState,
+  layout: Layout,
+  frame: Tone,
+  now = Date.now(),
+  borderWidth = layout.width,
+) {
+  const width = titleWidth(borderWidth, TOP);
+  return borderLine(infoSegments(state, width, now, layout.width), borderWidth, frame, TOP);
 }
 
 /** Cells the segments of a border `width` wide fit in. */
