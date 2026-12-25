@@ -262,6 +262,8 @@ export class ClaudeSession implements Handle {
   private deferredError: string | null = null;
   /** set once the process ends or is closed: no control request gets an answer after it */
   private exited = false;
+  /** pan ends the process itself, so its exit code is no failure */
+  private closing = false;
   /** counts model and effort changes, so a settings read started before one doesn't undo it */
   private effortEpoch = 0;
   /** what the CLI's `initialize` reply offers; none when it never replied */
@@ -409,6 +411,7 @@ export class ClaudeSession implements Handle {
 
   async close() {
     this.exited = true;
+    this.closing = true;
     this.proc.end();
     try {
       await raceTimeout(this.proc.proc.exited, EOF_GRACE_MS);
@@ -602,7 +605,7 @@ export class ClaudeSession implements Handle {
     this.pendingCommands.clear();
     this.deferredError = null;
     this.removeMcpConfig();
-    const error = code ? clip(stderr || `claude exited with ${code}`, 400) : null;
+    const error = code && !this.closing ? clip(stderr || `claude exited with ${code}`, 400) : null;
     for (const wait of this.controls.values()) {
       clearTimeout(wait.timer);
       wait.reject(new Error(error ?? "claude exited"));

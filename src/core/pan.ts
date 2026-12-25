@@ -1114,6 +1114,7 @@ export class Pan implements PanClient {
     if (live.app) {
       await this.checkFollowup(live, live.app, input);
     }
+    await live.whenCompacted();
     this.markSender(live, callerId);
     await live.send(input, steer);
   }
@@ -2513,6 +2514,7 @@ export class Pan implements PanClient {
     const live = new LiveSession(
       placeholder(spec),
       (event) => this.fromLive(live, event),
+      () => this.config.compactAt,
       spec.app,
     );
     live.usageHandler((event) => {
@@ -2729,7 +2731,7 @@ export class Pan implements PanClient {
   }
 
   private enqueueWorkerUpdate(live: LiveSession, event: PanEvent) {
-    if (this.closing.has(live.info.id)) {
+    if (this.closing.has(live.info.id) || (event.type === "turn" && live.compacting)) {
       return;
     }
     const entry = settledEntry(live, event);

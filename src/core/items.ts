@@ -121,12 +121,24 @@ const MESSAGE_MAX = 200;
 
 /** The latest user or agent message in `items` in one line; empty when there is none. */
 export function latestMessage(items: Item[]) {
-  const texts = items.flatMap((i) => (i.kind === "user" || i.kind === "assistant" ? [i.text] : []));
+  const texts = beforeCompaction(items).flatMap((i) =>
+    i.kind === "user" || i.kind === "assistant" ? [i.text] : [],
+  );
   return clip(texts.findLast((t) => t.trim()) ?? "", MESSAGE_MAX);
 }
 
+/** The items without closing `/compact` turns, which say nothing about the work. */
+function beforeCompaction(items: Item[]): Item[] {
+  const at = items.findLastIndex((i) => i.kind === "user");
+  const last = items[at];
+  return last?.kind === "user" && last.text.trim() === "/compact"
+    ? beforeCompaction(items.slice(0, at))
+    : items;
+}
+
 /** Final reply: assistant text after the most recent user message or tool call. */
-export function lastReply(items: Item[]) {
+export function lastReply(all: Item[]) {
+  const items = beforeCompaction(all);
   const after = items.findLastIndex((i) => i.kind === "user" || i.kind === "tool");
   return items
     .slice(after + 1)

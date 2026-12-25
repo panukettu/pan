@@ -1217,6 +1217,8 @@ export interface Config {
   handoffChars: number;
   /** most characters of the source session's transcript a consult (or `ask_agents` with context) carries */
   consultChars: number;
+  /** context use (%) at which a finished turn is followed by the agent's own `/compact`; null leaves it to the agent */
+  compactAt: number | null;
   /** the TypeSafe model `classify` and curate's category pick run on */
   classifierModel: string;
   categorizationLevel: 0 | 1 | 2;
@@ -1248,6 +1250,7 @@ export type HostSettings = Pick<
   | "askProfile"
   | "handoffChars"
   | "consultChars"
+  | "compactAt"
   | "categorizationLevel"
 > & {
   "img.provider": ImgProvider;

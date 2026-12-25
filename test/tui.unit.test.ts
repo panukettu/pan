@@ -232,6 +232,7 @@ describe("/settings steps", () => {
     askProfile: "claude",
     handoffChars: 48_000,
     consultChars: 192_000,
+    compactAt: null,
     categorizationLevel: 1,
     "img.provider": "agy",
     "img.aspectRatio": null,
@@ -259,7 +260,7 @@ describe("/settings steps", () => {
     models,
     host: null,
   });
-  const MODEL_ROW = 14;
+  const MODEL_ROW = 15;
 
   test("a catalog model named default is left out: null already is the default", () => {
     const models = { claude: [model("default", ["high"]), model("opus", ["high", "max"])] };
@@ -272,14 +273,14 @@ describe("/settings steps", () => {
   });
 
   test("img.aspectRatio and panchestrator.permissions step cleanly from default", () => {
-    expect(steppedSetting(panel(11, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
-    expect(steppedSetting(panel(12, {}), 1)).toEqual({ "web.provider": "zai" });
-    expect(steppedSetting(panel(16, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
+    expect(steppedSetting(panel(12, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
+    expect(steppedSetting(panel(13, {}), 1)).toEqual({ "web.provider": "zai" });
+    expect(steppedSetting(panel(17, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
   });
 
   test("max agents continues beyond the preset list without wrapping or skipping values", () => {
     const key = "panchestrator.maxAgents";
-    const current = panel(17, {});
+    const current = panel(18, {});
     current.values = { ...values, [key]: 12 };
     expect(steppedSetting(current, 1)).toEqual({ [key]: 13 });
     current.values = { ...values, [key]: 20 };

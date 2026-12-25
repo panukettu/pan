@@ -1,7 +1,9 @@
 import { errorText } from "../shared/errors.ts";
+import { contextPercent } from "../shared/format.ts";
 import { clip } from "../shared/text.ts";
 import type {
   AnswerRequest,
+  ContextUse,
   DriverEvent,
   Handle,
   Input,
@@ -17,9 +19,10 @@ import type {
 } from "../types.ts";
 import type { AppBinding } from "./app-mcp.ts";
 import { FollowupQueue, unsentNotice } from "./followups.ts";
-import { lastReply as replyFromItems, latestMessage, liveStatus } from "./items.ts";
+import { lastReply as replyFromItems, latestMessage, liveStatus, notice } from "./items.ts";
 
 const TITLE_CHARS = 80;
+const COMPACT = "compact";
 
 export type Emit = (event: PanEvent) => void;
 
@@ -60,6 +63,11 @@ export class LiveSession {
   unsent: NoticeItem | null = null;
   /** Whether the parent session gets the result of the work in progress. */
   owesParent = false;
+  /** In the turn that compacts the context; its end is no result. */
+  compacting = false;
+  /** Lowest context use (%) reported since the last compaction, so one that can't get below `compactAt` isn't repeated. */
+  private lowestUse = 0;
+  private readonly compactAt: () => number | null;
   private readonly items: Item[] = [];
   private readonly index = new Map<string, number>();
   private readonly prompts = new Map<string, PendingPrompt>();
@@ -78,7 +86,8 @@ export class LiveSession {
   private turnError: string | null = null;
   private onUsage: ((event: Extract<DriverEvent, { type: "usage" }>) => void) | null = null;
 
-  constructor(info: SessionInfo, emit: Emit, app?: AppBinding) {
+  constructor(info: SessionInfo, emit: Emit, compactAt: () => number | null, app?: AppBinding) {
+    this.compactAt = compactAt;
     this.app = app;
     this.info = info;
     this.initial = !info.nativeId;
@@ -180,11 +189,65 @@ export class LiveSession {
     if (steer && this.handle.steer) {
       return this.handle.steer(input);
     }
+    const { handle } = this;
+    return this.startTurn(async () => handle.send(input));
+  }
+
+  private async startTurn(request: () => Promise<void>) {
     const ended = this.turnsEnded;
-    await this.handle.send(input);
+    await request();
     // Providers can acknowledge input before turn/start or after turn/end.
     if (this.turnsEnded === ended && this.info.attached) {
       this.running = true;
+    }
+  }
+
+  private shouldCompact() {
+    const at = this.compactAt();
+    const percent = contextPercent(this.info.context);
+    return (
+      at !== null &&
+      percent !== null &&
+      percent >= at &&
+      this.lowestUse < at &&
+      !this.app &&
+      !this.info.ephemeral &&
+      this.offered.some(({ name }) => name === COMPACT)
+    );
+  }
+
+  /** Holds the session busy at once, so queued messages and worker updates wait for the compacted context. */
+  private async compact() {
+    this.compacting = true;
+    this.lowestUse = 100;
+    // The driver may still be finishing the turn that just ended.
+    await Promise.resolve();
+    try {
+      await this.requestCompaction();
+    } catch (error) {
+      if (this.compacting) {
+        this.endCompaction(errorText(error));
+      }
+    }
+  }
+
+  /** A session that was released or lost its process first ends the compaction as it exits. */
+  private async requestCompaction() {
+    const { handle } = this;
+    if (this.interrupting) {
+      this.endCompaction(null);
+    } else if (this.compacting && handle && !this.followups.closed) {
+      await this.startTurn(async () => handle.runCommand(COMPACT, ""));
+    }
+  }
+
+  /** Holds a message until the context is compacted; refuses it if that was interrupted or the session closed. */
+  async whenCompacted() {
+    while (this.compacting) {
+      const stopped = await this.nextTurnEnd();
+      if (stopped || this.followups.closed) {
+        throw new Error(`message not sent: ${stopped ?? "session is closing"}`);
+      }
     }
   }
 
@@ -208,11 +271,12 @@ export class LiveSession {
   }
 
   canSteer() {
-    return this.running && !this.interrupting && this.supportsSteer();
+    return this.running && !this.interrupting && !this.compacting && this.supportsSteer();
   }
 
   isInFlight() {
-    return this.info.attached && (this.initial || this.pendingStarts > 0 || this.running);
+    const starting = this.initial || this.pendingStarts > 0;
+    return this.info.attached && (starting || this.running || this.compacting);
   }
 
   lastError() {
@@ -321,22 +385,51 @@ export class LiveSession {
     if (reason) {
       this.followups.pause(reason);
     }
+    return reason;
   }
 
   private onTurn(phase: "started" | "ended", error: string | null) {
-    if (phase === "ended") {
-      this.finishTurn(error);
-    }
-    this.running = phase === "started";
-    this.turnError = phase === "started" ? null : error;
-    this.publish({ type: "turn", sessionId: this.info.id, phase, error });
     if (phase === "started") {
-      return this.setState("running");
+      this.running = true;
+      this.turnError = null;
+      this.publish({ type: "turn", sessionId: this.info.id, phase, error });
+      this.setState("running");
+    } else if (this.compacting) {
+      this.endCompaction(error);
+    } else {
+      this.endTurn(error);
     }
+  }
+
+  private endTurn(error: string | null) {
+    const stopped = this.finishTurn(error);
+    this.running = false;
+    this.turnError = error;
+    this.publish({ type: "turn", sessionId: this.info.id, phase: "ended", error });
+    if (!stopped && this.shouldCompact()) {
+      void this.compact();
+    }
+    this.settle(error, error);
+  }
+
+  /** The turn before it keeps its result: a failure is only noted, and doesn't hold up queued messages. */
+  private endCompaction(error: string | null) {
+    const interrupted = this.finishTurn(null);
+    if (error && !interrupted) {
+      this.onItem(notice(`compacting failed: ${error}`, "error"));
+    }
+    if (this.running) {
+      this.running = false;
+      this.publish({ type: "turn", sessionId: this.info.id, phase: "ended", error: null });
+    }
+    this.compacting = false;
+    this.settle(null, interrupted);
+  }
+
+  private settle(error: string | null, waiting: string | null) {
     this.setState(error ? "error" : "idle");
-    this.flushWaiters(error);
+    this.flushWaiters(waiting);
     queueMicrotask(() => this.followups.drain());
-    return undefined;
   }
 
   private onMeta({ title, model, effort, context, permissions }: MetaEvent) {
@@ -348,8 +441,16 @@ export class LiveSession {
       context: context ?? this.contextAfter(model),
       ...(permissions ? { permissions } : {}),
     };
+    this.trackLowestUse(context ?? null);
     this.publishInfo();
     this.syncCanSteer();
+  }
+
+  /** Codex reports 0 tokens while it compacts, so reports from that turn don't count. */
+  private trackLowestUse(context: ContextUse | null) {
+    if (!this.compacting) {
+      this.lowestUse = Math.min(this.lowestUse, contextPercent(context) ?? this.lowestUse);
+    }
   }
 
   private syncCanSteer() {
@@ -376,13 +477,18 @@ export class LiveSession {
     this.dropHandle();
     const reason = error ?? "session process exited";
     this.turnError = error ?? this.turnError;
-    if (this.running) {
-      this.onTurn("ended", reason);
-    }
     this.flushWaiters(reason);
+    this.endOnExit(this.compacting ? error : reason);
     this.dropPrompts();
     this.info = { ...this.info, attached: false };
     this.setState(error ? "error" : "closed");
+  }
+
+  private endOnExit(error: string | null) {
+    if (this.running) {
+      this.onTurn("ended", error);
+    }
+    this.compacting = false;
   }
 
   /** A deliberate release closed the queue already, so it reports nothing. */
@@ -394,11 +500,11 @@ export class LiveSession {
     }
   }
 
-  /** An idle process that exits has nothing left to report. */
+  /** An idle or compacting process that exits has nothing left to report. */
   private dropHandle() {
     this.handle = null;
     this.advertisedCanSteer = null;
-    this.owesParent &&= this.isInFlight();
+    this.owesParent &&= this.isInFlight() && !this.compacting;
     this.initial = false;
   }
 

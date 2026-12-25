@@ -26,10 +26,15 @@ function formatEntry(entry: WaitEntry) {
   return `${head}\n${formatReply(entry.reply)}`;
 }
 
+/** A worker that compacts its context has finished its work. */
+function currentState(entry: WaitEntry, live: LiveSession | undefined) {
+  return live?.compacting ? "idle" : (live?.info.state ?? entry.state);
+}
+
 /** Updates as they stand now: a worker may have been sent more work since, and an answered prompt is no news. */
 function currentUpdates(entries: WaitEntry[], host: NotifyHost) {
   return entries
-    .map((entry) => ({ ...entry, state: host.liveOf(entry.id)?.info.state ?? entry.state }))
+    .map((entry) => ({ ...entry, state: currentState(entry, host.liveOf(entry.id)) }))
     .filter((entry) => !entry.prompt || entry.state === "waiting");
 }
 

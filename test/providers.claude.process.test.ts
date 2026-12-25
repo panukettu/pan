@@ -72,6 +72,15 @@ test("claude keeps a session's reported cost and window while a later turn's req
   await handle.close();
 });
 
+test("closing a claude that has to be killed isn't reported as a failure", async () => {
+  const { handle, rec } = await open();
+  await handle.send({ text: "LINGER" });
+  await rec.reply(1);
+  await handle.close();
+  const exit = await until(() => rec.events.find((e) => e.type === "exit"));
+  expect(exit).toEqual({ type: "exit", error: null });
+});
+
 test("claude read-only sessions get only the Read, Grep and Glob tools", async () => {
   const { handle, rec } = await open({ readOnly: true });
   await handle.send({ text: "ARGS" });

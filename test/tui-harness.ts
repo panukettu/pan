@@ -39,6 +39,7 @@ export function testConfig(home: string): Config {
     instructions: { ...INSTRUCTIONS_DEFAULTS, curator: "Name this session." },
     handoffChars: 10_000,
     consultChars: 40_000,
+    compactAt: null,
     classifierModel: "jev-test",
     worktree: "none",
     worktreeCleanup: "keep",

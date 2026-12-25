@@ -165,6 +165,7 @@ const DEFAULTS = {
   listRefreshMs: 10_000,
   handoffChars: 192_000,
   consultChars: 192_000,
+  compactAt: null,
   classifierModel: "jev-latest",
   categorizationLevel: 1,
   worktree: "none",
@@ -389,6 +390,10 @@ function isCount(value: unknown) {
   return typeof value === "number" && Number.isInteger(value) && value >= 1;
 }
 
+function isPercent(value: unknown) {
+  return value === null || (isCount(value) && Number(value) <= 100);
+}
+
 /** What a key's value must be: `ok` tells, `must` says it. */
 interface KeyRule {
   key: keyof Settings;
@@ -404,6 +409,7 @@ const RULES: KeyRule[] = [
   })),
   ...COUNTS.map((key) => ({ key, ok: isCount, must: "an integer >= 1" })),
   ...NAMES.map((key) => ({ key, ok: isName, must: "a name" })),
+  { key: "compactAt", ok: isPercent, must: "null or an integer from 1 to 100" },
 ];
 
 function isName(value: unknown) {
@@ -601,7 +607,15 @@ export function checkConfig(config: object) {
 
 /** The host's `/settings` values in the config. */
 export function hostSettings(config: Config): HostSettings {
-  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars, consultChars } = config;
+  const {
+    worktree,
+    worktreeCleanup,
+    permissions,
+    askProfile,
+    handoffChars,
+    consultChars,
+    compactAt,
+  } = config;
   return {
     worktree,
     worktreeCleanup,
@@ -609,6 +623,7 @@ export function hostSettings(config: Config): HostSettings {
     askProfile,
     handoffChars,
     consultChars,
+    compactAt,
     categorizationLevel: config.categorizationLevel,
     "img.provider": config.img.provider,
     "img.aspectRatio": config.img.aspectRatio ?? null,
@@ -640,6 +655,7 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
     askProfile,
     handoffChars,
     consultChars,
+    compactAt: settings.compactAt,
     categorizationLevel: settings.categorizationLevel,
     img: {
       ...imgBase,

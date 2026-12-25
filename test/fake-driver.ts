@@ -31,6 +31,10 @@ export interface FakeWorld {
   sinks: Map<string, DriverSink>;
   /** `provider:nativeId` whose next send throws once */
   failNextSend: Set<string>;
+  /** every turn reports a full context, a compacted one too */
+  alwaysFull: boolean;
+  /** how long a `/compact` turn runs, the error it ends with, and how long after that it is acknowledged */
+  compaction: { ms: number; error: string | null; ackMs: number };
 }
 
 const CLOSE_MS = 20;
@@ -42,10 +46,11 @@ function item(kind: "user" | "assistant", text: string): TextItem {
 
 /** What a fake reply reports of its context window. */
 export const FAKE_CONTEXT = { usedTokens: 900, windowTokens: 200_000 };
+const FULL_CONTEXT = { usedTokens: 180_000, windowTokens: 200_000 };
 
 /**
  * Offers /compact and /review, which run like a message of their text. Replies "<provider> heard: <text>" (its first 40 characters, all of it on VERBATIM); emits intermediate assistant + tool steps and a two-part final answer on STEPS; asks permission first when the text contains PERMIT, rejects the send on
- * BADSEND, exits mid-turn on CRASH, finishes the turn before `send` resolves on FAST and replies after SLOW_MS on SLOW. Closing takes a moment and
+ * BADSEND, exits mid-turn on CRASH, finishes the turn before `send` resolves on FAST, reports a 90% full context on FULL and replies after SLOW_MS on SLOW. Closing takes a moment and
  * reports the exit itself, like a real process; a send into a closing handle fails.
  */
 const FAKE_MODELS: SessionModel[] = [
@@ -74,6 +79,7 @@ class FakeHandle implements Handle {
   private closing = false;
   /** an ephemeral session the provider doesn't save */
   private readonly unsaved: boolean;
+  private compacting = false;
 
   constructor(provider: ProviderId, opts: OpenOptions, sink: DriverSink, world: FakeWorld) {
     this.provider = provider;
@@ -95,6 +101,9 @@ class FakeHandle implements Handle {
     if (this.closing) {
       throw new Error("send into a closing handle");
     }
+    if (this.compacting) {
+      throw new Error("send into a compacting handle");
+    }
     const images = input.images ?? [];
     this.world.sent.push({
       provider: this.provider,
@@ -109,10 +118,11 @@ class FakeHandle implements Handle {
       this.finish(input.text, "");
       return;
     }
-    void this.reply(input.text);
+    void (input.text === "/compact" ? this.compact() : this.reply(input.text));
   }
 
   async interrupt() {
+    this.compacting = false;
     this.sink({ type: "turn", phase: "ended", error: "interrupted" });
   }
 
@@ -121,7 +131,27 @@ class FakeHandle implements Handle {
   }
 
   async runCommand(name: string, args: string) {
-    await this.send({ text: `/${name} ${args}`.trim() });
+    const text = `/${name} ${args}`.trim();
+    await this.send({ text });
+    this.compacting = text === "/compact";
+    const { ms, ackMs } = this.world.compaction;
+    if (this.compacting && ackMs) {
+      await Bun.sleep(ms + ackMs);
+    }
+  }
+
+  private async compact() {
+    const { ms, error } = this.world.compaction;
+    await Bun.sleep(ms);
+    if (!this.compacting || this.closing) {
+      return;
+    }
+    this.compacting = false;
+    if (error) {
+      this.sink({ type: "turn", phase: "ended", error });
+      return;
+    }
+    this.finish("/compact", "");
   }
 
   async answer(promptId: string, optionId: string) {
@@ -228,7 +258,12 @@ class FakeHandle implements Handle {
     if (withSteps) {
       this.emitStep(item("assistant", "part two"));
     }
-    this.sink({ type: "meta", title: `title ${this.provider}`, context: FAKE_CONTEXT });
+    if (text === "/compact") {
+      this.sink({ type: "meta", context: { ...FAKE_CONTEXT, usedTokens: 0 } });
+    }
+    const full = this.world.alwaysFull || text.includes("FULL");
+    const context = full ? FULL_CONTEXT : FAKE_CONTEXT;
+    this.sink({ type: "meta", title: `title ${this.provider}`, context });
     this.sink({ type: "turn", phase: "ended", error: null });
   }
 
@@ -310,6 +345,8 @@ export function fakeDrivers() {
     sinks: new Map(),
     alive: new Set(),
     failNextSend: new Set(),
+    alwaysFull: false,
+    compaction: { ms: 5, error: null, ackMs: 0 },
   };
   const drivers: Record<ProviderId, Driver> = {
     claude: fakeDriver("claude", world),
@@ -363,6 +400,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     instructions: { ...INSTRUCTIONS_DEFAULTS, curator: "Name this session." },
     handoffChars: 10_000,
     consultChars: 40_000,
+    compactAt: null,
     classifierModel: "jev-test",
     worktree: "none",
     worktreeCleanup: "keep",

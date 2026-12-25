@@ -49,7 +49,7 @@ export class FollowupQueue {
   private dispatching = false;
   /** left the queue, not yet confirmed by the provider */
   private sending: Entry | null = null;
-  private closed = false;
+  closed = false;
 
   constructor(host: Host) {
     this.host = host;

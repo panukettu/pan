@@ -4,7 +4,7 @@
  * compaction first, SUBAGENT has a sub-agent reply and a synthetic one after the main one, SETTINGS replies with the model,
  * effort and permission mode the control requests left (bypassPermissions without
  * --allow-dangerously-skip-permissions, as the real CLI does), SKILLS reports one more command, TOOL replies with a Bash
- * call and its usage before asking to run it; anything else is echoed. Every turn reports
+ * call and its usage before asking to run it, LINGER keeps the process running after stdin ends; anything else is echoed. Every turn reports
  * a rate limit, and every reply its usage.
  */
 import { argv as processArgv, env, stdout } from "node:process";
@@ -299,6 +299,9 @@ function permitHold(uuid: string | undefined) {
 }
 
 function dispatchSpecial(text: string, uuid: string | undefined): boolean {
+  if (text === "LINGER") {
+    setInterval(() => {}, 1000);
+  }
   if (text === "HOLD") {
     held = { uuid, mode: "hold", steers: [] };
     return true;

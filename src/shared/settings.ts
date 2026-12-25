@@ -30,11 +30,15 @@ export function settingLabel(key: keyof Settings, value: Settings[keyof Settings
   if (key === "categorizationLevel" && typeof value === "number") {
     return LEVEL_NAMES[value] ?? String(value);
   }
+  if (key === "compactAt") {
+    return value === null ? "off" : `${value}%`;
+  }
   return value === null ? DEFAULT : String(value);
 }
 
 export const LIST_REFRESHES = [0, 5000, 10_000, 30_000, 60_000];
 const TRANSCRIPT_CHARS = [24_000, 48_000, 96_000, 192_000, 384_000];
+const COMPACT_PERCENTS = [10, 20, 30, 40, 50, 60, 70, 80, 90];
 const MAX_AGENTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 /** The counts, `value` among them. */
@@ -113,6 +117,11 @@ export const HOST_ROWS: HostRow[] = [
     key: "consultChars",
     choices: ({ values }) => counts(TRANSCRIPT_CHARS, values.consultChars),
     about: "the transcript a consult carries, in characters",
+  },
+  {
+    key: "compactAt",
+    choices: ({ values }) => [null, ...counts(COMPACT_PERCENTS, values.compactAt ?? 10)],
+    about: "compact a session when a turn ends with its context this full",
   },
   { key: "img.provider", choices: () => IMG_PROVIDERS, about: "what /img generates with" },
   {

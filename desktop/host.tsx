@@ -52,6 +52,7 @@ const names: Record<keyof HostSettings, string> = {
   askProfile: "ask profile",
   handoffChars: "handoff characters",
   consultChars: "consult characters",
+  compactAt: "auto-compact at",
   categorizationLevel: "categorization level",
   "img.provider": "image provider",
   "img.aspectRatio": "image aspect ratio",
@@ -78,7 +79,7 @@ function modelLabel(
 }
 
 function optionLabel(panel: HostPanel, key: keyof HostSettings, option: string | number | null) {
-  if (key === "categorizationLevel") {
+  if (key === "categorizationLevel" || key === "compactAt") {
     return settingLabel(key, option);
   }
   if (typeof option === "number") {
