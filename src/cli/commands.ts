@@ -288,11 +288,13 @@ const search: Command = {
     };
     await withAny(config, async (client) => {
       const hits = await client.searchTranscripts(query);
-      outLines(
-        values.json
-          ? [JSON.stringify(hits, null, 2)]
-          : hitLines({ items: hits, all: await allSessions(client), color: COLOR }),
-      );
+      if (values.json) {
+        out(JSON.stringify(hits, null, 2));
+        return;
+      }
+      if (hits.length > 0) {
+        outLines(hitLines({ items: hits, all: await allSessions(client), color: COLOR }));
+      }
     });
   },
 };
@@ -1090,7 +1092,7 @@ function extractWorkers(argv: string[]) {
     if (flag) {
       ({ workers } = flag);
       index += flag.step - 1;
-    } else if (rest.length === 0 && OPTION.test(arg)) {
+    } else if (rest.length < 2 && OPTION.test(arg)) {
       throw new UsageError(`unknown option ${arg}`);
     } else {
       rest.push(arg);
@@ -1184,7 +1186,10 @@ export const COMMANDS: Record<string, Command> = {
     args: "[--dry-run]",
     about: "remove clean, unused pan worktrees and branches already merged into their base",
     run: async (argv, config) => {
-      const { values } = parse(argv, { "dry-run": { type: "boolean" } });
+      const { values, positionals } = parse(argv, { "dry-run": { type: "boolean" } });
+      if (positionals.length > 0) {
+        throw new UsageError("unexpected argument");
+      }
       await withHost(config, async (client) => {
         out(
           values["dry-run"]

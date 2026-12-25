@@ -549,3 +549,23 @@ test("claude ends the turn when cancel_queued cancels a queued send with no resu
     await pan.dispose();
   }
 });
+
+test("claude ends the first turn when cancel_queued cancels it after system/init arrives", async () => {
+  const pan = panOn(driver);
+  try {
+    const { sessions } = await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd: cli.root,
+      text: "CANCEL-QUEUED-SEND",
+    });
+    const id = sessions[0]!.id;
+    await until(async () => (await pan.detail(id)).followups?.canSteer === true);
+    await pan.interrupt(id);
+    const waited = await pan.wait({ ids: [id], timeoutSec: 1 });
+    expect(waited.timedOut).toBe(false);
+    expect((await pan.detail(id)).session.state).toBe("idle");
+    expect(await replyTo(pan, id, "fresh")).toBe("heard: fresh");
+  } finally {
+    await pan.dispose();
+  }
+});

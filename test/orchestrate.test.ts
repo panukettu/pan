@@ -1604,3 +1604,198 @@ test("orchestrator handoff with workers='all' migrates live workers across all p
     await pan.dispose();
   }
 });
+
+test("failed orchestrator handoff settles pending migrated-worker sends and clears rollback metadata", async () => {
+  const { pan, drivers, world } = rig({
+    panchestrator: {
+      profile: "claude",
+      maxAgents: 3,
+      allowedProfiles: ["claude", "codex"],
+      worktree: "none",
+    },
+  });
+  try {
+    const orch1 = await pan.orchestrate({ cwd: "/work", text: "FAST root" });
+    await pan.rename({ id: orch1.id, name: "ship-it" });
+    const w1 = (
+      await pan.start({
+        agents: [{ profile: "claude" }],
+        cwd: "/work",
+        text: "FAST w1",
+        parentId: orch1.id,
+      })
+    ).sessions[0]!;
+    await pan.rename({ id: w1.id, name: "worker-one" });
+    await Bun.sleep(80);
+
+    const { open } = drivers.codex;
+    const opened: string[] = [];
+    let pendingSend: Promise<PromiseSettledResult<void>[]> | undefined;
+    drivers.codex.open = async (opts, sink) => {
+      const handle = await open(opts, sink);
+      const id = `codex:${handle.nativeId}`;
+      opened.push(id);
+      world.saved.set(id, {
+        session: {
+          nativeId: handle.nativeId,
+          cwd: opts.cwd,
+          title: id,
+          lastMessage: "",
+          updatedAt: Date.now(),
+          model: null,
+          effort: null,
+          context: null,
+          busyElsewhere: false,
+        },
+        items: [],
+      });
+      if (opened.length === 2) {
+        pendingSend = Promise.allSettled([pan.send({ ids: [id], text: "FAST raced" })]);
+      }
+      return handle;
+    };
+
+    await expect(
+      pan.handoff({
+        from: orch1.id,
+        to: "codex",
+        instruction: "BADSEND abort",
+        workers: "same-profile",
+      }),
+    ).rejects.toThrow("send failed");
+    expect(pendingSend).toBeDefined();
+    expect((await pendingSend!)[0]).toMatchObject({
+      status: "rejected",
+      reason: { message: expect.stringContaining("session migration cancelled") },
+    });
+
+    const all = await pan.sessions();
+    expect(all.filter((s) => s.name === "ship-it").map((s) => s.id)).toEqual([orch1.id]);
+    expect(all.filter((s) => s.name === "worker-one").map((s) => s.id)).toEqual([w1.id]);
+    expect(all.filter((s) => s.orchestrator).map((s) => s.id)).toEqual([orch1.id]);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("orchestrator handoff pauses old-root updates during open and gates multi-worker sends until started", async () => {
+  const { pan, drivers, world } = rig({
+    panchestrator: {
+      profile: "claude",
+      maxAgents: 4,
+      allowedProfiles: ["claude", "codex"],
+      worktree: "none",
+    },
+  });
+  try {
+    const orch1 = await pan.orchestrate({ cwd: "/work", text: "FAST root" });
+    await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "SLOW worker-one",
+      parentId: orch1.id,
+    });
+    await pan.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text: "SLOW worker-two",
+      parentId: orch1.id,
+    });
+
+    const { open } = drivers.codex;
+    let codexCount = 0;
+    let firstWorkerId = "";
+    let earlySend: Promise<void> | undefined;
+    drivers.codex.open = async (opts, sink) => {
+      codexCount += 1;
+      if (codexCount === 1) {
+        // Hold new orchestrator open past SLOW_MS + NOTIFY_BATCH_MS so workers finish during open()
+        await Bun.sleep(420);
+      }
+      if (codexCount === 3) {
+        // Send to worker 1 while worker 2 is still opening
+        earlySend = pan.send({ ids: [firstWorkerId], text: "FAST follow-up" });
+        await Bun.sleep(40);
+      }
+      const handle = await open(opts, sink);
+      if (codexCount === 2) {
+        firstWorkerId = `codex:${handle.nativeId}`;
+      }
+      return handle;
+    };
+
+    const orch2 = await pan.handoff({
+      from: orch1.id,
+      to: "codex",
+      instruction: "FAST take over",
+      workers: "same-profile",
+    });
+    await earlySend;
+    await Bun.sleep(100);
+
+    const oldRootMsgs = world.sent
+      .filter((m) => `${m.provider}:${m.nativeId}` === orch1.id)
+      .map((m) => m.text);
+    expect(oldRootMsgs.some((t) => t.includes("[pan] worker update:"))).toBe(false);
+
+    const worker1Msgs = world.sent
+      .filter((m) => `${m.provider}:${m.nativeId}` === firstWorkerId)
+      .map((m) => m.text);
+    expect(worker1Msgs[0]).toContain("handed off");
+    expect(worker1Msgs[1]).toBe("FAST follow-up");
+
+    const active = (await pan.sessions()).filter((s) => s.parentId === orch2.id && s.attached);
+    expect(active).toHaveLength(2);
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("orchestrator handoff skips workers that exit during async migration prep", async () => {
+  const { pan, drivers, world } = rig({
+    panchestrator: {
+      profile: "claude",
+      maxAgents: 3,
+      allowedProfiles: ["claude", "codex"],
+      worktree: "none",
+    },
+  });
+  try {
+    const orch1 = await pan.orchestrate({ cwd: "/work", text: "FAST root" });
+    const w1 = (
+      await pan.start({
+        agents: [{ profile: "claude" }],
+        cwd: "/work",
+        text: "FAST w1",
+        parentId: orch1.id,
+      })
+    ).sessions[0]!;
+    await Bun.sleep(60);
+
+    const { open } = drivers.codex;
+    let codexCount = 0;
+    drivers.codex.open = async (opts, sink) => {
+      codexCount += 1;
+      if (codexCount === 2) {
+        // Release old worker while its replacement is opening
+        await pan.release(w1.id);
+      }
+      return open(opts, sink);
+    };
+
+    const orch2 = await pan.handoff({
+      from: orch1.id,
+      to: "codex",
+      instruction: "FAST continue",
+      workers: "same-profile",
+    });
+    await Bun.sleep(80);
+
+    const orch2Prompt = world.sent.find((m) => `${m.provider}:${m.nativeId}` === orch2.id)?.text;
+    expect(orch2Prompt).not.toContain("<active_workers>");
+    const children = (await pan.sessions()).filter((s) => s.parentId === orch2.id && s.attached);
+    expect(children).toHaveLength(0);
+  } finally {
+    await pan.dispose();
+  }
+});

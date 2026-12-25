@@ -24,7 +24,7 @@ export const SLASH_COMMANDS = {
   new: { usage: "P1,P2/MODEL@EFFORT TEXT", about: "start sessions in the cwd with one prompt" },
   chestrator: { usage: "PROMPT", about: "launch a panchestrator session in the cwd" },
   handoff: {
-    usage: "PROFILE TEXT",
+    usage: "[--workers MODE] PROFILE [TEXT]",
     about: "continue the selected session's task in another agent",
   },
   consult: { usage: "P1,P2 QUESTION", about: "peer opinions, sent back to the session" },

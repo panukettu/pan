@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, setSystemTime, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readdirSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { McpOAuth, isOAuthEndpoint } from "../src/core/mcp-oauth.ts";
@@ -526,5 +526,49 @@ test("a configured callback port is used, reported when taken, and freed", async
   expect(callbackOf(await oauth.login()).port).toBe(String(redirectPort));
   await oauth.logout();
   expect((await fetch(await oauth.login())).status).toBe(200);
+  await Bun.sleep(20);
+  const blocker2 = Bun.serve({
+    hostname: "127.0.0.1",
+    port: redirectPort,
+    fetch: () => new Response(),
+  });
+  try {
+    await expect(oauth.login()).rejects.toThrow(`port ${redirectPort}`);
+    expect(oauth.status()).toEqual({ state: "connected" });
+    expect(await oauth.token()).toBe("access-1");
+  } finally {
+    await blocker2.stop(true);
+  }
   expect(callbackOf(await oauth.login()).port).toBe(String(redirectPort));
+});
+
+test("startLogin releases the callback listener when clearing credentials fails", async () => {
+  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const redirectPort = probe.port ?? 0;
+  await probe.stop(true);
+  const home = tempHome();
+  const provider = new Provider();
+  const oauth = open({ home, provider, config: provider.config({ redirectPort }) });
+  await fetch(await oauth.login());
+  const [grantPath] = files(home);
+  rmSync(grantPath!, { force: true });
+  mkdirSync(grantPath!);
+  await expect(oauth.login()).rejects.toThrow();
+  const rebound = Bun.serve({
+    hostname: "127.0.0.1",
+    port: redirectPort,
+    fetch: () => new Response(),
+  });
+  await rebound.stop(true);
+});
+
+test("empty or boolean expires_in is ignored instead of expiring the token immediately", async () => {
+  for (const expires_in of ["", false, 0]) {
+    const { provider, oauth } = fresh();
+    provider.respond = () =>
+      Response.json({ access_token: "live-token", token_type: "bearer", expires_in });
+    await fetch(await oauth.login());
+    expect(oauth.status()).toEqual({ state: "connected" });
+    expect(await oauth.token()).toBe("live-token");
+  }
 });

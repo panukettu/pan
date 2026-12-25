@@ -227,3 +227,64 @@ test("the reply survives compacting twice in a row", async () => {
   await until(() => turnsEnded(id) === 3);
   expect((await pan.wait({ ids: [id] })).entries[0]?.reply).toBe("claude heard: FULL");
 });
+
+test("an interrupted compaction does not stop later turns from compacting", async () => {
+  world.compaction.ms = 150;
+  const id = await start("FULL one");
+  await compacting(id);
+  await pan.interrupt(id);
+  await until(() => turnsEnded(id) === 2);
+  world.compaction.ms = 5;
+  await pan.send({ ids: [id], text: "FULL two" });
+  await until(() => turnsEnded(id) === 4);
+  expect(sent(id)).toEqual(["FULL one", "/compact", "FULL two", "/compact"]);
+});
+
+test("lowering compactAt below a session's post-compaction use compacts again", async () => {
+  world.compaction.ms = 5;
+  world.alwaysFull = true;
+  try {
+    const id = await start("one");
+    await until(() => turnsEnded(id) === 2);
+    await pan.settings({ compactAt: 60 });
+    await pan.send({ ids: [id], text: "two" });
+    await until(() => turnsEnded(id) === 4);
+    expect(sent(id)).toEqual(["one", "/compact", "two", "/compact"]);
+  } finally {
+    world.alwaysFull = false;
+    await pan.settings({ compactAt: 80 });
+  }
+});
+
+test("raising compactAt re-arms compaction once context drops below the new threshold", async () => {
+  world.compaction.ms = 5;
+  world.alwaysFull = true;
+  try {
+    const id = await start("one");
+    await until(() => turnsEnded(id) === 2);
+    await pan.settings({ compactAt: 90 });
+    world.sinks.get(id)!({
+      type: "meta",
+      context: { usedTokens: 85_000, windowTokens: 100_000 },
+    });
+    await pan.send({ ids: [id], text: "two" });
+    await until(() => turnsEnded(id) === 4);
+    expect(sent(id)).toEqual(["one", "/compact", "two", "/compact"]);
+  } finally {
+    world.alwaysFull = false;
+    await pan.settings({ compactAt: 80 });
+  }
+});
+
+test("runCommand waits for an active auto-compaction before running", async () => {
+  world.compaction.ms = 120;
+  const id = await start("FULL");
+  await compacting(id);
+  const running = pan.runCommand({ id, name: "review" });
+  await Bun.sleep(20);
+  expect(sent(id)).toEqual(["FULL", "/compact"]);
+  await running;
+  expect(turnsEnded(id)).toBe(2);
+  await until(() => turnsEnded(id) === 3);
+  expect(sent(id)).toEqual(["FULL", "/compact", "/review"]);
+});

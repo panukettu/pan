@@ -511,9 +511,12 @@ async function deleteBranch(tree: Worktree, keepHead: KeepHead) {
   }
 }
 
-/** Removes a new worktree whose session failed to open, whatever setup left in it. */
-export async function discardWorktree(tree: Worktree, keepHead: KeepHead) {
+/** Removes a new worktree whose session failed to open, leaving unowned checkouts alone. */
+export async function discardWorktree({ tree, attempt }: Checkout, keepHead: KeepHead) {
   if (existsSync(tree.path)) {
+    if (!ownsCheckout(attempt, true) || !(await ownsFolder(tree))) {
+      return;
+    }
     await gitOrThrow(tree.repo, ["worktree", "remove", "--force", tree.path]);
   }
   await deleteBranch(tree, keepHead);
@@ -540,13 +543,15 @@ async function isClean(path: string) {
 export type InUse = (tree: Worktree) => boolean;
 
 async function commonDir(cwd: string) {
-  return gitOrThrow(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const run = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return run.ok ? run.out : null;
 }
 
 /** The checkout's registration; undefined when a link, another repo or another branch's checkout is at its path. */
 async function ownRegistration({ repo, path, branch }: Worktree, records: string[][]) {
   const folder = lstatSync(path, { throwIfNoEntry: false });
-  if (!folder?.isDirectory() || (await commonDir(path)) !== (await commonDir(repo))) {
+  const dir = folder?.isDirectory() ? await commonDir(path) : null;
+  if (!dir || dir !== (await commonDir(repo))) {
     return undefined;
   }
   const registered = `worktree ${realpathSync(path)}`;

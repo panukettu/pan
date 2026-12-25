@@ -33,7 +33,7 @@ import type {
   UsageWindow,
 } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
-import { chrome, keepCopy, softBreak } from "./copy.ts";
+import { bufferCells, chrome, keepCopy, softBreak } from "./copy.ts";
 import type { Columns, Layout } from "./layout.ts";
 import { type WrappedRow, markdownWrappedRows, userWrappedRows } from "./md.ts";
 import type { Span } from "./search.ts";
@@ -753,7 +753,7 @@ export function usageBorder(
   );
   const body = clipRow([chunk(" "), ...items, chunk(" ")], inner - 2);
   const fill = Math.max(0, inner - 2 - widthOf(body));
-  return new StyledText([frame.fg("╰─"), ...body, frame.fg(`${"─".repeat(fill)}─╯`)]);
+  return new StyledText([frame.fg(`╰─${"─".repeat(fill)}`), ...body, frame.fg("─╯")]);
 }
 
 type Entry = Item | Work;
@@ -790,36 +790,64 @@ function itemsChunks(items: Item[], view: TranscriptView) {
   return shownEntries(items, view).flatMap((shown) => shown.chunks);
 }
 
-function chunkNewlines(chunks: readonly TextChunk[]) {
-  let count = 0;
-  for (const part of chunks) {
-    for (let at = part.text.indexOf(NL); at !== -1; at = part.text.indexOf(NL, at + 1)) {
-      count += 1;
-    }
-  }
-  return count;
-}
-
 interface RowRange {
   start: number;
   end: number;
   lead: number;
 }
 
-function entryRanges(state: TuiState, width: number): RowRange[] | null {
+export interface TranscriptLayout {
+  width: number;
+  lineStartCols: readonly number[];
+}
+
+export interface TranscriptAnchor {
+  index: number;
+  range: RowRange;
+  row: number;
+}
+
+function rowAt(lineStartCols: readonly number[], col: number) {
+  return Math.max(
+    0,
+    lineStartCols.findLastIndex((start) => start <= col),
+  );
+}
+
+function chunkBufferCells(chunks: readonly TextChunk[]) {
+  let total = 0;
+  for (const part of chunks) {
+    total += bufferCells(part.text);
+  }
+  return total;
+}
+
+function entryRanges(
+  state: TuiState,
+  { width, lineStartCols }: TranscriptLayout,
+): RowRange[] | null {
   const id = state.selected ?? "";
-  if (state.settings !== null || state.output !== null || categoryOf(id) !== null) {
+  if (
+    lineStartCols.length === 0 ||
+    state.settings !== null ||
+    state.output !== null ||
+    categoryOf(id) !== null
+  ) {
     return null;
   }
   const timeline = state.timelines.get(id);
   if (!timeline?.loaded) {
     return null;
   }
-  let row = 0;
+  let col = 0;
   return shownEntries(timeline.items, transcriptView(state, id, width)).map(({ entry, chunks }) => {
-    const start = row + (chunks[0]?.text === NL ? 1 : 0);
-    row += chunkNewlines(chunks);
-    return { start, end: row, lead: entry.kind === "assistant" ? 1 : 0 };
+    const startCol = col + (chunks[0]?.text === NL ? 1 : 0);
+    col += chunkBufferCells(chunks);
+    return {
+      start: rowAt(lineStartCols, startCol),
+      end: rowAt(lineStartCols, col),
+      lead: entry.kind === "assistant" ? 1 : 0,
+    };
   });
 }
 
@@ -838,25 +866,44 @@ function mappedRow(from: RowRange, to: RowRange, row: number) {
   return to.start + to.lead + Math.floor(((offset - from.lead) * nextBody) / prevBody);
 }
 
-/** Row in `toWidth` matching `row` in `fromWidth`, keeping the same message at the top across rewraps. */
-export function remapTranscriptRow(
+/** The entry and visual range containing `row` in `layout`, captured before a rewrap. */
+export function transcriptAnchor(
   state: TuiState,
-  fromWidth: number,
-  toWidth: number,
+  layout: TranscriptLayout,
   row: number,
-) {
-  const prev = entryRanges(state, fromWidth);
-  const next = prev ? entryRanges(state, toWidth) : null;
-  if (!prev || !next || prev.length === 0 || prev.length !== next.length) {
+): TranscriptAnchor | null {
+  const ranges = entryRanges(state, layout);
+  if (!ranges || ranges.length === 0) {
     return null;
   }
   const index = Math.max(
     0,
-    prev.findLastIndex((range) => range.start <= row),
+    ranges.findLastIndex((range) => range.start <= row),
   );
-  const from = prev[index];
-  const to = next[index];
-  return from && to ? mappedRow(from, to, row) : null;
+  const range = ranges[index];
+  return range ? { index, range, row } : null;
+}
+
+/** Row in `to` matching an anchor captured before a rewrap. */
+export function remapTranscriptAnchor(
+  state: TuiState,
+  anchor: TranscriptAnchor,
+  to: TranscriptLayout,
+) {
+  const next = entryRanges(state, to);
+  const target = next?.[anchor.index];
+  return target ? mappedRow(anchor.range, target, anchor.row) : null;
+}
+
+/** Row in `to` matching `row` in `from`, keeping the same message at the top across rewraps. */
+export function remapTranscriptRow(
+  state: TuiState,
+  from: TranscriptLayout,
+  to: TranscriptLayout,
+  row: number,
+) {
+  const anchor = transcriptAnchor(state, from, row);
+  return anchor ? remapTranscriptAnchor(state, anchor, to) : null;
 }
 
 /**

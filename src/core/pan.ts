@@ -241,16 +241,32 @@ interface OpenSpec extends Omit<OpenOptions, "bridge" | "appMcp"> {
   known?: Known;
   /** an ephemeral session the provider saves anyway, so `keep` can list it */
   kept?: boolean;
+  /** holds sends/commands until a migrated worker's handoff prompt has started */
+  migrating?: Promise<unknown>;
 }
 
 function classifierOf({ classifier, config }: PanOptions) {
   return classifier === undefined ? envClassifier(config.classifierModel) : classifier;
 }
 
+interface MigrationGate {
+  ready: Promise<unknown>;
+  settle: (error?: unknown) => void;
+}
+
+function migrationGate(): MigrationGate {
+  let settle!: (error?: unknown) => void;
+  const ready = new Promise<unknown>((resolve) => {
+    settle = resolve;
+  });
+  return { ready, settle };
+}
+
 interface MigratedWorker {
   old: LiveSession;
   next: LiveSession;
   prompt: string;
+  gate: MigrationGate;
 }
 
 interface WorkerMigrationPlan {
@@ -825,6 +841,8 @@ export class Pan implements PanClient {
   private readonly opening = new Map<string, Promise<LiveSession>>();
   private readonly pendingOpens = new Set<Promise<unknown>>();
   private readonly releasing = new Set<string>();
+  private readonly handingOff = new Map<string, number>();
+  private readonly migrating = new Map<string, Promise<unknown>>();
   private readonly closing = new Map<string, Promise<void>>();
   private readonly byToken = new Map<string, LiveSession>();
   /** per orchestrator root: effective spawn policy (falls back to config on resume) */
@@ -882,6 +900,7 @@ export class Pan implements PanClient {
     this.notifier = new WorkerNotifier({
       liveOf: (id) => this.live.get(id),
       isClosing: (id) => this.closing.has(id),
+      isPaused: (id) => (this.handingOff.get(id) ?? 0) > 0,
       isWaitedBy: (rootId, workerId) => this.isWaitedBy(rootId, workerId),
       disposed: () => this.disposed,
     });
@@ -1082,6 +1101,9 @@ export class Pan implements PanClient {
     const results = await Promise.allSettled(
       req.ids.map(async (id) => {
         const live = await this.ensureLive(id, owner);
+        if (this.migrating.has(live.info.id)) {
+          await this.waitMigrating(live.info.id);
+        }
         const steer = req.delivery === "steer" && live.canSteer();
         if (req.delivery && !steer) {
           live.app?.checkText(input.text);
@@ -1113,6 +1135,9 @@ export class Pan implements PanClient {
   private async deliver(live: LiveSession, input: Input, callerId: string | null, steer = false) {
     if (live.app) {
       await this.checkFollowup(live, live.app, input);
+    }
+    if (this.migrating.has(live.info.id)) {
+      await this.waitMigrating(live.info.id);
     }
     await live.whenCompacted();
     this.markSender(live, callerId);
@@ -1362,6 +1387,10 @@ export class Pan implements PanClient {
 
   async runCommand(req: CommandRequest) {
     const live = await this.ensureLive(req.id);
+    if (this.migrating.has(live.info.id)) {
+      await this.waitMigrating(live.info.id);
+    }
+    await live.whenCompacted();
     this.markSender(live, null);
     await live.handle?.runCommand(req.name, req.args ?? "");
   }
@@ -1487,18 +1516,58 @@ export class Pan implements PanClient {
     }
   }
 
+  private async waitMigrating(id: string) {
+    const pending = this.migrating.get(id);
+    const error = pending ? await pending : undefined;
+    if (error !== undefined) {
+      throw error;
+    }
+  }
+
+  private pauseHandoff(fromId: string) {
+    this.handingOff.set(fromId, (this.handingOff.get(fromId) ?? 0) + 1);
+  }
+
+  private resumeHandoff(fromId: string, flush: boolean) {
+    const left = (this.handingOff.get(fromId) ?? 0) - 1;
+    if (left > 0) {
+      this.handingOff.set(fromId, left);
+      return;
+    }
+    this.handingOff.delete(fromId);
+    if (flush) {
+      this.notifier.onParentSettled(fromId);
+    }
+  }
+
   private async handoffOrchestrator(source: ContextSource, target: Profile, req: HandoffRequest) {
     if (!this.bridge) {
       throw new Error("panchestrator requires bridge: true");
     }
-    const workersMode = req.workers ?? "none";
     const policy = transferredPolicy(
       this.policyOf(source.session.id),
       source.session.profile,
       target.id,
-      workersMode,
+      req.workers ?? "none",
     );
-    const live = await this.open({
+    this.pauseHandoff(source.session.id);
+    let live: LiveSession;
+    try {
+      live = await this.openOrchestratorHandoff(source, target, policy, req);
+    } catch (error) {
+      this.resumeHandoff(source.session.id, true);
+      throw error;
+    }
+    return this.launchOrchestratorHandoff(live, source, target, policy, req);
+  }
+
+  private async openOrchestratorHandoff(
+    source: ContextSource,
+    target: Profile,
+    policy: OrchestratorPolicy,
+    req: HandoffRequest,
+  ) {
+    return this.open({
       profile: target,
       cwd: source.session.cwd,
       resume: null,
@@ -1511,7 +1580,6 @@ export class Pan implements PanClient {
       orchestrator: true,
       policy,
     });
-    return this.launchOrchestratorHandoff(live, source, target, policy, req);
   }
 
   private async launchOrchestratorHandoff(
@@ -1521,30 +1589,79 @@ export class Pan implements PanClient {
     policy: OrchestratorPolicy,
     req: HandoffRequest,
   ) {
+    const fromId = source.session.id;
     this.initOrchestratorHandoffMeta(live, source.session, policy);
-    const attached = attachedDescendants(source.session.id, this.live, this.store);
-    const targets = this.orchestratorMigrationTargets(attached, source.session, target.id, req);
     const migrated: MigratedWorker[] = [];
     try {
-      await this.openMigratedWorkers(migrated, targets, {
-        oldRootId: source.session.id,
-        newRootId: live.info.id,
-        target,
-        permissions: req.permissions,
-      });
-      const prompt = await this.orchestratorHandoffPrompt(
-        live,
-        source,
-        attached,
-        migrated,
-        req.instruction,
-      );
-      await live.start({ text: prompt });
-      await this.finalizeOrchestratorHandoff(source.session.id, live.info.id, migrated);
+      await this.commitOrchestratorHandoff(live, source, target, req, migrated);
+      await this.finalizeOrchestratorHandoff(fromId, live.info.id, migrated);
       return live.info;
     } catch (error) {
-      await this.rollbackOrchestratorHandoff(live, migrated);
+      await this.rollbackOrchestratorHandoff(fromId, live, migrated);
       throw error;
+    }
+  }
+
+  private async commitOrchestratorHandoff(
+    live: LiveSession,
+    source: ContextSource,
+    target: Profile,
+    req: HandoffRequest,
+    migrated: MigratedWorker[],
+  ) {
+    const attached = attachedDescendants(source.session.id, this.live, this.store);
+    const targets = this.orchestratorMigrationTargets(attached, source.session, target.id, req);
+    await this.openMigratedWorkers(migrated, targets, {
+      oldRootId: source.session.id,
+      newRootId: live.info.id,
+      target,
+      permissions: req.permissions,
+    });
+    const extras = await this.handoffExtras(source);
+    await this.pruneExitedMigrations(migrated, live.info.id);
+    const prompt = this.orchestratorHandoffPrompt(
+      live,
+      source,
+      attached,
+      migrated,
+      req.instruction,
+      extras,
+    );
+    await live.start({ text: prompt });
+  }
+
+  private finishMigrating(migrated: MigratedWorker[], error?: unknown) {
+    for (const { next, gate } of migrated) {
+      this.migrating.delete(next.info.id);
+      gate.settle(error);
+    }
+  }
+
+  private async pruneExitedMigrations(migrated: MigratedWorker[], newRootId: string) {
+    const alive: MigratedWorker[] = [];
+    const pruned = new Set<string>();
+    for (const entry of migrated) {
+      if (this.live.get(entry.old.info.id) === entry.old) {
+        alive.push(entry);
+      } else {
+        pruned.add(entry.next.info.id);
+        await this.rollbackMigratedWorker(entry.next, entry.gate);
+      }
+    }
+    migrated.splice(0, migrated.length, ...alive);
+    this.reparentPrunedSurvivors(migrated, pruned, newRootId);
+  }
+
+  private reparentPrunedSurvivors(
+    migrated: MigratedWorker[],
+    pruned: ReadonlySet<string>,
+    newRootId: string,
+  ) {
+    for (const { next } of migrated) {
+      if (next.info.parentId && pruned.has(next.info.parentId)) {
+        this.store.reparentChildren(next.info.parentId, newRootId, []);
+        next.setParent(newRootId);
+      }
     }
   }
 
@@ -1565,10 +1682,18 @@ export class Pan implements PanClient {
     });
   }
 
-  private async rollbackOrchestratorHandoff(live: LiveSession, migrated: MigratedWorker[]) {
+  private async rollbackOrchestratorHandoff(
+    fromId: string,
+    live: LiveSession,
+    migrated: MigratedWorker[],
+  ) {
     await this.rollbackMigratedWorkers(migrated);
     this.policies.delete(live.info.id);
     await this.releaseLive(live);
+    this.store.dropMeta(live.info.id);
+    this.store.setName(live.info.id, "");
+    this.invalidateListCache();
+    this.resumeHandoff(fromId, true);
   }
 
   private initOrchestratorHandoffMeta(
@@ -1591,23 +1716,59 @@ export class Pan implements PanClient {
   ) {
     const replaced = new Map<string, string>();
     for (const old of targets) {
-      const workerSource = await this.contextOf(old.info.id, this.config.handoffChars);
-      const [git, summary] = await this.handoffExtras(workerSource);
-      const oldParent = old.info.parentId ?? plan.oldRootId;
-      const parentId =
-        oldParent === plan.oldRootId ? plan.newRootId : (replaced.get(oldParent) ?? oldParent);
-      const next = await this.withRestored(old.info.id, plan.permissions, async (tree) =>
-        this.openMigratedWorker(workerSource, plan, parentId, tree),
-      );
-      const prompt = handoffPrompt(
+      const entry = await this.prepareMigratedWorker(old, plan, replaced);
+      if (entry) {
+        replaced.set(old.info.id, entry.next.info.id);
+        migrated.push(entry);
+      }
+    }
+  }
+
+  private async prepareMigratedWorker(
+    old: LiveSession,
+    plan: WorkerMigrationPlan,
+    replaced: Map<string, string>,
+  ): Promise<MigratedWorker | null> {
+    if (this.live.get(old.info.id) !== old) {
+      return null;
+    }
+    const workerSource = await this.contextOf(old.info.id, this.config.handoffChars);
+    const [git, summary] = await this.handoffExtras(workerSource);
+    if (this.live.get(old.info.id) !== old) {
+      return null;
+    }
+    const gate = migrationGate();
+    const next = await this.openPreparedWorker(old, workerSource, plan, replaced, gate);
+    if (this.live.get(old.info.id) !== old) {
+      await this.rollbackMigratedWorker(next, gate);
+      return null;
+    }
+    return {
+      old,
+      next,
+      gate,
+      prompt: handoffPrompt(
         this.config.instructions,
         { ...workerSource, git, summary },
         plan.target.id,
         "",
-      );
-      replaced.set(old.info.id, next.info.id);
-      migrated.push({ old, next, prompt });
-    }
+      ),
+    };
+  }
+
+  private async openPreparedWorker(
+    old: LiveSession,
+    workerSource: ContextSource,
+    plan: WorkerMigrationPlan,
+    replaced: Map<string, string>,
+    gate: MigrationGate,
+  ) {
+    const oldParent = old.info.parentId ?? plan.oldRootId;
+    const parentId =
+      oldParent === plan.oldRootId ? plan.newRootId : (replaced.get(oldParent) ?? oldParent);
+    return this.withRestored(old.info.id, plan.permissions, async (tree) =>
+      this.openMigratedWorker(workerSource, plan, parentId, tree, gate),
+    );
   }
 
   private async openMigratedWorker(
@@ -1615,6 +1776,7 @@ export class Pan implements PanClient {
     plan: WorkerMigrationPlan,
     parentId: string,
     tree: Worktree | undefined,
+    gate: MigrationGate,
   ) {
     const live = await this.open({
       profile: plan.target,
@@ -1626,6 +1788,7 @@ export class Pan implements PanClient {
       readOnly: Boolean(this.store.meta(source.session.id)?.readOnly),
       groupId: null,
       parentId,
+      migrating: gate.ready,
     });
     if (source.session.name) {
       this.store.setName(live.info.id, source.session.name);
@@ -1637,11 +1800,18 @@ export class Pan implements PanClient {
     return live;
   }
 
+  private async rollbackMigratedWorker(next: LiveSession, gate: MigrationGate) {
+    this.migrating.delete(next.info.id);
+    gate.settle(new Error("session migration cancelled"));
+    await this.releaseLive(next);
+    this.store.dropWorktree(next.info.id);
+    this.store.dropMeta(next.info.id);
+    this.store.setName(next.info.id, "");
+  }
+
   private async rollbackMigratedWorkers(migrated: MigratedWorker[]) {
-    for (const { next } of migrated) {
-      await this.releaseLive(next);
-      this.store.dropWorktree(next.info.id);
-      this.store.dropMeta(next.info.id);
+    for (const { next, gate } of migrated) {
+      await this.rollbackMigratedWorker(next, gate);
     }
   }
 
@@ -1655,42 +1825,52 @@ export class Pan implements PanClient {
       this.cancelTurn(old.info.id);
       this.clearUpdates(old);
     }
-    await Promise.allSettled(migrated.map(async ({ old }) => this.releaseLive(old)));
     this.transferWorkers(fromId, toId, replaced);
-    await Promise.allSettled(
-      migrated.map(async ({ next, prompt }) => this.startMigratedWorker(next, prompt, toId)),
-    );
+    this.resumeHandoff(fromId, false);
+    try {
+      await Promise.allSettled(migrated.map(async ({ old }) => this.releaseLive(old)));
+      await Promise.allSettled(
+        migrated.map(async ({ next, prompt }) => this.startMigratedWorker(next, prompt)),
+      );
+    } finally {
+      this.finishMigrating(migrated);
+    }
   }
 
-  private async startMigratedWorker(next: LiveSession, prompt: string, rootId: string) {
+  private async startMigratedWorker(next: LiveSession, prompt: string) {
     try {
       next.owesParent = true;
       await next.start({ text: prompt });
     } catch (error) {
       await this.releaseLive(next);
-      this.notifier.enqueue(next.info.parentId ?? rootId, {
+      const entry = {
         id: next.info.id,
         profile: next.info.profile,
-        state: "error",
+        state: "error" as const,
         attached: false,
         reply: "",
         error: errorText(error),
         prompt: null,
-      });
+      };
+      for (const id of this.updateTargets(next, true)) {
+        this.notifier.enqueue(id, entry);
+      }
     }
   }
 
-  private async orchestratorHandoffPrompt(
+  private orchestratorHandoffPrompt(
     live: LiveSession,
     source: ContextSource,
     attached: LiveSession[],
     migrated: MigratedWorker[],
     instruction: string,
+    [git, summary]: readonly [string | null, string | null],
   ) {
-    const [git, summary] = await this.handoffExtras(source);
     const migratedIds = new Set(migrated.map((m) => m.old.info.id));
     const workers: HandoffWorker[] = [
-      ...attached.filter((w) => !migratedIds.has(w.info.id)).map((w) => ({ session: w.info })),
+      ...attached
+        .filter((w) => !migratedIds.has(w.info.id) && this.live.get(w.info.id) === w)
+        .map((w) => ({ session: w.info })),
       ...migrated.map(({ old, next }) => ({ session: next.info, replacedId: old.info.id })),
     ];
     return handoffPrompt(
@@ -1706,6 +1886,7 @@ export class Pan implements PanClient {
     this.store.reparentChildren(fromId, toId, excluded);
     for (const [oldId, newId] of replaced) {
       this.store.reparentChildren(oldId, newId, excluded);
+      this.notifier.transfer(oldId, newId);
     }
     this.reparentLiveChildren(fromId, toId, replaced);
     this.notifier.transfer(fromId, toId);
@@ -2419,9 +2600,9 @@ export class Pan implements PanClient {
     }
   }
 
-  private async openReserved(spec: OpenSpec, tree: Worktree | null) {
+  private async openReserved(spec: OpenSpec, checkout: Checkout | null) {
     try {
-      return await this.openNew(spec, tree);
+      return await this.openNew(spec, checkout);
     } finally {
       this.releaseSlots(spec.slots, 1);
     }
@@ -2432,7 +2613,7 @@ export class Pan implements PanClient {
     const [restored] = await this.checkOut(async () => [
       await restoreWorktree(tree, { home: this.config.home, permissions }),
     ]);
-    const updated = restored ?? tree;
+    const updated = restored?.tree ?? tree;
     this.store.updateWorktreeBase(tree.repo, tree.branch, updated.baseCommit);
     return updated;
   }
@@ -2470,7 +2651,7 @@ export class Pan implements PanClient {
     } catch (error) {
       await this.withWorktreeLock(async () => rollbackCheckouts(checkouts, error));
     }
-    return added.map((checkout) => checkout?.tree ?? null);
+    return added;
   }
 
   private async withWorktreeLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -2487,21 +2668,29 @@ export class Pan implements PanClient {
     }
   }
 
-  /** A new session, in `tree` when there is one: recorded with it, or, when it fails to open, without it. */
-  private async openNew(spec: OpenSpec, tree: Worktree | null) {
-    if (!tree) {
+  /** A new session, in `checkout` when there is one: recorded with it, or, when it fails to open, without it. */
+  private async openNew(spec: OpenSpec, checkout: Checkout | null) {
+    if (!checkout) {
       return this.open(spec);
     }
     let live: LiveSession;
     try {
-      live = await this.open({ ...spec, cwd: tree.cwd });
-      this.store.putWorktree(live.info.id, tree);
+      live = await this.open({ ...spec, cwd: checkout.tree.cwd });
+      this.store.putWorktree(live.info.id, checkout.tree);
     } catch (error) {
-      await this.withWorktreeLock(async () => discardWorktree(tree, this.keepHead));
-      throw error;
+      throw await this.discardOpened(checkout, error);
     }
-    await emitWorktreeNotices(live, tree);
+    await emitWorktreeNotices(live, checkout.tree);
     return live;
+  }
+
+  private async discardOpened(checkout: Checkout, cause: unknown) {
+    try {
+      await this.withWorktreeLock(async () => discardWorktree(checkout, this.keepHead));
+      return cause;
+    } catch (error) {
+      return new Error(`${errorText(cause)}. ${errorText(error)}`, { cause });
+    }
   }
 
   private refuseDisposed() {
@@ -2563,7 +2752,7 @@ export class Pan implements PanClient {
       this.byToken.set(live.token, live);
     }
     try {
-      await this.attach(live, spec);
+      await this.withSource(spec.cwd, async () => this.attach(live, spec));
     } catch (error) {
       this.byToken.delete(live.token);
       if (leaseId) {
@@ -2658,6 +2847,15 @@ export class Pan implements PanClient {
     live.apply({ type: "exit", error: `session ${id} lost its lease` });
   }
 
+  private registerLive(id: string, live: LiveSession, spec: OpenSpec) {
+    if (spec.migrating) {
+      this.migrating.set(id, spec.migrating);
+    }
+    this.live.set(id, live);
+    this.exited.delete(id);
+    this.invalidateListCache();
+  }
+
   private adopt(live: LiveSession, spec: OpenSpec, handle: Handle, seed: Item[]) {
     this.checkOpening(spec);
     spec.app?.checkLive();
@@ -2665,9 +2863,7 @@ export class Pan implements PanClient {
     if (!spec.ephemeral) {
       this.claimHandle(spec, id);
     }
-    this.live.set(id, live);
-    this.exited.delete(id);
-    this.invalidateListCache();
+    this.registerLive(id, live, spec);
     live.activate(handle, seed);
     spec.app?.onDisconnect(() => {
       void this.releaseLive(live);

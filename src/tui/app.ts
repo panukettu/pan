@@ -235,15 +235,20 @@ import {
   hitSpan,
   listRowId,
   placeRename,
-  remapTranscriptRow,
+  remapTranscriptAnchor,
   sameKey,
   sessionList,
   transcript,
+  transcriptAnchor,
   transcriptKey,
   usageBorder,
   usagePanel,
   usageRows,
 } from "./view.ts";
+
+function hasModifier(key: KeyEvent) {
+  return key.ctrl || key.meta || key.super || key.hyper;
+}
 
 type Action = () => unknown;
 type Actions = Record<string, Action>;
@@ -834,6 +839,7 @@ export class TuiApp {
   private logWidth: number | null = null;
   private logSession: string | null = null;
   private remappingScroll = false;
+  private remapSeq = 0;
   /** the output drawn last, to scroll when it opens or closes */
   private drawnOutput: Output | null = null;
   /** the frame on screen; null once a resize made it stale */
@@ -950,6 +956,9 @@ export class TuiApp {
       painting = null;
       this.painted = null;
       this.redraw();
+      if (this.state.unseen) {
+        this.w.scroll.afterLayout(() => this.onScrolled());
+      }
     });
   }
 
@@ -2624,7 +2633,7 @@ export class TuiApp {
     if (pressed === "ctrl+c" || id === "view.files") {
       return this.setFocus(this.state.focus);
     }
-    if (key.ctrl || key.meta) {
+    if (hasModifier(key)) {
       return;
     }
     const name = keyName(key);
@@ -3232,7 +3241,7 @@ export class TuiApp {
   private async onSettingsKey(key: KeyEvent, panel: SettingsPanel) {
     key.preventDefault();
     const pressed = keyName(key);
-    if (panel.tab === "providers" && (key.ctrl || key.meta)) {
+    if (hasModifier(key)) {
       return;
     }
     const shared: Actions = {
@@ -3943,21 +3952,47 @@ export class TuiApp {
       return () => this.toBottom();
     }
     const top = this.w.scroll.scrollTop;
-    const target = top > 0 ? remapTranscriptRow(this.state, prev, width, top) : null;
-    return target === null ? null : () => this.w.scroll.scrollTo(target);
+    const anchor =
+      top > 0
+        ? transcriptAnchor(
+            this.state,
+            { width: prev, lineStartCols: this.w.log.lineInfo.lineStartCols },
+            top,
+          )
+        : null;
+    if (!anchor) {
+      return null;
+    }
+    return () => {
+      const target = remapTranscriptAnchor(this.state, anchor, {
+        width,
+        lineStartCols: this.w.log.lineInfo.lineStartCols,
+      });
+      if (target !== null) {
+        this.w.scroll.scrollTo(target);
+      }
+    };
   }
 
   private applyLogContent(content: StyledText, width: number, restore: (() => void) | null) {
     if (restore) {
+      this.remapSeq += 1;
       this.remappingScroll = true;
     }
+    const seq = this.remapSeq;
     this.w.log.content = content;
-    if (restore) {
+    if (restore || this.state.unseen) {
       const id = this.state.selected;
       this.w.scroll.afterLayout(() => {
-        this.remappingScroll = false;
+        if (restore && seq !== this.remapSeq) {
+          return;
+        }
+        if (restore) {
+          this.remappingScroll = false;
+        }
         if (this.state.selected === id && this.logWidth === width) {
-          restore();
+          restore?.();
+          this.onScrolled();
         }
       });
     }
@@ -4154,7 +4189,9 @@ export class TuiApp {
   }
 
   private onScrolled() {
-    if (!this.remappingScroll && this.state.unseen && this.atBottom()) {
+    const live =
+      this.w.scroll.visible && this.transcriptVisible() && this.state.search?.mode !== "find";
+    if (live && !this.remappingScroll && this.state.unseen && this.atBottom()) {
       this.state.unseen = false;
       this.scheduleRedraw();
     }

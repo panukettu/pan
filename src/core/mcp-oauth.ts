@@ -148,10 +148,18 @@ function accessTokenOf(body: Record<string, unknown>) {
   return token;
 }
 
+function lifetimeOf(value: unknown) {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) {
+    return Number.NaN;
+  }
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : Number.NaN;
+}
+
 function grantOf(reply: unknown, requestedAt: number): Grant {
   const body = isRecord(reply) ? reply : {};
   const refreshToken = body["refresh_token"];
-  const lifetime = Number(body["expires_in"] ?? Number.NaN);
+  const lifetime = lifetimeOf(body["expires_in"]);
   return {
     accessToken: accessTokenOf(body),
     ...(typeof refreshToken === "string" && refreshToken && { refreshToken }),
@@ -349,17 +357,27 @@ export class McpOAuth {
     requireEndpoint("server URL", this.url);
     requireEndpoint("authorization URL", this.config.authorizationUrl);
     requireEndpoint("token URL", this.config.tokenUrl);
-    this.cancelRefresh();
-    this.forget();
     const listener = this.listen();
+    try {
+      this.cancelRefresh();
+      this.forget();
+      return this.buildLogin(listener);
+    } catch (error) {
+      void listener.stop(true);
+      throw error;
+    }
+  }
+
+  private buildLogin(listener: Login["listener"]): Login {
     const redirectUri = `http://127.0.0.1:${listener.port}${CALLBACK_PATH}`;
     const state = randomBytes(32).toString("base64url");
     const verifier = randomBytes(32).toString("base64url");
+    const url = this.authorizationUrl(redirectUri, state, verifier);
     const timer = setTimeout(() => {
       this.endLogin(new OAuthError("OAuth sign-in timed out"));
     }, LOGIN_TIMEOUT_MS);
     return {
-      url: this.authorizationUrl(redirectUri, state, verifier),
+      url,
       state,
       verifier,
       redirectUri,

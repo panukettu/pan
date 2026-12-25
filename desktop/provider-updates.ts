@@ -19,11 +19,13 @@ export class ProviderUpdates {
   private view: ProviderView = { statuses: null, action: null, loadError: "", result: null };
   private readonly listeners = new Set<() => void>();
   private readonly api: Api;
+  private readonly connected: () => boolean;
   private reads = 0;
   private updating: Promise<void> | undefined;
 
-  constructor(api: Api) {
+  constructor(api: Api, connected: () => boolean = () => true) {
     this.api = api;
+    this.connected = connected;
   }
 
   snapshot = () => this.view;
@@ -44,7 +46,7 @@ export class ProviderUpdates {
     this.reads += 1;
     const seq = this.reads;
     await this.updating;
-    if (seq !== this.reads) {
+    if (seq !== this.reads || !this.connected()) {
       return;
     }
     this.patch({ action: "load" });

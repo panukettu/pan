@@ -334,3 +334,31 @@ test("a read from before a reconnect never replaces a newer one", async () => {
     expect(await panel.getByRole("alert").count()).toBe(0);
   });
 }, 15000);
+
+test("a read queued behind a failing update does not call providerStatus while disconnected", async () => {
+  await withDesk(async (page, _pan, restart) => {
+    const panel = await openProviders(page);
+    const claude = panel.getByRole("group", { name: "claude" });
+    await claude.getByRole("button", { name: "update claude on local" }).waitFor();
+    await holdCalls(page);
+    await claude.getByRole("button", { name: "update claude on local" }).click();
+    await held(page, 1);
+
+    await page.keyboard.press("Escape");
+    await openProviders(page);
+    await restart();
+    const head = panel.locator(".providers-head");
+    await head.getByText("· reconnecting").waitFor();
+    await settle(page, 0, "delivery unknown");
+    await claude
+      .getByRole("alert")
+      .getByText(/delivery unknown/u)
+      .waitFor();
+    expect(await calls(page)).toEqual(["status", "update claude"]);
+
+    await head.getByText("· reconnecting").waitFor({ state: "hidden" });
+    await held(page, 2);
+    expect(await calls(page)).toEqual(["status", "update claude", "status"]);
+    await settle(page, 1);
+  });
+}, 15000);

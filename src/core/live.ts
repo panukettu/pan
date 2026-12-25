@@ -65,8 +65,10 @@ export class LiveSession {
   owesParent = false;
   /** In the turn that compacts the context; its end is no result. */
   compacting = false;
-  /** Lowest context use (%) reported since the last compaction, so one that can't get below `compactAt` isn't repeated. */
-  private lowestUse = 0;
+  /** Threshold (%) of the last compaction, plus the lowest context seen since. */
+  private compactedAt: number | null = null;
+  private lowestSinceCompact: number | null = null;
+  private prevCompaction: { at: number | null; lowest: number | null } | null = null;
   private readonly compactAt: () => number | null;
   private readonly items: Item[] = [];
   private readonly index = new Map<string, number>();
@@ -202,24 +204,31 @@ export class LiveSession {
     }
   }
 
-  private shouldCompact() {
-    const at = this.compactAt();
+  private aboveThreshold(at: number) {
     const percent = contextPercent(this.info.context);
+    if (percent === null || percent < at) {
+      return false;
+    }
     return (
-      at !== null &&
-      percent !== null &&
-      percent >= at &&
-      this.lowestUse < at &&
-      !this.app &&
-      !this.info.ephemeral &&
-      this.offered.some(({ name }) => name === COMPACT)
+      this.compactedAt === null ||
+      at < this.compactedAt ||
+      (this.lowestSinceCompact !== null && this.lowestSinceCompact < at)
     );
   }
 
+  private compactTarget() {
+    const at = this.compactAt();
+    const allowed =
+      !this.app && !this.info.ephemeral && this.offered.some(({ name }) => name === COMPACT);
+    return at !== null && allowed && this.aboveThreshold(at) ? at : null;
+  }
+
   /** Holds the session busy at once, so queued messages and worker updates wait for the compacted context. */
-  private async compact() {
+  private async compact(at: number) {
     this.compacting = true;
-    this.lowestUse = 100;
+    this.prevCompaction = { at: this.compactedAt, lowest: this.lowestSinceCompact };
+    this.compactedAt = at;
+    this.lowestSinceCompact = null;
     // The driver may still be finishing the turn that just ended.
     await Promise.resolve();
     try {
@@ -406,8 +415,9 @@ export class LiveSession {
     this.running = false;
     this.turnError = error;
     this.publish({ type: "turn", sessionId: this.info.id, phase: "ended", error });
-    if (!stopped && this.shouldCompact()) {
-      void this.compact();
+    const target = stopped ? null : this.compactTarget();
+    if (target !== null) {
+      void this.compact(target);
     }
     this.settle(error, error);
   }
@@ -415,6 +425,11 @@ export class LiveSession {
   /** The turn before it keeps its result: a failure is only noted, and doesn't hold up queued messages. */
   private endCompaction(error: string | null) {
     const interrupted = this.finishTurn(null);
+    if (interrupted && this.prevCompaction) {
+      this.compactedAt = this.prevCompaction.at;
+      this.lowestSinceCompact = this.prevCompaction.lowest;
+    }
+    this.prevCompaction = null;
     if (error && !interrupted) {
       this.onItem(notice(`compacting failed: ${error}`, "error"));
     }
@@ -441,15 +456,20 @@ export class LiveSession {
       context: context ?? this.contextAfter(model),
       ...(permissions ? { permissions } : {}),
     };
-    this.trackLowestUse(context ?? null);
+    this.trackContext(context ?? null);
     this.publishInfo();
     this.syncCanSteer();
   }
 
   /** Codex reports 0 tokens while it compacts, so reports from that turn don't count. */
-  private trackLowestUse(context: ContextUse | null) {
-    if (!this.compacting) {
-      this.lowestUse = Math.min(this.lowestUse, contextPercent(context) ?? this.lowestUse);
+  private trackContext(context: ContextUse | null) {
+    if (this.compacting || this.compactedAt === null) {
+      return;
+    }
+    const percent = contextPercent(context);
+    if (percent !== null) {
+      this.lowestSinceCompact =
+        this.lowestSinceCompact === null ? percent : Math.min(this.lowestSinceCompact, percent);
     }
   }
 

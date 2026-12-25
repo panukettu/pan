@@ -4,6 +4,7 @@ import type { LiveSession } from "./live.ts";
 export interface NotifyHost {
   liveOf: (id: string) => LiveSession | undefined;
   isClosing: (id: string) => boolean;
+  isPaused?: (parentId: string) => boolean;
   isWaitedBy: (parentId: string, workerId: string) => boolean;
   disposed: () => boolean;
 }
@@ -42,11 +43,12 @@ function formatWorkerUpdates(entries: WaitEntry[]) {
   return `[pan] worker update:\n\n${entries.map(formatEntry).join("\n\n")}`;
 }
 
+function parentBlocked(parentId: string, host: NotifyHost) {
+  return host.disposed() || host.isClosing(parentId) || Boolean(host.isPaused?.(parentId));
+}
+
 function readyParent(parentId: string, host: NotifyHost): LiveSession | null {
-  if (host.disposed() || host.isClosing(parentId)) {
-    return null;
-  }
-  const parent = host.liveOf(parentId);
+  const parent = parentBlocked(parentId, host) ? undefined : host.liveOf(parentId);
   if (!parent || parent.isInFlight()) {
     return null;
   }

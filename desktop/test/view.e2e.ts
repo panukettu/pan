@@ -312,3 +312,22 @@ for (const refreshMs of [1000, 0]) {
     }
   }, 15_000);
 }
+
+test("retry clears the stale offline error without wiping an error reported during resync", async () => {
+  const server = await serveView(keyStore(tempHome()));
+  const browser = await chromium.launch({ channel: "chrome" });
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(4000);
+    await page.addInitScript(() => localStorage.setItem("refreshMs", "0"));
+    await page.route("**/categories", (route) => route.abort());
+    await page.goto(server.url + "?offline=1&url=ws://127.0.0.1:" + daemon.port + "/ws");
+    await page.getByRole("button", { name: /pan is offline · run pan serve/ }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByText("connected", { exact: true }).waitFor();
+    expect(await page.locator("button.error").isVisible()).toBe(true);
+  } finally {
+    await browser.close();
+    await server.stop(true);
+  }
+}, 15_000);

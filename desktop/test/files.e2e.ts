@@ -171,3 +171,15 @@ test("request shortcuts answer beside an open files panel but not under it", asy
     await page.getByText("codex heard: PERMIT (deny)").waitFor();
   });
 }, 15000);
+
+test("narrow-viewport sidebar actions hide the files popover so it does not cover the sidebar", async () => {
+  await withDesk(async (page) => {
+    await page.setViewportSize({ width: 700, height: 700 });
+    await page.keyboard.press("Meta+b");
+    const files = await openFiles(page);
+    expect(await files.isVisible()).toBe(true);
+    await page.keyboard.press("Meta+Shift+f");
+    await files.waitFor({ state: "hidden" });
+    expect(await page.getByRole("navigation").isVisible()).toBe(true);
+  });
+}, 15000);

@@ -470,3 +470,60 @@ test("release succeeds when the checkout vanishes after it was found clean", asy
   await interceptGit(p, vanish, async () => p.pan.release(id));
   expect(existsSync(cwd)).toBe(false);
 });
+
+test("prune skips a clean worktree while ask is opening in it", async () => {
+  const p = project();
+  p.pan.config.worktreeCleanup = "keep";
+  const { id, cwd } = (await start(p)).sessions[0]!;
+  await p.pan.release(id);
+  const { open } = p.drivers.codex;
+  let releaseOpen!: () => void;
+  let opened!: () => void;
+  const opening = new Promise<void>((resolve) => {
+    opened = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    releaseOpen = resolve;
+  });
+  p.drivers.codex.open = async (opts, sink) => {
+    opened();
+    await gate;
+    return open(opts, sink);
+  };
+  const asking = p.pan.ask({ cwd, profile: "codex", text: "FAST hi" });
+  try {
+    await opening;
+    expect(await p.pan.previewPrune()).toEqual({ removed: [], kept: 0 });
+    expect(await p.pan.pruneWorktrees()).toEqual({ removed: [], kept: 0 });
+    expect(existsSync(cwd)).toBe(true);
+  } finally {
+    releaseOpen();
+    await asking;
+  }
+});
+
+for (const kind of ["another branch", "same branch recreated", "a plain folder"] as const) {
+  test(`discarding a failed open keeps ${kind} and preserves the open error`, async () => {
+    const p = project();
+    let replaced = "";
+    p.drivers.codex.open = async (opts) => {
+      replaced = opts.cwd;
+      if (kind === "another branch") {
+        replaceCheckout(p, opts.cwd, kind);
+      } else if (kind === "same branch recreated") {
+        const branch = git(opts.cwd, "rev-parse", "--abbrev-ref", "HEAD");
+        git(p.repo, "worktree", "remove", "--force", opts.cwd);
+        git(p.repo, "worktree", "add", "-q", opts.cwd, branch);
+        writeFileSync(path.join(opts.cwd, "private"), "keep");
+      } else {
+        git(p.repo, "worktree", "remove", "--force", opts.cwd);
+        mkdirSync(opts.cwd, { recursive: true });
+        writeFileSync(path.join(opts.cwd, "private"), "keep");
+      }
+      throw new Error("driver failed to start");
+    };
+    const { errors } = await start(p);
+    expect(errors).toEqual(["codex: driver failed to start"]);
+    expect(await Bun.file(path.join(replaced, "private")).text()).toBe("keep");
+  });
+}

@@ -2968,7 +2968,10 @@ describe("composer and list pane", () => {
     const r = await rig(100);
     r.t.mockInput.pressTab();
     await r.t.mockInput.typeText("/");
-    const all = await r.until((f) => f.includes("/handoff PROFILE TEXT"), "the command list");
+    const all = await r.until(
+      (f) => f.includes("/handoff [--workers MODE] PROFILE [TEXT]"),
+      "the command list",
+    );
     expect(all).toContain("/new P1,P2/MODEL@EFFORT TEXT");
     await r.t.mockInput.typeText("ha");
     r.t.mockInput.pressTab();
@@ -4201,6 +4204,24 @@ test("/settings in a small terminal: tabs stay above the selected row while scro
   for (let i = 0; i < 19; i++) r.t.mockInput.pressArrow("up");
   const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
   expect(first).toContain("[General]");
+  const patchCount = r.patches.length;
+  r.t.mockInput.pressKey("l", { meta: true });
+  r.t.mockInput.pressKey("h", { meta: true });
+  await r.frame();
+  expect(r.patches.length).toBe(patchCount);
+  r.t.mockInput.pressTab();
+  await r.until((f) => f.includes("[MCP]"), "mcp tab");
+  await r.pan.mcpServers({ custom: { type: "http", url: "https://example.test/mcp" } });
+  r.t.mockInput.pressKey("r");
+  await r.until((f) => f.includes("custom"), "custom server");
+  r.t.mockInput.pressArrow("up");
+  const beforeMcp = (await r.pan.mcpServers()).map((s) => s.name);
+  r.t.mockInput.pressKey("d", { meta: true });
+  r.t.renderer.stdin.emit("data", "\x1b[100;9u");
+  r.t.renderer.stdin.emit("data", "\x1b[100;17u");
+  r.t.mockInput.pressKey("x", { ctrl: true });
+  await r.frame();
+  expect((await r.pan.mcpServers()).map((s) => s.name)).toEqual(beforeMcp);
 });
 
 test("/settings applies handyman choices to the next enhancement and drops incompatible effort", async () => {
@@ -5266,4 +5287,15 @@ describe("worktree setup", () => {
       expect(after).not.toContain("/repo/long");
     },
   );
+
+  test("short terminal still renders worktree setup summary so it can be cancelled", async () => {
+    const reviews = fakeReviews();
+    const r = await rig(100, { height: 11, wrap: reviews.wrap });
+    reviews.show("short");
+    const shown = await r.until((f) => f.includes("worktree setup"), "short review");
+    expect(shown).toContain("⌥o show all");
+    r.t.mockInput.pressKey("n", ctrl);
+    await r.until((f) => !f.includes("worktree setup"), "cancelled short review");
+    expect(reviews.answers).toEqual([watch, { action: "cancel", id: "short" }]);
+  });
 });

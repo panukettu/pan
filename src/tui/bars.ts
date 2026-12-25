@@ -236,13 +236,13 @@ interface ReviewBlock {
 }
 
 /** Worktree setup behind a rail. What `rows` can't hold opens in the transcript's place before it can be approved. */
-function reviewBlock(state: TuiState, width: number, rows: number): ReviewBlock {
+function reviewBlock(state: TuiState, width: number, rows: number, most: number): ReviewBlock {
   const review = activeReview(state);
-  // the head and the keys take a row each
-  const room = rows - 2;
-  if (!review || room < 0) {
+  if (!review || most < 2) {
     return { rows: [], shown: null };
   }
+  // the head and the keys take a row each
+  const room = Math.max(0, rows - 2);
   const inner = width - cells(RAIL);
   const opened = state.output?.review === review.id;
   const textWidth = inner - INDENT.length;
@@ -618,19 +618,19 @@ function queueRows(state: TuiState, width: number): Row[] {
 }
 
 /** What the answer keys act on: an enhanced draft, a setup review or the selected session's prompt. */
-function activeBlock(state: TuiState, width: number, rows: number): ReviewBlock {
+function activeBlock(state: TuiState, width: number, rows: number, most: number): ReviewBlock {
   const enhance = enhanceBlock(state, width);
   if (enhance.length > 0) {
     return { rows: enhance, shown: null };
   }
-  const review = reviewBlock(state, width, rows);
+  const review = reviewBlock(state, width, rows, most);
   return review.shown ? review : { rows: promptBlock(state, width, rows), shown: null };
 }
 
 export function promptBar(state: TuiState, room: BarRoom) {
   const foot = [...waitingReviewRows(state, room.width), ...elsewhereRows(state, room.width)];
   const rows = room.rows - foot.length;
-  const { rows: active, shown: review } = activeBlock(state, room.width, rows);
+  const { rows: active, shown: review } = activeBlock(state, room.width, rows, room.most);
   const hints = composerHints(state, room.width, room.spare - foot.length, active.length);
   // A shell run or an answer waits until dismissed, so it takes the rows the hints leave.
   const block = active.length > 0 ? active : heldBlock(state, room.width, rows - hints.length);

@@ -580,3 +580,15 @@ test("desktop help and invalid arguments never launch the app or a host", async 
   }
   expect(existsSync(path.join(home, "daemon.json"))).toBe(false);
 });
+
+test("prune rejects positional arguments and handoff rejects unknown second-position flags before starting a host", async () => {
+  const home = tempHome();
+  const prune = await cli(["prune", "dry-run"], home);
+  expect(prune.code).toBe(1);
+  expect(prune.stderr).toContain("usage: pan prune [--dry-run]");
+  const handoff = await cli(["handoff", "abc", "--worker", "all", "codex"], home);
+  expect(handoff.code).toBe(1);
+  expect(handoff.stderr).toContain("unknown option --worker");
+  expect(existsSync(path.join(home, "daemon.json"))).toBe(false);
+  expect(existsSync(path.join(home, "launch.db"))).toBe(false);
+});

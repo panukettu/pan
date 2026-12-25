@@ -8,7 +8,7 @@ import {
 } from "react";
 
 import type { Followups, QueuedMessage, QueueUpdate } from "../src/client/client.ts";
-import { addAttachment, type SavedDraft } from "../src/shared/drafts.ts";
+import { addAttachment, EMPTY_DRAFT, type SavedDraft } from "../src/shared/drafts.ts";
 import { fromPath } from "./composer-draft.ts";
 import { closeEdit, drop, giveBack, restore, setEdit } from "./composer-held.ts";
 import { canSend, followupsOf, isCommand, readOnly, running, submit } from "./composer-logic.ts";
@@ -87,6 +87,7 @@ function editorKey(event: KeyboardEvent, save: () => void, close: () => void) {
 
 function useEditor({ c: { desk, store }, edit, opened }: EditorProps) {
   const { id, message, text } = edit;
+  const row = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const focusOnOpen = useRef(opened);
   useLayoutEffect(() => {
@@ -97,7 +98,7 @@ function useEditor({ c: { desk, store }, edit, opened }: EditorProps) {
   const change = (next: Partial<QueueEdit>) =>
     store.update((all) => setEdit(all, { ...edit, ...next }));
   const close = () => {
-    const force = field.current === document.activeElement;
+    const force = Boolean(row.current?.contains(document.activeElement));
     store.update((all) => closeEdit(all, edit));
     focusComposer({ force });
   };
@@ -109,14 +110,14 @@ function useEditor({ c: { desk, store }, edit, opened }: EditorProps) {
       change({ saving: false });
     }
   };
-  return { field, change, close, save: () => void save() };
+  return { row, field, change, close, save: () => void save() };
 }
 
 function Editor(props: EditorProps) {
   const { text, saving } = props.edit;
-  const { field, change, close, save } = useEditor(props);
+  const { row, field, change, close, save } = useEditor(props);
   return (
-    <div className="queued-line">
+    <div className="queued-line" ref={row}>
       <textarea
         ref={field}
         aria-label={`Edit follow-up ${props.position}`}
@@ -278,7 +279,8 @@ interface KeptProps {
 }
 
 /** Drafts given back while the composer held newer text. */
-export function KeptDrafts({ c: { key, store } }: KeptProps) {
+export function KeptDrafts({ c }: KeptProps) {
+  const { key, store } = c;
   const kept = store.kept.filter((held) => held.key === key);
   if (!kept.length) {
     return null;
@@ -294,6 +296,8 @@ export function KeptDrafts({ c: { key, store } }: KeptProps) {
             type="button"
             onClick={() => {
               store.update((all) => restore(all, held));
+              c.setRecall({ index: -1, stash: EMPTY_DRAFT });
+              c.setReview(null);
               focusComposer({ force: true });
             }}
           >

@@ -260,7 +260,12 @@ export function useControls(desk: Workspace, keys: KeyStore) {
   const overlay = compact && visible;
   const focus = useSelection(desk, panel, setPanel, setVisible);
   const run = useRun({ desk, focus, overlay, setPanel, setVisible });
-  const showSidebar = useCallback(() => flushSync(() => setVisible(true)), []);
+  const showSidebar = useCallback(() => {
+    if (narrow.matches) {
+      hideFiles();
+    }
+    flushSync(() => setVisible(true));
+  }, []);
   usePanelActions(desk, setPanel, setVisible);
   useKeys(run, shortcuts.bindings, overlay, focus);
   return {
@@ -348,6 +353,9 @@ function usePanelActions(
       setPanel((current) => (id === "view.usage" && current === id ? null : id));
     }
     if (["view.filter", "view.categories", "view.groups", "view.archive"].includes(id)) {
+      if (narrow.matches) {
+        hideFiles();
+      }
       setVisible(true);
     }
     if (

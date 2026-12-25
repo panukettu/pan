@@ -301,9 +301,7 @@ export class ClaudeSession implements Handle {
     const content = await this.prepareContent(input);
     const uuid = crypto.randomUUID();
     this.activeTurn = true;
-    if (this.steerable) {
-      this.pendingCommands.add(uuid);
-    }
+    this.pendingCommands.add(uuid);
     this.proc.write({
       type: "user",
       uuid,
@@ -839,7 +837,7 @@ export class ClaudeSession implements Handle {
     if (this.context) {
       this.setContext(this.resultContext(this.context, message));
     }
-    if (this.pendingCommands.size > 0) {
+    if (this.steerable && this.pendingCommands.size > 0) {
       this.deferredError = error;
       return;
     }

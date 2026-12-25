@@ -94,23 +94,41 @@ async function ask(ctx: ToolContext, args: Record<string, unknown>) {
   return formatAnswers(results);
 }
 
-function handoffWorkersOf(value: string) {
-  if (!value) {
+function handoffWorkersOf(value: unknown) {
+  if (value === undefined) {
     return undefined;
   }
-  if (!isHandoffWorkers(value)) {
-    throw new Error(`unknown workers mode "${value}" (${HANDOFF_WORKERS.join(", ")})`);
+  if (typeof value !== "string" || !isHandoffWorkers(value)) {
+    const shown = typeof value === "string" ? value : JSON.stringify(value);
+    throw new Error(`unknown workers mode "${shown}" (${HANDOFF_WORKERS.join(", ")})`);
+  }
+  return value;
+}
+
+function optionalString(value: unknown, name: string) {
+  if (value === undefined) {
+    return "";
+  }
+  if (typeof value !== "string") {
+    throw new Error(`${name} must be a string`);
+  }
+  return value;
+}
+
+function requiredString(value: unknown, name: string) {
+  if (typeof value !== "string") {
+    throw new Error(`${name} must be a string`);
   }
   return value;
 }
 
 async function handoff(ctx: ToolContext, args: Record<string, unknown>) {
-  const targetId = str(args["session_id"]);
-  const workers = handoffWorkersOf(str(args["workers"]));
+  const targetId = optionalString(args["session_id"], "session_id");
+  const workers = handoffWorkersOf(args["workers"]);
   const session = await ctx.api.handoff({
     from: targetId || ctx.self,
-    to: str(args["agent"]),
-    instruction: str(args["instruction"]),
+    to: requiredString(args["agent"], "agent"),
+    instruction: requiredString(args["instruction"], "instruction"),
     ...(workers ? { workers } : {}),
   });
   const whose = targetId ? `${targetId}'s` : "your";

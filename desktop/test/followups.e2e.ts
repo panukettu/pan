@@ -218,3 +218,33 @@ test("a saved queue edit closes without a copy when the message leaves before th
     expect(await page.getByRole("region", { name: "kept drafts" }).count()).toBe(0);
   });
 }, 15000);
+
+test("restoring a kept draft clears recall and clicking Save or Cancel returns focus to the composer", async () => {
+  await withDesk(async (page) => {
+    const { input, queue, edit } = await queueWhileWaiting(page, "original");
+    await queue.getByRole("button", { name: "Edit 1" }).click();
+    await edit.fill("edited");
+    await queue.getByRole("button", { name: "Cancel" }).click();
+    expect(await input.evaluate((node) => node === document.activeElement)).toBe(true);
+
+    await queue.getByRole("button", { name: "Edit 1" }).click();
+    await edit.fill("saved-via-button");
+    await queue.getByRole("button", { name: "Save" }).click();
+    await edit.waitFor({ state: "hidden" });
+    await queue.getByText("saved-via-button", { exact: true }).waitFor();
+    expect(await input.evaluate((node) => node === document.activeElement)).toBe(true);
+
+    await queue.getByRole("button", { name: "Edit 1" }).click();
+    await edit.fill("rewritten");
+    await input.fill("");
+    await input.press("ArrowUp");
+    expect(await input.inputValue()).toBe("original");
+    await page.getByRole("button", { name: "deny", exact: true }).click();
+    const kept = page.getByRole("region", { name: "kept drafts" });
+    await kept.getByText("rewritten", { exact: true }).waitFor();
+    await kept.getByRole("button", { name: "restore" }).click();
+    expect(await input.inputValue()).toBe("rewritten");
+    await input.press("Escape");
+    expect(await input.inputValue()).toBe("rewritten");
+  });
+}, 15000);

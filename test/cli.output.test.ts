@@ -296,7 +296,13 @@ test("pan search prints short id, age, folder and excerpt without terminal escap
   ]);
   const json = await cli(["search", "--json", "-n", "1", "there"]);
   expect(JSON.parse(json.stdout)).toMatchObject([{ sessionId: ESC_ID, kind: "assistant" }]);
-  expect((await cli(["search", "-p", "codex", "there"])).stdout).toBe("");
+  const sessions = spyOn(pan, "sessions");
+  try {
+    expect((await cli(["search", "-p", "codex", "there"])).stdout).toBe("");
+    expect(sessions).not.toHaveBeenCalled();
+  } finally {
+    sessions.mockRestore();
+  }
   expect((await cli(["search", "-n", "0", "there"])).stderr).toContain("-n takes a count");
 });
 

@@ -227,6 +227,8 @@ export function whereSegments(state: TuiState): Segment[] {
 function transcriptCovered(state: TuiState, screenWidth: number) {
   return (
     state.timelinePanel !== null ||
+    state.settings !== null ||
+    state.output !== null ||
     (state.files !== null && filesLayout(screenWidth).place === "full")
   );
 }

@@ -409,7 +409,11 @@ function topMessage(frame: string) {
   return match?.[0] ?? null;
 }
 
-async function longRig(width: number) {
+async function longRig(
+  width: number,
+  items: import("../src/types.ts").Item[] = wrappedItems(40),
+  ready = "MSG-40",
+) {
   const home = tempHome("tui-files-scroll-");
   const cwd = path.join(home, "project");
   mkdirSync(cwd);
@@ -417,7 +421,7 @@ async function longRig(width: number) {
     {
       provider: "codex",
       session: { cwd, title: "long" },
-      items: wrappedItems(40),
+      items,
     },
   ]);
   const listeners = new Set<(event: import("../src/types.ts").PanEvent) => void>();
@@ -459,7 +463,7 @@ async function longRig(width: number) {
   );
   const r = { home, cwd, pan, emit, t, done: app.run() };
   rigs.push(r);
-  await shown(r, "MSG-40");
+  await shown(r, ready);
   return r;
 }
 
@@ -538,4 +542,115 @@ test("opening files from scrolled /help lands the transcript at the bottom, not 
   toggle(r);
   const frame = await shown(r, "a.txt");
   expect(frame).toContain("MSG-40");
+});
+
+test("closing side-by-side files clears the new output hint when rewrap reaches the bottom", async () => {
+  const items = [
+    {
+      id: "m-1",
+      at: 1,
+      kind: "assistant" as const,
+      text: `MSG-01 ${"alpha beta gamma delta ".repeat(19)}`,
+    },
+  ];
+  const r = await longRig(80, items, "MSG-01");
+  await Bun.write(path.join(r.cwd, "a.txt"), "hi");
+  const session = (await r.pan.sessions())[0]!;
+
+  toggle(r);
+  await shown(r, "a.txt");
+  const row = r.t
+    .captureCharFrame()
+    .split("\n")
+    .findIndex((line) => line.includes("alpha"));
+  for (let i = 0; i < 6; i += 1) {
+    await r.t.mockMouse.scroll(5, row, "up");
+    await r.t.renderOnce();
+  }
+  r.emit({
+    type: "item",
+    sessionId: session.id,
+    item: { id: "m-02", at: 99, kind: "assistant", text: "NEWEST" },
+  });
+  await shown(r, "↓ new output");
+
+  toggle(r);
+  await shown(r, "NEWEST");
+  await Bun.sleep(100);
+  await r.t.renderOnce();
+  const closed = r.t.captureCharFrame();
+  expect(closed).toContain("NEWEST");
+  expect(closed).not.toContain("↓ new output");
+});
+
+test("resizing while timeline covers the transcript keeps the new output hint", async () => {
+  const r = await longRig(96, wrappedItems(4), "MSG-04");
+  const session = (await r.pan.sessions())[0]!;
+  r.t.resize(56, 28);
+  await Bun.sleep(100);
+  await r.t.renderOnce();
+  r.t.mockInput.pressKey(pageUp);
+  await Bun.sleep(100);
+  await r.t.renderOnce();
+  r.emit({
+    type: "item",
+    sessionId: session.id,
+    item: { id: "m-05", at: 99, kind: "assistant", text: "NEWEST" },
+  });
+  await shown(r, "↓ new output");
+
+  r.t.mockInput.pressKey("t");
+  await shown(r, "Timeline");
+  r.t.resize(160, 28);
+  await Bun.sleep(100);
+  await r.t.renderOnce();
+  r.t.resize(56, 28);
+  await Bun.sleep(100);
+  await r.t.renderOnce();
+  r.t.mockInput.pressEscape();
+  await shown(r, "↓ new output");
+});
+
+test("rewrapping past expanded tool output with an 80-char token keeps the following notice at top", async () => {
+  const items: import("../src/types.ts").Item[] = [
+    {
+      id: "t1",
+      kind: "tool",
+      name: "Bash",
+      action: "run",
+      summary: "echo long",
+      targets: ["echo long"],
+      status: "done",
+      output: "X".repeat(80),
+      at: 1,
+    },
+    { id: "n1", kind: "notice", level: "info", text: "NOTICE-MARK", at: 2 },
+    ...wrappedItems(8),
+  ];
+  const r = await longRig(96, items, "MSG-08");
+  await Bun.write(path.join(r.cwd, "a.txt"), "hi");
+  r.t.mockInput.pressKey("e");
+  await Bun.sleep(80);
+  for (let i = 0; i < 8; i += 1) {
+    r.t.mockInput.pressKey(pageUp);
+  }
+  await shown(r, "✓ Bash");
+  toggle(r);
+  await shown(r, "a.txt");
+  const lines = r.t.captureCharFrame().split("\n");
+  const beforeTop = lines.findIndex((line) => line.includes("✓ Bash"));
+  const noticeLine = lines.findIndex((line) => line.includes("ℹ NOTICE-MARK"));
+  expect(beforeTop).toBeGreaterThan(-1);
+  expect(noticeLine).toBeGreaterThan(beforeTop);
+  for (let i = 0; i < 10; i += 1) {
+    if (r.t.captureCharFrame().split("\n")[beforeTop]?.includes("ℹ NOTICE-MARK")) break;
+    await r.t.mockMouse.scroll(5, beforeTop + 1, "down");
+    await r.t.renderOnce();
+  }
+  expect(r.t.captureCharFrame().split("\n")[beforeTop]).toContain("ℹ NOTICE-MARK");
+
+  toggle(r);
+  await Bun.sleep(120);
+  await r.t.renderOnce();
+  expect(r.t.captureCharFrame().split("\n")[beforeTop]).toContain("ℹ NOTICE-MARK");
 });

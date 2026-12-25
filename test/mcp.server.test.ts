@@ -676,6 +676,19 @@ test("MCP handoff accepts session_id to transfer a worker and workers mode on or
     expect(world.sent.find((m) => `${m.provider}:${m.nativeId}` === newId)?.text).toContain(
       "FAST worker work",
     );
+
+    for (const [id, badArgs] of [
+      [3, { agent: "agy", instruction: "go", workers: true }],
+      [4, { agent: "agy", instruction: "go", workers: null }],
+      [5, { agent: "agy", instruction: "go", workers: "" }],
+      [6, { agent: "agy", instruction: "go", session_id: 123 }],
+      [7, { agent: "agy", instruction: "go", session_id: null }],
+      [8, { agent: "agy" }],
+      [9, { agent: "agy", instruction: 123 }],
+    ] as const) {
+      const bad = await send(handle, token, call(id, "handoff", badArgs));
+      expect(bad.replies[0]?.result?.isError).toBe(true);
+    }
   } finally {
     await pan.dispose();
   }

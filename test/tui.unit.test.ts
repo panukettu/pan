@@ -769,8 +769,8 @@ describe("layout", () => {
       expect(fgOf("Antigravity")).toEqual(RGBA.fromHex(PROVIDER_COLOR.agy));
     }
     const border = plain(usageBorder(reports, 60, TONE.accent, providers));
-    expect(border).toStartWith("╰─ ");
-    expect(border).toEndWith("─╯");
+    expect(border).toStartWith("╰──");
+    expect(border).toEndWith(" ─╯");
     expect(cells(border)).toBe(60);
   });
 
@@ -781,10 +781,54 @@ describe("layout", () => {
     const narrow = plain(statusLine(state, fitUsage(layoutFor(80), 3, 1)));
     expect(narrow).not.toContain("42%");
     const line = plain(usageBorder(state.usage, 30, TONE.faint));
-    expect(line).toStartWith("╰─ Codex 42% ");
-    expect(line).toEndWith("─╯");
+    expect(line).toStartWith("╰──");
+    expect(line).toEndWith(" Codex 42% ─╯");
     expect(cells(line)).toBe(30);
     expect(cells(plain(usageBorder(state.usage, 6, TONE.faint)))).toBe(6);
+  });
+
+  test("new output hint hides while settings or output covers the transcript", () => {
+    const state = stateWith("a", []);
+    state.unseen = true;
+    const layout = layoutFor(100);
+    expect(plain(infoBorder(state, layout, TONE.faint))).toContain("↓ new output");
+    state.output = { text: "help" };
+    expect(plain(infoBorder(state, layout, TONE.faint))).not.toContain("↓ new output");
+    state.output = null;
+    state.settings = {
+      tab: "general",
+      values: {
+        composerStyle: "classic",
+        panLocation: "left",
+        listRefreshMs: 10_000,
+        assistantBorder: true,
+        worktree: "none",
+        worktreeCleanup: "keep",
+        permissions: "ask",
+        askProfile: "codex",
+        handoffChars: 48_000,
+        consultChars: 48_000,
+        compactAt: null,
+        categorizationLevel: 1,
+        "img.provider": "openrouter",
+        "img.aspectRatio": null,
+        "web.provider": "exa",
+        "handyman.profile": "claude",
+        "handyman.model": null,
+        "handyman.effort": null,
+        "panchestrator.profile": "claude",
+        "panchestrator.model": null,
+        "panchestrator.effort": null,
+        "panchestrator.permissions": null,
+        "panchestrator.maxAgents": 4,
+        "panchestrator.worktree": "worktree",
+      },
+      row: 0,
+      profiles: ["claude"],
+      models: {},
+      host: null,
+    };
+    expect(plain(infoBorder(state, layout, TONE.faint))).not.toContain("↓ new output");
   });
 
   test("status line: the selection's model@effort in a bracket, no usage limits", () => {

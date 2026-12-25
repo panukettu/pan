@@ -181,7 +181,7 @@ export class Desk {
   readonly providers: ProviderUpdates;
   constructor(api: DesktopApi, cwd: string, remote: string, refreshMs: number) {
     this.api = api;
-    this.providers = new ProviderUpdates(api);
+    this.providers = new ProviderUpdates(api, () => this.state.connection === "connected");
     this.state = initialState(cwd, remote, refreshMs);
     const saved = categoryPatch({ categories: {}, categoryColors: {} }, this.state.shelf);
     if (saved) {
@@ -311,10 +311,12 @@ export class Desk {
     if (this.state.connection !== "offline" || this.retrying) {
       return;
     }
+    const offlineError = this.state.error;
     this.retrying = true;
     try {
       await this.resync(true);
-      if (this.snapshot().connection === "connected") {
+      const current = this.snapshot();
+      if (current.connection === "connected" && current.error === offlineError) {
         this.dismiss();
       }
     } finally {
