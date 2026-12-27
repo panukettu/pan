@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { ID_LOOKUP, matchSessionId, providerPrefixOf } from "../shared/format.ts";
 import {
   expandAll,
   HANDOFF_WORKERS,
@@ -122,8 +123,45 @@ function requiredString(value: unknown, name: string) {
   return value;
 }
 
+const MCP_ID_OPTIONS = {
+  listHint: "list_sessions lists them",
+  allowUnknownFull: true,
+} as const;
+
+async function resolveSessionId(ctx: ToolContext, raw: string) {
+  const id = raw.trim();
+  if (!id) {
+    throw new Error("session id is required");
+  }
+  if (id.startsWith("bridge:")) {
+    return id;
+  }
+  const provider = providerPrefixOf(id);
+  const list = await ctx.api.sessions({
+    limit: ID_LOOKUP,
+    ...(provider ? { provider } : {}),
+    search: id,
+  });
+  return matchSessionId(list, id, MCP_ID_OPTIONS);
+}
+
+async function resolveSessionIds(ctx: ToolContext, rawIds: string[]) {
+  if (rawIds.length === 0) {
+    return [];
+  }
+  if (rawIds.length === 1) {
+    return [await resolveSessionId(ctx, rawIds[0] ?? "")];
+  }
+  const list = await ctx.api.sessions({ limit: Number.MAX_SAFE_INTEGER });
+  return rawIds.map((raw) => {
+    const id = raw.trim();
+    return id.startsWith("bridge:") ? id : matchSessionId(list, id, MCP_ID_OPTIONS);
+  });
+}
+
 async function handoff(ctx: ToolContext, args: Record<string, unknown>) {
-  const targetId = optionalString(args["session_id"], "session_id");
+  const rawTarget = optionalString(args["session_id"], "session_id").trim();
+  const targetId = rawTarget ? await resolveSessionId(ctx, rawTarget) : "";
   const workers = handoffWorkersOf(args["workers"]);
   const session = await ctx.api.handoff({
     from: targetId || ctx.self,
@@ -149,7 +187,8 @@ async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
 
 async function read(ctx: ToolContext, args: Record<string, unknown>) {
   const maxChars = optionalInt(args["max_chars"], "max_chars", 1) ?? 20_000;
-  const detail = await ctx.api.detail(str(args["session_id"]));
+  const id = await resolveSessionId(ctx, str(args["session_id"]));
+  const detail = await ctx.api.detail(id);
   return readTranscript(detail.items, maxChars, args["around"]);
 }
 
@@ -159,7 +198,7 @@ async function callerCwd(ctx: ToolContext) {
 }
 
 async function send(ctx: ToolContext, args: Record<string, unknown>) {
-  const ids = strings(args["session_ids"]);
+  const ids = await resolveSessionIds(ctx, strings(args["session_ids"]));
   await ctx.api.send({
     ids,
     text: str(args["text"]),
@@ -178,7 +217,9 @@ function settingsOf(args: Record<string, unknown>): SessionSettings {
 
 async function configure(ctx: ToolContext, args: Record<string, unknown>) {
   const settings = settingsOf(args);
-  await ctx.api.configure({ id: str(args["session_id"]) || ctx.self, ...settings });
+  const rawTarget = optionalString(args["session_id"], "session_id").trim();
+  const id = rawTarget ? await resolveSessionId(ctx, rawTarget) : ctx.self;
+  await ctx.api.configure({ id, ...settings });
   const set = Object.entries(settings).map(([name, value]) => `${name} ${value}`);
   return `Set ${set.join(", ")} from the next turn.`;
 }
@@ -264,7 +305,7 @@ function waitModeOf(value: unknown): WaitMode {
 }
 
 async function waitSessions(ctx: ToolContext, args: Record<string, unknown>) {
-  const ids = strings(args["session_ids"]);
+  const ids = await resolveSessionIds(ctx, strings(args["session_ids"]));
   const mode = waitModeOf(args["mode"]);
   const rawTimeout = args["timeout_sec"];
   const timeoutSec =
@@ -286,25 +327,30 @@ async function waitSessions(ctx: ToolContext, args: Record<string, unknown>) {
 }
 
 async function forbidSelf(ctx: ToolContext, target: string, action: string) {
-  if (!target) {
-    throw new Error(`session_id is required for ${action}`);
-  }
   const { session } = await ctx.api.detail(ctx.self);
   if (target === ctx.self || target === session.id) {
     throw new Error(`cannot ${action} your own session (${session.id})`);
   }
 }
 
+async function resolveTarget(ctx: ToolContext, raw: string, action: string) {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error(`session_id is required for ${action}`);
+  }
+  const id = await resolveSessionId(ctx, trimmed);
+  await forbidSelf(ctx, id, action);
+  return id;
+}
+
 async function interruptSession(ctx: ToolContext, args: Record<string, unknown>) {
-  const id = str(args["session_id"]);
-  await forbidSelf(ctx, id, "interrupt");
+  const id = await resolveTarget(ctx, str(args["session_id"]), "interrupt");
   await ctx.api.interrupt(id, args["cascade"] === true ? { cascade: true } : undefined);
   return `Interrupted ${id}.`;
 }
 
 async function releaseSession(ctx: ToolContext, args: Record<string, unknown>) {
-  const id = str(args["session_id"]);
-  await forbidSelf(ctx, id, "release");
+  const id = await resolveTarget(ctx, str(args["session_id"]), "release");
   await ctx.api.release(id);
   return `Released ${id}.`;
 }
@@ -465,7 +511,8 @@ export const TOOLS: ToolDef[] = [
         instruction: { type: "string" },
         session_id: {
           type: "string",
-          description: "Session to hand off; defaults to your own session.",
+          description:
+            "Session to hand off (full id or unique short prefix); defaults to your own session.",
         },
         workers: {
           type: "string",
@@ -518,11 +565,11 @@ export const TOOLS: ToolDef[] = [
   {
     name: "read_session",
     description:
-      "Read the transcript of another session by id: its end, or with `around` the conversation on both sides of the first message containing that text.",
+      "Read the transcript of another session by id (full id or unique short prefix, e.g. 0b23e5): its end, or with `around` the conversation on both sides of the first message containing that text.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string" },
+        session_id: { type: "string", description: "Full session id or unique short prefix." },
         max_chars: { type: "integer", minimum: 1 },
         around: { type: "string", description: "e.g. an excerpt from search_transcripts" },
       },
@@ -534,7 +581,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "send_to_sessions",
     description:
-      "Send a message to other sessions by id; they continue with it as a new user turn. Automatically resumes detached or released sessions (restoring removed worktrees on their original branch). Sessions you started send their result back as a `[pan] worker update:` message.",
+      "Send a message to other sessions by id (full id or unique short prefix); they continue with it as a new user turn. Automatically resumes detached or released sessions (restoring removed worktrees on their original branch). Sessions you started send their result back as a `[pan] worker update:` message.",
     inputSchema: {
       type: "object",
       properties: {
@@ -549,11 +596,11 @@ export const TOOLS: ToolDef[] = [
   {
     name: "configure_session",
     description:
-      "Switch a session's model and/or reasoning effort from its next turn; yours when session_id is left out. The agent's CLI refuses names it doesn't offer.",
+      "Switch a session's model and/or reasoning effort from its next turn; yours when session_id is left out (accepts full id or unique short prefix). The agent's CLI refuses names it doesn't offer.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string" },
+        session_id: { type: "string", description: "Full session id or unique short prefix." },
         model: { type: "string" },
         effort: { type: "string", description: "e.g. low, medium, high, xhigh, max" },
       },
@@ -563,7 +610,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "wait_sessions",
     description:
-      "Wait for one or more sessions to finish their current turn (or stop for a user prompt / exit). A message sent or queued for you ends the wait early. Pan sends you the results of sessions you started once your turn ends, so wait here only when you need a result within this turn.",
+      "Wait for one or more sessions (full id or unique short prefix) to finish their current turn (or stop for a user prompt / exit). A message sent or queued for you ends the wait early. Pan sends you the results of sessions you started once your turn ends, so wait here only when you need a result within this turn.",
     inputSchema: {
       type: "object",
       properties: {
@@ -589,7 +636,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string" },
+        session_id: { type: "string", description: "Full session id or unique short prefix." },
         cascade: {
           type: "boolean",
           description:
@@ -606,7 +653,9 @@ export const TOOLS: ToolDef[] = [
       "Stop pan's process for a session to free memory and an orchestrator maxAgents slot (removes a clean worktree for orchestrator workers or when worktreeCleanup is delete). The session remains resumable via send_to_sessions.",
     inputSchema: {
       type: "object",
-      properties: { session_id: { type: "string" } },
+      properties: {
+        session_id: { type: "string", description: "Full session id or unique short prefix." },
+      },
       required: ["session_id"],
     },
     run: releaseSession,

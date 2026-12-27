@@ -9,6 +9,7 @@ import { codexDriver, type ProfileDriver } from "../providers/codex/index.ts";
 import { maskedMcpServers, maskedProfile, unmaskRelay } from "../shared/env.ts";
 import { errorText } from "../shared/errors.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
+import { matchesPrefix } from "../shared/format.ts";
 import {
   expandAgents,
   expandAll,
@@ -578,6 +579,15 @@ function splitId(id: string) {
   return { provider, nativeId: id.slice(at + 1) };
 }
 
+function matchesSearch(info: SessionInfo, raw: string | undefined) {
+  const search = raw?.trim();
+  if (!search) {
+    return true;
+  }
+  const text = [info.name, info.title, info.cwd, info.profile].join(" ");
+  return matchesPrefix(info, search) || text.toLowerCase().includes(search.toLowerCase());
+}
+
 function matches(info: SessionInfo, query: SessionQuery) {
   if (info.ephemeral) {
     return false;
@@ -588,9 +598,7 @@ function matches(info: SessionInfo, query: SessionQuery) {
   if (query.cwd && info.cwd !== query.cwd) {
     return false;
   }
-  const search = query.search?.toLowerCase();
-  const text = [info.name, info.title, info.cwd, info.profile].join(" ");
-  return !search || text.toLowerCase().includes(search);
+  return matchesSearch(info, query.search);
 }
 
 type MetaFields = Pick<

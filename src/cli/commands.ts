@@ -6,7 +6,7 @@ import { wsUrl } from "../client/client.ts";
 import { configPath, filledConfigFile, loadConfig } from "../core/config.ts";
 import { painter } from "../shared/ansi.ts";
 import { editorArgv, maskedMcpServers, maskedProfile, terminalEnv } from "../shared/env.ts";
-import { amphetamineLine, matchesPrefix } from "../shared/format.ts";
+import { amphetamineLine, ID_LOOKUP, matchSessionId } from "../shared/format.ts";
 import {
   HANDOFF_WORKERS,
   isHandoffWorkers,
@@ -27,7 +27,6 @@ import type {
   PermissionMode,
   ProviderId,
   PruneResult,
-  SessionInfo,
   StartRequest,
   StartResult,
   WorktreeMode,
@@ -153,45 +152,19 @@ async function withAny(config: Config, fn: (client: PanClient) => Promise<void>)
   return undefined;
 }
 
-/** How many sessions id prefixes resolve against. */
-const ID_LOOKUP = 2000;
+const CLI_ID_OPTIONS = { listHint: "`pan ls` lists them" } as const;
 
 async function allSessions(client: PanClient) {
   return client.sessions({ limit: ID_LOOKUP });
 }
 
-function onlyMatch(id: string, matches: SessionInfo[]) {
-  const [match, ...more] = matches;
-  if (!match) {
-    throw new Error(`no session id starts with "${id}"; \`pan ls\` lists them`);
-  }
-  if (more.length > 0) {
-    const sample = matches.slice(0, 5).map((s) => s.id);
-    throw new Error(
-      `"${id}" matches ${matches.length} sessions (${sample.join(", ")}); type more of the id`,
-    );
-  }
-  return match.id;
-}
-
-/** A full session id, or a unique prefix of one (with or without the `provider:` part). */
-function matchId(sessions: SessionInfo[], id: string) {
-  if (sessions.some((s) => s.id === id)) {
-    return id;
-  }
-  return onlyMatch(
-    id,
-    sessions.filter((s) => matchesPrefix(s, id)),
-  );
-}
-
 async function resolveId(client: PanClient, id: string) {
-  return matchId(await allSessions(client), id);
+  return matchSessionId(await allSessions(client), id, CLI_ID_OPTIONS);
 }
 
 async function resolveIds(client: PanClient, ids: string[]) {
   const sessions = await allSessions(client);
-  return ids.map((id) => matchId(sessions, id));
+  return ids.map((id) => matchSessionId(sessions, id, CLI_ID_OPTIONS));
 }
 
 /** The one group whose id starts with what follows `g:`. */

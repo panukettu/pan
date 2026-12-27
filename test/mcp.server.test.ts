@@ -693,3 +693,132 @@ test("MCP handoff accepts session_id to transfer a worker and workers mode on or
     await pan.dispose();
   }
 });
+
+test("MCP session tools resolve unique short prefixes (including archived) and reject ambiguous, empty, or self short IDs", async () => {
+  const { pan, token, handle, source, world } = await rig();
+  try {
+    const native = (id: string) => id.slice(id.indexOf(":") + 1);
+    const sourceShort = native(source).slice(0, 6);
+    const sourceProviderShort = `${source.slice(0, source.indexOf(":"))}:${sourceShort}`;
+
+    // Seed two saved sessions with a shared prefix to test ambiguity and archived reads
+    const saved = (id: string, title: string) => ({
+      session: {
+        nativeId: id,
+        title,
+        lastMessage: title,
+        cwd: "/work",
+        updatedAt: Date.now(),
+        model: null,
+        effort: null,
+        context: null,
+        busyElsewhere: false,
+      },
+      items: [{ id: `i-${id}`, kind: "assistant" as const, text: `reply-${id}`, at: Date.now() }],
+    });
+    world.saved.set("agy:0b23e5e6-1111", saved("0b23e5e6-1111", "archived target"));
+    world.saved.set("codex:0b23e5aa-2222", saved("0b23e5aa-2222", "sibling target"));
+    await pan.archive({ ids: ["agy:0b23e5e6-1111"], archived: true });
+
+    // Bare short prefix and provider:prefix on read_session, including archived sessions
+    const r1 = await send(handle, token, call(1, "read_session", { session_id: sourceShort }));
+    expect(r1.replies[0]?.result?.isError).not.toBe(true);
+    expect(r1.replies[0]?.result?.content?.[0]?.text).toContain("source task");
+
+    const r2 = await send(
+      handle,
+      token,
+      call(2, "read_session", { session_id: sourceProviderShort }),
+    );
+    expect(r2.replies[0]?.result?.content?.[0]?.text).toContain("source task");
+
+    const rArchived = await send(
+      handle,
+      token,
+      call(3, "read_session", { session_id: "0b23e5e6" }),
+    );
+    expect(rArchived.replies[0]?.result?.isError).not.toBe(true);
+    expect(rArchived.replies[0]?.result?.content?.[0]?.text).toContain("reply-0b23e5e6-1111");
+
+    // Ambiguous, unknown, and empty prefixes fail clearly
+    const ambig = await send(handle, token, call(4, "read_session", { session_id: "0b23e5" }));
+    expect(ambig.replies[0]?.result?.isError).toBe(true);
+    expect(ambig.replies[0]?.result?.content?.[0]?.text).toContain("agy:0b23e5e6-1111");
+    expect(ambig.replies[0]?.result?.content?.[0]?.text).toContain("codex:0b23e5aa-2222");
+
+    const missing = await send(handle, token, call(5, "read_session", { session_id: "ffffff" }));
+    expect(missing.replies[0]?.result?.isError).toBe(true);
+
+    const empty = await send(handle, token, call(6, "read_session", { session_id: "" }));
+    expect(empty.replies[0]?.result?.isError).toBe(true);
+
+    // list_sessions search matches short ID prefix
+    const listed = await send(handle, token, call(7, "list_sessions", { search: "0b23e5aa" }));
+    expect(listed.replies[0]?.result?.content?.[0]?.text).toContain("codex:0b23e5aa-2222");
+
+    // send_to_sessions, wait_sessions, configure_session, handoff, interrupt_session, release_session
+    const started = await send(
+      handle,
+      token,
+      call(8, "start_sessions", { agents: [{ profile: "codex" }], prompt: "FAST worker" }),
+    );
+    const workerId = /^codex: (\S+)/mu.exec(
+      started.replies[0]?.result?.content?.[0]?.text ?? "",
+    )?.[1]!;
+    const workerShort = native(workerId).slice(0, 6);
+
+    const sent = await send(
+      handle,
+      token,
+      call(9, "send_to_sessions", { session_ids: [workerShort], text: "FAST ping" }),
+    );
+    expect(sent.replies[0]?.result?.isError).not.toBe(true);
+    expect(sent.replies[0]?.result?.content?.[0]?.text).toContain(workerId);
+
+    const waited = await send(
+      handle,
+      token,
+      call(10, "wait_sessions", { session_ids: [workerShort] }),
+    );
+    expect(waited.replies[0]?.result?.isError).not.toBe(true);
+    expect(waited.replies[0]?.result?.content?.[0]?.text).toContain(workerId);
+
+    const cfg = await send(
+      handle,
+      token,
+      call(11, "configure_session", { session_id: workerShort, effort: "low" }),
+    );
+    expect(cfg.replies[0]?.result?.isError).not.toBe(true);
+
+    const handed = await send(
+      handle,
+      token,
+      call(12, "handoff", { session_id: workerShort, agent: "agy", instruction: "FAST carry on" }),
+    );
+    expect(handed.replies[0]?.result?.isError).not.toBe(true);
+    expect(handed.replies[0]?.result?.content?.[0]?.text).toContain(`${workerId}'s`);
+
+    // Self-targeting via short ID is still forbidden on interrupt_session / release_session
+    const selfStop = await send(
+      handle,
+      token,
+      call(13, "interrupt_session", { session_id: sourceShort }),
+    );
+    expect(selfStop.replies[0]?.result?.isError).toBe(true);
+    expect(selfStop.replies[0]?.result?.content?.[0]?.text).toContain("your own session");
+
+    const selfRel = await send(
+      handle,
+      token,
+      call(14, "release_session", { session_id: sourceShort }),
+    );
+    expect(selfRel.replies[0]?.result?.isError).toBe(true);
+    expect(selfRel.replies[0]?.result?.content?.[0]?.text).toContain("your own session");
+
+    const rel = await send(handle, token, call(15, "release_session", { session_id: workerShort }));
+    expect(rel.replies[0]?.result?.isError).not.toBe(true);
+    expect(rel.replies[0]?.result?.content?.[0]?.text).toContain(workerId);
+  } finally {
+    await pan.dispose();
+  }
+});

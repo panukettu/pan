@@ -11,6 +11,7 @@ import type {
   Style,
   ToolStatus,
 } from "../types.ts";
+import { isProvider } from "./modes.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -166,9 +167,66 @@ export function levelStyle(percent: number): Style {
   return percent >= 50 ? "yellow" : "green";
 }
 
-/** Whether `prefix` picks `session` by its id or native id, as the CLI resolves id prefixes. */
+/** How many sessions id prefixes resolve against. */
+export const ID_LOOKUP = 2000;
+
+/** Whether `prefix` picks `session` by its id or native id, as the CLI and MCP resolve id prefixes. */
 export function matchesPrefix(session: SessionInfo, prefix: string) {
-  return session.id.startsWith(prefix) || session.nativeId.startsWith(prefix);
+  return Boolean(prefix) && (session.id.startsWith(prefix) || session.nativeId.startsWith(prefix));
+}
+
+export function providerPrefixOf(id: string): ProviderId | null {
+  const at = id.indexOf(":");
+  if (at <= 0 || at === id.length - 1) {
+    return null;
+  }
+  const provider = id.slice(0, at);
+  return isProvider(provider) ? provider : null;
+}
+
+export interface MatchIdOptions {
+  listHint: string;
+  allowUnknownFull?: boolean;
+}
+
+function onlySessionMatch(id: string, matches: readonly SessionInfo[], options: MatchIdOptions) {
+  const [match, ...more] = matches;
+  if (!match) {
+    if (options.allowUnknownFull && providerPrefixOf(id)) {
+      return id;
+    }
+    throw new Error(`no session id starts with "${id}"; ${options.listHint}`);
+  }
+  if (more.length > 0) {
+    const sample = matches.slice(0, 5).map((s) => s.id);
+    throw new Error(
+      `"${id}" matches ${matches.length} sessions (${sample.join(", ")}); type more of the id`,
+    );
+  }
+  return match.id;
+}
+
+/** A full session id, or a unique prefix of one (with or without the `provider:` part). */
+export function matchSessionId(
+  sessions: readonly SessionInfo[],
+  id: string,
+  options: MatchIdOptions,
+) {
+  if (!id) {
+    throw new Error("session id is required");
+  }
+  if (sessions.some((s) => s.id === id)) {
+    return id;
+  }
+  const exactNative = sessions.filter((s) => s.nativeId === id);
+  if (exactNative.length > 0) {
+    return onlySessionMatch(id, exactNative, options);
+  }
+  return onlySessionMatch(
+    id,
+    sessions.filter((s) => matchesPrefix(s, id)),
+    options,
+  );
 }
 
 export const SESSION_REF =
