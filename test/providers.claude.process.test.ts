@@ -38,6 +38,23 @@ test("claude streams a turn's text deltas into one assistant item", async () => 
   await handle.close();
 });
 
+test("claude reports only unambiguous foreground Bash exits in the live transcript", async () => {
+  const pan = panOn(driver);
+  try {
+    const { id } = await afterFirstTurn(pan, "claude", "BASH-RESULTS");
+    const { items } = await pan.detail(id);
+    const runs = items.filter((item) => item.kind === "tool");
+    expect(runs).toHaveLength(12);
+    expect(runs[0]).toMatchObject({ status: "done", exitCode: 0 });
+    expect(runs[1]).toMatchObject({ status: "failed", exitCode: 17 });
+    for (const run of runs.slice(2)) {
+      expect(run).not.toHaveProperty("exitCode");
+    }
+  } finally {
+    await pan.dispose();
+  }
+});
+
 test("claude permission requests round-trip an allow and a deny, refusing unlisted options", async () => {
   const { handle, rec } = await open();
   await handle.send({ text: "PERMIT" });
@@ -565,6 +582,19 @@ test("claude ends the first turn when cancel_queued cancels it after system/init
     expect(waited.timedOut).toBe(false);
     expect((await pan.detail(id)).session.state).toBe("idle");
     expect(await replyTo(pan, id, "fresh")).toBe("heard: fresh");
+  } finally {
+    await pan.dispose();
+  }
+});
+
+test("Claude compact_boundary renews compact instructions on the next prompt", async () => {
+  const pan = panOn(driver);
+  try {
+    const { id } = await afterFirstTurn(pan, "claude", "hello");
+    const prompt = { ids: [id], text: "explain", agentOutput: "compact" as const };
+    await afterTurnOf(pan, id, async () => pan.send(prompt));
+    await replyTo(pan, id, "COMPACT");
+    expect(await afterTurnOf(pan, id, async () => pan.send(prompt))).toContain("ISO 24495");
   } finally {
     await pan.dispose();
   }

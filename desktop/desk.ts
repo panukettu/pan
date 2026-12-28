@@ -1,4 +1,5 @@
 import type {
+  AgentOutput,
   Delivery,
   PanEvent,
   Group,
@@ -17,11 +18,13 @@ import type {
 import { categoryPatch, type CategoryPatch } from "../src/shared/categories.ts";
 import { errorText } from "../src/shared/errors.ts";
 import { deliveryOptions } from "../src/shared/followups.ts";
+import { agentOutputMode } from "../src/shared/modes.ts";
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
+import { experimentalConfig, experimentalSettings } from "../src/shared/settings.ts";
 import type { DesktopApi } from "./bridge.ts";
 import { ProviderUpdates } from "./provider-updates.ts";
 import { readShelf, writeShelf, type Shelf } from "./sidebar-model.ts";
-import { Transcripts, update } from "./transcripts.ts";
+import { Transcripts, update, projectTasks } from "./transcripts.ts";
 
 type PatchMode = "now" | "microtask" | "throttle";
 
@@ -57,6 +60,7 @@ interface State {
   shelf: Shelf;
   latencyMs: number | null;
   refreshMs: number;
+  agentOutput: AgentOutput;
   settingsBusy: boolean;
   launchPermissions: PermissionMode;
   sessions: SessionInfo[];
@@ -72,6 +76,7 @@ interface State {
   profiles: Profile[];
   selected: string;
   detail: SessionDetail | null;
+  tasks: ReturnType<typeof projectTasks> | null;
   /** the search hit the selected session's transcript is opened at */
   found: Opened | null;
   connection: "connecting" | "connected" | "offline" | "reconnecting";
@@ -126,10 +131,20 @@ function apply(state: State, event: PanEvent): Partial<State> {
   if (event.type === "amphetamine") {
     return { awake: event.state };
   }
+  if (event.type === "experimental") {
+    return experimentalAfter(state, event.values);
+  }
   if (event.type === "prompt" || event.type === "prompt_resolved") {
     return { pending: pendingAfter(state.pending, event) };
   }
   return {};
+}
+
+function experimentalAfter({ host, hostSettings }: State, experimental: HostInfo["experimental"]) {
+  return {
+    host: host && { ...host, experimental },
+    hostSettings: hostSettings && { ...hostSettings, ...experimentalSettings(experimental) },
+  };
 }
 
 function initialState(cwd: string, remote: string, refreshMs: number): State {
@@ -140,6 +155,7 @@ function initialState(cwd: string, remote: string, refreshMs: number): State {
     host: null,
     hostSettings: null,
     refreshMs,
+    agentOutput: agentOutputMode(localStorage.getItem("agentOutput")) ?? "default",
     settingsBusy: false,
     launchPermissions: "ask",
     remote,
@@ -152,6 +168,7 @@ function initialState(cwd: string, remote: string, refreshMs: number): State {
     profiles: [],
     selected: "",
     detail: null,
+    tasks: null,
     found: null,
     connection: "connecting",
     error: "",
@@ -227,7 +244,12 @@ export class Desk {
     const launchPermissions = changed ? hostSettings.permissions : this.state.launchPermissions;
     const panchestrator = panchestratorWith(host.panchestrator, hostSettings);
     return {
-      host: { ...host, panchestrator, permissions: hostSettings.permissions },
+      host: {
+        ...host,
+        panchestrator,
+        permissions: hostSettings.permissions,
+        experimental: experimentalConfig(hostSettings),
+      },
       hostSettings,
       launchPermissions,
     };
@@ -248,6 +270,11 @@ export class Desk {
     } finally {
       this.patch({ settingsBusy: false });
     }
+  };
+
+  setAgentOutput = (agentOutput: AgentOutput) => {
+    localStorage.setItem("agentOutput", agentOutput);
+    this.patch({ agentOutput });
   };
 
   setRefresh = (refreshMs: number) => {
@@ -274,6 +301,12 @@ export class Desk {
       this.timer = null;
     }
     this.queued = false;
+    const { agentOutput, detail, sessions, tasks } = this.state;
+    const next =
+      agentOutput === "task-list" && detail ? projectTasks(tasks, detail, sessions) : null;
+    if (next !== tasks) {
+      this.state = { ...this.state, tasks: next };
+    }
     this.notify();
   };
 
@@ -607,7 +640,7 @@ export class Desk {
     const {
       sessions: [first],
       errors,
-    } = await this.api.start(request);
+    } = await this.api.start({ ...request, agentOutput: this.state.agentOutput });
     if (first && selection === this.selection) {
       if (this.state.marked.length) {
         this.mark([]);
@@ -634,7 +667,13 @@ export class Desk {
 
   private async send(ids: string[], { text, images }: StartRequest, delivery: Delivery) {
     const enabled = this.state.host?.capabilities.includes("followups") ?? false;
-    await this.api.send({ ids, text, images, ...deliveryOptions(enabled, delivery) });
+    await this.api.send({
+      ids,
+      text,
+      images,
+      agentOutput: this.state.agentOutput,
+      ...deliveryOptions(enabled, delivery),
+    });
     return true;
   }
 

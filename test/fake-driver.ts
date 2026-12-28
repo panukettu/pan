@@ -5,6 +5,7 @@ import { INSTRUCTIONS_DEFAULTS, SESSION_BACKGROUNDS } from "../src/core/config.t
 import { toolItem } from "../src/core/items.ts";
 import { stripOrchestratorItem } from "../src/core/prompts.ts";
 import { itemMatches } from "../src/core/search.ts";
+import { EXPERIMENTAL_DEFAULTS } from "../src/shared/settings.ts";
 import type {
   Config,
   Driver,
@@ -111,8 +112,9 @@ class FakeHandle implements Handle {
       text: input.text,
       images,
     });
-    this.record(item("user", input.text));
-    this.sink({ type: "item", item: item("user", input.text) });
+    const user = item("user", input.text);
+    this.record(user);
+    this.sink({ type: "item", item: user });
     this.sink({ type: "turn", phase: "started", error: null });
     if (input.text.includes("FAST")) {
       this.finish(input.text, "");
@@ -378,6 +380,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     home,
     port: 0,
     bridge: true,
+    experimental: EXPERIMENTAL_DEFAULTS,
     permissions: "ask",
     categorizationLevel: 1,
     askProfile: "codex",
@@ -385,6 +388,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     composerStyle: "classic",
     panLocation: "left",
     assistantBorder: true,
+    agentOutput: "default",
     sessionBackgrounds: SESSION_BACKGROUNDS,
     profiles: [
       { id: "claude", provider: "claude" },

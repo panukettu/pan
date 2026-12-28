@@ -35,6 +35,7 @@ const init = {
   filter: "",
   sessionBackgrounds: pan.config.sessionBackgrounds,
   assistantBorder: pan.config.assistantBorder,
+  agentOutput: pan.config.agentOutput,
   panchestrator: pan.config.panchestrator,
   saveConfig: async (patch: ConfigPatch) => saveConfig(home, patch),
   store: { categorized: false, categories: {}, categoryColors: {} },

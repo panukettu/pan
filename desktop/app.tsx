@@ -18,6 +18,7 @@ import { title, Desk, type Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
 import type { KeyStore } from "./keys.ts";
 import { Lake } from "./lake.tsx";
+import { ReactionContext, useReactions } from "./mascot-reactions.ts";
 import type { Mood } from "./mascot.tsx";
 import { Panels } from "./panels.tsx";
 import { Sidebar } from "./sidebar.tsx";
@@ -143,8 +144,9 @@ interface ContentProps {
 function Content({ desk, theme, controls }: ContentProps) {
   const { selected, detail } = desk.snapshot();
   const mood = lakeMood(desk);
+  const reaction = useReactions(desk);
   return (
-    <>
+    <ReactionContext value={reaction}>
       {!selected && <Lake theme={theme} mood={mood} />}
       {detail && (
         <Thread key={selected} detail={detail} desk={desk} mood={moods[detail.session.state]} />
@@ -159,7 +161,7 @@ function Content({ desk, theme, controls }: ContentProps) {
         </button>
       )}
       <Problem desk={desk} />
-    </>
+    </ReactionContext>
   );
 }
 

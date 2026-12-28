@@ -17,9 +17,10 @@ import type {
   SessionSettings,
 } from "../../types.ts";
 import { unoffered } from "../offer.ts";
+import { planSteps } from "../plan.ts";
 import { answerText, dropRequest, questionPrompt, requireOption } from "../questions.ts";
 import type { CodexHost } from "./host.ts";
-import { mapItem } from "./items.ts";
+import { mapItem, proposedPlan } from "./items.ts";
 import type { ServerNotification } from "./protocol/ServerNotification.ts";
 import type { ServerRequest } from "./protocol/ServerRequest.ts";
 import type { AskForApproval } from "./protocol/v2/AskForApproval.ts";
@@ -605,6 +606,9 @@ export class CodexSession implements Handle {
       }
       this.userItems.add(item.id);
     }
+    if (completed && item.type === "plan") {
+      this.sink({ type: "plan", steps: proposedPlan(item.text) });
+    }
     const mapped = mapItem(item);
     if (mapped) {
       this.sink({ type: "item", item: mapped });
@@ -616,6 +620,10 @@ export class CodexSession implements Handle {
 
   private onNotification(message: ServerNotification) {
     switch (message.method) {
+      case "turn/plan/updated": {
+        this.sink({ type: "plan", steps: planSteps(message.params.plan) });
+        break;
+      }
       case "item/started":
       case "item/completed": {
         this.onItemNotification(message.params.item, message.method === "item/completed");
@@ -663,7 +671,7 @@ export class CodexSession implements Handle {
       this.onTokenUsage(message.params.tokenUsage);
     }
     if (message.method === "thread/compacted") {
-      this.sink({ type: "item", item: notice("Conversation compacted") });
+      this.sink({ type: "item", item: notice("Conversation compacted"), compacted: true });
     }
     if (message.method === "skills/changed") {
       void this.loadSkills();

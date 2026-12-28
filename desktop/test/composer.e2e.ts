@@ -421,11 +421,17 @@ test("compact keeps the workspace, worktree branch and draft readable together",
 }, 15000);
 
 test("slash suggestions describe shared commands as the TUI does", async () => {
-  await withDesk(async (page) => {
+  await withDesk(async (page, pan) => {
     await input(page).fill("/");
-    await page.getByRole("listbox", { name: "suggestions" }).waitFor();
+    const list = page.getByRole("listbox", { name: "suggestions" });
+    await list.waitFor();
+    const disabled = (await suggestionRows(page)).map((row) => row.name);
+    expect(disabled).not.toContain("/arena");
+    expect(disabled).not.toContain("/swarm");
+    await pan.settings({ "experimental.swarmMap": true, "experimental.arena": true });
+    await list.getByRole("option", { name: /\/swarm/ }).waitFor();
     const shown = await suggestionRows(page);
-    const own = new Set(["rename", "color", "settings", "help"]);
+    const own = new Set(["arena", "rename", "color", "settings", "help"]);
     const shared = Object.entries(TUI_COMMANDS).filter(([name]) => !own.has(name));
     const expected = shared.map(([name, spec]) => ({ name: `/${name}`, ...spec }));
     expect(shown).toEqual(expect.arrayContaining(expected));

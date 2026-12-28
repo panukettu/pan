@@ -141,6 +141,19 @@ async function reply(client: AgentContext, sessionId: string, text: string) {
   if (text === "DRAW") {
     return drawTurn(client, sessionId);
   }
+  if (text === "PLAN") {
+    await client.notify("session/update", {
+      sessionId,
+      update: {
+        sessionUpdate: "plan",
+        entries: ["Design", "Verify"].map((content) => ({
+          content,
+          priority: "high" as const,
+          status: "completed" as const,
+        })),
+      },
+    });
+  }
   if (text === "CAPABILITIES") {
     return capabilities;
   }

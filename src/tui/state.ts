@@ -1,3 +1,4 @@
+import { applyPlan, hiddenTaskDelta } from "../shared/agent-output.ts";
 import type { Categories } from "../shared/categories.ts";
 import { EMPTY_DRAFT, filledDrafts, type SavedDraft } from "../shared/drafts.ts";
 import {
@@ -10,6 +11,7 @@ import {
   sessionMatches,
 } from "../shared/filter.ts";
 import { expandAll } from "../shared/modes.ts";
+import { EXPERIMENTAL_DEFAULTS, experimentalSettings } from "../shared/settings.ts";
 import type {
   AmphetamineState,
   AskResult,
@@ -24,6 +26,7 @@ import type {
   Item,
   PanchestratorConfig,
   PanEvent,
+  PlanEvent,
   PendingPrompt,
   Profile,
   PermissionMode,
@@ -35,6 +38,7 @@ import type {
   ShellResult,
   UsageReport,
 } from "../types.ts";
+import type { ArenaPanel } from "./arena.ts";
 import {
   type ComposerState,
   edit,
@@ -62,6 +66,8 @@ import type { TimelinePanel } from "./timeline.ts";
 import type { TranscriptSearch } from "./transcript-search.ts";
 
 export interface Timeline {
+  taskRevision?: number;
+  plans?: Map<string, PlanEvent>;
   followups?: Followups;
   items: Item[];
   loaded: boolean;
@@ -109,6 +115,7 @@ export interface TreeRow {
 
 /** Text shown instead of the transcript: help as rows of keys, or `raw` text as it is. */
 export interface Output {
+  arena?: ArenaPanel;
   text: string;
   raw?: boolean;
   /** the id of the setup review it shows in full */
@@ -216,6 +223,7 @@ export interface TuiState extends ComposerState {
   /** output arrived for the transcript while it was scrolled up */
   unseen: boolean;
   amphetamine: AmphetamineState;
+  experimental: Config["experimental"];
   panchestrator: PanchestratorConfig;
   orchestrateProfile: string | null;
   orchestrateAllowedProfiles: string[] | null;
@@ -233,6 +241,7 @@ export interface TuiState extends ComposerState {
   sessionTones: ReturnType<typeof sessionTones>;
   /** a bar in the provider's color left of each reply */
   assistantBorder: boolean;
+  agentOutput: Config["agentOutput"];
   /** per-category overrides from /color */
   categoryColors: Map<string, CategoryColor>;
 }
@@ -244,7 +253,7 @@ export interface TuiStore extends Categories {
 
 type TuiStart = Pick<
   TuiState,
-  "cwd" | "permissions" | "filter" | "panchestrator" | "assistantBorder"
+  "cwd" | "permissions" | "filter" | "panchestrator" | "assistantBorder" | "agentOutput"
 > & {
   sessionBackgrounds: Config["sessionBackgrounds"];
   store: TuiStore;
@@ -331,6 +340,7 @@ export function initialState({
     git: null,
     unseen: false,
     amphetamine: { active: false, lidClosed: false },
+    experimental: EXPERIMENTAL_DEFAULTS,
     ...start,
     sessionTones: sessionTones(sessionBackgrounds),
     ...initialCollections(),
@@ -810,7 +820,8 @@ function upsertItem(state: TuiState, sessionId: string, item: Item) {
   if (!timeline) {
     return;
   }
-  const at = timeline.items.findIndex((i) => i.id === item.id);
+  timeline.taskRevision = (timeline.taskRevision ?? 0) + 1;
+  const at = timeline.items.findLastIndex((i) => i.id === item.id);
   if (at === -1) {
     timeline.items.push(item);
   } else {
@@ -823,12 +834,15 @@ function appendDelta(state: TuiState, sessionId: string, itemId: string, text: s
   if (!timeline) {
     return;
   }
-  const at = timeline.items.findIndex((i) => i.id === itemId);
+  const at = timeline.items.findLastIndex((i) => i.id === itemId);
   const item = timeline.items[at];
   if (!item || item.kind === "tool" || item.kind === "notice") {
     return;
   }
   timeline.items[at] = { ...item, text: item.text + text };
+  if (!hiddenTaskDelta(item, state.sessions.find((s) => s.id === sessionId)?.state)) {
+    timeline.taskRevision = (timeline.taskRevision ?? 0) + 1;
+  }
 }
 
 const MAX_TIMELINES = 15;
@@ -871,12 +885,28 @@ export function setTimeline(state: TuiState, id: string, timeline: Timeline, max
 export function withSnapshot(loading: Timeline, snapshot: Item[]): Timeline {
   const live = new Map(loading.items.map((i) => [i.id, i]));
   const known = new Set(snapshot.map((i) => i.id));
-  const items = snapshot.map((i) => live.get(i.id) ?? i);
+  let items = snapshot.map((i) => live.get(i.id) ?? i);
+  for (const event of loading.plans?.values() ?? []) {
+    items = applyPlan(items, event);
+  }
+  delete loading.plans;
   return {
     ...loading,
     items: [...items, ...loading.items.filter((i) => !known.has(i.id))],
     loaded: true,
   };
+}
+
+function updatePlan(state: TuiState, event: PlanEvent) {
+  const timeline = state.timelines.get(event.sessionId);
+  if (!timeline) {
+    return;
+  }
+  if (!timeline.loaded) {
+    timeline.plans ??= new Map();
+    timeline.plans.set(event.itemId, event);
+  }
+  timeline.items = applyPlan(timeline.items, event);
 }
 
 function markTurn(state: TuiState, sessionId: string, phase: "started" | "ended") {
@@ -894,6 +924,9 @@ export function applyEvent(state: TuiState, event: PanEvent) {
       upsertSession(state, event.session);
       break;
     }
+    case "plan": {
+      return updatePlan(state, event);
+    }
     case "item": {
       upsertItem(state, event.sessionId, event.item);
       break;
@@ -903,8 +936,10 @@ export function applyEvent(state: TuiState, event: PanEvent) {
       break;
     }
     case "turn": {
-      markTurn(state, event.sessionId, event.phase);
-      break;
+      return markTurn(state, event.sessionId, event.phase);
+    }
+    case "experimental": {
+      return applyExperimental(state, event.values);
     }
     default: {
       applyOther(state, event);
@@ -1091,6 +1126,17 @@ function applyOffer(state: TuiState, event: PanEvent) {
   }
 }
 
+export function applyExperimental(state: TuiState, values = EXPERIMENTAL_DEFAULTS) {
+  state.experimental = values;
+  if (!values.arena && state.output?.arena) {
+    state.output = null;
+  }
+  if (state.settings) {
+    const panel = state.settings;
+    state.settings = { ...panel, values: { ...panel.values, ...experimentalSettings(values) } };
+  }
+}
+
 /** A prompt already held (a replayed event) is replaced in place, never added twice. */
 function addPrompt(state: TuiState, prompt: PendingPrompt) {
   const at = state.prompts.findIndex((p) => samePrompt(p, prompt.sessionId, prompt.id));
@@ -1143,6 +1189,7 @@ const SNAPSHOT_EVENTS: ReadonlySet<PanEvent["type"]> = new Set([
   "prompt",
   "prompt_resolved",
   "amphetamine",
+  "experimental",
 ]);
 
 /** `events` arrived while the snapshot was on its way, so they are applied over it. */
@@ -1363,6 +1410,8 @@ export function sessionLabel(state: TuiState, id: string) {
 export function sessionOffer(state: TuiState): Offer {
   const id = state.selected ?? "";
   return {
+    arena: state.experimental.arena,
+    swarmMap: state.experimental.swarmMap,
     commands: state.commands.get(id) ?? [],
     models: state.models.get(id) ?? [],
     model: state.sessions.find((s) => s.id === id)?.model ?? null,

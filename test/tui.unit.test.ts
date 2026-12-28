@@ -17,6 +17,7 @@ import {
 } from "../src/shared/format.ts";
 import { parseStatus } from "../src/shared/git.ts";
 import * as markdown from "../src/shared/markdown.ts";
+import { EXPERIMENTAL_DEFAULTS, experimentalSettings } from "../src/shared/settings.ts";
 import * as workMod from "../src/shared/work.ts";
 import { promptBar } from "../src/tui/bars.ts";
 import { answerPrompt, runComposer } from "../src/tui/commands.ts";
@@ -144,6 +145,7 @@ function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState 
     panchestrator: PANCHESTRATOR,
     sessionBackgrounds: SESSION_BACKGROUNDS,
     assistantBorder: true,
+    agentOutput: "default",
     store: EMPTY_STORE,
   });
   state.sessions = [session("a", "alpha", 3), session("b", "beta", 2), session("c", "gamma", 1)];
@@ -226,6 +228,7 @@ describe("/settings steps", () => {
     panLocation: "left",
     listRefreshMs: 0,
     assistantBorder: true,
+    agentOutput: "default",
     worktree: "none",
     worktreeCleanup: "keep",
     permissions: "ask",
@@ -237,6 +240,7 @@ describe("/settings steps", () => {
     "img.provider": "agy",
     "img.aspectRatio": null,
     "web.provider": "exa",
+    ...experimentalSettings(EXPERIMENTAL_DEFAULTS),
     "handyman.profile": "claude",
     "handyman.model": null,
     "handyman.effort": null,
@@ -260,7 +264,7 @@ describe("/settings steps", () => {
     models,
     host: null,
   });
-  const MODEL_ROW = 15;
+  const MODEL_ROW = 16;
 
   test("a catalog model named default is left out: null already is the default", () => {
     const models = { claude: [model("default", ["high"]), model("opus", ["high", "max"])] };
@@ -273,14 +277,14 @@ describe("/settings steps", () => {
   });
 
   test("img.aspectRatio and panchestrator.permissions step cleanly from default", () => {
-    expect(steppedSetting(panel(12, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
-    expect(steppedSetting(panel(13, {}), 1)).toEqual({ "web.provider": "zai" });
-    expect(steppedSetting(panel(17, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
+    expect(steppedSetting(panel(13, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
+    expect(steppedSetting(panel(14, {}), 1)).toEqual({ "web.provider": "zai" });
+    expect(steppedSetting(panel(18, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
   });
 
   test("max agents continues beyond the preset list without wrapping or skipping values", () => {
     const key = "panchestrator.maxAgents";
-    const current = panel(18, {});
+    const current = panel(19, {});
     current.values = { ...values, [key]: 12 };
     expect(steppedSetting(current, 1)).toEqual({ [key]: 13 });
     current.values = { ...values, [key]: 20 };
@@ -802,6 +806,7 @@ describe("layout", () => {
         panLocation: "left",
         listRefreshMs: 10_000,
         assistantBorder: true,
+        agentOutput: "default",
         worktree: "none",
         worktreeCleanup: "keep",
         permissions: "ask",
@@ -813,6 +818,7 @@ describe("layout", () => {
         "img.provider": "openrouter",
         "img.aspectRatio": null,
         "web.provider": "exa",
+        ...experimentalSettings(EXPERIMENTAL_DEFAULTS),
         "handyman.profile": "claude",
         "handyman.model": null,
         "handyman.effort": null,
@@ -1326,6 +1332,7 @@ describe("/filter", () => {
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
+      agentOutput: "default",
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1360,6 +1367,7 @@ describe("/filter", () => {
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
+      agentOutput: "default",
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1381,6 +1389,7 @@ describe("/filter", () => {
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
+      agentOutput: "default",
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1409,6 +1418,7 @@ describe("/filter", () => {
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
+      agentOutput: "default",
       store: EMPTY_STORE,
     });
     const now = Date.now();
@@ -1442,6 +1452,7 @@ describe("/filter", () => {
       panchestrator: PANCHESTRATOR,
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
+      agentOutput: "default",
       store: EMPTY_STORE,
     });
     expect(await runComposer(client, state, "/filter --set-default agy 12h")).toMatchObject({
@@ -1994,4 +2005,24 @@ describe("curated categories", () => {
       },
     ]);
   });
+});
+
+test("task-list leaves the transcript alone on hidden deltas and unrelated session changes", () => {
+  const state = stateWith("a", []);
+  state.agentOutput = "task-list";
+  state.sessions[0]!.state = "running";
+  const items: Item[] = Array.from({ length: 5000 }, (_, i) => ({
+    id: String(i),
+    kind: "assistant",
+    text: "working",
+    at: i,
+  }));
+  state.timelines.set("a", { items, loaded: true });
+  const before = transcriptKey(state, 80);
+  applyEvent(state, { type: "delta", sessionId: "a", itemId: "4999", text: "..." });
+  expect(sameKey(before, transcriptKey(state, 80))).toBe(true);
+  applyEvent(state, { type: "session", session: session("z", "unrelated") });
+  expect(sameKey(before, transcriptKey(state, 80))).toBe(true);
+  applyEvent(state, { type: "session", session: { ...session("w", "child"), parentId: "a" } });
+  expect(sameKey(before, transcriptKey(state, 80))).toBe(false);
 });

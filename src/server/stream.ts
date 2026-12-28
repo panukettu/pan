@@ -67,10 +67,13 @@ function passes(filter: EventFilter, event: PanEvent) {
 }
 
 function deliver(ws: Socket, entry: Sequenced) {
-  return (
-    !passes(ws.data.filter, entry.event) ||
-    sendFrame(ws, { event: entry.event, seq: entry.seq }) !== 0
-  );
+  const event =
+    entry.event.type === "item" &&
+    entry.event.item.kind === "tool" &&
+    entry.event.item.exitCode !== undefined
+      ? { ...entry.event, replayed: true as const }
+      : entry.event;
+  return !passes(ws.data.filter, entry.event) || sendFrame(ws, { event, seq: entry.seq }) !== 0;
 }
 
 function record(stream: Stream, event: PanEvent) {
@@ -82,7 +85,7 @@ function record(stream: Stream, event: PanEvent) {
 }
 
 function publish(stream: Stream, event: PanEvent) {
-  if (event.type !== "shell") {
+  if (event.type !== "shell" && event.type !== "swarm") {
     record(stream, event);
   }
   let encoded: string | null = null;

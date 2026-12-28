@@ -599,6 +599,7 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
   const config = Bun.file(path.join(laptopHome, "config.json"));
   const before = await config.json();
   const tui = await launch();
+  tui.t.resize(140, 44);
   tui.t.mockInput.pressKey("/");
   await tui.t.mockInput.typeText("settings");
   tui.t.mockInput.pressEnter();
@@ -609,7 +610,7 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
   expect(panel).toMatch(/permissions +ask/u);
   expect(panel).toMatch(/panchestrator\.maxAgents +7/u);
   expect(panel).toMatch(/panchestrator\.worktree +none/u);
-  for (let i = 0; i < 4; i++) tui.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 5; i++) tui.t.mockInput.pressArrow("down");
   tui.t.mockInput.pressArrow("right");
   await tui.until((f) => f.includes(`host setting is read-only on ${ALIAS}`), "read-only");
   const layout = {
@@ -617,7 +618,11 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
     panLocation: "right",
     listRefreshMs: 0,
     assistantBorder: false,
+    agentOutput: "compact",
   };
+  tui.t.mockInput.pressArrow("up");
+  tui.t.mockInput.pressArrow("right");
+  await tui.until((f) => f.includes(`‹ ${layout.agentOutput} ›`), "compact output");
   tui.t.mockInput.pressArrow("up");
   tui.t.mockInput.pressArrow("right");
   await tui.until((f) => f.includes(`‹ ${layout.assistantBorder} ›`), "the reply bar off");

@@ -128,18 +128,25 @@ describe("pan CLI", () => {
     expect(existsSync(file)).toBe(false);
     await Bun.write(
       file,
-      JSON.stringify({ askProfile: "agy", sessionBackgrounds: { active: "none" } }),
+      JSON.stringify({
+        askProfile: "agy",
+        sessionBackgrounds: { active: "none" },
+        experimental: { retired: "old", arena: true },
+      }),
     );
     const written = await cli(["config", "--write"], home);
     expect(written.stdout).toBe(`wrote ${file}\n`);
     const saved = await Bun.file(file).json();
     expect(saved).toMatchObject({
       askProfile: "agy",
+      experimental: { arena: true, swarmMap: false },
       listRefreshMs: 10000,
       sessionBackgrounds: { active: "none", inactive: "none" },
       img: { provider: "openrouter", model: expect.any(String) },
     });
     expect(JSON.parse((await cli(["config"], home)).stdout)).toEqual(saved);
+    await Bun.write(file, JSON.stringify({ experimental: { arena: "on" } }));
+    expect((await cli(["config"], home)).stderr).toContain("experimental.arena");
   });
 
   test("`config` only accepts numeric categorization levels 0, 1 and 2", async () => {

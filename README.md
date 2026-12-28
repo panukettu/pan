@@ -92,6 +92,7 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 | `/model`, `/effort`, `/perm`               | per-session model, effort, `ask`/`auto`/`full`      |
 | `⇧tab`                                     | cycle permission mode                               |
 | `⌃f` / `/filter`                           | filter: profile, age (`2d`), `"text"`, count        |
+| `/agent-output [MODE]`                     | set or cycle the agent output mode                  |
 | `/cd`, `/editor`, `/settings [mcp]`        | launch folder, open editor, settings panel          |
 | `⌃x` / `/files`                            | files, Git changes, branch commits; `tab` switches  |
 | `S` / `⌥s` / `/search`                     | search all sessions' messages, `enter` opens match  |
@@ -113,9 +114,15 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 
 On a MacBook, press `esc` to leave the composer, then `fn+←` to see the first prompt or `fn+→` to follow the latest output. The `fn` key may have a globe on it.
 
+Set **agent output mode** in TUI `/settings` → General or desktop Settings → Appearance. Each client remembers its own choice. Run `/agent-output` to cycle through the modes and see the new selection, or choose one directly.
+
+- `/agent-output default` shows the normal conversation. This is the initial setting.
+- `/agent-output compact` keeps the same transcript and asks the agent for short, plain-language replies following ISO 24495-1:2023. Edit `instructions.compact` on the host to change that guidance. Switching into or out of compact affects the next message you send, even in an open session.
+- `/agent-output task-list` pins a scrollable plan or activity count above the conversation, with a clickable row per worker. You see the latest final reply per request, session errors and prompts. Tool failures update the count. Find and Timeline open the full history.
+
 In the timeline, `fn+←` and `fn+→` select the first and last steps. Use `fn+↑` and `fn+↓` to page through a long step. `⌥c` copies the original Markdown even when the step is collapsed. On a group of tool calls it copies every call and its output. Press `enter` to select an individual call.
 
-In `/settings`, the top row marks the active tab with brackets and stays visible while you scroll. Press `tab` to cycle through General, MCP and Providers, or `esc` to close settings. Providers lists each CLI's version and models on the connected host. `↑`/`↓` select a CLI, `u` or `enter` updates it on that host, and `r` refreshes.
+In `/settings`, the top row marks the active tab with brackets and stays visible while you scroll. Press `tab` to cycle through General, MCP, Providers and Experimental, or `esc` to close settings. Providers lists each CLI's version and models on the connected host. `↑`/`↓` select a CLI, `u` or `enter` updates it on that host, and `r` refreshes.
 
 Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITOR`, including over SSH. The file stays on the laptop. Each action accepts one shortcut, a list of shortcuts, or `""` to disable it. Omitted actions keep their [defaults](src/tui/default-keybindings.json). Plain letters are case-sensitive and stay available for typing in the composer. `?` or `/help` shows active keys and reports invalid or conflicting bindings.
 
@@ -149,13 +156,26 @@ The files panel stays open while you write and refreshes after each turn. `Esc` 
 
 Remap in `~/.pan/desktop/keybindings.json` ([defaults](desktop/default-keybindings.json)).
 
+**Settings → Experimental** and the TUI’s **Experimental** tab share the same three switches for Blind Agent Arena, mascot reactions and the swarm map. All start off. Remote host settings are read-only.
+
+With **Swarm map** enabled, run `/swarm` in any session to see its root and workers. Rings pulse while sessions start or run. A moving dot shows a spawn, send, steer, worker update or handoff between sessions. In the TUI, use `↑`/`↓` or `j`/`k` to select a node and `Enter` to open it. On desktop, click a node or run `/swarm` again to hide the map. `Esc` closes it in either client.
+
 **Settings → Providers** shows each agent CLI's installed version on the connected host, local or SSH, and the models each profile last reported. **Update** runs that CLI's own updater on that host, one at a time, and reports a version change only when the version it reads afterwards differs.
+
+**Mascot reactions** celebrates passing tests and clean Git merges and winces at failed builds for 1.2 seconds. Pan needs a recognizable command with a clear exit status. A leading `cd <path> &&` and `2>&1` are supported. Pipelines are skipped because they can hide the command’s exit code. Five successful tests, builds or merges in a row unlock a quiet sparkle while idle. A failed check, 20 minutes between results, switching sessions or turning reactions off resets the streak. The desktop lake watches all sessions. Inside a session, only that session counts.
+
+## Blind Agent Arena
+
+Enable **Blind Agent Arena** under **Experimental**. In a Git repository, run `/arena claude,codex Add tests for the parser` in either composer or open **A/B** on the desktop toolbar. Use `profile/model@effort` to compare models on the same profile. Each agent starts from the same commit in its own worktree.
+
+Open **A/B** or run `/arena` again to return. Compare the replies and diffs, then use `/arena pick B`, `/arena pick none` or `/arena stop`. On narrow terminals, switch with `/arena A` and `/arena B`. Picking reveals all contestants and keeps the winning session and checkout. Pan never merges the branch. See [arena behavior and API](docs/api.md#blind-agent-arena).
 
 ## MCP tools
 
 | tool                                                          | does                                                               |
 | ------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `start_sessions`                                              | spawn workers; `agents: [{profile, model?, effort?}]`              |
+| `start_arena` / `read_arena` / `pick_arena` / `stop_arena`    | compare worktrees and reveal a choice (experimental)               |
 | `list_sessions` / `read_session`                              | list unarchived sessions, read one                                 |
 | `search_transcripts`                                          | find text in all sessions' messages (`read_session` `around`)      |
 | `send_to_sessions` / `wait_sessions`                          | steer and await workers                                            |

@@ -1,5 +1,5 @@
-import type { HandoffWorkers, SessionModel } from "../types.ts";
-import { HANDOFF_WORKERS, isHandoffWorkers } from "./modes.ts";
+import type { AgentOutput, HandoffWorkers, SessionModel } from "../types.ts";
+import { AGENT_OUTPUTS, agentOutputMode, HANDOFF_WORKERS, isHandoffWorkers } from "./modes.ts";
 
 /** What a slash command takes, and what it does. */
 export interface SlashSpec {
@@ -32,6 +32,7 @@ export const SLASH_COMMANDS = {
   answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
   steer: { usage: "TEXT", about: "steer the active turn where supported, otherwise queue" },
   queue: { usage: "[edit N TEXT|up N|down N|remove N|resume]", about: "manage queued follow-ups" },
+  "agent-output": { usage: "[default|compact|task-list]", about: "set or cycle agent output mode" },
   timeline: { usage: "", about: "browse the selected session one step per row" },
   search: { usage: "", about: "find text in every session's messages and open a match" },
   copy: { usage: "[N]", about: "copy a reply as Markdown, counting from the latest (1)" },
@@ -43,6 +44,8 @@ export const SLASH_COMMANDS = {
     usage: "",
     about: "open the selected session's folder or the current folder in your editor",
   },
+  arena: { usage: "[P1,P2/MODEL@EFFORT PROMPT | list | ID]", about: "compare blind worktrees" },
+  swarm: { usage: "", about: "show the live worker map" },
   files: { usage: "", about: "browse the working folder and Git changes" },
   keybindings: { usage: "", about: "edit local shortcuts" },
   perm: {
@@ -75,12 +78,22 @@ export const SLASH_COMMANDS = {
   version: { usage: "", about: "this client's version and the host's" },
 } as const satisfies Record<string, SlashSpec>;
 
+export function outputCommand(current: AgentOutput, arg: string) {
+  const index = (AGENT_OUTPUTS.indexOf(current) + 1) % AGENT_OUTPUTS.length;
+  const agentOutput = arg ? agentOutputMode(arg) : AGENT_OUTPUTS[index];
+  if (!agentOutput) {
+    throw new Error(`usage: /agent-output ${SLASH_COMMANDS["agent-output"].usage}`);
+  }
+  return { agentOutput, notice: `agent output mode · ${agentOutput}` };
+}
+
 /** `/name` (`//name`: the session's own only) while it is typed, before any argument */
 export const TYPING = /^\/(?<own>\/?)(?<head>[\w:.-]*)$/u;
-/** `/model`, `/effort`, `/perm`, or `/amphetamine` while the argument is typed */
-export const ARGUMENT = /^\/(?<name>model|effort|perm|amphetamine) +(?<arg>\S*)$/u;
+/** Commands with argument completion. */
+export const ARGUMENT = /^\/(?<name>model|effort|perm|amphetamine|agent-output) +(?<arg>\S*)$/u;
 
 const STATIC_CHOICES: Partial<Record<string, Choice[]>> = {
+  "agent-output": AGENT_OUTPUTS.map((value) => ({ value, about: "" })),
   perm: [
     { value: "ask", about: "ask before edits and commands" },
     { value: "auto", about: "allow edits, ask on commands" },

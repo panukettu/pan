@@ -2333,3 +2333,96 @@ test("only natively saved asks leave session metadata after disposal", async () 
     { profile: "codex", ephemeral: 0 },
   ]);
 });
+
+test.each(["claude", "codex", "agy"])(
+  "compact replies switch once and stay out of %s history after resume",
+  async (profile) => {
+    const other = await connect(endpoint);
+    const hidden = /pan-bridge|24495|Stop applying/u;
+    const start = "FAST check the parser output with a complete set of test cases";
+    const request = "FAST review the parser output with a complete set of test cases";
+    try {
+      const {
+        sessions: [session],
+      } = await client.start({
+        agents: [{ profile }],
+        cwd: "/work",
+        text: start,
+        agentOutput: "compact",
+      });
+      const id = session!.id;
+      const ids = [id];
+      expect(world.sent.at(-1)?.text).toContain("ISO 24495-1:2023");
+      await client.send({ ids, text: request, agentOutput: "compact" });
+      expect(world.sent.at(-1)?.text).toBe(request);
+      await other.send({ ids, text: request, agentOutput: "default" });
+      expect(world.sent.at(-1)?.text).toContain("Stop applying");
+      await client.send({ ids, text: request, agentOutput: "compact" });
+      expect(world.sent.at(-1)?.text).toContain("ISO 24495-1:2023");
+      expect(JSON.stringify(await client.detail(id))).not.toMatch(hidden);
+      await client.release(id);
+      expect(JSON.stringify(await client.detail(id))).not.toMatch(hidden);
+      expect(await client.searchTranscripts({ query: "24495" })).toHaveLength(0);
+      await other.send({ ids, text: request, agentOutput: "task-list" });
+      expect(world.sent.at(-1)?.text).toContain("Stop applying");
+      const { items } = await client.detail(id);
+      const prompts = items.flatMap((i) => (i.kind === "user" ? [i.text] : []));
+      expect(prompts).toEqual([start, request, request, request, request]);
+      await client.handoff({ from: id, to: "claude", instruction: "continue" });
+      expect(world.sent.at(-1)?.text).not.toMatch(hidden);
+    } finally {
+      other.close();
+    }
+  },
+);
+
+test("simultaneous direct sends apply transitions in provider delivery order", async () => {
+  const { sessions } = await pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: "/work",
+    text: "FAST hello",
+  });
+  const ids = [sessions[0]!.id];
+  await Promise.all([
+    pan.send({ ids, text: "FAST first", agentOutput: "compact" }),
+    pan.send({ ids, text: "FAST second", agentOutput: "default" }),
+    pan.send({ ids, text: "FAST third", agentOutput: "compact" }),
+  ]);
+  const prompts = world.sent.slice(-3).map((s) => s.text);
+  expect(prompts[0]).toContain("ISO 24495");
+  expect(prompts[1]).toContain("Stop applying");
+  expect(prompts[2]).toContain("ISO 24495");
+});
+
+test("quoted bridge examples and the text after them survive compact messages and resume", async () => {
+  const text =
+    "FAST explain this example from the transcript format\n\n<pan-bridge>\nexample\n</pan-bridge>\nKeep this ending";
+  const { sessions } = await client.start({
+    agents: [{ profile: "claude" }],
+    cwd: "/work",
+    text,
+    agentOutput: "compact",
+  });
+  const id = sessions[0]!.id;
+  expect((await client.detail(id)).items[0]).toMatchObject({ text });
+  await client.release(id);
+  expect((await client.detail(id)).items[0]).toMatchObject({ text });
+});
+
+test("Codex keeps the latest live plan on resume when native history only includes the prompt", async () => {
+  const { sessions } = await client.start({
+    agents: [{ profile: "codex" }],
+    cwd: "/work",
+    text: "FAST start work",
+  });
+  const id = sessions[0]!.id;
+  const sink = world.sinks.get(id)!;
+  const steps = [{ title: "Ship", status: "running" as const }];
+  sink({ type: "plan", steps: [{ title: "Ship", status: "pending" }] });
+  sink({ type: "plan", steps });
+  await client.release(id);
+  await client.send({ ids: [id], text: "FAST continue" });
+  const { items } = await client.detail(id);
+  expect(items[0]).toMatchObject({ text: "FAST start work", plan: steps });
+  expect(items.filter((i) => i.kind === "user")).toHaveLength(2);
+});

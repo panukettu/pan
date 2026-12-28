@@ -1,7 +1,9 @@
 import { notice, textItem, toolItem, withTime } from "../../core/items.ts";
+import { stripBridgeNote, stripBridgePreview } from "../../shared/bridge.ts";
 import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson } from "../../shared/wire.ts";
 import type { Item, ToolAction, ToolItem } from "../../types.ts";
+import { planFields } from "../plan.ts";
 
 interface Block {
   type: string;
@@ -95,7 +97,7 @@ export function userText(line: Line) {
   if (HIDDEN_USER_PREFIXES.some((p) => text.startsWith(p))) {
     return "";
   }
-  return text.trim();
+  return stripBridgeNote(text.trim());
 }
 
 function textOfBlocks(blocks: Block[]) {
@@ -110,7 +112,7 @@ export function titleOf(lines: Line[]) {
   for (const line of lines) {
     const next = line.customTitle ?? line.aiTitle ?? (line.type === "summary" ? line.summary : "");
     if (next) {
-      title = next;
+      title = stripBridgePreview(next);
     }
   }
   return title;
@@ -147,7 +149,10 @@ const ACTIONS: Record<string, ToolAction> = {
 };
 
 export function claudeTool(id: string, name: string, input: unknown) {
-  return toolItem({ id, name, action: ACTIONS[name] ?? "other", input });
+  return {
+    ...toolItem({ id, name, action: ACTIONS[name] ?? "other", input }),
+    ...planFields(name, input),
+  };
 }
 
 function blockItem(block: Block): Item | null {

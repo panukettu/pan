@@ -7,8 +7,9 @@ import type {
   ToolKind,
 } from "@agentclientprotocol/sdk";
 
-import { clipOutput, notice, textItem, toolItem } from "../../core/items.ts";
+import { clipOutput, commandExit, notice, textItem, toolItem } from "../../core/items.ts";
 import type { DriverEvent, DriverSink, ToolAction, ToolItem, ToolStatus } from "../../types.ts";
+import { planSteps } from "../plan.ts";
 
 type TextKind = "assistant" | "reasoning" | "user";
 
@@ -128,6 +129,10 @@ export class AcpTimeline {
         this.onChunk(update);
         break;
       }
+      case "plan": {
+        this.sink({ type: "plan", steps: planSteps(update.entries) });
+        break;
+      }
       case "tool_call": {
         this.onToolCall(update);
         break;
@@ -229,6 +234,7 @@ export class AcpTimeline {
     const output = contentText(update.content) || rawOutputText(update.rawOutput);
     this.setTool({
       ...base,
+      ...(base.action === "run" && commandExit(update.rawOutput)),
       status: STATUS[update.status ?? ""] ?? base.status,
       output: output ? clipOutput(output) : base.output,
     });

@@ -161,7 +161,7 @@ interface PatchProps {
   headers: boolean;
 }
 
-function Patch({ text, headers }: PatchProps) {
+export function Patch({ text, headers }: PatchProps) {
   const rows = text.split("\n");
   if (rows.length > 5000) {
     return text;

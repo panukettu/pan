@@ -419,3 +419,19 @@ test("accepting the initial input before the provider reports turn start keeps f
     await core.dispose();
   }
 });
+
+test("queued messages apply each sender's reply style in delivery order", async () => {
+  const id = await start();
+  const ids = [id];
+  const short = "FAST outline the changes";
+  const detailed = "FAST explain each change";
+  await client.send({ ids, text: short, delivery: "queue", agentOutput: "compact" });
+  await peer.send({ ids, text: detailed, delivery: "queue", agentOutput: "default" });
+  const queued = (await peer.detail(id)).followups!.messages;
+  expect(queued.map((message) => message.text)).toEqual([short, detailed]);
+  await allow(id);
+  await until(() => sent(id).length === 3);
+  expect(sent(id)[1]).toContain("until cancelled");
+  expect(sent(id)[1]).toContain("ISO 24495-1:2023");
+  expect(sent(id)[2]).toContain("Stop applying");
+});

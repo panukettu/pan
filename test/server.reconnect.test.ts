@@ -10,10 +10,12 @@ import { Pan } from "../src/core/pan.ts";
 import { serve } from "../src/server/server.ts";
 import type { PanApi, PanEvent } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { commandResult } from "./reactions.ts";
 
 /** What `daemon.json` would hold: every host start makes a new token. */
 let token = "reconnect-token";
-const pan = new Pan({ config: testConfig(tempHome()), drivers: fakeDrivers().drivers });
+const { drivers, world } = fakeDrivers();
+const pan = new Pan({ config: testConfig(tempHome()), drivers });
 const restarted = new Pan({ config: testConfig(tempHome()), drivers: fakeDrivers().drivers });
 let server = serve(pan, 0, { token });
 const port = server.port ?? 0;
@@ -142,13 +144,20 @@ describe("reconnect", () => {
     const id = await startFast("while down");
     await Bun.sleep(50);
     off();
+    const item = commandResult("bun test", 0);
+    world.sinks.get(id)!({ type: "item", item });
     const before = events.length;
     server = serve(pan, port, { token });
     await until(() => turnEnded(events.slice(before), id), "the replayed turn end");
 
+    await until(
+      () => events.some((e) => e.type === "item" && e.item.id === item.id),
+      "the replayed command",
+    );
     const after = events.slice(before);
     expect(after[0]).toEqual({ type: "connection", state: "open", resync: false });
     expect(after.slice(1, 1 + emitted.length)).toEqual(emitted);
+    expect(after).toContainEqual({ type: "item", item, sessionId: id, replayed: true });
     expect((await client.profiles()).length).toBeGreaterThan(0);
   });
 

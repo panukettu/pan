@@ -1,11 +1,13 @@
 import { useRef } from "react";
 
 import { dispatch, useAction } from "./actions.ts";
+import { Arena } from "./arena.tsx";
 import type { Workspace } from "./desk.ts";
 import { Files } from "./files.tsx";
 import { hideFiles } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { labels, type Command } from "./keys.ts";
+import { SwarmMap } from "./swarm.tsx";
 
 interface Props {
   desk: Workspace;
@@ -126,6 +128,7 @@ export function ToolPanels({ desk }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   return (
     <>
+      {desk.snapshot().host?.experimental.swarmMap && <SwarmMap desk={desk} />}
       {desk.snapshot().host?.capabilities.includes("files") && <Files desk={desk} />}
       <div
         id="actions"
@@ -159,6 +162,7 @@ export function ToolPanels({ desk }: Props) {
 function Tools({ desk }: Props) {
   return (
     <div className="tool-strip">
+      {desk.snapshot().hostSettings?.["experimental.arena"] && <Arena desk={desk} />}
       <button
         type="button"
         aria-label="workflows"

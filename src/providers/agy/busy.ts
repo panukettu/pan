@@ -61,8 +61,7 @@ function parseTimestamp(raw: string | null) {
 
 function summaryTitle(row: SummaryRow, parent: string | undefined) {
   const fallback = parent ? (row.agent_name ?? "sub-agent") : "(untitled)";
-  const preview = row.preview ? stripBridgePreview(row.preview) : "";
-  return row.title || preview || fallback;
+  return stripBridgePreview(row.title || row.preview || "") || fallback;
 }
 
 function summarySession(row: SummaryRow): NativeSession {

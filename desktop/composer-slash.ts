@@ -7,10 +7,12 @@ import {
   ARGUMENT,
   argumentChoices,
   commonPrefix,
+  outputCommand,
   SLASH_COMMANDS,
   TYPING,
 } from "../src/shared/slash.ts";
 import { runSlash } from "./actions.ts";
+import { openArena } from "./arena-command.ts";
 import type { Offer, Outcome, Route, Suggestion } from "./composer-types.ts";
 import type { Workspace } from "./desk.ts";
 import { runWorkflow } from "./workflows.tsx";
@@ -162,7 +164,11 @@ export function useSuggestions(
   const mention = mentionAt(text, cursor);
   const files = useFileList(desk, mention ? mentionFolder(desk, folder) : "", text);
   if (!mention) {
-    return suggest(text, offer);
+    const flags = desk.snapshot().host?.experimental;
+    return suggest(text, offer).filter(
+      (row) =>
+        (row.key !== "pan:swarm" || flags?.swarmMap) && (row.key !== "pan:arena" || flags?.arena),
+    );
   }
   const matches = fileMatches(files, mention.prefix);
   return matches.map((path): Suggestion => {
@@ -286,7 +292,41 @@ async function own(route: Route, head: string, rest: string): Promise<Outcome | 
   return head === "cd" ? cd(route, rest) : null;
 }
 
+function toggleSwarm(desk: Workspace, rest: string) {
+  const map = document.getElementById("swarm");
+  if (!map) {
+    throw new Error("Swarm map is off in settings · Experimental");
+  }
+  if (!desk.snapshot().selected) {
+    throw new Error("Select a session first");
+  }
+  if (rest) {
+    throw new Error("usage · /swarm");
+  }
+  map.togglePopover();
+}
+
+async function experimental(desk: Workspace, head: string, rest: string) {
+  if (head === "arena") {
+    await openArena(desk, rest);
+    return true;
+  }
+  if (head === "swarm") {
+    toggleSwarm(desk, rest);
+    return true;
+  }
+  return false;
+}
+
 async function fallback(state: Route, head: string, rest: string): Promise<Outcome> {
+  if (await experimental(state.desk, head, rest)) {
+    return { done: true };
+  }
+  if (head === "agent-output") {
+    const { agentOutput, notice } = outputCommand(state.desk.snapshot().agentOutput, rest);
+    state.desk.setAgentOutput(agentOutput);
+    return { done: true, notice };
+  }
   const handled = await runSlash(state.desk, state.request);
   if (handled !== null) {
     return { done: handled };

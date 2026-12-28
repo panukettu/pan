@@ -498,6 +498,20 @@ test("opening and closing files keeps the top visible message when scrolled up a
   }
 });
 
+test("task-list output restores work items after closing full-width files", async () => {
+  const r = await rig();
+  await Bun.write(path.join(r.cwd, "a.txt"), "hi");
+  r.t.resize(60, 28);
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("agent-output task-list");
+  r.t.mockInput.pressEnter();
+  await shown(r, "done    codex");
+  toggle(r);
+  expect(await shown(r, "a.txt")).not.toContain("done    codex");
+  toggle(r);
+  expect(await shown(r, "saved reply")).toContain("done    codex");
+});
+
 test("new output hint shows without a shortcut beside files and hides in full-width files", async () => {
   const r = await longRig(96);
   await Bun.write(path.join(r.cwd, "a.txt"), "hi");

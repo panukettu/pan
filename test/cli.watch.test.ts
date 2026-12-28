@@ -15,7 +15,7 @@ import type {
 } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
-const { drivers } = fakeDrivers();
+const { drivers, world } = fakeDrivers();
 const pan = new Pan({ config: testConfig(tempHome()), drivers });
 
 afterAll(async () => {
@@ -168,41 +168,61 @@ describe("watch output", () => {
   });
 });
 
+function watchedSession() {
+  return {
+    id: A,
+    provider: "claude",
+    profile: "claude",
+    nativeId: A.slice(7),
+    title: "t",
+    name: null,
+    cwd: "/work",
+    updatedAt: 1,
+    lastMessage: "",
+    state: "running",
+    attached: true,
+    busyElsewhere: false,
+    groupId: null,
+    parentId: null,
+    model: null,
+    effort: null,
+    context: null,
+    permissions: "ask",
+    ephemeral: false,
+    transcriptOnly: false,
+    orchestrator: false,
+    archived: false,
+    status: "",
+  } satisfies SessionInfo;
+}
+
 describe("show -f", () => {
   test("events that arrive while the transcript loads follow it, minus what it already shows", async () => {
-    const session = {
-      id: A,
-      provider: "claude",
-      profile: "claude",
-      nativeId: A.slice(7),
-      title: "t",
-      name: null,
-      cwd: "/work",
-      updatedAt: 1,
-      lastMessage: "",
-      state: "running",
-      attached: true,
-      busyElsewhere: false,
-      groupId: null,
-      parentId: null,
-      model: null,
-      effort: null,
-      context: null,
-      permissions: "ask",
-      ephemeral: false,
-      transcriptOnly: false,
-      orchestrator: false,
-      archived: false,
-      status: "",
-    } satisfies SessionInfo;
+    const session = watchedSession();
     const printed = captureStdout();
     const { client } = handClient((emit) => {
       // "Hel" streamed before the subscription; the snapshot is taken after "lo", before " world"
+      emit(text(A, "u", "user", "make a plan"));
+      emit({
+        type: "plan",
+        sessionId: A,
+        itemId: "u",
+        steps: [{ title: "Build", status: "running" }],
+      });
       emit(delta(A, "m1", "lo"));
       emit(delta(A, "m1", " world"));
       return {
         session,
-        items: [{ id: "m1", kind: "assistant", text: "Hello", at: 1 }],
+        items: [
+          {
+            id: "u",
+            kind: "user",
+            text: "make a plan",
+            at: 1,
+            plan: [{ title: "Build", status: "running" }],
+          },
+          { id: "m1", kind: "assistant", text: "Hello", at: 1 },
+        ],
         prompts: [],
         commands: [],
         models: [],
@@ -210,6 +230,7 @@ describe("show -f", () => {
     });
     void follow(client, A);
     await until(() => printed().includes("world"), "the live delta");
+    expect(printed().match(/make a plan/gu)).toHaveLength(1);
     expect(printed()).toEndWith("\nHello\n world");
   });
 });
@@ -334,5 +355,22 @@ describe("id prefixes", () => {
       "handoff",
       "consult",
     ]);
+  });
+});
+
+test("watch prints the prompt once through live plan updates", async () => {
+  const output = captureStdout();
+  const watcher = startWatch(pan, false);
+  const text = "SLOW check whether the parser handles this unique-marker";
+  const { sessions } = await pan.start({ agents: [{ profile: "codex" }], cwd: "/work", text });
+  const id = sessions[0]!.id;
+  watcher.track([id]);
+  const sink = world.sinks.get(id)!;
+  sink({ type: "plan", steps: [{ title: "Check", status: "running" }] });
+  sink({ type: "plan", steps: [{ title: "Check", status: "done" }] });
+  await watcher.done;
+  expect(output().match(/unique-marker/gu)).toHaveLength(1);
+  expect((await pan.detail(id)).items[0]).toMatchObject({
+    plan: [{ title: "Check", status: "done" }],
   });
 });

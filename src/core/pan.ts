@@ -6,6 +6,8 @@ import nodePath from "node:path";
 import { agyDriver } from "../providers/agy/index.ts";
 import { claudeDriver } from "../providers/claude/index.ts";
 import { codexDriver, type ProfileDriver } from "../providers/codex/index.ts";
+import { applyPlan } from "../shared/agent-output.ts";
+import { stripBridgeNoteItem, stripBridgePreview } from "../shared/bridge.ts";
 import { maskedMcpServers, maskedProfile, unmaskRelay } from "../shared/env.ts";
 import { errorText } from "../shared/errors.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
@@ -21,6 +23,7 @@ import { questionsOf } from "../shared/questions.ts";
 import { clip, splitTranscript } from "../shared/text.ts";
 import { HOST_PROTOCOL, VERSION } from "../shared/version.ts";
 import type {
+  AgentOutput,
   AnswerRequest,
   ArchiveRequest,
   AskRequest,
@@ -63,6 +66,8 @@ import type {
   OrchestratorPolicy,
   PanClient,
   PanEvent,
+  ArenaRequest,
+  ArenaStart,
   PermissionMode,
   Profile,
   ProviderId,
@@ -78,6 +83,7 @@ import type {
   ShellRequest,
   StartRequest,
   StartResult,
+  SwarmHop,
   TerminalCommand,
   TranscriptQuery,
   WaitEntry,
@@ -89,6 +95,7 @@ import type {
 } from "../types.ts";
 import { Amphetamine, type AwakeOps } from "./amphetamine.ts";
 import { AppBinding, type AppOwner } from "./app-mcp.ts";
+import { arenaFailure, Arenas, planArena, type Contestant } from "./arena.ts";
 import { BootstrapReviews } from "./bootstrap-reviews.ts";
 import { BootstrapRequiredError, incompleteCheckout } from "./bootstrap.ts";
 import { branchDiff, branchReview } from "./branch-review.ts";
@@ -153,6 +160,7 @@ import {
   withFiles,
 } from "./prompts.ts";
 import { PROVIDER_CLIS, providerVersion, updateOnHost } from "./provider-updates.ts";
+import { ReplyStyle } from "./reply-style.ts";
 import { searchTranscripts } from "./search.ts";
 import { Shell } from "./shell.ts";
 import { type Seen, type SessionMeta, Store } from "./store.ts";
@@ -182,6 +190,7 @@ const BRIDGE_PREFIX = "bridge:";
 /** Asks and consults stay off the event stream except their prompts and usage. */
 const EPHEMERAL_HIDDEN = new Set<PanEvent["type"]>([
   "item",
+  "plan",
   "delta",
   "session",
   "turn",
@@ -231,6 +240,7 @@ interface WorkerSlots {
 }
 
 interface OpenSpec extends Omit<OpenOptions, "bridge" | "appMcp"> {
+  blind?: boolean;
   app?: AppBinding;
   onOpening?: OnOpening | undefined;
   slots?: WorkerSlots | undefined;
@@ -448,7 +458,7 @@ function inputOf({ text, images }: Input): Input {
   return { text, ...(images ? { images } : {}) };
 }
 
-type WorktreeSource = Pick<WorktreeSpec, "cwd" | "permissions">;
+type WorktreeSource = Pick<WorktreeSpec, "cwd" | "permissions" | "pinned">;
 
 /** A `WorktreeSpec` for every profile of one `start`: each new branch joins `reserved`. */
 interface WorktreeBatch extends Omit<WorktreeSpec, "label" | "reserved"> {
@@ -456,7 +466,13 @@ interface WorktreeBatch extends Omit<WorktreeSpec, "label" | "reserved"> {
 }
 
 async function addWorktree(batch: WorktreeBatch, profile: Profile) {
-  const added = await createWorktree({ ...batch, label: profile.id });
+  const added = await createWorktree({
+    ...batch,
+    label: batch.pinned ? crypto.randomUUID().slice(0, 12) : profile.id,
+  });
+  if (!added && batch.pinned) {
+    throw new Error("arena checkout failed");
+  }
   if (added) {
     batch.reserved.add(added.tree.branch);
   }
@@ -679,7 +695,7 @@ function nativeInfo(
     provider,
     profile: meta.profile,
     nativeId: session.nativeId,
-    title: session.title,
+    title: stripBridgePreview(session.title),
     name: memory.names.get(id) ?? null,
     lastMessage: nativeLastMessage(session, meta, seen),
     cwd: session.cwd,
@@ -714,6 +730,10 @@ function newGroup(req: StartRequest): Group {
     createdAt: Date.now(),
     sessionIds: [],
   };
+}
+
+function storedCwd(spec: OpenSpec) {
+  return spec.blind || spec.profile.provider === "codex" ? spec.cwd : null;
 }
 
 function placeholder(spec: OpenSpec): SessionInfo {
@@ -844,6 +864,9 @@ function inProcessLatency() {
 export class Pan implements PanClient {
   readonly config: Config;
   private readonly store: Store;
+  private readonly runs: Arenas;
+  private arenaCleanup?: Promise<void>;
+  private arenaStartup?: Promise<void>;
   private readonly drivers: Record<ProviderId, ProfileDriver>;
   private readonly live = new Map<string, LiveSession>();
   private readonly opening = new Map<string, Promise<LiveSession>>();
@@ -906,12 +929,14 @@ export class Pan implements PanClient {
       });
     this.web = options.web ?? createWebService(this.relays);
     this.notifier = new WorkerNotifier({
+      delivered: (from, to) => this.hop("update", from, to),
       liveOf: (id) => this.live.get(id),
       isClosing: (id) => this.closing.has(id),
       isPaused: (id) => (this.handingOff.get(id) ?? 0) > 0,
       isWaitedBy: (rootId, workerId) => this.isWaitedBy(rootId, workerId),
       disposed: () => this.disposed,
     });
+    this.runs = this.initArenas();
   }
 
   subscribe(listener: Listener) {
@@ -920,13 +945,16 @@ export class Pan implements PanClient {
   }
 
   private async allSessionInfos(provider?: ProviderId, mode?: NativeListMode) {
+    await this.arenaStartup;
     const native = await this.nativeSessions(provider, mode);
     const merged = new Map(native.map((s) => [s.id, s]));
     for (const live of this.live.values()) {
       const title = live.info.title || (merged.get(live.info.id)?.title ?? "");
       merged.set(live.info.id, { ...live.info, title });
     }
-    return [...merged.values()].toSorted((a, b) => b.updatedAt - a.updatedAt);
+    return [...merged.values()]
+      .filter((s) => this.runs.visible(s))
+      .toSorted((a, b) => b.updatedAt - a.updatedAt);
   }
 
   async sessions(query: SessionQuery = {}) {
@@ -975,8 +1003,11 @@ export class Pan implements PanClient {
       session.cwd,
       profile,
     );
-    const items = session.orchestrator ? stripOrchestratorItem(raw) : raw;
-    return withNotices(items, this.unsent.get(`${session.provider}:${session.nativeId}`) ?? []);
+    const id = `${session.provider}:${session.nativeId}`;
+    const plan = session.provider === "codex" ? this.store.plan(id) : null;
+    const clean = (plan ? applyPlan(raw, plan) : raw).map(stripBridgeNoteItem);
+    const items = session.orchestrator ? stripOrchestratorItem(clean) : clean;
+    return withNotices(items, this.unsent.get(id) ?? []);
   }
 
   private liveDetail(live: LiveSession, owner?: AbortSignal): SessionDetail {
@@ -991,6 +1022,124 @@ export class Pan implements PanClient {
       commands: live.commands(),
       models,
     };
+  }
+
+  private initArenas() {
+    const runs = new Arenas(this.store, async (entry, winner) =>
+      this.finishContestant(entry, winner),
+    );
+    this.arenaStartup = this.syncArenas(runs);
+    return runs;
+  }
+
+  private async syncArenas(runs: Arenas) {
+    if (!this.config.experimental.arena && runs.hasWork()) {
+      this.arenaCleanup = this.trackOpen(this.disableArenas(runs));
+    }
+    await this.arenaCleanup;
+  }
+
+  private requireArena() {
+    this.refuseDisposed();
+    if (!this.config.experimental.arena) {
+      throw new Error("arena disabled");
+    }
+  }
+
+  async arenas(callerId?: string) {
+    this.requireArena();
+    return Promise.resolve(this.runs.list(callerId && this.resolveId(callerId)));
+  }
+
+  async arena(req: ArenaRequest) {
+    this.requireArena();
+    if (req.action === "start") {
+      try {
+        return await this.trackOpen(this.runs.track(this.startArena(req)));
+      } catch (error) {
+        throw arenaFailure(error);
+      }
+    }
+    const caller = req.callerId && this.resolveId(req.callerId);
+    const result = await this.trackOpen(this.runs.decide(req, caller));
+    if (req.action !== "read") {
+      await this.publishContestants(result.entries.map((e) => e.identity?.sessionId));
+    }
+    return result;
+  }
+
+  private async disableArenas(runs: Arenas) {
+    await this.publishContestants(await runs.disable());
+  }
+
+  private async publishContestants(ids: (string | null | undefined)[]) {
+    this.invalidateListCache();
+    await Promise.allSettled(ids.map(async (id) => this.publishContestant(id)));
+  }
+
+  private async publishContestant(id: string | null | undefined) {
+    if (id) {
+      this.emit({ type: "session", session: await this.findInfo(id) });
+    }
+  }
+
+  private async finishContestant({ identity, tree }: Contestant, winner: boolean) {
+    const id = identity.sessionId;
+    const live = id && this.live.get(id);
+    if (live && !winner && live.isInFlight()) {
+      live.requestInterrupt();
+      await Promise.allSettled([interruptOne(live)]);
+    }
+    if (live) {
+      await this.releaseLive(live);
+    }
+    if (winner) {
+      return;
+    }
+    await this.cleanContestant(tree, id);
+  }
+
+  private async cleanContestant(tree: Worktree, id: string | null) {
+    const parent = id ? this.store.meta(id)?.parentId : null;
+    const root = orchestratorRoot(parent ?? null, this.live, this.store);
+    if (!(await this.cleanTree(tree, Boolean(root)))) {
+      throw new Error("worktree removal refused");
+    }
+  }
+
+  private async startArena(req: ArenaStart) {
+    const { start, pinned } = await planArena(req);
+    const profiles = start.agents.map((agent) => this.profile(agent.profile));
+    const lineage = this.lineage(start);
+    const root = orchestratorRoot(lineage.parentId, this.live, this.store);
+    return this.withSource(req.cwd, async (cwd) => {
+      const slots = root ? this.reserveSlots(root, profiles) : undefined;
+      const spec = {
+        ...lineage,
+        cwd,
+        slots,
+        blind: true,
+        resume: null,
+        model: null,
+        ephemeral: false,
+        readOnly: false,
+        groupId: null,
+      };
+      const source = { cwd, permissions: lineage.permissions, pinned };
+      const checkouts = await this.openWorktrees(source, profiles, "worktree", slots);
+      return this.runs.launch(
+        { ...req, agents: start.agents, owner: lineage.parentId },
+        {
+          checkouts,
+          open: async (checkout, agent) => {
+            const profile = this.profile(agent.profile);
+            const live = await this.openReserved({ ...spec, profile }, checkout);
+            const sent = await this.sendFirst([live], { ...start, agents: [agent] });
+            return sent.started.length === 1;
+          },
+        },
+      );
+    });
   }
 
   async start(
@@ -1116,10 +1265,10 @@ export class Pan implements PanClient {
         if (req.delivery && !steer) {
           live.app?.checkText(input.text);
           await live.followups.submit(input, async (message) =>
-            this.deliver(live, message, callerId),
+            this.deliver(live, message, callerId, req.agentOutput),
           );
         } else {
-          await this.deliver(live, input, callerId, steer);
+          await this.deliver(live, input, callerId, req.agentOutput, steer);
         }
         this.wakeWaits(live.info.id);
       }),
@@ -1140,7 +1289,13 @@ export class Pan implements PanClient {
     live.followups.update(req);
   }
 
-  private async deliver(live: LiveSession, input: Input, callerId: string | null, steer = false) {
+  private async deliver(
+    live: LiveSession,
+    input: Input,
+    callerId: string | null,
+    output: AgentOutput | undefined,
+    steer = false,
+  ) {
     if (live.app) {
       await this.checkFollowup(live, live.app, input);
     }
@@ -1149,7 +1304,8 @@ export class Pan implements PanClient {
     }
     await live.whenCompacted();
     this.markSender(live, callerId);
-    await live.send(input, steer);
+    await live.send(input, steer, output);
+    this.hop(steer ? "steer" : "send", callerId, live.info.id);
   }
 
   private async checkFollowup(live: LiveSession, app: AppBinding, input: Input) {
@@ -1400,7 +1556,7 @@ export class Pan implements PanClient {
     }
     await live.whenCompacted();
     this.markSender(live, null);
-    await live.handle?.runCommand(req.name, req.args ?? "");
+    await live.runCommand(req.name, req.args ?? "");
   }
 
   async answer(req: AnswerRequest, owner?: AbortSignal) {
@@ -1446,12 +1602,18 @@ export class Pan implements PanClient {
     this.clearUpdates(live);
     await this.releaseLive(live);
     const tree = this.store.worktree(live.info.id);
-    const clean = forceClean || this.config.worktreeCleanup === "delete" || rootId !== null;
-    if (tree && clean && !this.inUse(tree)) {
-      await this.withWorktreeLock(async () =>
+    if (tree && (forceClean || !this.keepTree(tree))) {
+      await this.cleanTree(tree, forceClean || rootId !== null);
+    }
+  }
+
+  private async cleanTree(tree: Worktree, forceClean: boolean) {
+    if ((forceClean || this.config.worktreeCleanup === "delete") && !this.inUse(tree)) {
+      return this.withWorktreeLock(async () =>
         removeCleanWorktree(tree, (used) => this.inUse(used), this.keepHead),
       );
     }
+    return true;
   }
 
   /** A live, opening or restoring session (a handoff's, say) or a shell command still needs the worktree. */
@@ -1472,30 +1634,29 @@ export class Pan implements PanClient {
     checkHandoffWorkers(req.workers);
     const source = await this.contextOf(req.from, this.config.handoffChars);
     const target = this.profile(req.to);
-    if (source.session.orchestrator) {
-      return this.trackOpen(this.handoffOrchestrator(source, target, req));
-    }
-    const live = await this.openHandoffReserved(source, target, req.permissions);
-    return this.startHandoffSession(live, source, target, req.instruction);
+    const next = source.session.orchestrator
+      ? await this.trackOpen(this.handoffOrchestrator(source, target, req))
+      : await this.startHandoffSession(source, target, req);
+    this.hop("handoff", source.session.id, next.id);
+    return next;
   }
 
-  private async startHandoffSession(
-    live: LiveSession,
-    source: ContextSource,
-    target: Profile,
-    instruction: string,
-  ) {
+  private async startHandoffSession(source: ContextSource, target: Profile, req: HandoffRequest) {
+    const live = await this.openHandoffReserved(source, target, req.permissions);
     try {
       const [git, summary] = await this.handoffExtras(source);
       live.owesParent = live.info.parentId !== null;
-      await live.start({
-        text: handoffPrompt(
-          this.config.instructions,
-          { ...source, git, summary },
-          target.id,
-          instruction,
-        ),
-      });
+      await live.start(
+        {
+          text: handoffPrompt(
+            this.config.instructions,
+            { ...source, git, summary },
+            target.id,
+            req.instruction,
+          ),
+        },
+        req.agentOutput,
+      );
       return live.info;
     } catch (error) {
       await this.releaseOne(live);
@@ -1617,7 +1778,9 @@ export class Pan implements PanClient {
     req: HandoffRequest,
     migrated: MigratedWorker[],
   ) {
-    const attached = attachedDescendants(source.session.id, this.live, this.store);
+    const attached = attachedDescendants(source.session.id, this.live, this.store).filter(
+      (l) => !this.runs.hidden(l.info.id),
+    );
     const targets = this.orchestratorMigrationTargets(attached, source.session, target.id, req);
     await this.openMigratedWorkers(migrated, targets, {
       oldRootId: source.session.id,
@@ -1635,7 +1798,7 @@ export class Pan implements PanClient {
       req.instruction,
       extras,
     );
-    await live.start({ text: prompt });
+    await live.start({ text: prompt }, req.agentOutput);
   }
 
   private finishMigrating(migrated: MigratedWorker[], error?: unknown) {
@@ -1837,18 +2000,17 @@ export class Pan implements PanClient {
     this.resumeHandoff(fromId, false);
     try {
       await Promise.allSettled(migrated.map(async ({ old }) => this.releaseLive(old)));
-      await Promise.allSettled(
-        migrated.map(async ({ next, prompt }) => this.startMigratedWorker(next, prompt)),
-      );
+      await Promise.allSettled(migrated.map(async (worker) => this.startMigratedWorker(worker)));
     } finally {
       this.finishMigrating(migrated);
     }
   }
 
-  private async startMigratedWorker(next: LiveSession, prompt: string) {
+  private async startMigratedWorker({ old, next, prompt }: MigratedWorker) {
     try {
       next.owesParent = true;
       await next.start({ text: prompt });
+      this.hop("handoff", old.info.id, next.info.id);
     } catch (error) {
       await this.releaseLive(next);
       const entry = {
@@ -2158,16 +2320,18 @@ export class Pan implements PanClient {
   };
 
   async branchReview(id: string) {
-    const tree = this.store.worktree(id);
-    return tree ? branchReview({ tree, kept: this.store.worktreeHead(id) }) : null;
+    const resolved = this.resolveId(id);
+    const tree = this.store.worktree(resolved);
+    return tree ? branchReview({ tree, kept: this.store.worktreeHead(resolved) }) : null;
   }
 
   async branchDiff(req: BranchDiffRequest) {
-    const tree = this.store.worktree(req.id);
+    const resolved = this.resolveId(req.id);
+    const tree = this.store.worktree(resolved);
     if (!tree) {
       throw new Error(`no worktree: ${req.id}`);
     }
-    return branchDiff({ tree, kept: this.store.worktreeHead(req.id) }, req);
+    return branchDiff({ tree, kept: this.store.worktreeHead(resolved) }, req);
   }
 
   async shell(req: ShellRequest) {
@@ -2198,7 +2362,7 @@ export class Pan implements PanClient {
   }
 
   async hostInfo(): Promise<HostInfo> {
-    const { permissions, panchestrator } = this.config;
+    const { permissions, panchestrator, experimental } = this.config;
     return {
       protocol: HOST_PROTOCOL,
       capabilities: [
@@ -2214,6 +2378,7 @@ export class Pan implements PanClient {
       username: userInfo().username,
       permissions,
       panchestrator,
+      experimental,
     };
   }
 
@@ -2236,6 +2401,12 @@ export class Pan implements PanClient {
       }
     }
     Object.assign(this.config, next);
+    if (Object.keys(patch).some((key) => key.startsWith("experimental."))) {
+      this.emit({ type: "experimental", values: next.experimental });
+    }
+    if (patch["experimental.arena"] !== undefined) {
+      await this.syncArenas(this.runs);
+    }
     return Promise.resolve(hostSettings(this.config));
   }
 
@@ -2247,20 +2418,26 @@ export class Pan implements PanClient {
     return await this.reviews.handle(this.config.home, input, owner);
   }
 
+  private readonly keepTree = (tree: Worktree) => this.runs.protectedTree(tree) || this.inUse(tree);
+
   async previewPrune(): Promise<PruneResult> {
     return this.withWorktreeLock(async () =>
-      previewPrune(this.store.allWorktrees(), (tree) => this.inUse(tree)),
+      previewPrune(this.store.allWorktrees(), this.keepTree),
     );
   }
 
   async pruneWorktrees(): Promise<PruneResult> {
     return this.withWorktreeLock(async () =>
-      pruneWorktrees(this.store.allWorktrees(), (tree) => this.inUse(tree), this.keepHead),
+      pruneWorktrees(this.store.allWorktrees(), this.keepTree, this.keepHead),
     );
   }
 
   async pending() {
-    return Promise.resolve([...this.live.values()].flatMap((l) => (l.app ? [] : l.pending())));
+    return Promise.resolve(
+      [...this.live.values()].flatMap((l) =>
+        l.app || this.runs.hidden(l.info.id) ? [] : l.pending(),
+      ),
+    );
   }
 
   /** The native CLI command to continue a session; releases pan's process first so only one drives it. */
@@ -2312,6 +2489,12 @@ export class Pan implements PanClient {
       shell.cancel();
     }
     await Promise.allSettled([...this.shells.values()].map(async (shell) => shell.done));
+  }
+
+  private hop(kind: SwarmHop["kind"], from: string | null, to: string) {
+    if (this.config.experimental.swarmMap && from && from !== to && !this.runs.hidden(to)) {
+      this.emit({ type: "swarm", kind, from, to });
+    }
   }
 
   private emit(event: PanEvent) {
@@ -2419,6 +2602,9 @@ export class Pan implements PanClient {
   }
 
   private resolveId(id: string) {
+    if (this.runs.hidden(id)) {
+      throw new Error("session unavailable");
+    }
     if (!id.startsWith(BRIDGE_PREFIX)) {
       return id;
     }
@@ -2712,15 +2898,33 @@ export class Pan implements PanClient {
       placeholder(spec),
       (event) => this.fromLive(live, event),
       () => this.config.compactAt,
+      new ReplyStyle(this.store, () => this.config.instructions.compact),
       spec.app,
     );
+    return live;
+  }
+
+  private connectDriver(live: LiveSession, spec: OpenSpec) {
+    if (spec.blind) {
+      return { bridge: null, sink: live.apply.bind(live) };
+    }
+    if (!spec.app) {
+      this.byToken.set(live.token, live);
+    }
     live.usageHandler((event) => {
       const usage = this.board.merge(event.usage);
       if (usage) {
         this.emit({ type: "usage", usage });
       }
     });
-    return live;
+    const sink: DriverSink = (event) => {
+      if (event.type === "models") {
+        this.modelCatalog.update(spec.profile.id, event.models);
+      }
+      live.apply(event);
+    };
+    const bridge = spec.ephemeral || spec.readOnly ? null : this.bridge?.(live.token);
+    return { bridge, sink };
   }
 
   private leaseResume({ resume, profile }: OpenSpec) {
@@ -2756,9 +2960,6 @@ export class Pan implements PanClient {
   private async openSession(spec: OpenSpec) {
     const live = this.newLive(spec);
     const leaseId = this.leaseResume(spec);
-    if (!spec.app) {
-      this.byToken.set(live.token, live);
-    }
     try {
       await this.withSource(spec.cwd, async () => this.attach(live, spec));
     } catch (error) {
@@ -2771,9 +2972,8 @@ export class Pan implements PanClient {
     return live;
   }
 
-  private providerOptions(token: string, spec: OpenSpec): OpenOptions {
+  private providerOptions(mcp: McpBridge | null | undefined, spec: OpenSpec): OpenOptions {
     const { cwd, profile, resume, permissions, readOnly, model } = spec;
-    const mcp = this.sessionBridge(token, spec);
     const systemPrompt = [mcp?.instructions, this.sessionInstructions(spec)]
       .filter(Boolean)
       .join("\n\n");
@@ -2792,10 +2992,6 @@ export class Pan implements PanClient {
     };
   }
 
-  private sessionBridge(token: string, spec: OpenSpec) {
-    return spec.ephemeral || spec.readOnly ? null : this.bridge?.(token);
-  }
-
   private sessionInstructions(spec: OpenSpec) {
     if (!spec.orchestrator) {
       return spec.parentId ? this.config.instructions.worker : spec.systemPrompt;
@@ -2809,17 +3005,12 @@ export class Pan implements PanClient {
   }
 
   private async attach(live: LiveSession, spec: OpenSpec) {
+    const { bridge, sink } = this.connectDriver(live, spec);
     spec.onOpening?.(live.token, spec.cwd);
     const driver = this.drivers[spec.profile.provider];
-    const opts = this.providerOptions(live.token, spec);
+    const opts = this.providerOptions(bridge, spec);
     const seed = spec.resume ? await orEmpty(async () => this.historyOf(live.info)) : [];
     this.checkOpening(spec);
-    const sink: DriverSink = (event) => {
-      if (event.type === "models") {
-        this.modelCatalog.update(spec.profile.id, event.models);
-      }
-      live.apply(event);
-    };
     const { app } = spec;
     const handle = await driver.open(opts, app ? (event) => app.forward(event, sink) : sink);
     try {
@@ -2871,6 +3062,9 @@ export class Pan implements PanClient {
     if (!spec.ephemeral) {
       this.claimHandle(spec, id);
     }
+    if (spec.blind) {
+      this.runs.attach(spec.cwd, id);
+    }
     this.registerLive(id, live, spec);
     live.activate(handle, seed);
     spec.app?.onDisconnect(() => {
@@ -2886,7 +3080,7 @@ export class Pan implements PanClient {
     this.store.putMeta({
       id: live.info.id,
       profile: spec.profile.id,
-      cwd: spec.profile.provider === "codex" ? spec.cwd : null,
+      cwd: storedCwd(spec),
       groupId: spec.groupId,
       parentId: spec.parentId,
       ephemeral: spec.ephemeral,
@@ -2909,11 +3103,27 @@ export class Pan implements PanClient {
     if (event.type === "turn" && event.phase === "ended") {
       this.cancelTurn(event.sessionId);
     }
+    if (this.runs.capture(live, event, this.closing.has(live.info.id))) {
+      if (event.type === "prompt") {
+        void this.releaseLive(live);
+      }
+      return;
+    }
     this.notifyParents(live, event);
     this.publishLive(live, event);
   }
 
+  private recordPlan(live: LiveSession, event: PanEvent) {
+    if (event.type === "plan" && live.info.provider === "codex" && !live.info.ephemeral) {
+      this.store.savePlan(event);
+    }
+  }
+
   private publishLive(live: LiveSession, event: PanEvent) {
+    if (event.type === "session") {
+      this.rememberWindow(event.session);
+    }
+    this.recordPlan(live, event);
     if (live.app?.owner) {
       live.app.owner.emit(event);
     } else if (live.app || !live.info.ephemeral || !EPHEMERAL_HIDDEN.has(event.type)) {
@@ -2986,11 +3196,14 @@ export class Pan implements PanClient {
     if (!session.ephemeral) {
       this.store.putSeen(session.id, session);
     }
-    if (session.model && session.context?.windowTokens) {
-      this.store.putWindow(session.model, session.context.windowTokens);
-    }
     if (!session.attached) {
       this.detach(live);
+    }
+  }
+
+  private rememberWindow(session: SessionInfo) {
+    if (session.model && session.context?.windowTokens) {
+      this.store.putWindow(session.model, session.context.windowTokens);
     }
   }
 
@@ -3041,7 +3254,8 @@ export class Pan implements PanClient {
     }
     this.checkRoot(orchestratorRoot(live.info.parentId, this.live, this.store));
     live.owesParent = live.info.parentId !== null;
-    await live.start(inputOf(req));
+    await live.start(inputOf(req), req.agentOutput);
+    this.hop("spawn", live.info.parentId, live.info.id);
   }
 
   /** Start = open + first turn: a session whose first turn failed is released and reported as an error. */
@@ -3230,7 +3444,8 @@ export class Pan implements PanClient {
       count: 0,
       worktree: policy.worktree,
     };
-    checkOrchestratorSpawn(rootId, profiles, policy, this.live, this.store, slots.count);
+    const active = attachedDescendants(rootId, this.live, this.store);
+    checkOrchestratorSpawn(profiles, policy, active, slots.count, (id) => this.runs.hidden(id));
     slots.count += profiles.length;
     this.pendingChildren.set(rootId, slots);
     return slots;
@@ -3268,7 +3483,7 @@ export class Pan implements PanClient {
       if (spec.effort) {
         await live.handle?.configure({ effort: spec.effort });
       }
-      await live.start({ text: req.text, ...(req.images ? { images: req.images } : {}) });
+      await live.start(inputOf(req), req.agentOutput);
       return live.info;
     } catch (error) {
       this.policies.delete(live.info.id);

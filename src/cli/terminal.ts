@@ -12,12 +12,14 @@ function laptopPatch({
   listRefreshMs,
   filter,
   assistantBorder,
+  agentOutput,
 }: ConfigPatch): ConfigPatch {
   return {
     ...(composerStyle === undefined ? {} : { composerStyle }),
     ...(panLocation === undefined ? {} : { panLocation }),
     ...(listRefreshMs === undefined ? {} : { listRefreshMs }),
     ...(filter === undefined ? {} : { filter }),
+    ...(agentOutput === undefined ? {} : { agentOutput }),
     ...(assistantBorder === undefined ? {} : { assistantBorder }),
   };
 }
@@ -35,6 +37,7 @@ function tuiPreferences(config: Config) {
   const { assistantBorder } = config;
   return {
     home: config.home,
+    agentOutput: config.agentOutput,
     listRefreshMs,
     filter,
     composerStyle,

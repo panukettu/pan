@@ -7,7 +7,7 @@ import { filterChange } from "../shared/filter.ts";
 import { deliveryOptions, queueChange, queuedLabel } from "../shared/followups.ts";
 import { amphetamineSetup } from "../shared/format.ts";
 import { isPermissionMode, parseAgent } from "../shared/modes.ts";
-import { parseHandoffArgs } from "../shared/slash.ts";
+import { outputCommand, parseHandoffArgs } from "../shared/slash.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
   AmphetamineState,
@@ -24,6 +24,7 @@ import type {
   SessionSettings,
   StartResult,
 } from "../types.ts";
+import { arenaCommand } from "./arena.ts";
 import { commands, type Command, type Keybindings } from "./keybindings.ts";
 import { keyLabel, pageKeys } from "./keys.ts";
 import type { SettingsTab } from "./settings.ts";
@@ -63,8 +64,10 @@ export interface CommandResult {
   editorDir?: string;
   keybindings?: true;
   clipboard?: string;
+  agentOutput?: TuiState["agentOutput"];
   timeline?: boolean;
   files?: true;
+  swarm?: string;
   search?: true;
   select?: string;
   /** reveal a session across views/filters and select it */
@@ -157,7 +160,7 @@ function shortcutHelp(bindings: Keybindings, timeline: boolean) {
   return rows.join("\n");
 }
 
-function help({ bindings }: TuiState) {
+function help({ bindings, experimental }: TuiState) {
   const toggle = bindings.hint("help.open");
   return [
     `pan · keys and commands (esc${toggle ? ` or ${toggle}` : ""} closes this)`,
@@ -190,7 +193,7 @@ function help({ bindings }: TuiState) {
     helpRow("tab", "pick workers with ←→ or h/l, space toggles, a allows all"),
     helpRow("tab  enter  esc", "return from the worker list to the draft"),
     "Commands",
-    commandHelp(),
+    commandHelp(experimental),
   ].join("\n");
 }
 
@@ -220,6 +223,7 @@ const startCmd: Handler = async (client, state, arg) => {
   }
   const images = attached(state);
   const result = await client.start({
+    agentOutput: state.agentOutput,
     agents: head.split(",").map(parseAgent),
     cwd: state.cwd,
     text: rest,
@@ -258,6 +262,7 @@ const chestratorCmd: Handler = async (client, state, arg) => {
     throw new Error(usage("chestrator"));
   }
   const session = await client.orchestrate({
+    agentOutput: state.agentOutput,
     cwd: state.cwd,
     text: prompt,
     permissions: launchPermissions(state),
@@ -270,6 +275,7 @@ const chestratorCmd: Handler = async (client, state, arg) => {
 const handoffCmd: Handler = async (client, state, arg) => {
   const { profile, instruction, workers } = parseHandoffArgs(arg);
   const session = await client.handoff({
+    agentOutput: state.agentOutput,
     from: selectedOrThrow(state),
     to: profile,
     instruction,
@@ -667,6 +673,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   queue: queueCmd,
   steer: async (client, state, text) => sendPlain(client, state, text, "steer"),
   new: startCmd,
+  arena: arenaCommand,
   chestrator: chestratorCmd,
   handoff: handoffCmd,
   consult: consultCmd,
@@ -674,6 +681,12 @@ const HANDLERS: Record<CommandName, Handler> = {
   img: imgCmd,
   cd: cdCmd,
   editor: editorCmd,
+  swarm: async (_, state, arg) => {
+    if (!state.experimental.swarmMap) {
+      throw new Error("Swarm map is off in /settings · Experimental");
+    }
+    return arg ? { notice: usage("swarm") } : { swarm: selectedOrThrow(state) };
+  },
   files: async (_, _state, arg) =>
     Promise.resolve(arg ? { notice: usage("files") } : { files: true }),
   search: async (_, _state, arg) =>
@@ -692,6 +705,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   keybindings: async (_, _state, arg) =>
     arg ? { notice: usage("keybindings") } : { keybindings: true },
   answer: answerCmd,
+  "agent-output": async (_, state, arg) => outputCommand(state.agentOutput, arg),
   timeline: async (_, state, arg) => {
     selectedOrThrow(state);
     return Promise.resolve(arg ? { notice: usage("timeline") } : { timeline: true });
@@ -739,6 +753,7 @@ const LOCAL_COMMANDS: ReadonlySet<string> = new Set([
   "keybindings",
   "filter",
   "copy",
+  "agent-output",
   "timeline",
   "category",
 ]);
@@ -800,7 +815,13 @@ async function sendPlain(
   if (!text && !files.images?.length) {
     throw new Error(usage("steer"));
   }
-  await client.send({ ids, text, ...files, ...deliveryOptions(state.followupsEnabled, delivery) });
+  await client.send({
+    ids,
+    text,
+    agentOutput: state.agentOutput,
+    ...files,
+    ...deliveryOptions(state.followupsEnabled, delivery),
+  });
   return { notice: ids.length > 1 ? `sent to ${ids.length} sessions` : "" };
 }
 

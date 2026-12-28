@@ -1,6 +1,7 @@
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type { ClientToolBridge, McpHandler, PanApi } from "../types.ts";
+import { ARENA_TOOLS } from "./arena.ts";
 import { TOOLS, type ToolContext } from "./tools.ts";
 
 type Id = number | string;
@@ -49,10 +50,13 @@ const INTERNAL_ERROR = -32_603;
 const ENCODER = new TextEncoder();
 const KEEPALIVE = ENCODER.encode(": keepalive\n\n");
 
-const BUILTIN_NAMES = new Set(TOOLS.map((t) => t.name));
+const BUILTINS = [...TOOLS, ...ARENA_TOOLS];
+const BUILTIN_NAMES = new Set(BUILTINS.map((t) => t.name));
 
 async function toolList(_params: Params, ctx: ToolContext) {
-  const builtin = TOOLS.map(({ name, description, inputSchema }) => ({
+  const host = await ctx.api.hostInfo();
+  const available = host.experimental.arena ? BUILTINS : TOOLS;
+  const builtin = available.map(({ name, description, inputSchema }) => ({
     name,
     description,
     inputSchema,
@@ -86,7 +90,7 @@ async function initialize(params: Params) {
 }
 
 async function runTool(name: string, args: Record<string, unknown>, ctx: ToolContext) {
-  const tool = TOOLS.find((t) => t.name === name);
+  const tool = BUILTINS.find((t) => t.name === name);
   if (tool) {
     return { content: [{ type: "text", text: await tool.run(ctx, args) }] };
   }

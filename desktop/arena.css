@@ -1,0 +1,87 @@
+dialog.arena {
+  width: min(94vw, 1320px);
+}
+.arena fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.arena form {
+  display: grid;
+  gap: 10px;
+  max-width: 680px;
+  margin: auto;
+}
+.arena-agent {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr;
+  gap: 8px;
+}
+.arena :is(input, textarea, select, button) {
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--hover);
+}
+.arena :is(input, textarea, select):focus {
+  outline: 1px solid var(--mint);
+}
+.arena :is(button[type="submit"], button[aria-pressed="true"], strong) {
+  color: var(--mint);
+}
+.arena-columns {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(min(345px, 100%), 1fr);
+  gap: 12px;
+  overflow: auto;
+}
+.arena-columns section {
+  min-width: 0;
+  overflow: auto;
+  max-height: 58vh;
+  background: var(--side);
+  padding: 0 12px;
+  border-radius: 9px;
+}
+.arena :is(pre, p) {
+  user-select: text;
+  -webkit-user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+}
+.arena .file-preview {
+  border: 0;
+  background: none;
+}
+.arena .file-preview pre {
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+  padding: 12px 0 0;
+}
+.arena-heading,
+.arena-runs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: auto;
+}
+.arena-heading {
+  position: sticky;
+  top: 0;
+  background: var(--side);
+  justify-content: space-between;
+  min-height: 50px;
+}
+.arena footer {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.arena-runs:not(:empty) {
+  margin-bottom: 14px;
+}
+.arena [role="alert"] {
+  color: var(--path);
+}

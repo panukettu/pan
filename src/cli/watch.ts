@@ -188,6 +188,9 @@ function replayed(replay: Replay, event: ItemEvent): Replay {
 }
 
 function equals(replay: Replay, snap: Item) {
+  if (replay.item?.kind === "user" && snap.kind === "user") {
+    return replay.item.text === snap.text;
+  }
   if (replay.item) {
     return Bun.deepEquals(replay.item, snap);
   }

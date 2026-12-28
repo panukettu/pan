@@ -1586,3 +1586,19 @@ test("a reconnecting socket receives a same-client action only in replay", async
     { id: 1, result: { actions: [{ action: { type: A.RootConfigChanged } }] } },
   ]);
 });
+
+test("live plan updates never insert the user's prompt into the AHP reply", async () => {
+  const chat = await draft();
+  start(chat, "SLOW check this");
+  await until(() => world.sent.length === 1);
+  const [sink] = world.sinks.values();
+  sink!({ type: "plan", steps: [{ title: "Check", status: "running" }] });
+  sink!({ type: "plan", steps: [{ title: "Check", status: "done" }] });
+  await seen(A.ChatTurnComplete);
+  let state = chat;
+  for (const event of actions().filter((e) => e.channel === chat.resource))
+    state = chatReducer(state, event.action as ChatAction);
+  const response = JSON.stringify(state.turns[0]!.responseParts);
+  expect(response).toContain("codex heard");
+  expect(response).not.toContain("User: SLOW check this");
+});

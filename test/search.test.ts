@@ -11,10 +11,15 @@ import { agyDriver } from "../src/providers/agy/index.ts";
 import { claudeDriver } from "../src/providers/claude/index.ts";
 import { codexDriver } from "../src/providers/codex/index.ts";
 import { serve } from "../src/server/server.ts";
+import { appendBridgeNote } from "../src/shared/bridge.ts";
 import { locateHit } from "../src/shared/transcript-search.ts";
 import type { Item, SessionInfo, TranscriptHit } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 import { fakeCli } from "./fakes/harness.ts";
+
+function compactPrompt(text: string) {
+  return appendBridgeNote(text, "Use ISO 24495-1:2023.");
+}
 
 const CLAUDE_AT = Date.parse("2026-12-03T10:00:00.000Z");
 const CODEX_AT = Date.parse("2026-12-02T10:00:00.000Z");
@@ -36,7 +41,7 @@ function claudeStore() {
   const dir = tempHome();
   mkdirSync(path.join(dir, "projects", "app"), { recursive: true });
   const lines = [
-    claudeLine("user", "u1", CLAUDE_AT, "Why does the Kettle Flag break login?"),
+    claudeLine("user", "u1", CLAUDE_AT, compactPrompt("Why does the Kettle Flag break login?")),
     claudeLine("assistant", "a1", CLAUDE_AT + 1000, [
       { type: "text", text: 'It is read too early.\n\nThe "kettle flag" loads before config.' },
       { type: "tool_use", id: "t1", name: "Bash", input: { command: "grep -r 'kettle flag' ." } },
@@ -64,8 +69,8 @@ function codexStore() {
     name TEXT, title TEXT, preview TEXT, updated_at INTEGER, updated_at_ms INTEGER, model TEXT,
     reasoning_effort TEXT)`);
   state.run(
-    `INSERT INTO threads VALUES ('x1', '/work/api', 'cli', 0, 'Flag audit', '', 'audit', ?, ?, null, null)`,
-    [CODEX_AT / 1000, CODEX_AT],
+    `INSERT INTO threads VALUES ('x1', '/work/api', 'cli', 0, null, '', ?, ?, ?, null, null)`,
+    [compactPrompt("Flag audit").replaceAll("\n", " "), CODEX_AT / 1000, CODEX_AT],
   );
   state.close();
   const history = new Database(path.join(home, "thread_history_1.sqlite"));
@@ -74,7 +79,7 @@ function codexStore() {
   const insert = history.prepare("INSERT INTO thread_items VALUES (?, ?, ?, ?, ?, ?, ?)");
   const rows = [
     codexItem("i1", "userMessage", CODEX_AT, {
-      content: [{ type: "text", text: "Audit every KETTLE FLAG read" }],
+      content: [{ type: "text", text: compactPrompt("Audit every KETTLE FLAG read") }],
     }),
     codexItem("i2", "commandExecution", CODEX_AT + 1, { command: "rg 'kettle flag'" }),
     codexItem("i3", "agentMessage", CODEX_AT + 2, { text: "Nothing about teapots here." }),
@@ -117,7 +122,7 @@ function agyStore() {
   db.run(`CREATE VIRTUAL TABLE conversations_fts USING fts5(conversation_id UNINDEXED,
     chunk_index UNINDEXED, user_step_byte_offsets UNINDEXED, agent_step_byte_offsets UNINDEXED,
     user_body, agent_body)`);
-  const user = steps([[0, "Missä äänikirjan Kettle Flag luetaan?"]]);
+  const user = steps([[0, compactPrompt("Missä äänikirjan Kettle Flag luetaan?")]]);
   const agent = steps([
     [1, ""],
     [2, "Se luetaan käynnistyksessä — the kettle flag lives in boot.ts."],
@@ -180,6 +185,8 @@ test("one search reads Claude, Codex and Agy stores without starting their CLIs"
   });
   expect(hits[2]?.excerpt).toStartWith("…");
   expect(hits[3]).toMatchObject({ title: "Flag audit", at: CODEX_AT, cwd: "/work/api" });
+  expect(await pan.searchTranscripts({ query: "24495" })).toEqual([]);
+  expect(JSON.stringify(hits)).not.toMatch(/24495|pan-bridge/u);
   expect(hits[5]?.excerpt).toBe("Se luetaan käynnistyksessä — the kettle flag lives in boot.ts.");
   await pan.dispose();
 });

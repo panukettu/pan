@@ -179,6 +179,23 @@ function onTurn(input: Json[]) {
     void drawTurn();
     return;
   }
+  if (text === "PLAN") {
+    notify("turn/plan/updated", {
+      plan: [
+        { step: "Design", status: "inProgress" },
+        { step: "Verify", status: "pending" },
+      ],
+    });
+    notify("item/completed", {
+      item: { type: "agentMessage", id: "aside", phase: "commentary", text: "just commentary" },
+    });
+    notify("turn/plan/updated", {
+      plan: [
+        { step: "Verify", status: "completed" },
+        { step: "Design", status: "completed" },
+      ],
+    });
+  }
   if (text === "PERMIT") {
     return ask("item/commandExecution/requestApproval", { command: "rm -rf build" }, (r) =>
       say(r["decision"]),

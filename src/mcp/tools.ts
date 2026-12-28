@@ -49,7 +49,7 @@ const AGENTS_PROP = {
   description: "Agent profiles, e.g. claude, codex, agy (zai, openrouter when configured).",
 };
 
-const START_AGENTS_PROP = {
+export const START_AGENTS_PROP = {
   type: "array",
   items: {
     type: "object",
@@ -116,7 +116,7 @@ function optionalString(value: unknown, name: string) {
   return value;
 }
 
-function requiredString(value: unknown, name: string) {
+export function requiredString(value: unknown, name: string) {
   if (typeof value !== "string") {
     throw new Error(`${name} must be a string`);
   }
@@ -192,7 +192,7 @@ async function read(ctx: ToolContext, args: Record<string, unknown>) {
   return readTranscript(detail.items, maxChars, args["around"]);
 }
 
-async function callerCwd(ctx: ToolContext) {
+export async function callerCwd(ctx: ToolContext) {
   const { session } = await ctx.api.detail(ctx.self);
   return session.cwd;
 }
@@ -259,7 +259,7 @@ function parseStartAgent(value: unknown): StartAgent {
   return { profile, ...settingsOf(entry) };
 }
 
-function agentsOf(args: Record<string, unknown>): StartAgent[] {
+export function agentsOf(args: Record<string, unknown>): StartAgent[] {
   const agents = Array.isArray(args["agents"]) ? args["agents"] : [];
   return agents.map(parseStartAgent);
 }

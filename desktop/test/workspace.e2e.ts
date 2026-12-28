@@ -225,13 +225,25 @@ test("host settings change how the daemon starts worktrees", async () => {
 }, 15000);
 
 test("remote settings are read only, usage is available without leaving the draft", async () => {
-  await withDesk(async (page) => {
+  await withDesk(async (page, pan) => {
+    const info = await pan.hostInfo();
+    const settings = await pan.settings();
+    Reflect.deleteProperty(info, "experimental");
+    for (const key of Object.keys(settings).filter((key) => key.startsWith("experimental."))) {
+      Reflect.deleteProperty(settings, key);
+    }
+    pan.hostInfo = async () => info;
+    pan.settings = async () => settings;
     await page.goto(page.url() + "&remote=studio-box");
     await page.getByText("⇄ studio-box").waitFor();
     await page.getByText("connected", { exact: true }).waitFor();
     const message = page.getByRole("textbox", { name: "message" });
     await message.fill("across the wire");
     await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "Experimental" }).click();
+    const arena = page.getByRole("checkbox", { name: "Blind Agent Arena" });
+    expect(await arena.isDisabled()).toBe(true);
+    expect(await arena.isChecked()).toBe(false);
     await page.getByRole("button", { name: "host", exact: true }).click();
     expect(await page.getByLabel("new worktrees").isDisabled()).toBe(true);
     expect(await page.getByLabel("consult characters").isDisabled()).toBe(true);
@@ -461,6 +473,33 @@ test("pruning reports the outcome as a status and leaves the draft available", a
     await input.press("Enter");
     await page.getByRole("status").filter({ hasText: "removed 1 · kept 2" }).waitFor();
     expect(await input.inputValue()).toBe("");
+  });
+}, 15000);
+
+test("Experimental settings persist a toggle across desktop reloads", async () => {
+  await withDesk(async (page, pan) => {
+    const tab = page.getByRole("button", { name: "Experimental" });
+    const dialog = page.getByRole("dialog");
+    const swarm = dialog.getByRole("checkbox", { name: "Swarm map" });
+    await page.keyboard.press("Meta+,");
+    await tab.click();
+    expect(await dialog.getByRole("checkbox", { name: "Blind Agent Arena" }).isChecked()).toBe(
+      false,
+    );
+    expect(await dialog.getByRole("checkbox", { name: "Mascot reactions" }).isChecked()).toBe(
+      false,
+    );
+    expect(await swarm.isChecked()).toBe(false);
+    await swarm.click();
+    await dialog.locator("input:checked:enabled").waitFor();
+    expect((await pan.settings())["experimental.swarmMap"]).toBe(true);
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await page.keyboard.press("Meta+,");
+    await tab.click();
+    expect(await swarm.isChecked()).toBe(true);
+    await pan.settings({ "experimental.swarmMap": false });
+    await dialog.locator("input:checked").waitFor({ state: "hidden" });
   });
 }, 15000);
 

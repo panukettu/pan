@@ -1959,3 +1959,57 @@ dialog header {
   background: var(--mint);
   color: var(--base);
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.still) .pan:has(.sparks) {
+    overflow: visible;
+  }
+  .pan .celebrate {
+    animation: pan-cheer 600ms steps(5) 2;
+  }
+  .pan .wince {
+    transform-origin: 50% 90%;
+    animation: pan-wince 400ms steps(4) 3;
+  }
+  .pan .streak .sparks {
+    animation: pan-glint 4s steps(6) infinite;
+  }
+}
+:root.still .pan .sparks,
+:root.still .pan .wince > path:last-child {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pan .sparks,
+  .pan .wince > path:last-child {
+    display: none;
+  }
+}
+@keyframes pan-cheer {
+  40% {
+    transform: translateY(-20%) rotate(-5deg);
+  }
+  70% {
+    transform: translateY(-8%);
+  }
+}
+@keyframes pan-wince {
+  25%,
+  75% {
+    transform: translateX(-6%) scaleY(0.8);
+  }
+  50% {
+    transform: translateX(5%) scaleY(0.72);
+  }
+}
+@keyframes pan-glint {
+  0%,
+  60%,
+  100% {
+    opacity: 0;
+  }
+  80% {
+    opacity: 0.8;
+    transform: translateY(-8%);
+  }
+}

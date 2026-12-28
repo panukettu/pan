@@ -1,4 +1,12 @@
 import type { Item, PanEvent, SessionDetail, SessionInfo } from "../src/client/client.ts";
+import {
+  applyPlan,
+  hiddenTaskDelta,
+  workItems,
+  workKey,
+  taskListMessages,
+  type WorkItem,
+} from "../src/shared/agent-output.ts";
 import type { DesktopApi } from "./bridge.ts";
 
 function upsert(items: Item[], next: Item) {
@@ -43,19 +51,75 @@ function updateSession(detail: SessionDetail, event: PanEvent) {
   return updateItems(detail, event);
 }
 
+const taskSources = new WeakMap<Item[], Item[]>();
+
+/** Hidden streaming text can reuse the previous projection until the turn settles. */
+function taskSource({ items, session }: SessionDetail) {
+  if (session.state === "running" || session.state === "starting") {
+    return taskSources.get(items) ?? items;
+  }
+  return items;
+}
+
 function updateItems(detail: SessionDetail, event: PanEvent) {
   const { items } = detail;
+  if (event.type === "plan") {
+    return { ...detail, items: applyPlan(items, event) };
+  }
   if (event.type === "item") {
     return { ...detail, items: upsert(items, event.item) };
   }
-  if (event.type === "delta") {
-    const index = items.findLastIndex((item) => item.id === event.itemId);
-    const item = items[index];
-    if (item && "text" in item) {
-      return { ...detail, items: items.with(index, { ...item, text: item.text + event.text }) };
-    }
+  return event.type === "delta" ? updateDelta(detail, event) : detail;
+}
+
+function updateDelta(detail: SessionDetail, event: Extract<PanEvent, { type: "delta" }>) {
+  const { items } = detail;
+  const index = items.findLastIndex((item) => item.id === event.itemId);
+  const item = items[index];
+  if (!item || !("text" in item)) {
+    return detail;
   }
-  return detail;
+  const next = items.with(index, { ...item, text: item.text + event.text });
+  if (hiddenTaskDelta(item, detail.session.state)) {
+    taskSources.set(next, taskSource(detail));
+  }
+  return { ...detail, items: next };
+}
+
+interface Tasks {
+  id: string;
+  state: SessionInfo["state"];
+  key: string[];
+  source: Item[];
+  messages: Item[];
+  rows: WorkItem[];
+}
+
+function sameKey(a: string[], b: string[]) {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
+export function projectTasks(
+  previous: Tasks | null,
+  detail: SessionDetail,
+  sessions: SessionInfo[],
+): Tasks {
+  const { session } = detail;
+  const source = taskSource(detail);
+  const key = workKey(session, sessions);
+  const same = previous?.source === source && previous.state === session.state;
+  if (same && sameKey(key, previous.key)) {
+    return previous;
+  }
+  const order = previous?.id === session.id ? previous.rows.map((row) => row.key) : [];
+  return {
+    id: session.id,
+    state: session.state,
+    key,
+    source,
+    messages: same ? previous.messages : taskListMessages(source, session),
+    rows: workItems(source, session, sessions, order),
+  };
 }
 
 function replay(snapshot: SessionDetail, events: PanEvent[]) {

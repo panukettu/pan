@@ -1,4 +1,5 @@
 import {
+  memo,
   type RefObject,
   useCallback,
   useEffect,
@@ -10,6 +11,7 @@ import {
 import { flushSync } from "react-dom";
 
 import type { Item, PendingPrompt, SessionDetail } from "../src/client/client.ts";
+import type { WorkItem } from "../src/shared/agent-output.ts";
 import { twoDigits } from "../src/shared/format.ts";
 import { locateHit } from "../src/shared/transcript-search.ts";
 import { dispatch, requestKey, useAction, visibleRequest } from "./actions.ts";
@@ -381,6 +383,22 @@ interface JumpProps {
   updated: boolean;
 }
 
+function hasNewOutput(previous: Item[], items: Item[]) {
+  if (previous === items) {
+    return false;
+  }
+  if (previous.length !== items.length) {
+    return true;
+  }
+  return previous.some((item, index) => {
+    const next = items[index];
+    if (item.kind === "user" && next?.kind === "user") {
+      return item.id !== next.id || item.text !== next.text;
+    }
+    return item !== next;
+  });
+}
+
 function Jump({ onClick, updated }: JumpProps) {
   return (
     <button type="button" className="thread-jump" aria-label="jump to latest" onClick={onClick}>
@@ -463,7 +481,7 @@ function Log({ detail, notice, mood, expanded, hidden, sending, finding, opening
         />
         <footer>
           <Status detail={detail} mood={mood} />
-          {paused && <Jump onClick={latest} updated={paused !== items} />}
+          {paused && <Jump onClick={latest} updated={hasNewOutput(paused, items)} />}
           <span role="status" className="trim">
             {notice}
           </span>
@@ -474,9 +492,50 @@ function Log({ detail, notice, mood, expanded, hidden, sending, finding, opening
   );
 }
 
+interface WorkProps extends Pick<ThreadProps, "desk"> {
+  rows: WorkItem[];
+}
+
+function TaskRows({ rows, desk }: WorkProps) {
+  return (
+    <ol className="task-list" aria-label="work items">
+      {rows.map(({ key, status, title, activity, worker }) => {
+        const content = (
+          <>
+            <span className={status}>{status}</span>
+            <span className="trim" title={title}>
+              {title}
+            </span>
+            {activity && (
+              <span className="trim" title={activity}>
+                {activity}
+              </span>
+            )}
+          </>
+        );
+        return (
+          <li key={key}>
+            {worker ? (
+              <button type="button" onClick={() => void desk.select(worker)}>
+                {content}
+              </button>
+            ) : (
+              <div>{content}</div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+const TaskList = memo(TaskRows);
+
 export function Thread({ detail, mood, desk }: ThreadProps) {
   const { mode, timeline, close, find } = useView(desk, detail);
   const expanded = useExpanded(desk, detail.session.id);
+  const tasks = mode === "transcript" ? desk.snapshot().tasks : null;
+  const shown = tasks ? { ...detail, items: tasks.messages } : detail;
   const { notice, copy } = useClipboard(desk, detail.items);
 
   return (
@@ -490,9 +549,10 @@ export function Thread({ detail, mood, desk }: ThreadProps) {
           onClose={close}
         />
       )}
+      {tasks && <TaskList rows={tasks.rows} desk={desk} />}
       <Log
         mood={mood}
-        detail={detail}
+        detail={shown}
         notice={notice}
         expanded={expanded}
         hidden={timeline}
@@ -500,14 +560,27 @@ export function Thread({ detail, mood, desk }: ThreadProps) {
         opening={find.seq}
         sending={mode === "transcript" && desk.snapshot().sending.has(detail.session.id)}
       />
-      {detail.prompts.length > 0 && (
-        <div className="thread-prompts" hidden={mode !== "transcript"}>
-          {detail.prompts.map((prompt, index) => (
-            <Prompt key={prompt.id} prompt={prompt} desk={desk} first={index === 0} />
-          ))}
-        </div>
-      )}
+      <Prompts desk={desk} prompts={detail.prompts} hidden={mode !== "transcript"} />
     </Clipboard>
+  );
+}
+
+interface PromptsProps {
+  desk: Workspace;
+  prompts: PendingPrompt[];
+  hidden: boolean;
+}
+
+function Prompts({ desk, prompts, hidden }: PromptsProps) {
+  if (!prompts.length) {
+    return null;
+  }
+  return (
+    <div className="thread-prompts" hidden={hidden}>
+      {prompts.map((prompt, index) => (
+        <Prompt key={prompt.id} prompt={prompt} desk={desk} first={index === 0} />
+      ))}
+    </div>
   );
 }
 

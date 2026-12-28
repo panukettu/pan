@@ -1,4 +1,5 @@
 import type {
+  AgentOutput,
   ComposerStyle,
   HandoffWorkers,
   ImgProvider,
@@ -18,6 +19,7 @@ export const WEB_PROVIDERS: readonly WebProvider[] = ["exa", "zai"];
 export const IMG_ASPECT_RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"] as const;
 export const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
 export const HANDOFF_WORKERS: readonly HandoffWorkers[] = ["none", "same-profile", "all"];
+export const AGENT_OUTPUTS: readonly AgentOutput[] = ["default", "compact", "task-list"];
 export const COMPOSER_STYLES: readonly ComposerStyle[] = [
   "classic",
   "docked",
@@ -31,6 +33,10 @@ export const COMPOSER_STYLES: readonly ComposerStyle[] = [
 export const PAN_LOCATIONS: readonly PanLocation[] = ["left", "right"];
 export const WORKTREE_MODES: readonly WorktreeMode[] = ["none", "worktree"];
 export const WORKTREE_CLEANUPS: readonly WorktreeCleanup[] = ["keep", "delete"];
+
+export function agentOutputMode(value: string | null) {
+  return AGENT_OUTPUTS.find((mode) => mode === value);
+}
 
 export function isProvider(value: string): value is ProviderId {
   return PROVIDERS.some((p) => p === value);

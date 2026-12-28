@@ -1,9 +1,10 @@
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { cells, clipCells } from "../native/cells.ts";
-import { COMPOSER_STYLES, PAN_LOCATIONS } from "../shared/modes.ts";
+import { AGENT_OUTPUTS, COMPOSER_STYLES, PAN_LOCATIONS } from "../shared/modes.ts";
 import {
   counts,
+  EXPERIMENTAL_ROWS,
   settingLabel,
   HOST_ROWS,
   LIST_REFRESHES,
@@ -18,6 +19,7 @@ const TABS = [
   { id: "general", label: "General" },
   { id: "mcp", label: "MCP" },
   { id: "providers", label: "Providers" },
+  { id: "experimental", label: "Experimental" },
 ] as const;
 export type SettingsTab = (typeof TABS)[number]["id"];
 
@@ -39,6 +41,7 @@ export interface SettingsPanel {
 /** One `/settings` row: a config key, the values it cycles through, and what it sets. */
 interface SettingRow<K extends keyof Settings> {
   key: K;
+  label?: string;
   choices: (panel: SettingsPanel) => readonly Settings[K][];
   about: string;
 }
@@ -63,9 +66,23 @@ const LOCAL_ROWS: AnyRow[] = [
     choices: () => [true, false],
     about: "a bar in the provider's color left of each reply",
   },
+  {
+    key: "agentOutput",
+    label: "agent output mode",
+    choices: () => AGENT_OUTPUTS,
+    about: "normal replies, concise replies or a work list",
+  },
 ];
 
 const ROWS: AnyRow[] = [...LOCAL_ROWS, ...HOST_ROWS];
+const EXPERIMENTAL: AnyRow[] = EXPERIMENTAL_ROWS.map((row) => ({
+  ...row,
+  choices: () => [false, true] as const,
+}));
+
+function rowsFor(panel: SettingsPanel) {
+  return panel.tab === "experimental" ? EXPERIMENTAL : ROWS;
+}
 
 const NL = "\n";
 const CURSOR = "› ";
@@ -92,12 +109,13 @@ export function settingsTabs(active: SettingsTab, width: number) {
 
 /** The cursor is on one of the host's rows. */
 export function onHostRow(panel: SettingsPanel) {
-  return panel.row >= LOCAL_ROWS.length;
+  return panel.tab === "experimental" || panel.row >= LOCAL_ROWS.length;
 }
 
 export function switchedTab(panel: SettingsPanel): SettingsPanel {
   const index = TABS.findIndex(({ id }) => id === panel.tab);
-  return { ...panel, tab: (TABS[index + 1] ?? TABS[0]).id };
+  const tab = (TABS[index + 1] ?? TABS[0]).id;
+  return { ...panel, tab, row: tab === "experimental" || tab === "general" ? 0 : panel.row };
 }
 
 export function selectedMcpServer(panel: SettingsPanel): McpServerStatus | null {
@@ -111,7 +129,7 @@ export function movedPanel(panel: SettingsPanel, delta: number): SettingsPanel {
     const row = count > 0 ? ((panel.mcpRow ?? 0) + delta + count) % count : 0;
     return { ...panel, mcpRow: row };
   }
-  const count = ROWS.length;
+  const count = rowsFor(panel).length;
   return { ...panel, row: (panel.row + delta + count) % count };
 }
 
@@ -133,7 +151,7 @@ function stepped<K extends keyof Settings>(
 
 /** The change to the selected value and any settings it leaves invalid. */
 export function steppedSetting(panel: SettingsPanel, delta: number): Partial<Settings> {
-  const row = ROWS[panel.row];
+  const row = rowsFor(panel)[panel.row];
   if (row?.key === "panchestrator.maxAgents") {
     const current = panel.values[row.key];
     const next = Math.max(1, current + delta);
@@ -145,7 +163,7 @@ export function steppedSetting(panel: SettingsPanel, delta: number): Partial<Set
 
 /** Cells for the widest value any row shows, picked. */
 function valueCells(panel: SettingsPanel) {
-  const widths = ROWS.flatMap((r) =>
+  const widths = rowsFor(panel).flatMap((r) =>
     [...r.choices(panel), panel.values[r.key]].map((value) => cells(settingLabel(r.key, value))),
   );
   return Math.max(...widths) + 6;
@@ -197,7 +215,7 @@ interface RowView {
 }
 
 function keyCell({ row, picked }: RowView) {
-  return `${picked ? CURSOR : INDENT}${row.key}`.padEnd(KEY_CELLS + INDENT.length);
+  return `${picked ? CURSOR : INDENT}${row.label ?? row.key}`.padEnd(KEY_CELLS + INDENT.length);
 }
 
 function rowChunks(view: RowView): TextChunk[] {
@@ -233,15 +251,16 @@ function rowView(panel: SettingsPanel, width: number, row: AnyRow, at: number): 
   return { row, panel, picked: at === panel.row, width };
 }
 
-function hostChunks(panel: SettingsPanel, width: number): TextChunk[] {
-  const views = HOST_ROWS.map((r, i) => rowView(panel, width, r, LOCAL_ROWS.length + i));
+function hostChunks(panel: SettingsPanel, width: number, offset: number): TextChunk[] {
+  const rows = rowsFor(panel).slice(offset);
+  const views = rows.map((r, i) => rowView(panel, width, r, offset + i));
   const { host } = panel;
   if (!host) {
     return views.flatMap((view) => rowChunks(view));
   }
   const head = `${host} · the host's defaults, read-only here`;
-  const rows = views.flatMap((view) => fixedChunks(view, host));
-  return [chunk(NL), ...lineOf([{ text: head, paint: TONE.subtle.fg }], width), ...rows];
+  const fixed = views.flatMap((view) => fixedChunks(view, host));
+  return [chunk(NL), ...lineOf([{ text: head, paint: TONE.subtle.fg }], width), ...fixed];
 }
 
 const TITLE_LINES = 1;
@@ -257,20 +276,26 @@ export function settingsText(panel: SettingsPanel, width: number) {
   if (panel.tab === "mcp") {
     return mcpSettingsText(panel.mcpServers ?? [], panel.mcpRow ?? 0, panel.host, width);
   }
-  const rows = LOCAL_ROWS.flatMap((r, i) => rowChunks(rowView(panel, width, r, i)));
+  const local = panel.tab === "experimental" ? [] : LOCAL_ROWS;
+  const rows = local.flatMap((r, i) => rowChunks(rowView(panel, width, r, i)));
   const saved = panel.host ? "local changes saved to config.json" : "saved to config.json";
   const title = { text: `↑↓ pick · ←→ change · ${saved}`, paint: TONE.cream.fg };
-  return new StyledText([...lineOf([title], width), ...rows, ...hostChunks(panel, width)]);
+  return new StyledText([
+    ...lineOf([title], width),
+    ...rows,
+    ...hostChunks(panel, width, local.length),
+  ]);
 }
 
 /** The line the picked row is drawn on. */
-export function pickedLine({ tab, row, mcpRow, host }: SettingsPanel, providers: ProvidersPanel) {
+export function pickedLine(panel: SettingsPanel, providers: ProvidersPanel) {
+  const { tab, row, mcpRow, host } = panel;
   if (tab === "providers") {
     return TITLE_LINES + providers.row;
   }
   if (tab === "mcp") {
     return TITLE_LINES + (mcpRow ?? 0);
   }
-  const below = host && row >= LOCAL_ROWS.length ? REMOTE_HEAD_LINES : 0;
+  const below = host && onHostRow(panel) ? REMOTE_HEAD_LINES : 0;
   return TITLE_LINES + row + below;
 }

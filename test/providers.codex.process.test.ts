@@ -301,8 +301,8 @@ test("a late steering acknowledgement leaves the next queued turn's question ope
     const { id } = await afterFirstTurn(pan, "codex", "hello");
     await pan.send({ ids: [id], text: "ASK-ASYNC-ONE" });
     await until(() => questions === 1);
-    await pan.send({ ids: [id], text: "ASK-ASYNC-ONE", delivery: "queue" });
-    await pan.send({ ids: [id], text: "LATE-ACK", delivery: "steer" });
+    await pan.send({ ids: [id], text: "ASK-ASYNC-ONE", delivery: "queue", agentOutput: "default" });
+    await pan.send({ ids: [id], text: "LATE-ACK", delivery: "steer", agentOutput: "default" });
     expect(questions).toBe(2);
     expect((await pan.detail(id)).prompts).toHaveLength(1);
   } finally {
@@ -388,3 +388,16 @@ for (const status of ["interrupted", "failed"]) {
     }
   });
 }
+
+test("Codex thread compaction renews compact instructions on the next prompt", async () => {
+  const pan = panOn(codexDriver());
+  try {
+    const { id } = await afterFirstTurn(pan, "codex", "hello");
+    const prompt = { ids: [id], text: "explain", agentOutput: "compact" as const };
+    await afterTurnOf(pan, id, async () => pan.send(prompt));
+    await afterTurnOf(pan, id, async () => pan.runCommand({ id, name: "compact" }));
+    expect(await afterTurnOf(pan, id, async () => pan.send(prompt))).toContain("ISO 24495");
+  } finally {
+    await pan.dispose();
+  }
+});

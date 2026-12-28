@@ -1,6 +1,7 @@
 import { type InputRenderable, StyledText, type TextChunk, bold, italic } from "@opentui/core";
 
 import { cells, clipCells, clipStart, fit, splitCells, wrapWords } from "../native/cells.ts";
+import { taskListMessages, workKey } from "../shared/agent-output.ts";
 import {
   NOTICE_MARK,
   PROVIDER_COLOR,
@@ -32,6 +33,7 @@ import type {
   UsageReport,
   UsageWindow,
 } from "../types.ts";
+import { arenaText } from "./arena.ts";
 import { type Row, widthOf } from "./bars.ts";
 import { bufferCells, chrome, keepCopy, softBreak } from "./copy.ts";
 import type { Columns, Layout } from "./layout.ts";
@@ -840,15 +842,17 @@ function entryRanges(
     return null;
   }
   let col = 0;
-  return shownEntries(timeline.items, transcriptView(state, id, width)).map(({ entry, chunks }) => {
-    const startCol = col + (chunks[0]?.text === NL ? 1 : 0);
-    col += chunkBufferCells(chunks);
-    return {
-      start: rowAt(lineStartCols, startCol),
-      end: rowAt(lineStartCols, col),
-      lead: entry.kind === "assistant" ? 1 : 0,
-    };
-  });
+  return shownEntries(visibleItems(state, timeline.items), transcriptView(state, id, width)).map(
+    ({ entry, chunks }) => {
+      const startCol = col + (chunks[0]?.text === NL ? 1 : 0);
+      col += chunkBufferCells(chunks);
+      return {
+        start: rowAt(lineStartCols, startCol),
+        end: rowAt(lineStartCols, col),
+        lead: entry.kind === "assistant" ? 1 : 0,
+      };
+    },
+  );
 }
 
 function mappedRow(from: RowRange, to: RowRange, row: number) {
@@ -963,26 +967,39 @@ function sessionIds(state: TuiState) {
   return ids;
 }
 
+function categoryKey(state: TuiState, id: string) {
+  const category = categoryOf(id);
+  return category === null ? null : categoryText(state, category);
+}
+
+function transcriptContent(state: TuiState, id: string) {
+  const timeline = state.timelines.get(id);
+  const session = selectedSession(state);
+  if (showTasks(state) && session) {
+    return [timeline?.items, timeline?.taskRevision, ...workKey(session, state.sessions)];
+  }
+  return [sessionIds(state), ...(timeline?.items ?? [])];
+}
+
 /** Everything the transcript is drawn from: equal keys draw the same transcript. */
 export function transcriptKey(state: TuiState, width: number): unknown[] {
   const id = state.selected ?? "";
   const timeline = state.timelines.get(id);
   const provider = selectedSession(state)?.provider;
-  const category = categoryOf(id);
   return [
-    category === null ? null : categoryText(state, category),
+    categoryKey(state, id),
     state.output,
+    state.output?.arena?.run,
     state.settings,
     state.providers,
     state.timelinePanel,
     width,
     id,
     provider,
-    sessionIds(state),
     new Date().toDateString(),
     state.expanded.has(id),
     timeline,
-    ...(timeline?.items ?? []),
+    ...transcriptContent(state, id),
   ];
 }
 
@@ -1011,6 +1028,9 @@ export function transcript(state: TuiState, width: number) {
   }
   if (state.settings !== null) {
     return settingsText(state.settings, width);
+  }
+  if (state.output?.arena) {
+    return arenaText(state.output.arena, width);
   }
   return state.output === null ? selectedTranscript(state, width) : outputText(state.output);
 }
@@ -1053,6 +1073,15 @@ function transcriptView(state: TuiState, id: string, width: number): TranscriptV
   };
 }
 
+function showTasks(state: TuiState) {
+  return state.agentOutput === "task-list" && !state.timelinePanel && state.search?.mode !== "find";
+}
+
+function visibleItems(state: TuiState, items: Item[]) {
+  const session = selectedSession(state);
+  return showTasks(state) && session ? taskListMessages(items, session) : items;
+}
+
 function sessionTranscript(state: TuiState, width: number) {
   const id = state.selected ?? "";
   const timeline = state.timelines.get(id);
@@ -1064,5 +1093,7 @@ function sessionTranscript(state: TuiState, width: number) {
   if (!timeline.loaded) {
     return new StyledText([TONE.subtle.fg("loading…")]);
   }
-  return new StyledText(trimEnd(itemsChunks(timeline.items, transcriptView(state, id, width))));
+  return new StyledText(
+    trimEnd(itemsChunks(visibleItems(state, timeline.items), transcriptView(state, id, width))),
+  );
 }

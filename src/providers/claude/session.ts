@@ -17,6 +17,7 @@ import { isIsolated, panHome, profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, raceTimeout, spawnLines, stopProc } from "../../core/proc.ts";
+import { isJson } from "../../shared/config.ts";
 import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
 import type {
@@ -675,7 +676,11 @@ export class ClaudeSession implements Handle {
     }
     if (message.subtype === "compact_boundary") {
       const { trigger, pre_tokens: preTokens } = message.compact_metadata;
-      return this.sink({ type: "item", item: compactNotice({ trigger, preTokens }) });
+      return this.sink({
+        type: "item",
+        item: compactNotice({ trigger, preTokens }),
+        compacted: true,
+      });
     }
     return undefined;
   }
@@ -788,11 +793,11 @@ export class ClaudeSession implements Handle {
       return;
     }
     for (const block of content) {
-      this.finishTool(block);
+      this.finishTool(block, content.length === 1 ? message.tool_use_result : undefined);
     }
   }
 
-  private finishTool(block: UserBlock) {
+  private finishTool(block: UserBlock, result: unknown) {
     if (block.type !== "tool_result") {
       return;
     }
@@ -803,7 +808,8 @@ export class ClaudeSession implements Handle {
     this.tools.delete(tool.id);
     const status: ToolStatus = block.is_error ? "failed" : "done";
     const output = sliceDetached(resultText(block.content), 4000);
-    this.sink({ type: "item", item: { ...tool, status, output } });
+    const exit = tool.name === "Bash" ? bashExit(result, block.is_error) : {};
+    this.sink({ type: "item", item: { ...tool, status, output, ...exit } });
   }
 
   private onLifecycle({ command_uuid: uuid, state }: CommandLifecycle) {
@@ -891,6 +897,38 @@ export class ClaudeSession implements Handle {
       this.sink({ type: "prompt_resolved", promptId });
     }
   }
+}
+
+function uncertainBashResult(key: string) {
+  return (
+    key.startsWith("background") ||
+    key === "timedOutAfterMs" ||
+    key === "hiddenRunFailure" ||
+    key === "returnCodeInterpretation"
+  );
+}
+
+function bashFailure(result: string) {
+  const code = /^Error: Exit code (?<code>[1-9]\d*)(?=\s|$)/u.exec(result)?.groups?.["code"];
+  const exitCode = Number(code);
+  return Number.isSafeInteger(exitCode) ? { exitCode } : {};
+}
+
+function completedBash(result: unknown) {
+  return (
+    isJson(result) &&
+    result["interrupted"] === false &&
+    typeof result["stdout"] === "string" &&
+    typeof result["stderr"] === "string" &&
+    !Object.keys(result).some(uncertainBashResult)
+  );
+}
+
+function bashExit(result: unknown, isError: boolean | undefined) {
+  if (isError === true && typeof result === "string") {
+    return bashFailure(result);
+  }
+  return isError === false && completedBash(result) ? { exitCode: 0 } : {};
 }
 
 function resultError(message: Extract<SDKMessage, { type: "result" }>) {

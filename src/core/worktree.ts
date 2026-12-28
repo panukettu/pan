@@ -25,6 +25,7 @@ export interface WorktreeSpec extends SetupHost {
   cwd: string;
   /** names the branch, e.g. the profile id */
   label: string;
+  pinned?: string;
   at: Date;
   /** branches still referenced by existing sessions (e.g. after clean release) */
   reserved?: ReadonlySet<string>;
@@ -351,13 +352,17 @@ export async function createWorktree(spec: WorktreeSpec): Promise<Checkout | nul
   const base = await baseName(repo.out);
   const branch = await freeBranch(
     repo.out,
-    `pan/${base}/${spec.label}/${stamp(spec.at)}`,
+    `pan/${spec.pinned ? "arena" : base}/${spec.label}/${stamp(spec.at)}`,
     spec.reserved,
   );
   const path = worktreePath(spec.home, repo.out, branch);
   const prefix = await gitOrThrow(spec.cwd, ["rev-parse", "--show-prefix"]);
   const cwd = nodePath.join(path, prefix);
-  return checkout({ repo: repo.out, path, cwd, branch, base, baseCommit: head.out }, spec, "new");
+  return checkout(
+    { repo: repo.out, path, cwd, branch, base, baseCommit: spec.pinned ?? head.out },
+    spec,
+    "new",
+  );
 }
 
 /** `<home>/worktrees/<repo folder>/<branch without pan/, slashes as dashes>` */
@@ -568,11 +573,12 @@ async function ownsFolder(tree: Worktree) {
 /** `removeWorktree`, unless the folder is in use, no longer the tree's, or has changes or untracked files (ignored ones go with it). */
 export async function removeCleanWorktree(tree: Worktree, isInUse: InUse, keepHead: KeepHead) {
   if (!existsSync(tree.path)) {
-    return;
+    return true;
   }
   if ((await isClean(tree.path)) && (await ownsFolder(tree)) && !isInUse(tree)) {
-    await removeWorktree(tree, keepHead);
+    return removeWorktree(tree, keepHead);
   }
+  return true;
 }
 
 async function restoreCommit(tree: Worktree) {

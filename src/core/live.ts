@@ -1,7 +1,10 @@
+import { withPlan } from "../shared/agent-output.ts";
+import { stripBridgeNoteItem, stripBridgePreview } from "../shared/bridge.ts";
 import { errorText } from "../shared/errors.ts";
 import { contextPercent } from "../shared/format.ts";
 import { clip } from "../shared/text.ts";
 import type {
+  AgentOutput,
   AnswerRequest,
   ContextUse,
   DriverEvent,
@@ -11,6 +14,7 @@ import type {
   NoticeItem,
   PanEvent,
   PendingPrompt,
+  PlanStep,
   PromptOutcome,
   SessionCommand,
   SessionModel,
@@ -20,6 +24,7 @@ import type {
 import type { AppBinding } from "./app-mcp.ts";
 import { FollowupQueue, unsentNotice } from "./followups.ts";
 import { lastReply as replyFromItems, latestMessage, liveStatus, notice } from "./items.ts";
+import type { ReplyStyle } from "./reply-style.ts";
 
 const TITLE_CHARS = 80;
 const COMPACT = "compact";
@@ -69,6 +74,8 @@ export class LiveSession {
   private compactedAt: number | null = null;
   private lowestSinceCompact: number | null = null;
   private prevCompaction: { at: number | null; lowest: number | null } | null = null;
+  private readonly style: ReplyStyle;
+  private manualCompact = false;
   private readonly compactAt: () => number | null;
   private readonly items: Item[] = [];
   private readonly index = new Map<string, number>();
@@ -80,6 +87,7 @@ export class LiveSession {
   private readonly emit: Emit;
   private ready = false;
   private running = false;
+  private receivedUser = false;
   private pendingStarts = 0;
   private turnsEnded = 0;
   private initial: boolean;
@@ -88,7 +96,14 @@ export class LiveSession {
   private turnError: string | null = null;
   private onUsage: ((event: Extract<DriverEvent, { type: "usage" }>) => void) | null = null;
 
-  constructor(info: SessionInfo, emit: Emit, compactAt: () => number | null, app?: AppBinding) {
+  constructor(
+    info: SessionInfo,
+    emit: Emit,
+    compactAt: () => number | null,
+    style: ReplyStyle,
+    app?: AppBinding,
+  ) {
+    this.style = style;
     this.compactAt = compactAt;
     this.app = app;
     this.info = info;
@@ -142,22 +157,22 @@ export class LiveSession {
     return this.initial;
   }
 
-  async start(input: Input) {
+  async start(input: Input, output?: AgentOutput) {
     if (this.interrupting) {
       throw new Error("interrupted before first turn");
     }
     this.initial = false;
-    await this.send(input);
+    await this.send(input, false, output);
   }
 
-  async send(input: Input, steer = false) {
+  async send(input: Input, steer = false, output?: AgentOutput) {
     this.app?.checkLive();
     const starting = !steer && !this.running;
     if (starting) {
       this.pendingStarts += 1;
     }
     try {
-      await this.dispatch(input, steer);
+      await this.dispatch(input, steer, output);
     } catch (error) {
       this.rejectSend(starting, error);
     } finally {
@@ -184,15 +199,40 @@ export class LiveSession {
     }
   }
 
-  private async dispatch(input: Input, steer: boolean) {
-    if (!this.handle) {
+  private async dispatch(input: Input, steer: boolean, output?: AgentOutput) {
+    const { handle } = this;
+    if (!handle) {
       throw new Error("session is not attached");
     }
-    if (steer && this.handle.steer) {
-      return this.handle.steer(input);
+    if (!output || this.info.ephemeral) {
+      return this.sendNow(handle, input, steer);
     }
-    const { handle } = this;
+    const prepare = () => this.style.prepare(this.info.id, input, output);
+    const enqueue = handle.enqueue?.bind(handle);
+    if (enqueue) {
+      return this.startTurn(async () => enqueue(input, prepare));
+    }
+    return this.style.dispatch(prepare, async (message) => this.sendNow(handle, message, steer));
+  }
+
+  private async sendNow(handle: Handle, input: Input, steer: boolean) {
+    if (steer && handle.steer) {
+      return handle.steer(input);
+    }
     return this.startTurn(async () => handle.send(input));
+  }
+
+  async runCommand(name: string, args: string) {
+    if (name !== COMPACT) {
+      return this.handle?.runCommand(name, args);
+    }
+    this.manualCompact = true;
+    try {
+      await this.handle?.runCommand(name, args);
+    } catch (error) {
+      this.manualCompact = false;
+      throw error;
+    }
   }
 
   private async startTurn(request: () => Promise<void>) {
@@ -311,7 +351,14 @@ export class LiveSession {
 
   apply(event: DriverEvent) {
     switch (event.type) {
+      case "plan": {
+        this.onPlan(event.steps);
+        break;
+      }
       case "item": {
+        if (event.compacted && !this.info.ephemeral) {
+          this.style.compacted(this.info.id);
+        }
         this.onItem(event.item);
         break;
       }
@@ -329,7 +376,27 @@ export class LiveSession {
     }
   }
 
-  private onItem(item: Item) {
+  private onPlan(steps: PlanStep[]) {
+    const user = withPlan(this.items, steps);
+    if (user) {
+      this.upsert(user);
+      this.publish({ type: "plan", sessionId: this.info.id, itemId: user.id, steps: user.plan });
+    }
+  }
+
+  private message(raw: Item): Item {
+    const item = stripBridgeNoteItem(raw);
+    if (item.kind !== "user" || this.info.provider === "agy" || this.index.has(item.id)) {
+      return item;
+    }
+    this.style.accepted();
+    const steer = this.receivedUser;
+    this.receivedUser = true;
+    return steer ? { ...item, steer } : item;
+  }
+
+  private onItem(raw: Item) {
+    const item = this.message(raw);
     this.upsert(item);
     this.publish({ type: "item", sessionId: this.info.id, item });
     this.syncStatus();
@@ -386,10 +453,15 @@ export class LiveSession {
     queueMicrotask(() => this.followups.drain());
   }
 
-  private finishTurn(error: string | null) {
+  private finishTurn(error: string | null, compactError?: string | null) {
+    this.receivedUser = false;
     this.turnsEnded += 1;
     this.dropPrompts();
     const reason = this.interrupting ? "interrupted" : error;
+    if ((this.manualCompact || this.compacting) && !reason && !compactError) {
+      this.style.compacted(this.info.id);
+    }
+    this.manualCompact = false;
     this.interrupting &&= this.pendingStarts > 0;
     if (reason) {
       this.followups.pause(reason);
@@ -424,7 +496,7 @@ export class LiveSession {
 
   /** The turn before it keeps its result: a failure is only noted, and doesn't hold up queued messages. */
   private endCompaction(error: string | null) {
-    const interrupted = this.finishTurn(null);
+    const interrupted = this.finishTurn(null, error);
     if (interrupted && this.prevCompaction) {
       this.compactedAt = this.prevCompaction.at;
       this.lowestSinceCompact = this.prevCompaction.lowest;
@@ -450,7 +522,7 @@ export class LiveSession {
   private onMeta({ title, model, effort, context, permissions }: MetaEvent) {
     this.info = {
       ...this.info,
-      ...(title ? { title } : {}),
+      ...(title ? { title: stripBridgePreview(title) } : {}),
       ...(model ? { model } : {}),
       ...(effort === undefined ? {} : { effort }),
       context: context ?? this.contextAfter(model),

@@ -1,3 +1,4 @@
+import { stripBridgeNoteItem } from "../shared/bridge.ts";
 import { MIN_QUERY, SESSION_HITS, excerptOf, searchPattern } from "../shared/transcript-search.ts";
 import { optionalInt } from "../shared/wire.ts";
 import type {
@@ -17,7 +18,8 @@ const MAX_LIMIT = 200;
 /** The user and agent messages of one session's items that match, oldest first. */
 export function itemMatches(nativeId: string, items: Item[], pattern: RegExp): NativeMatch[] {
   const found: NativeMatch[] = [];
-  for (const item of items) {
+  for (const raw of items) {
+    const item = stripBridgeNoteItem(raw);
     if (found.length === SESSION_HITS) {
       break;
     }

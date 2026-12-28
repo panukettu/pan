@@ -27,6 +27,7 @@ import {
 } from "@opentui/core";
 
 import { cells, clipCells, splitCells } from "../native/cells.ts";
+import { hasAgentReply, isHumanMessageOrError } from "../shared/agent-output.ts";
 import { jsonText } from "../shared/config.ts";
 import {
   attachmentRanges,
@@ -45,6 +46,7 @@ import { wire } from "../shared/wire.ts";
 import type {
   HostInfo,
   HostSettings,
+  Item,
   LocalSettings,
   McpOAuthRequest,
   McpRelayConfig,
@@ -59,6 +61,7 @@ import type {
   Settings,
   TerminalCommand,
 } from "../types.ts";
+import { watchArena } from "./arena.ts";
 import { attachPaths, clipboardImage, droppedFiles, shellQuoted } from "./attach.ts";
 import {
   composerPlaceholder,
@@ -166,6 +169,7 @@ import {
 import { completeSlash } from "./slash.ts";
 import {
   applyEvent,
+  applyExperimental,
   applySnapshot,
   blockedNotice,
   composerCwd,
@@ -227,6 +231,8 @@ import {
   storeOf,
   toggleCategoryMarks,
 } from "./state.ts";
+import { SwarmPanel } from "./swarm.ts";
+import { TaskList } from "./task-list.ts";
 import { TONE, type Tone } from "./theme.ts";
 import { TimelinePanel } from "./timeline.ts";
 import { type Picked, TranscriptSearch } from "./transcript-search.ts";
@@ -268,6 +274,30 @@ export interface Terminal {
   clipboardImage: () => Promise<string | null>;
 }
 
+function newMessage(item: Item, agentOutput: TuiState["agentOutput"]) {
+  if (item.kind === "user" && item.plan) {
+    return false;
+  }
+  return agentOutput !== "task-list" || isHumanMessageOrError(item);
+}
+
+function isTranscriptOutput(
+  event: PanEvent,
+  state: TuiState,
+): event is Extract<PanEvent, { type: "item" | "delta" | "turn" }> {
+  if (event.type === "item") {
+    return newMessage(event.item, state.agentOutput);
+  }
+  if (state.agentOutput !== "task-list") {
+    return event.type === "delta";
+  }
+  return (
+    event.type === "turn" &&
+    event.phase === "ended" &&
+    hasAgentReply(state.timelines.get(event.sessionId)?.items ?? [])
+  );
+}
+
 interface Widgets {
   root: BoxRenderable;
   top: BoxRenderable;
@@ -278,6 +308,7 @@ interface Widgets {
   listFoot: TextRenderable;
   usageBox: BoxRenderable;
   usage: TextRenderable;
+  taskList: TaskList;
   settingsHead: TextRenderable;
   body: BoxRenderable;
   scroll: ScrollBoxRenderable;
@@ -684,7 +715,12 @@ function linePanes(ctx: RenderContext) {
   };
 }
 
-function layout(renderer: CliRenderer, spec: FrameSpec | null, pan: PanLocation): Widgets {
+function layout(
+  renderer: CliRenderer,
+  spec: FrameSpec | null,
+  pan: PanLocation,
+  taskList: TaskList,
+): Widgets {
   const ctx = contextOf(renderer);
   const root = new BoxRenderable(ctx, {
     id: "root",
@@ -698,12 +734,19 @@ function layout(renderer: CliRenderer, spec: FrameSpec | null, pan: PanLocation)
   const log = transcriptPane(ctx);
   const lines = linePanes(ctx);
   const search = searchPane(ctx);
-  for (const child of [top.top, log.settingsHead, log.body, lines.prompt, search.bar]) {
+  for (const child of [
+    top.top,
+    log.settingsHead,
+    taskList.pane,
+    log.body,
+    lines.prompt,
+    search.bar,
+  ]) {
     root.add(child);
   }
   const input = composerArea(ctx, root, lines.status, spec, pan);
   renderer.root.add(root);
-  return { root, ...top, ...log, ...lines, search, ...composerWidgets(input), pan };
+  return { root, taskList, ...top, ...log, ...lines, search, ...composerWidgets(input), pan };
 }
 
 /** The composer's row at the root's foot, the status line under it; a framed style's sits under its frame. */
@@ -797,6 +840,7 @@ export class TuiApp {
   /** counts animation frames while a session runs a turn */
   private tick: ReturnType<typeof setInterval> | null = null;
   private readonly listeners = new Set<TuiListener>();
+  private swarm: SwarmPanel | null = null;
   private mascot: ReturnType<typeof mountMascot> | null = null;
   private closed: (() => void) | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -855,10 +899,15 @@ export class TuiApp {
     this.host = init;
     this.state = initialState(init);
     this.status = programStatus(this.state, "idle");
-    const { composerStyle, panLocation, listRefreshMs, assistantBorder } = init;
-    this.local = { composerStyle, panLocation, listRefreshMs, assistantBorder };
+    const { composerStyle, panLocation, listRefreshMs, assistantBorder, agentOutput } = init;
+    this.local = { composerStyle, panLocation, listRefreshMs, assistantBorder, agentOutput };
     this.tags = attachmentStyles(contextOf(renderer));
-    this.w = layout(renderer, frameOf(composerStyle), panLocation);
+    this.w = layout(
+      renderer,
+      frameOf(composerStyle),
+      panLocation,
+      new TaskList(contextOf(renderer), (id) => this.guard(this.reveal(id))),
+    );
     this.wirePanes();
     this.wireComposer();
   }
@@ -1068,6 +1117,7 @@ export class TuiApp {
 
   private onEvent(event: PanEvent) {
     this.noteOutput(event);
+    this.swarm?.observe(event);
     if (this.wantsBell(event)) {
       this.guard(this.ring());
     }
@@ -1288,6 +1338,7 @@ export class TuiApp {
       this.guard(this.loadProviders());
     }
     this.state.filesEnabled = host.capabilities.includes("files");
+    applyExperimental(this.state, host.experimental);
     this.state.followupsEnabled = host.capabilities.includes("followups");
     if (host.capabilities.includes("bootstrap") && !this.reviewing) {
       this.guard(this.watchReviews());
@@ -1877,6 +1928,9 @@ export class TuiApp {
   }
 
   private overlayAction(key: KeyEvent, pressed: string, id?: Command): Action | null {
+    if (this.swarm) {
+      return async () => this.swarmKey(key, pressed);
+    }
     const { files, search, timelinePanel, settings, orchestratePick } = this.state;
     if (files) {
       return async () => this.onFilesKey(key, files, pressed, id);
@@ -1913,6 +1967,18 @@ export class TuiApp {
       return this.groupActions[id] ?? this.actions[id];
     }
     return this.actions[id];
+  }
+
+  private async swarmKey(key: KeyEvent, pressed: string) {
+    key.preventDefault();
+    const picked = this.swarm?.key(pressed);
+    if (picked !== null) {
+      this.swarm = null;
+      if (picked) {
+        await this.reveal(picked);
+      }
+    }
+    this.scheduleRedraw();
   }
 
   private async timelineKey(key: KeyEvent, pressed: string, id?: Command) {
@@ -3125,6 +3191,7 @@ export class TuiApp {
   private async launchOrchestrate() {
     const { text, images } = prepareSend(this.state.draft);
     return this.client.orchestrate({
+      agentOutput: this.state.agentOutput,
       cwd: this.state.cwd,
       text,
       profile: launchProfile(this.state),
@@ -3191,6 +3258,14 @@ export class TuiApp {
       expandAncestors(this.state, result.select);
       await this.select(result.select);
     }
+    await this.persistResult(result);
+  }
+
+  private async persistResult(result: CommandResult) {
+    if (result.agentOutput !== undefined) {
+      this.setAgentOutput(result.agentOutput);
+      await this.host.saveConfig({ agentOutput: result.agentOutput });
+    }
     if (result.defaultFilter !== undefined) {
       await this.host.saveConfig({ filter: result.defaultFilter });
     }
@@ -3200,10 +3275,37 @@ export class TuiApp {
     }
   }
 
+  private showOutput(output: Output) {
+    if (output.arena && !this.state.experimental.arena) {
+      return;
+    }
+    this.setFocus(this.state.focus);
+    this.state.output = output;
+    const { arena } = output;
+    if (arena) {
+      this.guard(
+        watchArena(
+          this.client,
+          arena,
+          () => !this.quitting && this.state.output?.arena === arena,
+          () => this.scheduleRedraw(),
+        ),
+      );
+    }
+  }
+
   private showPanel(result: CommandResult) {
     if (result.output !== undefined) {
-      this.setFocus(this.state.focus);
-      this.state.output = result.output;
+      this.showOutput(result.output);
+    }
+
+    this.showTools(result);
+  }
+
+  private showTools(result: CommandResult) {
+    if (result.swarm) {
+      this.setFocus("list");
+      this.swarm = new SwarmPanel(result.swarm);
     }
     if (result.files) {
       this.showFiles();
@@ -3587,9 +3689,20 @@ export class TuiApp {
     this.state.panchestrator = panchestratorWith(this.state.panchestrator, values);
   }
 
+  private setAgentOutput(agentOutput: TuiState["agentOutput"]) {
+    const wasList = this.state.agentOutput === "task-list";
+    this.state.agentOutput = agentOutput;
+    this.local = { ...this.local, agentOutput };
+    if (wasList !== (agentOutput === "task-list")) {
+      this.toBottom();
+    }
+  }
+
   private useLocalSettings(patch: Partial<Settings>, values: Settings) {
     if (patch.listRefreshMs !== undefined) {
       this.pollList(patch.listRefreshMs);
+    } else if (patch.agentOutput !== undefined) {
+      this.setAgentOutput(patch.agentOutput);
     } else if (patch.assistantBorder !== undefined) {
       this.state.assistantBorder = patch.assistantBorder;
       this.local = { ...this.local, assistantBorder: patch.assistantBorder };
@@ -3641,6 +3754,7 @@ export class TuiApp {
   }
 
   private setFocus(focus: Focus) {
+    this.swarm = null;
     this.cancelRename();
     this.closeSearch();
     this.state.timelinePanel = null;
@@ -3703,6 +3817,9 @@ export class TuiApp {
     this.state.latencyMs = this.client.latencyMs();
     this.drawComposer(foot, lines, side);
     this.drawChrome(layout, foot);
+    if (this.swarm) {
+      this.w.status.content = this.swarm.hints(layout.width);
+    }
     this.syncTick();
     this.emit({
       type: "draw",
@@ -3858,12 +3975,17 @@ export class TuiApp {
     this.w.body.visible = rows > 0;
     this.drawFiles(files, filesGeo?.width ?? 0, rows);
     if (filesGeo?.place === "full") {
-      this.w.scroll.visible = false;
-      this.w.timeline.visible = false;
-      this.w.settingsHead.visible = false;
-      return;
+      return this.hideTranscript();
     }
     this.drawTranscript(Math.max(1, width - beside - LOG_CHROME), rows);
+  }
+
+  private hideTranscript() {
+    this.drawn = [];
+    this.w.taskList.pane.visible = false;
+    this.w.scroll.visible = false;
+    this.w.timeline.visible = false;
+    this.w.settingsHead.visible = false;
   }
 
   private drawFiles(files: FilesPanel | null, width: number, rows: number) {
@@ -3897,11 +4019,24 @@ export class TuiApp {
   }
 
   private drawTranscript(width: number, rows: number) {
+    if (!this.state.experimental.swarmMap) {
+      this.swarm = null;
+    }
+    if (this.swarm) {
+      this.hideTranscript();
+      this.w.timeline.visible = rows > 0;
+      this.w.timeline.content = this.swarm.draw(this.state, width, rows);
+      return;
+    }
+    this.drawHistory(width, rows);
+  }
+
+  private drawHistory(width: number, rows: number) {
     const { timelinePanel } = this.state;
     this.w.scroll.visible = rows > 0 && !timelinePanel;
     this.w.timeline.visible = rows > 0 && timelinePanel !== null;
     const key = transcriptKey(this.state, width);
-    key.push(this.inspectingTranscript() ? rows : 0);
+    key.push(this.inspectingTranscript() || this.state.agentOutput === "task-list" ? rows : 0);
     if (sameKey(key, this.drawn)) {
       return;
     }
@@ -3909,8 +4044,24 @@ export class TuiApp {
     this.showTranscript(width, rows);
   }
 
+  private showTaskList() {
+    const { agentOutput, timelinePanel, search } = this.state;
+    return (
+      agentOutput === "task-list" &&
+      !timelinePanel &&
+      search?.mode !== "find" &&
+      this.transcriptVisible()
+    );
+  }
+
   private showTranscript(width: number, rows: number) {
     const { timelinePanel, settings } = this.state;
+    const { taskList } = this.w;
+    if (this.showTaskList()) {
+      taskList.draw(this.state, width, rows);
+    } else {
+      taskList.pane.visible = false;
+    }
     this.w.settingsHead.visible = settings !== null && rows > 1;
     if (settings) {
       this.w.settingsHead.content = settingsTabs(settings.tab, this.renderer.width);
@@ -4108,12 +4259,18 @@ export class TuiApp {
   }
 
   /** Frames tick while a turn or a `!command` runs: the spinners turn and the info line's elapsed time counts. */
-  private syncTick() {
-    const live =
+  private animating() {
+    return (
       !this.suspended &&
-      (this.state.turns.size > 0 ||
+      (this.swarm?.active ||
+        this.state.turns.size > 0 ||
         this.state.sessions.some(isRunning) ||
-        this.state.shell?.running === true);
+        this.state.shell?.running === true)
+    );
+  }
+
+  private syncTick() {
+    const live = this.animating();
     if (live && !this.tick) {
       this.tick = setInterval(() => this.onTick(), SPIN_MS);
     }
@@ -4175,8 +4332,7 @@ export class TuiApp {
 
   /** Find can hold the old bottom in place. Check for new rows after the next layout. */
   private noteOutput(event: PanEvent) {
-    const output = event.type === "item" || event.type === "delta";
-    if (!output || event.sessionId !== this.state.selected) {
+    if (!isTranscriptOutput(event, this.state) || event.sessionId !== this.state.selected) {
       return;
     }
     if (this.inspectingTranscript()) {

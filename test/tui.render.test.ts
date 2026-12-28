@@ -5,7 +5,13 @@ import nodePath from "node:path";
 import { getLinkId, RGBA, TextAttributes, type CapturedFrame } from "@opentui/core";
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
+import { notice, textItem } from "../src/core/items.ts";
+import { deliveryMessage } from "../src/core/prompts.ts";
 import { cells } from "../src/native/cells.ts";
+import { saveConfig } from "../src/native/preferences.ts";
+import { claudeTool } from "../src/providers/claude/transcript.ts";
+import { threadItems } from "../src/providers/codex/items.ts";
+import type { Thread } from "../src/providers/codex/protocol/v2/Thread.ts";
 import { PROVIDER_COLOR } from "../src/shared/format.ts";
 import { COMPOSER_STYLES } from "../src/shared/modes.ts";
 import { TuiApp } from "../src/tui/app.ts";
@@ -33,6 +39,7 @@ import type {
   ToolAction,
   ToolItem,
 } from "../src/types.ts";
+import { commandResult } from "./reactions.ts";
 import { fakePan, gate, tempHome, type Seed } from "./tui-harness.ts";
 
 const WIDE = "日本語のレビュー 🚀 wide title";
@@ -284,6 +291,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       panLocation,
       sessionBackgrounds: { ...pan.config.sessionBackgrounds, ...options.sessionBackgrounds },
       assistantBorder: pan.config.assistantBorder,
+      agentOutput: pan.config.agentOutput,
       panchestrator: pan.config.panchestrator,
       saveConfig,
       store: options.store ?? { categorized: false, categories: {}, categoryColors: {} },
@@ -4040,6 +4048,45 @@ test("composer mascot shows confusion on a permission request", async () => {
   await r.until((f) => f.includes("(allow)"), "permission answered");
 });
 
+test("composer mascot reacts to live exits, returns to idle and unlocks a streak", async () => {
+  const spy = new Spy();
+  const r = await rig(100, { wrap: spy.wrap, items: [commandResult("bun test", 0)] });
+  const { id: sessionId } = await seededSession(r);
+  const completed = commandResult("bun test", 0);
+  spy.emit({ type: "item", sessionId, item: completed });
+  expect(await r.frame()).not.toContain("✦✓");
+  await r.pan.settings({ "experimental.mascotReactions": true });
+  spy.emit({ type: "item", sessionId, item: completed, replayed: true });
+  for (const command of [
+    "echo bun test",
+    "bun test || true",
+    "cd /work && bun test test/x.test.ts 2>&1 | tail -20",
+    "cd /work && bun test && echo ok",
+    "cd $(pwd) && bun test",
+    "git merge --abort",
+    "bun test\nfalse",
+  ]) {
+    spy.emit({ type: "item", sessionId, item: commandResult(command, 0) });
+  }
+  spy.emit({ type: "item", sessionId, item: commandResult("bun test", null) });
+  expect(await r.frame()).not.toContain("✦✓");
+  spy.emit({ type: "item", sessionId, item: commandResult("cargo build 2>&1", 1) });
+  await r.until((f) => f.includes("›‹"), "wince");
+  await r.until((f) => !f.includes("›‹") && mascotHasColor(r, HAPPY), "happy again");
+  for (let i = 0; i < 5; i++) {
+    spy.emit({
+      type: "item",
+      sessionId,
+      item: commandResult("/bin/zsh -lc 'cd /work && bun test test/a.ts 2>&1'", 0),
+    });
+  }
+  const cheering = await r.until((f) => f.includes("✦✓"), "green tests");
+  expect(composerStart(cheering)).toBe(MASCOT_SLOT);
+  await r.until((f) => f.includes("✧·"), "idle streak");
+  await r.pan.settings({ "experimental.mascotReactions": false });
+  await r.until((f) => !f.includes("✧·") && mascotHasColor(r, HAPPY), "back to normal");
+}, 8000);
+
 test("composer mascot flashes angry after three failed tools then resumes cooking", async () => {
   const spy = new Spy();
   const r = await rig(100, { wrap: spy.wrap });
@@ -4053,6 +4100,109 @@ test("composer mascot flashes angry after three failed tools then resumes cookin
   await r.until(() => mascotHasColor(r, COOKING), "flash ended", 4000);
 });
 
+test("/swarm draws a live tree, follows the worker in a narrow terminal and opens it", async () => {
+  const r = await rig(100, { height: 32 });
+  const parent = await seededSession(r);
+  const keys = r.t.mockInput;
+  await r.pan.settings({ "experimental.swarmMap": true });
+  keys.pressKey("/");
+  await keys.typeText("swarm");
+  keys.pressEnter();
+  await r.until((f) => f.includes("Swarm map") && f.includes("idle"), "the root alone");
+  const { sessions } = await r.pan.start({
+    parentId: parent.id,
+    cwd: r.home,
+    agents: [{ profile: "claude" }],
+    text: "SLOW lint",
+  });
+  const id = sessions[0]!.id;
+  await r.pan.rename({ id, name: "lint worker" });
+  await r.until(
+    (f) => f.includes("spawn") && /claude +running +lint worker/u.test(f),
+    "worker starting",
+  );
+  await r.until((f) => /claude +idle +lint worker/u.test(f), "worker finished");
+  await r.pan.send({ ids: [id], callerId: parent.id, text: "FAST final" });
+  await r.until((f) => f.includes("send") && f.includes("Swarm map"), "message hop");
+  r.t.resize(38, 18);
+  keys.pressArrow("down");
+  await r.until((f) => /›.*claude +idle +lint worker/u.test(f), "selected worker");
+  keys.pressEnter();
+  await r.until((f) => !f.includes("Swarm map") && f.includes("FAST final"), "selected transcript");
+});
+
+test("/swarm keeps every selection visible and restores the task list on close", async () => {
+  const task = claudeTool("task", "TaskCreate", { subject: "Audit parser" });
+  const r = await rig(100, { height: 24, items: [task] });
+  const parent = await seededSession(r);
+  const keys = r.t.mockInput;
+  await r.pan.settings({ "experimental.swarmMap": true });
+  for (let i = 1; i <= 9; i++) {
+    const { sessions } = await r.pan.start({
+      parentId: parent.id,
+      cwd: r.home,
+      agents: [{ profile: "claude" }],
+      text: "FAST inspect",
+    });
+    await r.pan.rename({ id: sessions[0]!.id, name: `Worker ${i}` });
+  }
+  keys.pressKey("/");
+  await keys.typeText("agent-output task-list");
+  keys.pressEnter();
+  await r.until((f) => /pending +Audit parser/u.test(f), "the task list");
+  keys.pressKey("/");
+  await keys.typeText("swarm");
+  keys.pressEnter();
+  const map = await r.until((f) => f.includes("Swarm map"), "the map");
+  expect(map).not.toContain("Audit parser");
+  const seen = new Set<string>();
+  for (let i = 0; i < 9; i++) {
+    keys.pressArrow("down");
+    const frame = await r.frame();
+    const worker = /›.*claude +idle +(Worker \d)/u.exec(frame)?.[1];
+    expect(worker).toBeDefined();
+    seen.add(worker!);
+  }
+  expect(seen.size).toBe(9);
+  keys.pressEscape();
+  await r.until(
+    (f) => !f.includes("Swarm map") && /pending +Audit parser/u.test(f),
+    "task list restored",
+  );
+});
+
+test("/settings Experimental saves a toggle and applies it to the running host", async () => {
+  const saved = gate();
+  const r = await rig(120, {
+    saveConfig: async (patch) => {
+      await saveConfig(r.home, patch);
+      saved.open();
+    },
+  });
+  const keys = r.t.mockInput;
+  keys.pressKey("/");
+  await keys.typeText("settings");
+  keys.pressEnter();
+  const general = await r.until((f) => f.includes("› composerStyle"), "general settings");
+  expect(general).toContain("Experimental");
+  keys.pressTab();
+  keys.pressTab();
+  keys.pressTab();
+  const panel = await r.until((f) => f.includes("[Experimental]"), "experimental settings");
+  expect(panel).toMatch(/› Blind Agent Arena +‹ off ›/u);
+  expect(panel).toMatch(/Mascot reactions +off/u);
+  expect(panel).toMatch(/Swarm map +off/u);
+  keys.pressArrow("right");
+  await r.until((f) => f.includes("‹ on ›"), "arena enabled");
+  await saved.opened;
+  expect(await Bun.file(nodePath.join(r.home, "config.json")).json()).toMatchObject({
+    experimental: { arena: true },
+  });
+  expect((await r.pan.settings())["experimental.arena"]).toBe(true);
+  await r.pan.settings({ "experimental.mascotReactions": true });
+  await r.until((f) => /Mascot reactions +on/u.test(f), "change from another client");
+});
+
 test("/settings changes the composer's style live, the host's worktree mode, and saves each change", async () => {
   const r = await rig(120, { height: 34 });
   r.t.mockInput.pressKey("/");
@@ -4061,7 +4211,7 @@ test("/settings changes the composer's style live, the host's worktree mode, and
   await r.until((f) => f.includes("› composerStyle") && f.includes("worktreeCleanup"), "the panel");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ docked ›") && f.includes("├"), "the docked composer");
-  for (let i = 0; i < 4; i++) r.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 5; i++) r.t.mockInput.pressArrow("down");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ worktree ›"), "worktree picked");
   expect(r.pan.config.worktree).toBe("worktree");
@@ -4118,13 +4268,13 @@ test("/settings assistantBorder takes the bar off replies and saves the choice",
 });
 
 test("/settings rows for the host's defaults take effect in the running host and the TUI", async () => {
-  const r = await rig(120, { height: 38 });
+  const r = await rig(120, { height: 40 });
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
   await pickSetting(r, 2, "0");
-  await pickSetting(r, 4, "auto");
+  await pickSetting(r, 5, "auto");
   await pickSetting(r, 1, "agy");
   await pickSetting(r, 1, "24000");
   await pickSetting(r, 1, "48000");
@@ -4172,7 +4322,7 @@ test("/settings max agents steps by one in both directions and stops at one", as
   await input.typeText("settings");
   input.pressEnter();
   await r.until((f) => f.includes("panchestrator.maxAgents"), "the panel");
-  await pickSetting(r, 18, "5");
+  await pickSetting(r, 19, "5");
   await pickSetting(r, 0, "6");
   for (const count of [5, 4, 3, 2, 1]) {
     input.pressArrow("left");
@@ -4192,7 +4342,7 @@ test("/settings in a small terminal: tabs stay above the selected row while scro
   expect(top).toMatch(/Settings +\[General\] +MCP +Providers/u);
   expect(statusRow(top)).toContain("tab switch");
   expect(top).not.toContain("enter write");
-  for (let i = 0; i < 19; i++) r.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 20; i++) r.t.mockInput.pressArrow("down");
   const last = await r.until(
     (f) => /› panchestrator\.worktree +‹ worktree ›/u.test(f),
     "the last row",
@@ -4201,7 +4351,7 @@ test("/settings in a small terminal: tabs stay above the selected row while scro
   expect(last.indexOf("[General]")).toBeLessThan(last.indexOf("› panchestrator.worktree"));
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ none ›"), "the last row changed in view");
-  for (let i = 0; i < 19; i++) r.t.mockInput.pressArrow("up");
+  for (let i = 0; i < 20; i++) r.t.mockInput.pressArrow("up");
   const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
   expect(first).toContain("[General]");
   const patchCount = r.patches.length;
@@ -4269,7 +4419,7 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.effort"), "the panel");
-  await step(15, "right", "fake-opus");
+  await step(16, "right", "fake-opus");
   await step(1, "right", "low");
   r.t.mockInput.pressArrow("up");
   const haiku = await step(0, "right", "fake-haiku");
@@ -4390,6 +4540,7 @@ test("/settings mcp cycles through unsupported Providers and still edits servers
   expect(unsupported).not.toContain("←→ scroll");
   r.t.mockInput.pressKey("r");
   r.t.mockInput.pressKey("u");
+  r.t.mockInput.pressTab();
   r.t.mockInput.pressTab();
   await r.until((f) => f.includes("composerStyle"), "switched to general tab");
   expect(requests).toEqual([]);
@@ -5298,4 +5449,358 @@ describe("worktree setup", () => {
     await r.until((f) => !f.includes("worktree setup"), "cancelled short review");
     expect(reviews.answers).toEqual([watch, { action: "cancel", id: "short" }]);
   });
+});
+
+function savedTodos(): Item[] {
+  const todos = Array.from({ length: 14 }, (_, i) => ({
+    content: `check module ${i}`,
+    status: "completed",
+  }));
+  return [
+    { kind: "user", id: "first", text: "first request", at: 1 },
+    { ...assistant("earlier reply"), id: "reply1" },
+    { kind: "user", id: "next", text: "review these", at: 2 },
+    { ...assistant("intermediate message"), id: "mid" },
+    { kind: "reasoning", id: "thought", text: "hidden thought", at: 3 },
+    { ...claudeTool("plan", "TodoWrite", { todos }), status: "done" },
+    { kind: "notice", level: "error", text: "retry required", id: "oops", at: 4 },
+    assistant("review finished"),
+  ];
+}
+
+test("task-list output shows saved todos, both replies and errors, and restores hidden work", async () => {
+  const r = await rig(92, { height: 46, items: savedTodos() });
+  const input = r.t.mockInput;
+  await r.until((f) => f.includes("hidden thought"), "full transcript");
+  input.pressKey("/");
+  await input.typeText("settings");
+  input.pressEnter();
+  await r.until((f) => f.includes("agent output mode"), "agent output setting");
+  await pickSetting(r, 4, "compact");
+  await pickSetting(r, 0, "task-list");
+  input.pressEscape();
+  const shown = await r.until((f) => f.includes("check module 0"), "the saved plan");
+  expect(shown).toMatch(/done +check module 0/u);
+  for (const text of [
+    "first request",
+    "earlier reply",
+    "review these",
+    "retry required",
+    "review finished",
+  ])
+    expect(shown).toContain(text);
+  for (const text of ["intermediate message", "hidden thought", "TodoWrite", "check module 13"])
+    expect(shown).not.toContain(text);
+  const { x, y } = position(shown, "check module 0");
+  for (let i = 0; i < 8; i += 1) await r.t.mockMouse.scroll(x, y, "down");
+  await r.until((f) => f.includes("check module 13") && f.includes("review finished"), "last row");
+  input.pressKey("/");
+  await input.typeText("agent-output default");
+  input.pressEnter();
+  await r.until(
+    (f) => f.includes("intermediate message") && f.includes("hidden thought"),
+    "work restored",
+  );
+  expect(r.patches).toEqual([
+    { agentOutput: "compact" },
+    { agentOutput: "task-list" },
+    { agentOutput: "default" },
+  ]);
+});
+
+async function startWaitingWorker(r: Rig, sessionId: string) {
+  const {
+    sessions: [worker],
+  } = await r.pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: r.home,
+    text: "PERMIT review",
+    parentId: sessionId,
+  });
+  await r.pan.rename({ id: worker!.id, name: "Parser worker" });
+}
+
+test("task-list output updates tasks in place and opens the live worker from its row", async () => {
+  const spy = new Spy();
+  const create = claudeTool("a", "TaskCreate", { subject: "Audit parser" });
+  const second = claudeTool("next", "TaskCreate", { subject: "Report issues" });
+  const r = await rig(100, { wrap: spy.wrap, items: [create, second] });
+  const parent = await seededSession(r);
+  const sessionId = parent.id;
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("agent-output task-list");
+  r.t.mockInput.pressEnter();
+  const first = await r.until((f) => /pending +Audit parser/u.test(f), "created task");
+  spy.emit({
+    type: "item",
+    sessionId,
+    item: { ...create, status: "done", output: "Task #7 created successfully: Audit parser" },
+  });
+  spy.emit({
+    type: "session",
+    session: { ...parent, state: "running", status: "Reading parser.ts" },
+  });
+  spy.emit({
+    type: "item",
+    sessionId,
+    item: {
+      ...claudeTool("b", "TaskUpdate", { taskId: "7", status: "in_progress" }),
+      status: "done",
+    },
+  });
+  spy.emit({ type: "item", sessionId, item: assistant("live commentary") });
+  const run = await r.until(
+    (f) => /running +Audit parser.*Reading parser.ts/u.test(f),
+    "running task",
+  );
+  expect(rowOf(run, "Audit parser")).toBe(rowOf(first, "Audit parser"));
+  expect(run).not.toContain("live commentary");
+  await startWaitingWorker(r, sessionId);
+  const frame = await r.until((f) => /Parser worker.*waiting: Bash/u.test(f), "waiting worker");
+  const pos = position(frame, "Parser worker");
+  await r.t.mockMouse.click(pos.x + 2, pos.y);
+  await r.until((f) => f.includes("⚠ run Bash"), "worker permission");
+  r.t.mockInput.pressKey("y", { ctrl: true });
+  await r.until((f) => f.includes("claude heard: PERMIT review (allow)"), "worker reply");
+});
+
+test("task-list output shows a saved Codex checklist in a small terminal", async () => {
+  const thread: Thread = await Bun.file(
+    nodePath.join(import.meta.dir, "fixtures/codex-thread.json"),
+  ).json();
+  thread.turns[0]!.items.push({
+    type: "plan",
+    id: "proposal",
+    text: "# Milestone\n- [x] Inspect code\n- [ ] Verify change",
+  });
+  const r = await rig(50, { height: 22, items: threadItems(thread) });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("agent-output task-list");
+  r.t.mockInput.pressEnter();
+  const shown = await r.until((f) => f.includes("Inspect code"), "the saved checklist");
+  expect(shown).toMatch(/done +Inspect code/u);
+  expect(shown).toMatch(/pending +Verify change/u);
+});
+
+test("task-list output leaves the transcript scroll position alone through plan updates", async () => {
+  const spy = new Spy();
+  const user = { kind: "user", text: "new request", id: "u2", at: 3 } as const;
+  const r = await rig(92, {
+    wrap: spy.wrap,
+    items: [
+      { kind: "user", id: "u1", text: "old request", at: 1 },
+      assistant("a lengthy reply\n\n".repeat(50)),
+      user,
+    ],
+  });
+  const session = await seededSession(r);
+  const input = r.t.mockInput;
+  input.pressKey("/");
+  await input.typeText("agent-output task-list");
+  input.pressEnter();
+  await r.until((f) => f.includes("new request"), "latest prompt");
+  input.pressEscape();
+  await r.until((f) => statusRow(f).includes("enter write"), "list keys");
+  input.pressKey("HOME");
+  await r.until((f) => f.includes("old request"), "first prompt");
+  spy.emit({
+    type: "plan",
+    sessionId: session.id,
+    itemId: user.id,
+    steps: [{ title: "Writing tests", status: "pending" }],
+  });
+  const updated = await r.until((f) => f.includes("Writing tests"), "plan row");
+  expect(updated).toContain("old request");
+  expect(updated).not.toContain("new output");
+  spy.emit({
+    type: "item",
+    sessionId: session.id,
+    item: { ...user, id: "worker", text: "[pan] worker update:\n\nReport received" },
+  });
+  spy.emit({
+    type: "item",
+    sessionId: session.id,
+    item: claudeTool("c", "TaskCreate", { subject: "Review" }),
+  });
+  const working = await r.until((f) => f.includes("Review"), "new task");
+  expect(working).toContain("old request");
+  expect(working).not.toContain("new output");
+});
+
+test("task-list output shows only the latest reply per human request across automatic turns", async () => {
+  const r = await rig(106, {
+    height: 54,
+    items: [
+      textItem("user", "Check parser"),
+      textItem("assistant", "Started checking"),
+      textItem("user", "[pan] worker update:\n\nfirst result"),
+      textItem("assistant", "Parser verified"),
+      textItem("user", "Check build"),
+      textItem("assistant", "Started building"),
+      textItem("user", deliveryMessage("build?", [{ profile: "agy", ok: true, text: "advice" }])),
+      textItem("assistant", "Building with advice"),
+      textItem(
+        "user",
+        "[pan] Your last response was cut off by a backend error (INVALID_ARGUMENT). Check what already ran and continue from where you left off without repeating completed actions.",
+      ),
+      textItem("assistant", "Build verified"),
+      textItem("assistant", "All checks passed"),
+      textItem("user", "/compact"),
+      textItem("assistant", "Compaction finished"),
+      textItem("user", "[pan] worker update:\n\nempty turn"),
+      notice("lost connection", "error"),
+    ],
+  });
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("agent-output task-list");
+  r.t.mockInput.pressEnter();
+  const shown = await r.until((f) => f.includes("done    codex"), "agent list");
+  expect(shown).toContain("Check parser");
+  expect(shown).toContain("Parser verified");
+  expect(shown).toContain("Check build");
+  expect(shown).toContain("Build verified");
+  expect(shown).toContain("All checks passed");
+  expect(shown).toContain("lost connection");
+  expect(shown).not.toMatch(/Started checking|Started building|advice|\[pan\]|compact/iu);
+});
+
+test("task-list output counts failed tools on the plan without adding output or unread alerts", async () => {
+  const spy = new Spy();
+  const r = await rig(104, {
+    wrap: spy.wrap,
+    items: [
+      textItem("user", "Review"),
+      textItem("assistant", "a long reply\n\n".repeat(55)),
+      { ...textItem("user", "Test"), plan: [{ title: "Check code", status: "running" }] },
+    ],
+  });
+  const session = await seededSession(r);
+  const sessionId = session.id;
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("agent-output task-list");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("Check code"), "plan");
+  r.t.mockInput.pressEscape();
+  await r.until((f) => statusRow(f).includes("enter write"), "list keys");
+  r.t.mockInput.pressKey("HOME");
+  await r.until((f) => f.includes("Review"), "first prompt");
+  spy.emit({
+    type: "item",
+    sessionId,
+    item: textItem("user", "[pan] worker update:\n\ntry again"),
+  });
+  for (const id of ["a", "b", "c"]) {
+    const item = claudeTool(id, "Bash", { command: "grep needle" });
+    spy.emit({ type: "item", sessionId, item: { ...item, status: "failed", output: "no hits" } });
+  }
+  spy.emit({ type: "turn", sessionId, phase: "ended", error: null });
+  const shown = await r.until((f) => f.includes("3 failed"), "plan failure count");
+  expect(shown).toContain("Review");
+  expect(shown).not.toContain("new output");
+  spy.emit({ type: "item", sessionId, item: textItem("user", "[pan] worker update:\n\nready") });
+  spy.emit({ type: "item", sessionId, item: textItem("assistant", "Verified") });
+  spy.emit({ type: "turn", sessionId, phase: "ended", error: null });
+  await r.until((f) => f.includes("new output"), "replacement reply alert");
+  r.t.mockInput.pressKey("END");
+  const latest = await r.until((f) => f.includes("Verified"), "replacement reply");
+  expect(latest).not.toContain("no hits");
+});
+
+async function cycleOutput(r: Rig, mode: string) {
+  r.t.mockInput.pressKey("/");
+  await r.t.mockInput.typeText("agent-output");
+  r.t.mockInput.pressEnter();
+  return r.until((f) => f.includes(`agent output mode · ${mode}`), mode);
+}
+
+test("agent output cycles, keeps normal work in compact and switches the next reply style", async () => {
+  const r = await rig(104, { height: 54, items: WORK });
+  await r.until((f) => f.includes("err-3"), "default failure preview");
+  const compact = await cycleOutput(r, "compact");
+  expect(compact).toContain("Second idea");
+  expect(compact).toContain("err-3");
+  const first = "FAST please review the parser and check all its edge cases";
+  await r.t.mockInput.typeText(first);
+  r.t.mockInput.pressEnter();
+  const response = await r.until((f) => f.includes("codex heard"), "compact response");
+  expect(r.world.sent.at(-1)?.text).toContain("ISO 24495-1:2023");
+  expect(response).not.toMatch(/24495|pan-bridge/u);
+  const tasks = await cycleOutput(r, "task-list");
+  expect(tasks).not.toContain("err-3");
+  await r.t.mockInput.typeText("FAST explain the changes to the parser in more detail");
+  r.t.mockInput.pressEnter();
+  await r.until((f) => f.includes("codex heard: FAST explain"), "normal response");
+  expect(r.world.sent.at(-1)?.text).toContain("Stop applying");
+  const normal = await cycleOutput(r, "default");
+  expect(normal).toContain("err-3");
+  expect(normal).not.toContain("Stop applying");
+  expect(r.patches).toEqual([
+    { agentOutput: "compact" },
+    { agentOutput: "task-list" },
+    { agentOutput: "default" },
+  ]);
+});
+
+test("task-list keeps a finished answer before trailing bookkeeping", async () => {
+  const r = await rig(100, {
+    items: [
+      textItem("user", "Which file?"),
+      textItem("assistant", "The file is parser.ts"),
+      textItem("reasoning", "Mark the task done"),
+      claudeTool("done", "TaskUpdate", { taskId: "7", status: "completed" }),
+    ],
+  });
+  await cycleOutput(r, "compact");
+  const frame = await cycleOutput(r, "task-list");
+  expect(frame).toContain("The file is parser.ts");
+  expect(frame).not.toContain("Mark the task done");
+});
+
+test("task-list shows the explanation while waiting for permission", async () => {
+  const spy = new Spy();
+  const r = await rig(100, { wrap: spy.wrap, items: [textItem("user", "Deploy")] });
+  const session = await seededSession(r);
+  await cycleOutput(r, "compact");
+  await cycleOutput(r, "task-list");
+  spy.emit({
+    type: "item",
+    sessionId: session.id,
+    item: { ...textItem("assistant", "This replaces staging"), commentary: true },
+  });
+  spy.emit({
+    type: "item",
+    sessionId: session.id,
+    item: claudeTool("publish", "Bash", { command: "deploy" }),
+  });
+  spy.emit({
+    type: "session",
+    session: { ...session, state: "waiting", status: "waiting: deploy" },
+  });
+  const frame = await r.until((f) => f.includes("waiting: deploy"), "waiting");
+  expect(frame).toContain("This replaces staging");
+});
+
+test("task-list respects steers within a saved Codex turn", async () => {
+  const thread: Thread = await Bun.file(
+    nodePath.join(import.meta.dir, "fixtures/codex-thread.json"),
+  ).json();
+  const turn = thread.turns[0]!;
+  const user = turn.items.find((i) => i.type === "userMessage")!;
+  const answer = turn.items.find((i) => i.type === "agentMessage")!;
+  turn.items = [
+    user,
+    { ...answer, text: "Let me check the files first" },
+    {
+      ...user,
+      id: "steer",
+      content: [{ type: "text", text: "Focus on config", text_elements: [] }],
+    },
+    { ...answer, id: "final", text: "Config fixed" },
+  ];
+  const r = await rig(100, { items: threadItems(thread) });
+  await cycleOutput(r, "compact");
+  const frame = await cycleOutput(r, "task-list");
+  expect(frame).toContain("Focus on config");
+  expect(frame).toContain("Config fixed");
+  expect(frame).not.toContain("Let me check the files first");
 });

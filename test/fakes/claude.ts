@@ -189,8 +189,8 @@ function ask(request: Json, then: (response: Json) => void) {
   });
 }
 
-function useTool() {
-  const input = { command: "ls" };
+function bashCall(command: string) {
+  const input = { command };
   seq += 1;
   out({
     type: "assistant",
@@ -202,7 +202,53 @@ function useTool() {
       usage: { ...MAIN_USAGE, cache_read_input_tokens: 30_000 },
     },
   });
-  ask({ tool_name: "Bash", input }, (r) => say(r["behavior"]));
+  return `toolu_${seq}`;
+}
+
+function useTool() {
+  bashCall("ls");
+  ask({ tool_name: "Bash", input: { command: "ls" } }, (r) => say(r["behavior"]));
+}
+
+function bashResult(command: string, result: Json | string, isError?: boolean) {
+  const id = bashCall(command);
+  const content = typeof result === "string" ? result : result["stdout"];
+  out({
+    type: "user",
+    parent_tool_use_id: null,
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }],
+    },
+    tool_use_result: result,
+  });
+}
+
+function bashResults() {
+  const completed = {
+    stdout: "passed",
+    stderr: "",
+    interrupted: false,
+    isImage: false,
+    noOutputExpected: false,
+  };
+  bashResult("cd /work && bun test test/x.test.ts 2>&1", completed, false);
+  bashResult("bun run build", "Error: Exit code 17\nCompilation failed", true);
+  for (const flags of [
+    { interrupted: true },
+    { backgroundTaskId: "task-1", backgroundOutputPath: "/tmp/output" },
+    { backgroundedByUser: true },
+    { timedOutAfterMs: 2000 },
+    { hiddenRunFailure: false },
+    { returnCodeInterpretation: "no matches" },
+  ]) {
+    bashResult("bun test", { ...completed, ...flags }, false);
+  }
+  bashResult("bun test", completed);
+  bashResult("bun test", { exitCode: 0 }, false);
+  bashResult("bun run build", "Error: Permission denied", true);
+  bashResult("bun run build", "Error: Exit code 2oops", true);
+  say("finished");
 }
 
 function finishSplit(firstUuid: string | undefined, steer: QueuedSteer, errorMaxTurns: boolean) {
@@ -353,6 +399,9 @@ function onUser(message: Json) {
   });
   if (dispatchSpecial(text, uuid)) {
     return;
+  }
+  if (text === "BASH-RESULTS") {
+    return bashResults();
   }
   if (text === "ARGS") {
     return say(argv.join(" "));

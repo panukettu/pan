@@ -397,3 +397,33 @@ export const MASCOT_ART: Record<MascotMood, readonly [MoodFrames, MoodFrames, Mo
     { frames: [HANDYMAN_CLAUDE_0, HANDYMAN_CLAUDE_1] },
   ],
 };
+
+const GOLD = "\x1b[38;2;255;220;92m";
+const CORAL = "\x1b[38;2;255;120;113m";
+const RESET = "\x1b[0m";
+
+function cheer(rise: boolean, stars: string) {
+  const body = rise ? HAPPY_CODEX_0 : HAPPY_CODEX_1;
+  const crown = `${GOLD}${stars}✦✓${RESET}`;
+  return rise ? [`${body[0]} ${GOLD}✦✓${RESET}`, ...body.slice(1), ""] : [crown, ...body];
+}
+
+function flinch(indent: string) {
+  const eyes = `${CORAL}     █  ›‹   ›‹ █${RESET}`;
+  return HAPPY_CODEX_1.map((line, i) => indent + (i === 2 ? eyes : line));
+}
+
+export const REACTION_ART = {
+  celebrate: [
+    cheer(false, "      ·  "),
+    cheer(true, ""),
+    cheer(false, "    ✧   "),
+    cheer(true, ""),
+    cheer(false, "          "),
+  ],
+  wince: [flinch(" "), flinch(""), flinch("  "), flinch(""), flinch(" ")],
+  streak: [0, 1, 2, 1].map((step) => [
+    `${GOLD}${" ".repeat(11 + step)}✧·${RESET}`,
+    ...HAPPY_CODEX_0,
+  ]),
+};

@@ -166,6 +166,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     panLocation: "left" as const,
     sessionBackgrounds: pan.config.sessionBackgrounds,
     assistantBorder: pan.config.assistantBorder,
+    agentOutput: pan.config.agentOutput,
     panchestrator: pan.config.panchestrator,
     remote: host,
     store: { categorized: false, categories: {}, categoryColors: {} },
@@ -599,7 +600,7 @@ describe("remote mode", () => {
   });
 
   test("/settings shows the host's defaults read-only and saves only layout keys", async () => {
-    const r = await rig(140, { height: 40 });
+    const r = await rig(140, { height: 44 });
     r.t.mockInput.pressKey("/");
     await r.t.mockInput.typeText("settings");
     r.t.mockInput.pressEnter();
@@ -616,6 +617,13 @@ describe("remote mode", () => {
     await r.until((f) => f.includes("‹ docked ›"), "the layout change");
     expect(r.patches).toEqual([{ composerStyle: "docked" }]);
     expect(r.remote.calls.get("settings")).toEqual([[]]);
+    const { experimental, ...legacy } = await r.pan.hostInfo();
+    r.remote.overrides.set("hostInfo", async () => legacy);
+    r.remote.emit({ type: "experimental", values: { ...experimental, arena: true } });
+    for (let i = 0; i < 3; i++) r.t.mockInput.pressTab();
+    await r.until((f) => /Blind Agent Arena +on/u.test(f), "remote arena on");
+    r.remote.emit({ type: "connection", state: "open", resync: true });
+    await r.until((f) => /Blind Agent Arena +off/u.test(f), "older host with no experiments");
   });
 });
 
@@ -682,6 +690,7 @@ test("/settings updates only the selected remote CLI and shows the returned cata
   keys.pressKey("u");
   keys.pressEnter();
   await r.until((f) => f.includes("updating codex"), "update in progress");
+  keys.pressTab();
   keys.pressTab();
   await r.until((f) => f.includes("composerStyle"), "general during update");
   keys.pressTab();
@@ -767,7 +776,12 @@ test.each(["success", "failure"])(
     keys.pressKey("u");
     await r.until((f) => f.includes("updating codex"), "pending update");
     const closed = outcome === "failure";
-    closed ? keys.pressKey("q") : keys.pressTab();
+    if (closed) {
+      keys.pressKey("q");
+    } else {
+      keys.pressTab();
+      keys.pressTab();
+    }
     await r.until((f) => f.includes(closed ? "cached answer" : "composerStyle"), "left Providers");
     update.open();
     await r.frame();
@@ -945,7 +959,7 @@ test("/settings scrolls long catalogs", async () => {
   const narrow = await r.until((f) => f.includes("model-0"), "first page");
   expect(narrow).toContain(`host · ${ALIAS}`);
   expect(narrow).toContain("u update");
-  expect(narrow).toMatch(/Settings +General +MCP +\[Providers\]/u);
+  expect(narrow).toContain("[Providers]");
   keys.pressKey("q");
   const restored = await r.until((f) => f.includes("cached answer"), "transcript restored");
   expect(restored).not.toContain("[Providers]");

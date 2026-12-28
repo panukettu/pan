@@ -541,3 +541,47 @@ article:hover > .thread-author .thread-copy,
 .thread-tools .thread-tools-toggle + button {
   margin-left: 0;
 }
+
+.task-list {
+  width: calc(100% - 2 * var(--gutter));
+  max-height: min(36%, 16em);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--transcript-size);
+}
+.task-list li > * {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 1em;
+  height: 2em;
+  padding: 0 6px;
+}
+.task-list li > * > :first-child {
+  flex: 0 0 5em;
+}
+.task-list .pending,
+.task-list span:nth-child(3) {
+  color: var(--ink);
+}
+.task-list .done {
+  color: var(--mint);
+}
+.task-list .running {
+  color: var(--path);
+}
+.task-list button:hover {
+  background: var(--hover);
+}
+.task-list button span:nth-child(2) {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.task-list span:nth-child(2):not(:last-child) {
+  flex: none;
+  max-width: 46%;
+}

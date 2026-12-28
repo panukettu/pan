@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import nodePath from "node:path";
 
 import { openReadOnly } from "../../core/sqlite.ts";
+import { stripBridgePreview } from "../../shared/bridge.ts";
 import { clip } from "../../shared/text.ts";
 import type { NativeSession } from "../../types.ts";
 
@@ -71,7 +72,7 @@ export function latestDb(home: string, versioned: RegExp) {
 }
 
 function storedSession(row: StoredThreadRow): NativeSession {
-  const title = row.name || clip(row.preview || row.title, 80) || "(untitled)";
+  const title = row.name || clip(stripBridgePreview(row.preview || row.title), 80) || "(untitled)";
   return {
     nativeId: row.id,
     title,

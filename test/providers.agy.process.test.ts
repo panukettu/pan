@@ -219,3 +219,17 @@ test("stopProc escalates to SIGKILL when a subprocess ignores SIGTERM", async ()
   await stopProc(proc, 100);
   expect(isAlive(proc.pid)).toBe(false);
 });
+
+test("agy prompt preparation failure does not consume compact instructions", async () => {
+  const pan = panOn(agyDriver());
+  try {
+    const { id } = await afterFirstTurn(pan, "agy", "hello");
+    const prompt = { ids: [id], text: "explain", agentOutput: "compact" as const };
+    await afterTurnOf(pan, id, async () =>
+      pan.send({ ...prompt, images: ["/missing-pan-image.png"] }),
+    );
+    expect(await afterTurnOf(pan, id, async () => pan.send(prompt))).toContain("ISO 24495");
+  } finally {
+    await pan.dispose();
+  }
+});

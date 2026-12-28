@@ -1,6 +1,9 @@
 import { clipOutput, textItem, toolItem } from "../../core/items.ts";
+import { stripBridgeNote, stripBridgePreview } from "../../shared/bridge.ts";
+import { parseMarkdown } from "../../shared/markdown.ts";
 import { clip } from "../../shared/text.ts";
-import type { Item, ToolAction, ToolStatus } from "../../types.ts";
+import type { Item, PlanStep, ToolAction, ToolStatus } from "../../types.ts";
+import { planFields } from "../plan.ts";
 import type { CommandAction } from "./protocol/v2/CommandAction.ts";
 import type { Thread } from "./protocol/v2/Thread.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
@@ -22,7 +25,7 @@ function status(value: unknown, done: boolean): ToolStatus {
 
 function userText(content: UserInput[]) {
   return content
-    .map((part) => (part.type === "text" ? part.text : `[${part.type}]`))
+    .map((part) => (part.type === "text" ? stripBridgeNote(part.text) : `[${part.type}]`))
     .join("\n")
     .trim();
 }
@@ -66,7 +69,8 @@ function mapText(item: ThreadItem): Item | null {
       return textItem("user", userText(item.content), item.id);
     }
     case "agentMessage": {
-      return textItem("assistant", item.text, item.id);
+      const message = textItem("assistant", item.text, item.id);
+      return item.phase === "commentary" ? { ...message, commentary: true } : message;
     }
     case "reasoning": {
       return textItem("reasoning", [...item.summary, ...item.content].join("\n"), item.id);
@@ -81,11 +85,19 @@ function mcpOutput(result: unknown, error: unknown) {
   return JSON.stringify(result ?? error ?? "");
 }
 
+function commandItem(item: Extract<ThreadItem, { type: "commandExecution" }>) {
+  const output = item.aggregatedOutput ?? "";
+  const run = tool(item, "shell", item.command, output, commandShown(item.commandActions));
+  if (item.exitCode !== null && item.status !== "declined" && run.summary === item.command.trim()) {
+    run.exitCode = item.exitCode;
+  }
+  return run;
+}
+
 function mapTool(item: ThreadItem): Item | null {
   switch (item.type) {
     case "commandExecution": {
-      const output = item.aggregatedOutput ?? "";
-      return tool(item, "shell", item.command, output, commandShown(item.commandActions));
+      return commandItem(item);
     }
     case "fileChange": {
       const paths = item.changes.map((c) => c.path);
@@ -97,7 +109,11 @@ function mapTool(item: ThreadItem): Item | null {
       return tool(item, name, item.arguments, output, { action: "other", targets: [name] });
     }
     case "dynamicToolCall": {
-      return tool(item, item.tool, item.arguments, "", { action: "other", targets: [item.tool] });
+      const call = tool(item, item.tool, item.arguments, "", {
+        action: "other",
+        targets: [item.tool],
+      });
+      return { ...call, ...planFields(item.tool, item.arguments) };
     }
     default: {
       return null;
@@ -110,12 +126,33 @@ export function mapItem(item: ThreadItem): Item | null {
   return mapText(item) ?? mapTool(item);
 }
 
+export function proposedPlan(text: string): PlanStep[] {
+  const steps = parseMarkdown(text).filter((block) => block.kind === "item");
+  return steps.map((block) => {
+    const label = block.spans.map((span) => span.text).join("");
+    const title = label.replace(/^\[[ x]\]\s+/iu, "");
+    return { title, status: /^\[x\]/iu.test(label) ? "done" : "pending" };
+  });
+}
+
 function turnItems(turn: Thread["turns"][number], fallbackAt: number): Item[] {
   const at = (turn.startedAt ?? fallbackAt) * 1000;
-  return turn.items.flatMap((raw) => {
+  const proposal = turn.items.findLast((raw) => raw.type === "plan");
+  const items = turn.items.flatMap((raw) => {
     const item = mapItem(raw);
     return item ? [{ ...item, at: raw.startedAtMs ?? at }] : [];
   });
+  const users = items.filter((item) => item.kind === "user");
+  for (const extra of users.slice(1)) {
+    if (extra.kind === "user") {
+      extra.steer = true;
+    }
+  }
+  const [user] = users;
+  if (proposal && user?.kind === "user") {
+    user.plan = proposedPlan(proposal.text);
+  }
+  return items;
 }
 
 export function threadItems(thread: Thread): Item[] {
@@ -123,5 +160,5 @@ export function threadItems(thread: Thread): Item[] {
 }
 
 export function threadTitle(thread: Thread) {
-  return thread.name ?? (clip(thread.preview, 80) || "(untitled)");
+  return thread.name ?? (clip(stripBridgePreview(thread.preview), 80) || "(untitled)");
 }

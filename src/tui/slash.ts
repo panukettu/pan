@@ -40,6 +40,8 @@ export interface SlashMatch {
 
 /** What the selected session offers the composer: its commands, its models, the model it runs. */
 export interface Offer extends ModelOffer {
+  arena?: boolean;
+  swarmMap?: boolean;
   commands: SessionCommand[];
 }
 
@@ -67,16 +69,25 @@ export function usage(name: CommandName) {
   return `usage: ${syntax(name)}`;
 }
 
+type Shown = Pick<Offer, "arena" | "swarmMap">;
+
+function visibleNames({ arena, swarmMap }: Shown) {
+  return NAMES.filter((name) => (name !== "swarm" || swarmMap) && (name !== "arena" || arena));
+}
+
 /** One help line per command: how to type it, then what it does. */
-export function commandHelp() {
-  return NAMES.map((name) => helpRow(syntax(name), COMMANDS[name].about)).join("\n");
+export function commandHelp(shown: Shown) {
+  return visibleNames(shown)
+    .map((name) => helpRow(syntax(name), COMMANDS[name].about))
+    .join("\n");
 }
 
 /**
  * Hints for the composer text: pan's commands starting with the name being typed (or the one typed), then the
  * session's own that pan's don't shadow; after `//` only the session's.
  */
-export function slashMatches(draft: string, { commands: offered }: Offer): SlashMatch[] {
+export function slashMatches(draft: string, offer: Offer): SlashMatch[] {
+  const { commands: offered } = offer;
   const typing = TYPING.exec(draft)?.groups;
   const parts = typing ?? TYPED.exec(draft)?.groups;
   if (!parts) {
@@ -85,7 +96,11 @@ export function slashMatches(draft: string, { commands: offered }: Offer): Slash
   const head = parts["head"] ?? "";
   const fits = (name: string) => (typing ? name.startsWith(head) : name === head);
   const sessionOnly = parts["own"] === "/";
-  const own = sessionOnly ? [] : NAMES.filter(fits).map((name) => ownMatch(name));
+  const own = sessionOnly
+    ? []
+    : visibleNames(offer)
+        .filter(fits)
+        .map((name) => ownMatch(name));
   const theirs = offered
     .filter((c) => fits(c.name) && (sessionOnly || !isCommand(c.name)))
     .map((c) => ({ name: c.name, usage: c.hint, about: c.description, session: true }));

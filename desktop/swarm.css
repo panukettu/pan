@@ -1,0 +1,123 @@
+#swarm {
+  width: 440px;
+}
+#swarm header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 18px;
+  border-bottom: 1px solid var(--line);
+}
+#swarm header span {
+  color: var(--dim);
+}
+#swarm header b {
+  color: var(--path);
+}
+#swarm header button {
+  margin-left: auto;
+  font-size: 1.25rem;
+  width: 30px;
+  border-radius: 6px;
+}
+.swarm-scroll {
+  overflow: auto;
+  max-height: min(65dvh, calc(100dvh - 125px));
+  background: radial-gradient(var(--line) 0.8px, transparent 1px) 0 0/14px 14px;
+}
+.swarm-tree {
+  position: relative;
+}
+.swarm-tree svg {
+  stroke: color-mix(in srgb, var(--ink) 44%, var(--base));
+  fill: none;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+.swarm-node {
+  --ring: var(--mint);
+  position: absolute;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: flex-start;
+  height: 48px;
+  padding: 0 10px 0 8px;
+  text-align: left;
+  border-radius: 9px;
+}
+.swarm-node[aria-current="true"] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+#swarm button:hover {
+  background: var(--hover);
+}
+.swarm-node[data-status="starting"],
+.swarm-node[data-status="running"] {
+  --ring: var(--blue);
+}
+.swarm-node[data-status="waiting"] {
+  --ring: var(--path);
+}
+.swarm-node[data-status="failed"] {
+  --ring: #ff8279;
+}
+.swarm-node[data-status="exited"] {
+  --ring: var(--dim);
+}
+.swarm-ring {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--ring);
+  background: var(--side);
+  border-radius: 50%;
+}
+.swarm-ring.pulse {
+  animation: swarm-pulse 1.65s ease-out infinite;
+}
+@keyframes swarm-pulse {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ring) 55%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+.swarm-info {
+  min-width: 0;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+.swarm-info span:first-of-type {
+  color: var(--ring);
+  font-size: 0.9em;
+}
+.swarm-info span:last-child {
+  display: block;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.swarm-hop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 9px var(--path);
+  background: var(--path);
+  pointer-events: none;
+  offset-distance: 50%;
+  animation: swarm-hop linear both;
+}
+@keyframes swarm-hop {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 100%;
+  }
+}

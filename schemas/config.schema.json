@@ -141,6 +141,12 @@
       "default": "left",
       "description": "The side of the TUI composer the pan mascot sits on; in the docked composer styles, the end of the panel it docks at."
     },
+    "agentOutput": {
+      "type": "string",
+      "enum": ["default", "compact", "task-list"],
+      "default": "default",
+      "description": "Use the normal transcript, request concise replies or show a task list in the TUI."
+    },
     "assistantBorder": {
       "type": "boolean",
       "default": true,
@@ -172,6 +178,26 @@
           "type": "string",
           "minLength": 1,
           "description": "Aspect ratio sent with each request, e.g. \"16:9\"."
+        }
+      }
+    },
+    "experimental": {
+      "type": "object",
+      "properties": {
+        "arena": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable Blind Agent Arena in the TUI, desktop and MCP. Compare replies and Git worktree diffs by letter before revealing the agents."
+        },
+        "mascotReactions": {
+          "type": "boolean",
+          "default": false,
+          "description": "The pan mascot reacts to test, build and merge results and long streaks."
+        },
+        "swarmMap": {
+          "type": "boolean",
+          "default": false,
+          "description": "Live graph of a panchestrator and its workers."
         }
       }
     },
@@ -357,6 +383,11 @@
       "additionalProperties": false,
       "description": "Prompt text pan sends to agents; pan adds the dynamic parts (context, limits, the question) around it.",
       "properties": {
+        "compact": {
+          "type": "string",
+          "default": "Respond in plain language per ISO 24495-1:2023. Lead with what the reader needs. Keep it short and concrete. Omit filler.",
+          "description": "Reply style for compact agent output. An empty string disables the instruction."
+        },
         "curator": {
           "type": "string",
           "minLength": 1,

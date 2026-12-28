@@ -128,6 +128,7 @@ test("update runs once per press and reports only the version change it observed
     await holdCalls(page);
     await page.getByRole("button", { name: "providers", exact: true }).focus();
     const stops = [
+      "Experimental",
       "keybindings",
       "filter models",
       "refresh",

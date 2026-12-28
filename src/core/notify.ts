@@ -2,6 +2,7 @@ import type { WaitEntry } from "../types.ts";
 import type { LiveSession } from "./live.ts";
 
 export interface NotifyHost {
+  delivered: (from: string, to: string) => void;
   liveOf: (id: string) => LiveSession | undefined;
   isClosing: (id: string) => boolean;
   isPaused?: (parentId: string) => boolean;
@@ -180,6 +181,9 @@ export class WorkerNotifier {
     const updates = currentUpdates(entries, this.host);
     if (updates.length > 0) {
       await parent.send({ text: formatWorkerUpdates(updates) });
+      for (const update of updates) {
+        this.host.delivered(update.id, parent.info.id);
+      }
     }
   }
 

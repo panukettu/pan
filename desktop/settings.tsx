@@ -2,7 +2,8 @@ import { useState } from "react";
 
 import { errorText } from "../src/shared/errors.ts";
 import { tildify } from "../src/shared/format.ts";
-import { LIST_REFRESHES, counts } from "../src/shared/settings.ts";
+import { AGENT_OUTPUTS } from "../src/shared/modes.ts";
+import { EXPERIMENTAL_ROWS, LIST_REFRESHES, counts } from "../src/shared/settings.ts";
 import { AppIconChoice, FontFace, Typography, Layout } from "./appearance.tsx";
 import { applyTheme, themes } from "./colors.ts";
 import type { Controls } from "./controls.ts";
@@ -94,6 +95,29 @@ function Refresh({ desk }: Pick<SettingsProps, "desk">) {
   );
 }
 
+function OutputMode({ desk }: Pick<SettingsProps, "desk">) {
+  return (
+    <label>
+      agent output mode
+      <select
+        value={desk.snapshot().agentOutput}
+        onChange={(event) => {
+          const output = AGENT_OUTPUTS[event.target.selectedIndex];
+          if (output) {
+            desk.setAgentOutput(output);
+          }
+        }}
+      >
+        {AGENT_OUTPUTS.map((mode) => (
+          <option key={mode} value={mode}>
+            {mode}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function Appearance({ theme, onTheme, desk }: SettingsProps) {
   const { prefs, update } = useAppearance();
   return (
@@ -104,6 +128,7 @@ function Appearance({ theme, onTheme, desk }: SettingsProps) {
       <Layout />
       <AppIconChoice api={desk.api} />
       <Refresh desk={desk} />
+      <OutputMode desk={desk} />
       {toggles.map(([key, label]) => (
         <label key={key}>
           {label}
@@ -124,6 +149,36 @@ const toggles = [
   ["notify", "notify when waiting"],
   ["assistantBorder", "provider border on replies"],
 ] as const;
+
+function Experimental({ desk }: Pick<SettingsProps, "desk">) {
+  const { hostSettings, remote, connection, settingsBusy } = desk.snapshot();
+  const [error, setError] = useState("");
+  const disabled = connection !== "connected" || Boolean(remote) || settingsBusy;
+  const save = async (key: (typeof EXPERIMENTAL_ROWS)[number]["key"], enabled: boolean) => {
+    setError("");
+    try {
+      await desk.settings({ [key]: enabled });
+    } catch (error) {
+      setError(errorText(error));
+    }
+  };
+  return (
+    <section className="preferences">
+      {error && <p role="alert">{error}</p>}
+      {EXPERIMENTAL_ROWS.map(({ key, label, about }) => (
+        <label key={key} title={about}>
+          {label}
+          <input
+            type="checkbox"
+            checked={hostSettings?.[key] ?? false}
+            disabled={disabled}
+            onChange={(event) => void save(key, event.target.checked)}
+          />
+        </label>
+      ))}
+    </section>
+  );
+}
 
 interface EditorProps {
   controls: Controls;
@@ -212,7 +267,7 @@ export function Settings(props: SettingsProps) {
   return (
     <div className="settings" data-draft={(text !== null && text !== original.text) || undefined}>
       <div className="tabs">
-        {["appearance", "host", "mcp", "providers", "keybindings"].map((name) => (
+        {["appearance", "host", "mcp", "providers", "Experimental", "keybindings"].map((name) => (
           <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
             {name}
           </button>
@@ -243,6 +298,9 @@ function initialTab(props: SettingsProps) {
 }
 
 function PreferencesTab(props: SettingsProps & { tab: string }) {
+  if (props.tab === "Experimental") {
+    return <Experimental desk={props.desk} />;
+  }
   if (props.tab === "host") {
     return <Host desk={props.desk} />;
   }

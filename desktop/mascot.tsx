@@ -1,3 +1,7 @@
+import { useContext } from "react";
+
+import { ReactionContext, type Reaction, reactionOf } from "./mascot-reactions.ts";
+
 const sprites = {
   happy: {
     palette: "a3e635 76b900 4d7a00 1a1d1a",
@@ -89,6 +93,8 @@ interface MascotProps {
 }
 
 export function Mascot({ mood }: MascotProps) {
+  const last = useContext(ReactionContext);
+  const reaction = reactionOf(last, mood);
   const { palette, pixels } = sprites[mood];
   const rows = pixels.split("\n");
   return (
@@ -98,10 +104,13 @@ export function Mascot({ mood }: MascotProps) {
       viewBox={`0 0 20 ${rows.length}`}
       shapeRendering="crispEdges"
     >
-      {palette.split(" ").map((color, index) => (
-        <path key={color} fill={`#${color}`} d={colorPath(rows, String(index + 1))} />
-      ))}
-      {mood === "happy" && <path className="blink" fill="#76b900" d="M7 3h8v2H7z" />}
+      <g key={reaction && last?.id} className={reaction ?? undefined}>
+        {palette.split(" ").map((color, index) => (
+          <path key={color} fill={`#${color}`} d={colorPath(rows, String(index + 1))} />
+        ))}
+        {mood === "happy" && <path className="blink" fill="#76b900" d="M7 3h8v2H7z" />}
+        {reaction && <Sparks reaction={reaction} />}
+      </g>
     </svg>
   );
 }
@@ -114,4 +123,26 @@ function colorPath(rows: string[], color: string) {
         .map((pixel, horizontal) => (pixel === color ? `M${horizontal} ${vertical}h1v1h-1z` : "")),
     )
     .join("");
+}
+
+interface SparksProps {
+  reaction: Reaction;
+}
+
+function Sparks({ reaction }: SparksProps) {
+  if (reaction === "wince") {
+    return (
+      <path
+        fill="#ff9575"
+        d="M7 3h1v1H7zM8 4h1v1H8zM7 5h1v1H7zM14 3h1v1h-1zM13 4h1v1h-1zM14 5h1v1h-1z"
+      />
+    );
+  }
+  return (
+    <path
+      className="sparks"
+      fill="#ffda54"
+      d="M3 4h1v1h1v1H4v1H3V6H2V5h1zM18 1h1v1h1v1h-1v1h-1V3h-1V2h1zM15 -2h1v1h-1z"
+    />
+  );
 }

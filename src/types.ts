@@ -92,7 +92,22 @@ interface ItemBase {
   at: number;
 }
 
+export interface PlanStep {
+  title: string;
+  status: "pending" | ToolStatus;
+}
+
+export interface TaskChange {
+  id?: string;
+  title?: string;
+  status?: PlanStep["status"] | "deleted";
+}
+
 export interface TextItem extends ItemBase {
+  /** Another user message within the same provider turn. */
+  steer?: true;
+  plan?: PlanStep[];
+  commentary?: boolean;
   kind: "user" | "assistant" | "reasoning";
   text: string;
 }
@@ -103,6 +118,8 @@ export type ToolStatus = "running" | "done" | "failed";
 export type ToolAction = "read" | "search" | "edit" | "run" | "web" | "delegate" | "other";
 
 export interface ToolItem extends ItemBase {
+  plan?: PlanStep[];
+  task?: TaskChange;
   kind: "tool";
   name: string;
   action: ToolAction;
@@ -111,6 +128,7 @@ export interface ToolItem extends ItemBase {
   /** what the call is about: the files it reads or edits, a pattern, a command, a URL */
   targets: string[];
   status: ToolStatus;
+  exitCode?: number;
   output: string;
 }
 
@@ -244,12 +262,28 @@ export type BootstrapRequest =
   | { action: "approve" | "cancel"; id: string }
   | { action: "edit"; cwd: string; json?: string };
 
+export interface SwarmHop {
+  type: "swarm";
+  kind: "spawn" | "send" | "steer" | "update" | "handoff";
+  from: string;
+  to: string;
+}
+
+export interface PlanEvent {
+  type: "plan";
+  sessionId: string;
+  itemId: string;
+  steps: PlanStep[];
+}
+
 export type PanEvent =
+  | SwarmHop
   | { type: "bootstrap"; id: string; project: BootstrapProject | null }
   | { type: "shell"; id: string; chunk: string }
   | { type: "session"; session: SessionInfo }
   | { type: "followups"; sessionId: string; followups: Followups }
-  | { type: "item"; sessionId: string; item: Item }
+  | PlanEvent
+  | { type: "item"; sessionId: string; item: Item; replayed?: true }
   | { type: "delta"; sessionId: string; itemId: string; text: string }
   | { type: "prompt"; prompt: PendingPrompt }
   | { type: "prompt_resolved"; sessionId: string; promptId: string; outcome?: PromptOutcome }
@@ -257,6 +291,7 @@ export type PanEvent =
   | { type: "usage"; usage: UsageReport }
   | { type: "group"; group: Group }
   | { type: "amphetamine"; state: AmphetamineState }
+  | { type: "experimental"; values: ExperimentalConfig }
   /** the commands a running session offers now, replacing those it offered before */
   | { type: "commands"; sessionId: string; commands: SessionCommand[] }
   /** the models a running session can switch to now, replacing those it offered before */
@@ -316,6 +351,49 @@ export interface StartAgent {
   effort?: string;
 }
 
+export interface ArenaStart {
+  action: "start";
+  cwd: string;
+  prompt: string;
+  agents: StartAgent[];
+  parentId?: string;
+}
+
+export type ArenaDecision = { id: string; callerId?: string } & (
+  | { action: "read"; versions?: string[] }
+  | { action: "stop" }
+  | { action: "pick"; winner: string | null }
+);
+
+export type ArenaRequest = ArenaStart | ArenaDecision;
+
+export interface ArenaIdentity extends StartAgent {
+  sessionId: string | null;
+  branch: string;
+  cwd: string;
+}
+
+export interface ArenaEntry {
+  label: string;
+  state: "running" | "idle" | "failed" | "stopped";
+  reply: string;
+  diff?: string;
+  diffVersion?: string;
+  cleanupError?: string;
+  identity?: ArenaIdentity;
+}
+
+export interface ArenaSummary {
+  id: string;
+  prompt: string;
+  revealed: boolean;
+  winner: string | null;
+}
+
+export interface ArenaRun extends ArenaSummary {
+  entries: ArenaEntry[];
+}
+
 /** A private Streamable HTTP endpoint on the daemon host, valid for one live session. */
 export interface AppMcp {
   name: string;
@@ -324,6 +402,7 @@ export interface AppMcp {
 }
 
 export interface StartRequest extends Input {
+  agentOutput?: AgentOutput;
   /** One read-only agent with worktree none and permissions ask. */
   appMcp?: AppMcp;
   /** Instructions for this app MCP session. */
@@ -366,6 +445,7 @@ export type QueueUpdate =
 export type Delivery = "queue" | "steer";
 
 export interface SendRequest extends Input {
+  agentOutput?: AgentOutput;
   /** Omit for direct provider delivery. */
   delivery?: Delivery;
   ids: string[];
@@ -439,6 +519,7 @@ export interface AnswerRequest {
 export type HandoffWorkers = "none" | "same-profile" | "all";
 
 export interface HandoffRequest {
+  agentOutput?: AgentOutput;
   from: string;
   to: string;
   instruction: string;
@@ -495,6 +576,7 @@ export interface ImgResult {
 }
 
 export interface OrchestrateRequest extends Input {
+  agentOutput?: AgentOutput;
   cwd: string;
   profile?: string;
   model?: string;
@@ -612,6 +694,7 @@ export interface HostInfo {
   username: string;
   permissions: PermissionMode;
   panchestrator: PanchestratorConfig;
+  experimental: ExperimentalConfig;
 }
 
 export interface ResolveDirRequest {
@@ -660,6 +743,8 @@ export interface PanApi {
   /** messages containing the query, newest session first, a few per session */
   searchTranscripts: (query: TranscriptQuery) => Promise<TranscriptHit[]>;
   detail: (id: string) => Promise<SessionDetail>;
+  arena: (req: ArenaRequest) => Promise<ArenaRun>;
+  arenas: (callerId?: string) => Promise<ArenaSummary[]>;
   start: (req: StartRequest) => Promise<StartResult>;
   orchestrate: (req: OrchestrateRequest) => Promise<SessionInfo>;
   wait: (req: WaitRequest, signal?: AbortSignal) => Promise<WaitResult>;
@@ -895,7 +980,8 @@ export interface NativeMatch extends Pick<TranscriptHit, "kind" | "at"> {
 }
 
 export type DriverEvent =
-  | { type: "item"; item: Item }
+  | { type: "plan"; steps: PlanStep[] }
+  | { type: "item"; item: Item; compacted?: true }
   | { type: "delta"; itemId: string; text: string }
   | { type: "prompt"; prompt: Omit<PendingPrompt, "sessionId"> }
   | { type: "prompt_resolved"; promptId: string; outcome?: PromptOutcome }
@@ -948,7 +1034,14 @@ export interface OpenOptions {
   model: string | null;
 }
 
+export interface PreparedPrompt {
+  input: Input;
+  delivered?: () => void;
+}
+
 export interface Handle {
+  /** A driver with its own queue prepares a prompt only when it reaches the provider. */
+  enqueue?: (input: Input, prepare: () => PreparedPrompt) => Promise<void>;
   nativeId: string;
   send: (input: Input) => Promise<void>;
   steer?: (input: Input) => Promise<void>;
@@ -1129,6 +1222,8 @@ export interface PruneResult {
   kept: number;
 }
 
+export type AgentOutput = "default" | "compact" | "task-list";
+
 /** How the TUI lays out its composer; "classic" keeps the info line in the top border and the status line under it. */
 export type ComposerStyle =
   | "classic"
@@ -1161,6 +1256,7 @@ export interface HandymanConfig {
 
 /** Prompt text pan's own model runs follow; the context it adds stays out of it. */
 export interface InstructionsConfig {
+  compact: string;
   /** how `curate` names a session: its reply's first line (bar a `category:` line) is the name */
   curator: string;
   /** system instructions for the initial `ask` or `consult` answer, empty to omit */
@@ -1198,6 +1294,12 @@ export type SessionBackgrounds = Record<
   Hex | "none"
 >;
 
+export interface ExperimentalConfig {
+  arena: boolean;
+  mascotReactions: boolean;
+  swarmMap: boolean;
+}
+
 export interface Config {
   home: string;
   port: number;
@@ -1209,6 +1311,7 @@ export interface Config {
   profiles: Profile[];
   img: ImgConfig;
   web: WebConfig;
+  experimental: ExperimentalConfig;
   /** MCP servers pan relays to its sessions, by name; their tools show as `<name>__<tool>` */
   mcpServers: Record<string, McpRelayConfig>;
   panchestrator: PanchestratorConfig;
@@ -1233,16 +1336,19 @@ export interface Config {
   panLocation: PanLocation;
   /** the TUI draws a bar in the provider's color left of each reply */
   assistantBorder: boolean;
+  agentOutput: AgentOutput;
 }
 
 /** The config values `/settings` changes that only the TUI reads: they are this machine's. */
 export type LocalSettings = Pick<
   Config,
-  "composerStyle" | "panLocation" | "listRefreshMs" | "assistantBorder"
+  "composerStyle" | "panLocation" | "listRefreshMs" | "assistantBorder" | "agentOutput"
 >;
 
+export type ExperimentalSettings = Record<`experimental.${keyof ExperimentalConfig}`, boolean>;
+
 /** Those the host applies as it runs; a nested key is written `parent.key`. */
-export type HostSettings = Pick<
+export type GeneralSettings = Pick<
   Config,
   | "worktree"
   | "worktreeCleanup"
@@ -1270,6 +1376,8 @@ export type HostSettings = Pick<
   "panchestrator.maxAgents": number;
   "panchestrator.worktree": WorktreeMode;
 };
+
+export type HostSettings = GeneralSettings & ExperimentalSettings;
 
 /** The models each profile last offered, by profile id. */
 export type ModelCatalogMap = Record<string, SessionModel[]>;

@@ -16,6 +16,7 @@ import { wire } from "../shared/wire.ts";
 import type { PanEvent, PanLocation, SessionInfo } from "../types.ts";
 import type { SideSlot, TuiEvent, TuiListener } from "./app.ts";
 import { MASCOT_ART, type MascotMood, type MascotVariant } from "./mascot-art.ts";
+import { observe, reactionArt } from "./mascot-reactions.ts";
 import { isCommand } from "./slash.ts";
 import { type Focus, isStartingOrRunning, targets, type TuiState } from "./state.ts";
 import { chunk } from "./theme.ts";
@@ -518,6 +519,7 @@ interface MascotView {
   side: PanLocation;
   state: TuiState;
   mascot: MascotState;
+  milestone: ReturnType<typeof observe>;
   widget: TextRenderable;
   suspended: boolean;
   spinning: boolean;
@@ -526,8 +528,24 @@ interface MascotView {
   deadline: number | null;
 }
 
-function paint(view: MascotView) {
-  const text = mascotStyledText(view.mascot);
+const reactionFrames = new Map<readonly string[], StyledText>();
+
+function reactionFrame(lines: readonly string[]) {
+  const cached = reactionFrames.get(lines);
+  if (cached) {
+    return cached;
+  }
+  const frame = compileFrame(lines);
+  reactionFrames.set(lines, frame);
+  return frame;
+}
+
+function paint(view: MascotView, deadline = view.deadline) {
+  const reaction = view.state.prompts.length
+    ? null
+    : reactionArt(view.milestone, view.mascot.mood, Date.now());
+  const text = reaction?.lines ? reactionFrame(reaction.lines) : mascotStyledText(view.mascot);
+  syncDeadline(view, reaction ? Math.min(deadline ?? Infinity, reaction.deadline) : deadline);
   if (view.widget.content !== text) {
     view.widget.content = text;
   }
@@ -582,9 +600,8 @@ function refresh(view: MascotView) {
   }
   const { mood, deadline } = moodTiming(view.state, view.mascot, Date.now());
   syncMascot(view.mascot, mood);
-  paint(view);
+  paint(view, deadline);
   syncAmbient(view, !view.spinning || activeTurnStart(view.state, view.mascot) === undefined);
-  syncDeadline(view, deadline);
 }
 
 function onDraw(view: MascotView, event: Extract<TuiEvent, { type: "draw" }>) {
@@ -607,10 +624,8 @@ function onStateEvent(view: MascotView) {
     return;
   }
   const { mood, deadline } = moodTiming(view.state, view.mascot, Date.now());
-  if (syncMascot(view.mascot, mood)) {
-    paint(view);
-  }
-  syncDeadline(view, deadline);
+  syncMascot(view.mascot, mood);
+  paint(view, deadline);
 }
 
 function onSpin(view: MascotView, count: number) {
@@ -625,6 +640,7 @@ function onSpin(view: MascotView, count: number) {
 }
 
 function onEvent(view: MascotView, event: TuiEvent) {
+  view.milestone = observe(view.milestone, view.state, event);
   handleMascotEvent(view.mascot, view.state, event);
   if (event.type === "close") {
     stopTimers(view);
@@ -662,6 +678,7 @@ export function mountMascot(host: MascotHost) {
     side: host.side,
     state: host.state,
     mascot: initialMascot(),
+    milestone: null,
     widget,
     suspended: false,
     spinning: false,

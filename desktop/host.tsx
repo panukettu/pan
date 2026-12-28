@@ -45,7 +45,7 @@ function Awake({ desk, report }: ReportProps) {
   );
 }
 
-const names: Record<keyof HostSettings, string> = {
+const names: Record<HostRow["key"], string> = {
   worktree: "new worktrees",
   worktreeCleanup: "delete clean worktrees",
   permissions: "default permissions",
@@ -78,7 +78,7 @@ function modelLabel(
   return list.find((m) => m.name === option || m.id === option)?.label || option;
 }
 
-function optionLabel(panel: HostPanel, key: keyof HostSettings, option: string | number | null) {
+function optionLabel(panel: HostPanel, key: HostRow["key"], option: string | number | null) {
   if (key === "categorizationLevel" || key === "compactAt") {
     return settingLabel(key, option);
   }
@@ -145,7 +145,7 @@ function Count({ panel, disabled, save }: Omit<FieldProps, "row">) {
   );
 }
 
-function labelOf(key: keyof HostSettings) {
+function labelOf(key: HostRow["key"]) {
   const [section] = key.split(".");
   const name = names[key];
   return section === "panchestrator" || section === "handyman" ? `${section} ${name}` : name;

@@ -1,7 +1,8 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
+import nodePath from "node:path";
 
 import type { BranchDiffRequest, BranchFile, BranchReview, Worktree } from "../types.ts";
-import { git } from "./files.ts";
+import { fileChanges, git, previewFile } from "./files.ts";
 
 const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
 const NAMES_LIMIT = 2 * 1024 * 1024;
@@ -124,4 +125,59 @@ async function diffRange(reviewed: ReviewedTree, req: BranchDiffRequest) {
 export async function branchDiff(reviewed: ReviewedTree, req: BranchDiffRequest) {
   const patch = await git(reviewed.tree.repo, [...DIFF, ...(await diffRange(reviewed, req))]);
   return patch || "no changes";
+}
+
+async function untrackedDiff(cwd: string, path: string) {
+  let text;
+  try {
+    text = await previewFile({ cwd, path, kind: "untracked" });
+  } catch {
+    text = "preview unavailable";
+  }
+  return `--- /dev/null\n+++ b/${path}\n${text}\n`;
+}
+
+/** HEAD and the metadata of each changed file, including edits that keep the same Git status. */
+export async function workingVersion(tree: Worktree) {
+  const { path } = tree;
+  if (!existsSync(path)) {
+    const head = await branchHead({ tree, kept: null });
+    return Bun.hash(head ?? "removed").toString(36);
+  }
+  const [head, status] = await Promise.all([
+    git(path, ["rev-parse", "HEAD"]),
+    git(path, ["status", "--porcelain=v1", "-z", "--no-renames", "-uall"], NAMES_LIMIT),
+  ]);
+  const files = status
+    .split("\0")
+    .filter(Boolean)
+    .map((row) => {
+      const stat = lstatSync(nodePath.join(path, row.slice(3)), {
+        bigint: true,
+        throwIfNoEntry: false,
+      });
+      return [row, String(stat?.ctimeNs), String(stat?.size)];
+    });
+  return Bun.hash(JSON.stringify([head, files])).toString(36);
+}
+
+/** One patch from the starting commit through the current checkout, including new files. */
+export async function workingDiff(tree: Worktree) {
+  const { path, baseCommit } = tree;
+  if (!existsSync(path)) {
+    const head = await branchHead({ tree, kept: null });
+    return head ? git(tree.repo, [...DIFF, baseCommit, head], NAMES_LIMIT) : "";
+  }
+  const [tracked, changes] = await Promise.all([
+    git(path, [...DIFF, baseCommit, "--"], NAMES_LIMIT),
+    fileChanges(path),
+  ]);
+  let patch = tracked;
+  for (const change of changes?.filter((c) => c.kind === "untracked") ?? []) {
+    patch += await untrackedDiff(path, change.path);
+    if (patch.length > NAMES_LIMIT) {
+      return `${patch}[truncated]`;
+    }
+  }
+  return patch;
 }

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { INSTRUCTIONS_DEFAULTS, SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
+import { EXPERIMENTAL_DEFAULTS } from "../src/shared/settings.ts";
 import type { Config, Item, Listener, NativeSession } from "../src/types.ts";
 import { fakeDrivers } from "./fake-driver.ts";
 
@@ -18,6 +19,7 @@ export function testConfig(home: string): Config {
     home,
     port: 0,
     bridge: false,
+    experimental: EXPERIMENTAL_DEFAULTS,
     permissions: "ask",
     categorizationLevel: 1,
     askProfile: "codex",
@@ -25,6 +27,7 @@ export function testConfig(home: string): Config {
     composerStyle: "classic",
     panLocation: "left",
     assistantBorder: true,
+    agentOutput: "default",
     sessionBackgrounds: SESSION_BACKGROUNDS,
     profiles: [
       { id: "claude", provider: "claude" },

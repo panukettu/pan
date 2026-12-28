@@ -273,6 +273,7 @@ export class WorkflowRuns {
     const { api } = this.desk;
     if (flow === "handoff") {
       return api.handoff({
+        agentOutput: this.desk.snapshot().agentOutput,
         from,
         to: profile ?? "",
         instruction: text,
@@ -281,6 +282,7 @@ export class WorkflowRuns {
       });
     }
     return api.orchestrate({
+      agentOutput: this.desk.snapshot().agentOutput,
       profile,
       text,
       cwd,

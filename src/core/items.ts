@@ -1,3 +1,4 @@
+import { isJson } from "../shared/config.ts";
 import { clip, sliceDetached } from "../shared/text.ts";
 import type {
   Item,
@@ -28,6 +29,14 @@ const SUMMARY_KEYS = [
   "description",
   "prompt",
 ];
+
+export function commandExit(result: unknown) {
+  if (!isJson(result)) {
+    return {};
+  }
+  const exitCode = result["exitCode"] ?? result["exit_code"] ?? result["ExitCode"];
+  return typeof exitCode === "number" ? { exitCode } : {};
+}
 
 export function clipOutput(text: string) {
   return text.length > OUTPUT_MAX ? `${sliceDetached(text, OUTPUT_MAX)}\n…` : text;
@@ -90,7 +99,11 @@ function targetOf(action: ToolAction, input: unknown) {
   }
   const fields = Object.fromEntries(Object.entries(input));
   const key = TARGET_KEYS[action].find((k) => typeof fields[k] === "string");
-  return key ? clip(String(fields[key]), SUMMARY_MAX) : null;
+  if (!key) {
+    return null;
+  }
+  const value = String(fields[key]).trim();
+  return clip(action === "run" ? value.replaceAll(/[\r\n]+/gu, " ↵ ") : value, SUMMARY_MAX);
 }
 
 /** A call of another kind goes by its tool's name, as does one whose input says nothing. */

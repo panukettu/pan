@@ -288,3 +288,23 @@ test("runCommand waits for an active auto-compaction before running", async () =
   await until(() => turnsEnded(id) === 3);
   expect(sent(id)).toEqual(["FULL", "/compact", "/review"]);
 });
+
+test("compactAt and manual compaction renew compact replies and preserve the need to cancel", async () => {
+  world.compaction = { ms: 5, error: null, ackMs: 0 };
+  await pan.settings({ compactAt: 80 });
+  const id = await start("FAST hello");
+  const ids = [id];
+  await pan.send({ ids, text: "FAST FULL initial", agentOutput: "compact" });
+  await until(() => turnsEnded(id) === 3);
+  await pan.send({ ids, text: "FAST after automatic", agentOutput: "compact" });
+  expect(sent(id).at(-1)).toContain("ISO 24495");
+  await pan.runCommand({ id, name: "compact" });
+  await until(() => turnsEnded(id) === 5);
+  await pan.send({ ids, text: "FAST after manual", agentOutput: "compact" });
+  expect(sent(id).at(-1)).toContain("ISO 24495");
+  await pan.runCommand({ id, name: "compact" });
+  await until(() => turnsEnded(id) === 7);
+  await pan.release(id);
+  await pan.send({ ids, text: "FAST normal", agentOutput: "default" });
+  expect(sent(id).at(-1)).toContain("Stop applying");
+});

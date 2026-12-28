@@ -16,6 +16,8 @@ const METHOD_SET = {
   sessions: true,
   searchTranscripts: true,
   detail: true,
+  arena: true,
+  arenas: true,
   start: true,
   orchestrate: true,
   wait: true,

@@ -59,6 +59,8 @@ export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"
   return {
     ...actions(request),
     ...hostSettings(request),
+    arena: async (input) => request.arena(input, noDeadline),
+    arenas: async () => request.arenas(),
     categories: async (patch) => request.categories(patch, patch ? noDeadline : undefined),
     connect: async () => request.connect(undefined, { maxRequestTime: 60_000 }),
     profiles: async () => request.profiles(),

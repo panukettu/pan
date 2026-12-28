@@ -3,7 +3,14 @@ import { mkdirSync } from "node:fs";
 import nodePath from "node:path";
 
 import { parseJson, wire } from "../shared/wire.ts";
-import type { ContextUse, Group, OrchestratorPolicy, PermissionMode, Worktree } from "../types.ts";
+import type {
+  ContextUse,
+  Group,
+  OrchestratorPolicy,
+  PermissionMode,
+  PlanEvent,
+  Worktree,
+} from "../types.ts";
 
 export interface SessionMeta {
   id: string;
@@ -21,6 +28,13 @@ export interface SessionMeta {
   policy?: OrchestratorPolicy | null;
 }
 
+const OUTPUT_STATES = ["off", "active", "stale"] as const;
+type OutputState = (typeof OUTPUT_STATES)[number];
+
+interface PlanRow {
+  data: string;
+}
+
 interface MetaRow {
   id: string;
   cwd: string | null;
@@ -33,6 +47,7 @@ interface MetaRow {
   orchestrator: number;
   read_only: number;
   app_bound: number;
+  compact_output: number;
   policy: string | null;
 }
 
@@ -81,6 +96,11 @@ interface GroupRow {
 }
 
 const SCHEMA = `
+create table if not exists arenas (
+  id text primary key,
+  data text not null,
+  revealed integer not null
+);
 create table if not exists sessions (
   id text primary key,
   profile text not null,
@@ -88,6 +108,10 @@ create table if not exists sessions (
   parent_id text,
   ephemeral integer not null default 0,
   created_at integer not null
+);
+create table if not exists plans (
+  id text primary key,
+  data text not null
 );
 create table if not exists groups (
   id text primary key,
@@ -206,6 +230,7 @@ export class Store {
       ["orchestrator", "integer not null default 0"],
       ["policy", "text"],
       ["app_bound", "integer not null default 0"],
+      ["compact_output", "integer not null default 0"],
       ["read_only", "integer not null default 0"],
     ]);
     this.addColumns("seen", [
@@ -271,8 +296,35 @@ export class Store {
     this.db.query("update sessions set parent_id = ?2 where id = ?1").run(id, parentId);
   }
 
+  savePlan(event: PlanEvent) {
+    this.db
+      .query("insert or replace into plans (id, data) values (?1, ?2)")
+      .run(event.sessionId, JSON.stringify(event));
+  }
+
+  plan(id: string) {
+    const row = this.db.query<PlanRow, [string]>("select data from plans where id = ?1").get(id);
+    return row ? wire<PlanEvent>(JSON.parse(row.data)) : null;
+  }
+
   dropMeta(id: string) {
+    this.db.query("delete from plans where id = ?1").run(id);
     this.db.query("delete from sessions where id = ?1").run(id);
+  }
+
+  compactOutput(id: string) {
+    const row = this.db
+      .query<Pick<MetaRow, "compact_output">, [string]>(
+        "select compact_output from sessions where id = ?1",
+      )
+      .get(id);
+    return OUTPUT_STATES[row?.compact_output ?? 0] ?? "off";
+  }
+
+  setCompactOutput(id: string, state: OutputState) {
+    this.db
+      .query("update sessions set compact_output = ?2 where id = ?1")
+      .run(id, OUTPUT_STATES.indexOf(state));
   }
 
   setPermissions(id: string, permissions: PermissionMode) {
@@ -505,6 +557,37 @@ export class Store {
       .query<{ model: string; window_tokens: number }, []>("select * from windows")
       .all();
     return new Map(rows.map((r) => [r.model, r.window_tokens]));
+  }
+
+  saveArena(id: string, data: string) {
+    this.db
+      .query("insert into arenas values (?1,?2,0) on conflict(id) do update set data=?2")
+      .run(id, data);
+  }
+
+  finishArena(id: string, data: string) {
+    // Replace gives the report a new rowid, ordering decisions by completion.
+    this.db.query("insert or replace into arenas values (?1,?2,1)").run(id, data);
+    this.trimArenas();
+  }
+
+  private trimArenas() {
+    this.db.run(
+      "delete from arenas where rowid in (select rowid from arenas where revealed=1 order by rowid desc limit -1 offset 20)",
+    );
+  }
+
+  blindArenas() {
+    this.trimArenas();
+    return this.db
+      .query<{ data: string }, []>("select data from arenas where revealed=0 order by rowid")
+      .all();
+  }
+
+  arenaResult(id: string) {
+    return this.db
+      .query<{ data: string }, [string]>("select data from arenas where id=?1 and revealed=1")
+      .get(id);
   }
 
   putGroup(group: Group) {

@@ -1,4 +1,11 @@
-import type { HostSettings, ModelCatalogMap, Settings } from "../types.ts";
+import type {
+  ExperimentalConfig,
+  ExperimentalSettings,
+  GeneralSettings,
+  HostSettings,
+  ModelCatalogMap,
+  Settings,
+} from "../types.ts";
 import {
   CATEGORIZATION_LEVELS,
   IMG_ASPECT_RATIOS,
@@ -21,14 +28,57 @@ interface HostSetting<K extends keyof HostSettings> {
   about: string;
 }
 
-export type HostRow = { [K in keyof HostSettings]: HostSetting<K> }[keyof HostSettings];
+export type HostRow = { [K in keyof GeneralSettings]: HostSetting<K> }[keyof GeneralSettings];
+
+export const EXPERIMENTAL_DEFAULTS: ExperimentalConfig = {
+  arena: false,
+  mascotReactions: false,
+  swarmMap: false,
+};
+
+export function experimentalSettings(values: ExperimentalConfig): ExperimentalSettings {
+  return {
+    "experimental.arena": values.arena,
+    "experimental.mascotReactions": values.mascotReactions,
+    "experimental.swarmMap": values.swarmMap,
+  };
+}
+
+export function experimentalConfig(settings: ExperimentalSettings): ExperimentalConfig {
+  return {
+    arena: settings["experimental.arena"] ?? false,
+    mascotReactions: settings["experimental.mascotReactions"] ?? false,
+    swarmMap: settings["experimental.swarmMap"] ?? false,
+  };
+}
+
+export const EXPERIMENTAL_ROWS = [
+  {
+    key: "experimental.arena",
+    label: "Blind Agent Arena",
+    about: "/arena compares answers from several profiles without revealing names",
+  },
+  {
+    key: "experimental.mascotReactions",
+    label: "Mascot reactions",
+    about: "pan reacts to test, build and merge results and long streaks",
+  },
+  {
+    key: "experimental.swarmMap",
+    label: "Swarm map",
+    about: "live graph of a panchestrator and its workers",
+  },
+] as const;
 
 const DEFAULT = "default";
 const LEVEL_NAMES = ["fewer", "projects", "topics"];
 
 export function settingLabel(key: keyof Settings, value: Settings[keyof Settings]) {
-  if (key === "categorizationLevel" && typeof value === "number") {
-    return LEVEL_NAMES[value] ?? String(value);
+  if (key.startsWith("experimental.")) {
+    return value ? "on" : "off";
+  }
+  if (key === "categorizationLevel") {
+    return LEVEL_NAMES[Number(value)] ?? String(value);
   }
   if (key === "compactAt") {
     return value === null ? "off" : `${value}%`;

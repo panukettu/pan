@@ -5,6 +5,7 @@ import nodePath from "node:path";
 import { isJson, type Json, jsonText, withSchema } from "../shared/config.ts";
 import { isEnvRef, isMcpEnvRef } from "../shared/env.ts";
 import {
+  AGENT_OUTPUTS,
   CATEGORIZATION_LEVELS,
   COMPOSER_STYLES,
   IMG_PROVIDERS,
@@ -15,6 +16,11 @@ import {
   WORKTREE_MODES,
 } from "../shared/modes.ts";
 import { panchestratorWith } from "../shared/panchestrator.ts";
+import {
+  EXPERIMENTAL_DEFAULTS,
+  experimentalConfig,
+  experimentalSettings,
+} from "../shared/settings.ts";
 import type {
   Config,
   HandymanConfig,
@@ -157,6 +163,7 @@ export const SESSION_BACKGROUNDS: SessionBackgrounds = {
 };
 
 const DEFAULTS = {
+  experimental: EXPERIMENTAL_DEFAULTS,
   sessionBackgrounds: SESSION_BACKGROUNDS,
   port: 7433,
   bridge: true,
@@ -173,6 +180,7 @@ const DEFAULTS = {
   composerStyle: "classic",
   panLocation: "left",
   assistantBorder: true,
+  agentOutput: "default",
 } satisfies Omit<Config, Nested>;
 
 const IMG_PROVIDER: ImgProvider = "openrouter";
@@ -210,6 +218,8 @@ const HANDYMAN_DEFAULTS: HandymanConfig = {
 };
 
 export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
+  compact:
+    "Respond in plain language per ISO 24495-1:2023. Lead with what the reader needs. Keep it short and concrete. Omit filler.",
   curator:
     "Name the session using at most 5 lowercase, dash-separated words. Output the name on the first line without quotes or preamble.",
   ask: "Answer only. Use read-only tools and commands. Temporary files under /tmp are the only permitted state changes.",
@@ -342,9 +352,11 @@ async function readConfigFile(home: string): Promise<ConfigFile> {
   }
   const raw: Json = await file.json();
   checkBackgrounds(raw["sessionBackgrounds"]);
+  checkExperimental(raw["experimental"]);
   const synced: ConfigFile = await syncDefaults(home, raw);
   return {
     ...synced,
+    experimental: { ...EXPERIMENTAL_DEFAULTS, ...synced.experimental },
     sessionBackgrounds: { ...SESSION_BACKGROUNDS, ...synced.sessionBackgrounds },
   };
 }
@@ -355,6 +367,7 @@ const CHOICES: [keyof Settings, readonly unknown[]][] = [
   ["composerStyle", COMPOSER_STYLES],
   ["panLocation", PAN_LOCATIONS],
   ["assistantBorder", [true, false]],
+  ["agentOutput", AGENT_OUTPUTS],
   ["worktree", WORKTREE_MODES],
   ["worktreeCleanup", WORKTREE_CLEANUPS],
   ["permissions", PERMISSION_MODES],
@@ -566,6 +579,20 @@ function checkRelay(name: string, relay: Json) {
   }
 }
 
+function checkExperimental(value: unknown) {
+  if (value === undefined) {
+    return;
+  }
+  if (!isJson(value)) {
+    throw new Error("experimental must be an object");
+  }
+  for (const [key, active] of Object.entries(value)) {
+    if (Object.hasOwn(EXPERIMENTAL_DEFAULTS, key) && typeof active !== "boolean") {
+      throw new Error(`experimental.${key} must be a boolean`);
+    }
+  }
+}
+
 function checkWeb(value: unknown) {
   if (value === undefined) {
     return;
@@ -595,6 +622,7 @@ function checkMcpServers(value: unknown) {
 
 /** Each of those the config (or a change to it) has must name one of its choices, be a count, or a name. */
 export function checkConfig(config: object) {
+  checkExperimental(Reflect.get(config, "experimental"));
   checkWeb(Reflect.get(config, "web"));
   for (const { key, ok, must } of RULES) {
     const value = valueAt(config, key);
@@ -628,6 +656,7 @@ export function hostSettings(config: Config): HostSettings {
     "img.provider": config.img.provider,
     "img.aspectRatio": config.img.aspectRatio ?? null,
     "web.provider": config.web.provider,
+    ...experimentalSettings(config.experimental),
     "handyman.profile": config.handyman.profile,
     "handyman.model": config.handyman.model ?? null,
     "handyman.effort": config.handyman.effort ?? null,
@@ -663,6 +692,7 @@ export function withHostSettings(config: Config, settings: HostSettings): Config
       ...(aspectRatio === null ? {} : { aspectRatio }),
     },
     web: { ...config.web, provider: settings["web.provider"] },
+    experimental: experimentalConfig(settings),
     handyman: {
       profile: settings["handyman.profile"],
       model: settings["handyman.model"],

@@ -211,12 +211,11 @@ export function handoffWorkerTargets(spec: HandoffTargetSpec): LiveSession[] {
 
 /** Validate `profiles` against an orchestrator's `allowedProfiles` and `maxAgents` (incl. in-flight reservations). */
 export function checkOrchestratorSpawn(
-  rootId: string,
   profiles: Profile[],
   policy: OrchestratorPolicy,
-  live: Map<string, LiveSession>,
-  store: Store,
+  active: LiveSession[],
   reserved: number,
+  hidden: (id: string) => boolean,
 ) {
   if (policy.allowedProfiles) {
     const allowed = new Set(policy.allowedProfiles);
@@ -227,9 +226,11 @@ export function checkOrchestratorSpawn(
       );
     }
   }
-  const active = attachedDescendants(rootId, live, store);
   if (active.length + reserved + profiles.length > policy.maxAgents) {
-    const ids = active.map((l) => `${l.info.id} (${l.info.state})`).join(", ");
+    const ids = active
+      .filter((l) => !hidden(l.info.id))
+      .map((l) => `${l.info.id} (${l.info.state})`)
+      .join(", ");
     throw new Error(
       `maxAgents limit (${policy.maxAgents}) reached (${active.length + reserved} active: ${ids || "starting"}); release finished workers with release_session first`,
     );

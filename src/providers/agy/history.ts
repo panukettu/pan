@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 
+import { withPlan } from "../../shared/agent-output.ts";
 import { stripBridgeNoteItem } from "../../shared/bridge.ts";
 import type { DriverEvent, Item } from "../../types.ts";
 import type { AcpHost, AcpListener } from "./host.ts";
@@ -9,11 +10,20 @@ import { AcpTimeline } from "./timeline.ts";
 export function collector() {
   const items = new Map<string, Item>();
   const collect = (event: DriverEvent) => {
+    if (event.type === "plan") {
+      const user = withPlan([...items.values()], event.steps);
+      if (user) {
+        items.set(user.id, user);
+      }
+    }
     if (event.type === "item") {
       items.set(event.item.id, event.item);
     }
-    const item = event.type === "delta" ? items.get(event.itemId) : undefined;
-    if (event.type === "delta" && item && item.kind !== "tool" && item.kind !== "notice") {
+    if (event.type !== "delta") {
+      return;
+    }
+    const item = items.get(event.itemId);
+    if (item && "text" in item) {
       items.set(item.id, { ...item, text: item.text + event.text });
     }
   };

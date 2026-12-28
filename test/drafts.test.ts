@@ -352,6 +352,7 @@ class Window {
       filter: "",
       panchestrator: { profile: "claude", maxAgents: 1, worktree: "none" },
       assistantBorder: true,
+      agentOutput: "default",
       sessionBackgrounds: SESSION_BACKGROUNDS,
       store: {
         categorized: false,

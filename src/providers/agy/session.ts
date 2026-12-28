@@ -25,6 +25,7 @@ import type {
   Input,
   OpenOptions,
   OptionKind,
+  PreparedPrompt,
   PromptOption,
   PromptOutcome as Resolution,
   SessionSettings,
@@ -144,7 +145,7 @@ export class AgySession implements Handle {
   private readonly sink: DriverSink;
   private readonly timeline: AcpTimeline;
   private readonly waiting = new Map<string, Waiting>();
-  private readonly queue: Input[] = [];
+  private readonly queue: (() => PreparedPrompt)[] = [];
   private agentRef: Agent | null = null;
   private options: SessionConfigOption[] = [];
   private opts: OpenOptions | null = null;
@@ -210,8 +211,12 @@ export class AgySession implements Handle {
   }
 
   async send(input: Input) {
+    return this.enqueue(input, () => ({ input }));
+  }
+
+  async enqueue(input: Input, prepare: () => PreparedPrompt) {
     this.sink({ type: "item", item: textItem("user", input.text) });
-    this.queue.push(input);
+    this.queue.push(prepare);
     if (!this.running) {
       void this.drain();
     }
@@ -367,11 +372,15 @@ export class AgySession implements Handle {
     this.running = true;
     this.sink({ type: "turn", phase: "started", error: null });
     let error: string | null = null;
-    for (let input = this.queue.shift(); input; input = this.queue.shift()) {
+    for (let prepare = this.queue.shift(); prepare; prepare = this.queue.shift()) {
       if (this.turnAbort.signal.aborted) {
         this.turnAbort = new AbortController();
       }
-      error = await this.runWithContinuations(this.withBridgeNote(input), this.turnAbort.signal);
+      const prompt = prepare();
+      error = await this.runWithContinuations(
+        { ...prompt, input: this.withBridgeNote(prompt.input) },
+        this.turnAbort.signal,
+      );
     }
     this.running = false;
     if (!this.closed) {
@@ -379,7 +388,7 @@ export class AgySession implements Handle {
     }
   }
 
-  private async runWithContinuations(input: Input, signal: AbortSignal) {
+  private async runWithContinuations(input: PreparedPrompt, signal: AbortSignal) {
     let current = input;
     for (let continuations = 0; ; continuations += 1) {
       const outcome = await this.prompt(current, signal);
@@ -391,7 +400,7 @@ export class AgySession implements Handle {
         type: "item",
         item: notice(`Continuing after backend error (${continuations + 1}/${MAX_CONTINUATIONS})`),
       });
-      current = { text: CONTINUE_PROMPT };
+      current = { input: { text: CONTINUE_PROMPT } };
     }
   }
 
@@ -404,7 +413,10 @@ export class AgySession implements Handle {
     );
   }
 
-  private async prompt(input: Input, signal: AbortSignal): Promise<PromptOutcome> {
+  private async prompt(
+    { input, delivered }: PreparedPrompt,
+    signal: AbortSignal,
+  ): Promise<PromptOutcome> {
     try {
       const prompt = await promptBlocks(input);
       if (signal.aborted) {
@@ -414,7 +426,7 @@ export class AgySession implements Handle {
         sessionId: this.nativeId,
         prompt,
       });
-      return this.promptOutcome(response.stopReason, signal);
+      return this.promptOutcome(response.stopReason, signal, delivered);
     } catch (error) {
       if (signal.aborted) {
         return { error: null, retryable: false };
@@ -425,10 +437,15 @@ export class AgySession implements Handle {
     }
   }
 
-  private promptOutcome(stopReason: string, signal: AbortSignal): PromptOutcome {
+  private promptOutcome(
+    stopReason: string,
+    signal: AbortSignal,
+    delivered?: () => void,
+  ): PromptOutcome {
     if (signal.aborted || stopReason === "cancelled") {
       return { error: null, retryable: false };
     }
+    delivered?.();
     if (stopReason === "refusal") {
       return { error: "refused", retryable: false };
     }
