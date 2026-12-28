@@ -31,7 +31,10 @@ export const SLASH_COMMANDS = {
   ask: { usage: "[P1,P2] QUESTION", about: "ask agents; askProfile unless named" },
   answer: { usage: "TEXT", about: "answer the selected session's question in your own words" },
   steer: { usage: "TEXT", about: "steer the active turn where supported, otherwise queue" },
-  queue: { usage: "[edit N TEXT|up N|down N|remove N|resume]", about: "manage queued follow-ups" },
+  queue: {
+    usage: "[TEXT|steer [N]|edit N TEXT|up N|down N|remove N|resume]",
+    about: "queue TEXT for the next turn, or manage what is queued",
+  },
   "agent-output": { usage: "[default|compact|task-list]", about: "set or cycle agent output mode" },
   timeline: { usage: "", about: "browse the selected session one step per row" },
   search: { usage: "", about: "find text in every session's messages and open a match" },

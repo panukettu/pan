@@ -57,12 +57,20 @@ export function followupsOf(c: Composer) {
   return undefined;
 }
 
+/** What Enter does during a turn. An agent that cannot steer queues instead. */
+export function enterDelivery(c: Composer): Delivery {
+  return followupsOf(c)?.canSteer ? c.desk.snapshot().midTurn : "queue";
+}
+
 export function sendTitle(c: Composer) {
   const queue = followupsOf(c);
   if (!queue || isCommand(c.entry.text)) {
     return "Send";
   }
-  return running(c) || queue.messages.length ? "Queue follow-up" : "Send";
+  if (running(c)) {
+    return enterDelivery(c) === "steer" ? "Steer turn" : "Queue follow-up";
+  }
+  return queue.messages.length ? "Queue follow-up" : "Send";
 }
 
 function hasTarget(c: Composer) {
@@ -156,7 +164,7 @@ function settle(c: Composer, held: Held, done: boolean) {
   }
 }
 
-export async function submit(c: Composer, delivery: Delivery = "queue") {
+export async function submit(c: Composer, delivery = c.desk.midTurnDelivery()) {
   if (!canSend(c)) {
     return;
   }

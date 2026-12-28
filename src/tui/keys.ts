@@ -44,6 +44,7 @@ const OPTION_TYPED: Record<string, string> = {
   œ: "o",
   Œ: "O",
   π: "p",
+  "•": "q",
   "†": "t",
   "–": "-",
   "≈": "0",

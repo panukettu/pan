@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import type { Followups } from "../src/client/client.ts";
 import { queueChange } from "../src/shared/followups.ts";
 import { applyMention, fileMatches, mentionAt, MentionFiles } from "../src/shared/mentions.ts";
 import { isPermissionMode } from "../src/shared/modes.ts";
@@ -259,19 +260,27 @@ async function followup(route: Route, head: string, rest: string): Promise<Outco
     target(desk);
     return { done: await desk.submit({ ...route.request, text: rest }, "steer") };
   }
-  return manageQueue(desk, rest);
+  return manageQueue(route, rest);
 }
 
-async function manageQueue(desk: Workspace, rest: string): Promise<Outcome> {
+function queueCount(queue: Followups | undefined): Outcome {
+  return { done: true, notice: `${queue?.messages.length ?? 0} queued` };
+}
+
+async function manageQueue({ desk, request }: Route, rest: string): Promise<Outcome> {
   if (!desk.snapshot().host?.capabilities.includes("followups")) {
     throw new Error("host does not support follow-ups");
   }
   const { session, followups } = target(desk);
-  if (!rest) {
-    return { done: true, notice: `${followups?.messages.length ?? 0} queued` };
+  const change = queueChange(session.id, followups, rest);
+  if (change) {
+    await desk.api.updateQueue(change);
+    return { done: true };
   }
-  await desk.api.updateQueue(queueChange(session.id, followups, rest));
-  return { done: true };
+  if (!rest && !request.images?.length) {
+    return queueCount(followups);
+  }
+  return { done: await desk.submit({ ...request, text: rest }, "queue") };
 }
 
 async function own(route: Route, head: string, rest: string): Promise<Outcome | null> {

@@ -1,7 +1,7 @@
 import { StyledText, type TextChunk, bold } from "@opentui/core";
 
 import { cells, clipCells } from "../native/cells.ts";
-import { AGENT_OUTPUTS, COMPOSER_STYLES, PAN_LOCATIONS } from "../shared/modes.ts";
+import { AGENT_OUTPUTS, COMPOSER_STYLES, DELIVERIES, PAN_LOCATIONS } from "../shared/modes.ts";
 import {
   counts,
   EXPERIMENTAL_ROWS,
@@ -71,6 +71,12 @@ const LOCAL_ROWS: AnyRow[] = [
     label: "agent output mode",
     choices: () => AGENT_OUTPUTS,
     about: "normal replies, concise replies or a work list",
+  },
+  {
+    key: "midTurn",
+    label: "message during a turn",
+    choices: () => DELIVERIES,
+    about: "enter queues it for the next turn or steers the current one",
   },
 ];
 

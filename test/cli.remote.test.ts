@@ -420,6 +420,7 @@ test("remote TUI starts in the host home and saves only laptop preferences", asy
     listRefreshMs: 456,
     assistantBorder: true,
     agentOutput: "default",
+    midTurn: "queue",
   };
   await Bun.write(config, JSON.stringify(prefs));
   const run = await runRemoteTui(ssh, home);
@@ -441,6 +442,7 @@ test("remote TUI starts in the host home and saves only laptop preferences", asy
     listRefreshMs: 456,
     assistantBorder: false,
     agentOutput: "compact",
+    midTurn: "steer",
   });
   expect(await store.json()).toEqual({ categorized: true, categories: { local: "laptop" } });
   const remote = await categoryStore(path.join(home, "remote", `host-${ALIAS}`));
@@ -518,7 +520,7 @@ import { mock } from "bun:test";
 mock.module("./src/tui/app.ts", () => ({
   async runTui(client, init) {
     console.log(JSON.stringify(init));
-    await init.saveConfig({composerStyle: "docked", panLocation: "left", assistantBorder: false, agentOutput: "compact", worktree: "worktree", worktreeCleanup: "delete"});
+    await init.saveConfig({composerStyle: "docked", panLocation: "left", assistantBorder: false, agentOutput: "compact", midTurn: "steer", worktree: "worktree", worktreeCleanup: "delete"});
     await init.saveConfig({filter: null});
     await init.saveStore({...init.store, categorized: true, categories: {secret: "private"}});
   }

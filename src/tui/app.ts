@@ -57,6 +57,7 @@ import type {
   PanLocation,
   PendingPrompt,
   ProviderStatus,
+  QueuedMessage,
   SessionInfo,
   Settings,
   TerminalCommand,
@@ -145,6 +146,7 @@ import {
 import { infoBorder, listHeadBorder, statusLine } from "./lines.ts";
 import { mountMascot } from "./mascot.ts";
 import { isWebLink, openLink } from "./open-link.ts";
+import { openQueue, pickedMessage, type PickedMessage, pickMessage, QUEUE_KEYS } from "./queue.ts";
 import { openBesideInRex, programStatus, rexBlock, sameStatus } from "./rex.ts";
 import { Search, type SearchMode, searchPane } from "./search.ts";
 import { sessionAt } from "./session-links.ts";
@@ -168,6 +170,9 @@ import {
 } from "./settings.ts";
 import { completeSlash } from "./slash.ts";
 import {
+  closeQueue,
+  editQueued,
+  endQueueEdit,
   applyEvent,
   applyExperimental,
   applySnapshot,
@@ -252,8 +257,12 @@ import {
   usageRows,
 } from "./view.ts";
 
+function hasTerminalModifier(key: KeyEvent) {
+  return key.ctrl || key.meta || key.hyper;
+}
+
 function hasModifier(key: KeyEvent) {
-  return key.ctrl || key.meta || key.super || key.hyper;
+  return hasTerminalModifier(key) || key.super;
 }
 
 type Action = () => unknown;
@@ -899,8 +908,16 @@ export class TuiApp {
     this.host = init;
     this.state = initialState(init);
     this.status = programStatus(this.state, "idle");
-    const { composerStyle, panLocation, listRefreshMs, assistantBorder, agentOutput } = init;
-    this.local = { composerStyle, panLocation, listRefreshMs, assistantBorder, agentOutput };
+    const { composerStyle, panLocation, listRefreshMs, assistantBorder, agentOutput, midTurn } =
+      init;
+    this.local = {
+      composerStyle,
+      panLocation,
+      listRefreshMs,
+      assistantBorder,
+      agentOutput,
+      midTurn,
+    };
     this.tags = attachmentStyles(contextOf(renderer));
     this.w = layout(
       renderer,
@@ -978,7 +995,9 @@ export class TuiApp {
   private listen() {
     this.w.search.input.on(InputRenderableEvents.INPUT, () => this.editSearch());
     this.unsubscribe = this.client.subscribe((event) => this.onEvent(event));
-    this.renderer.keyInput.on("keypress", (key: KeyEvent) => this.guard(this.onKey(key)));
+    this.renderer.keyInput.on("keypress", (key: KeyEvent) =>
+      this.guard(key.super && !hasTerminalModifier(key) ? this.onCmdKey(key) : this.onKey(key)),
+    );
     this.watchFrames();
     this.renderer.on(CliRenderEvents.SELECTION, (selection: Selection) =>
       this.copySelection(selection),
@@ -1927,6 +1946,16 @@ export class TuiApp {
     return action ? this.runKeyAction(key, action) : this.onPlainKey(key);
   }
 
+  /** Of the cmd keys pan has only copy; a focused text field takes the rest. */
+  private async onCmdKey(key: KeyEvent) {
+    if (key.name === "c") {
+      this.copySelected();
+    }
+    if (key.name === "c" || pickedMessage(this.state)) {
+      key.preventDefault();
+    }
+  }
+
   private overlayAction(key: KeyEvent, pressed: string, id?: Command): Action | null {
     if (this.swarm) {
       return async () => this.swarmKey(key, pressed);
@@ -1941,7 +1970,92 @@ export class TuiApp {
     if (settings || orchestratePick !== null) {
       return pressed === "ctrl+c" ? async () => this.quit() : async () => this.onPlainKey(key);
     }
-    return timelinePanel ? async () => this.timelineKey(key, pressed, id) : null;
+    return timelinePanel
+      ? async () => this.timelineKey(key, pressed, id)
+      : this.queueAction(key, pressed);
+  }
+
+  private queueAction(key: KeyEvent, pressed: string): Action | null {
+    const { queuePanel, mentions } = this.state;
+    if (queuePanel?.edit) {
+      return pressed === "escape" && !mentions.length
+        ? async () => this.runKeyAction(key, () => this.closeQueue())
+        : null;
+    }
+    const picked = pickedMessage(this.state);
+    return picked && !globalKey(pressed)
+      ? async () => this.runKeyAction(key, async () => this.onQueueKey(pressed, picked))
+      : null;
+  }
+
+  private async onQueueKey(pressed: string, { message, index }: PickedMessage) {
+    const action = QUEUE_KEYS[pressed];
+    if (action === "previous" || action === "next") {
+      pickMessage(this.state, index + (action === "next" ? 1 : -1));
+    } else if (action === "edit") {
+      this.setFocus("composer");
+      this.showDraft(() => editQueued(this.state, message, index));
+    } else if (action === "close") {
+      this.closeQueue();
+    } else if (action && !this.blocked()) {
+      pickMessage(this.state, index);
+      await this.changeQueue(message, action);
+    }
+  }
+
+  private async changeQueue(
+    { id: messageId, text, images }: QueuedMessage,
+    action: "up" | "down" | "steer" | "remove" | "resume",
+  ) {
+    const id = this.state.selected;
+    if (!id) {
+      return;
+    }
+    await this.client.updateQueue(action === "resume" ? { id, action } : { id, messageId, action });
+    if (action === "remove") {
+      remember(this.state, attachPaths({ text, attachments: [] }, images ?? []));
+      this.state.notice = "removed (↑ recalls it)";
+    }
+  }
+
+  private closeQueue() {
+    this.showDraft(() => closeQueue(this.state));
+    this.scheduleRedraw();
+  }
+
+  private toggleQueue() {
+    if (this.state.queuePanel) {
+      this.closeQueue();
+    } else {
+      openQueue(this.state);
+    }
+  }
+
+  private async saveQueued(edit: QueuedMessage) {
+    const { text, images } = prepareSend(this.state.draft);
+    if (images?.length) {
+      this.state.notice = "a queued message takes no new images";
+      this.scheduleRedraw();
+    } else if (!this.submitting && !this.blocked()) {
+      this.submitting = true;
+      try {
+        await this.sendEdit({ ...edit, text });
+      } finally {
+        this.submitting = false;
+      }
+    }
+  }
+
+  private async sendEdit({ id: messageId, text }: QueuedMessage) {
+    const { selected: id, queuePanel } = this.state;
+    if (!id) {
+      return;
+    }
+    await this.client.updateQueue({ id, messageId, action: "edit", text });
+    if (this.state.queuePanel === queuePanel) {
+      this.showDraft(() => endQueueEdit(this.state));
+    }
+    this.scheduleRedraw();
   }
 
   private async runKeyAction(key: KeyEvent, action: Action) {
@@ -2078,6 +2192,7 @@ export class TuiApp {
     "prompt.accept": async () => this.okKey(),
     "prompt.deny": async () => this.denyKey(),
     "prompt.history": () => this.openSearch("history"),
+    "prompt.queue": () => this.toggleQueue(),
     "prompt.attach": async () => this.pasteImage(),
     "prompt.selectAll": () => this.w.composer.selectAll(),
     "prompt.copy": () => this.copySelected(),
@@ -3025,6 +3140,11 @@ export class TuiApp {
 
   private async submit() {
     this.syncDraft();
+    const edit = this.state.queuePanel?.edit;
+    return edit ? this.saveQueued(edit) : this.submitDraft();
+  }
+
+  private async submitDraft() {
     const text = this.w.composer.plainText.trim();
     if (!text) {
       return;
@@ -3298,7 +3418,9 @@ export class TuiApp {
     if (result.output !== undefined) {
       this.showOutput(result.output);
     }
-
+    if (result.queue) {
+      openQueue(this.state);
+    }
     this.showTools(result);
   }
 
@@ -3703,6 +3825,9 @@ export class TuiApp {
       this.pollList(patch.listRefreshMs);
     } else if (patch.agentOutput !== undefined) {
       this.setAgentOutput(patch.agentOutput);
+    } else if (patch.midTurn !== undefined) {
+      this.state.midTurn = patch.midTurn;
+      this.local = { ...this.local, midTurn: patch.midTurn };
     } else if (patch.assistantBorder !== undefined) {
       this.state.assistantBorder = patch.assistantBorder;
       this.local = { ...this.local, assistantBorder: patch.assistantBorder };
@@ -3753,13 +3878,18 @@ export class TuiApp {
     this.scheduleRedraw();
   }
 
-  private setFocus(focus: Focus) {
+  private closePanels() {
     this.swarm = null;
     this.cancelRename();
     this.closeSearch();
     this.state.timelinePanel = null;
     this.state.files = null;
     this.state.orchestratePick = null;
+    this.closeQueue();
+  }
+
+  private setFocus(focus: Focus) {
+    this.closePanels();
     this.switchDraftFocus(focus);
     if (focus !== "list") {
       this.w.composer.focus();
@@ -3939,8 +4069,14 @@ export class TuiApp {
     }
     this.w.prompt.content = bar.content;
     this.w.prompt.height = bar.lines;
-    this.w.composer.placeholder = composerPlaceholder(this.state, foot.text);
+    this.drawPlaceholder(foot);
     return bar.lines;
+  }
+
+  /** The cursor hides while the queue panel has the keys. */
+  private drawPlaceholder(foot: FootGeometry) {
+    this.w.composer.placeholder = composerPlaceholder(this.state, foot.text);
+    this.w.composer.showCursor = !pickedMessage(this.state);
   }
 
   /** A multi-line draft grows the composer into rows the transcript can spare; a tall terminal spaces it out. */

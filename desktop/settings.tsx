@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { errorText } from "../src/shared/errors.ts";
 import { tildify } from "../src/shared/format.ts";
-import { AGENT_OUTPUTS } from "../src/shared/modes.ts";
+import { AGENT_OUTPUTS, DELIVERIES } from "../src/shared/modes.ts";
 import { EXPERIMENTAL_ROWS, LIST_REFRESHES, counts } from "../src/shared/settings.ts";
 import { AppIconChoice, FontFace, Typography, Layout } from "./appearance.tsx";
 import { applyTheme, themes } from "./colors.ts";
@@ -118,6 +118,29 @@ function OutputMode({ desk }: Pick<SettingsProps, "desk">) {
   );
 }
 
+function MidTurn({ desk }: Pick<SettingsProps, "desk">) {
+  return (
+    <label>
+      message during a turn
+      <select
+        value={desk.snapshot().midTurn}
+        onChange={(event) => {
+          const delivery = DELIVERIES[event.target.selectedIndex];
+          if (delivery) {
+            desk.setMidTurn(delivery);
+          }
+        }}
+      >
+        {DELIVERIES.map((mode) => (
+          <option key={mode} value={mode}>
+            {mode}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function Appearance({ theme, onTheme, desk }: SettingsProps) {
   const { prefs, update } = useAppearance();
   return (
@@ -129,6 +152,7 @@ function Appearance({ theme, onTheme, desk }: SettingsProps) {
       <AppIconChoice api={desk.api} />
       <Refresh desk={desk} />
       <OutputMode desk={desk} />
+      <MidTurn desk={desk} />
       {toggles.map(([key, label]) => (
         <label key={key}>
           {label}

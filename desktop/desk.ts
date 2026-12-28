@@ -18,7 +18,7 @@ import type {
 import { categoryPatch, type CategoryPatch } from "../src/shared/categories.ts";
 import { errorText } from "../src/shared/errors.ts";
 import { deliveryOptions } from "../src/shared/followups.ts";
-import { agentOutputMode } from "../src/shared/modes.ts";
+import { agentOutputMode, DELIVERIES } from "../src/shared/modes.ts";
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
 import { experimentalConfig, experimentalSettings } from "../src/shared/settings.ts";
 import type { DesktopApi } from "./bridge.ts";
@@ -61,6 +61,7 @@ interface State {
   latencyMs: number | null;
   refreshMs: number;
   agentOutput: AgentOutput;
+  midTurn: Delivery;
   settingsBusy: boolean;
   launchPermissions: PermissionMode;
   sessions: SessionInfo[];
@@ -156,6 +157,7 @@ function initialState(cwd: string, remote: string, refreshMs: number): State {
     hostSettings: null,
     refreshMs,
     agentOutput: agentOutputMode(localStorage.getItem("agentOutput")) ?? "default",
+    midTurn: DELIVERIES.find((mode) => mode === localStorage.getItem("midTurn")) ?? "queue",
     settingsBusy: false,
     launchPermissions: "ask",
     remote,
@@ -276,6 +278,16 @@ export class Desk {
     localStorage.setItem("agentOutput", agentOutput);
     this.patch({ agentOutput });
   };
+
+  setMidTurn = (midTurn: Delivery) => {
+    localStorage.setItem("midTurn", midTurn);
+    this.patch({ midTurn });
+  };
+
+  /** The host picks per session whether a steer is possible; one without follow-ups takes neither. */
+  midTurnDelivery(): Delivery {
+    return this.state.host?.capabilities.includes("followups") ? this.state.midTurn : "queue";
+  }
 
   setRefresh = (refreshMs: number) => {
     this.patch({ refreshMs });

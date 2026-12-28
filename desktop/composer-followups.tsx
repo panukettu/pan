@@ -11,17 +11,31 @@ import type { Followups, QueuedMessage, QueueUpdate } from "../src/client/client
 import { addAttachment, EMPTY_DRAFT, type SavedDraft } from "../src/shared/drafts.ts";
 import { fromPath } from "./composer-draft.ts";
 import { closeEdit, drop, giveBack, restore, setEdit } from "./composer-held.ts";
-import { canSend, followupsOf, isCommand, readOnly, running, submit } from "./composer-logic.ts";
+import {
+  canSend,
+  enterDelivery,
+  followupsOf,
+  isCommand,
+  readOnly,
+  running,
+  submit,
+} from "./composer-logic.ts";
 import type { Composer, Drafts, QueueEdit } from "./composer-types.ts";
 import type { Workspace } from "./desk.ts";
 import { focusComposer } from "./focus.ts";
+import { Icon } from "./icons.tsx";
 
 interface RowProps {
   message: QueuedMessage;
   position: number;
   last: boolean;
+  steerable: boolean;
   id: string;
   desk: Workspace;
+}
+
+interface ActionsProps extends RowProps {
+  onEdit: () => void;
 }
 
 async function update(desk: Workspace, request: QueueUpdate) {
@@ -34,31 +48,71 @@ async function update(desk: Workspace, request: QueueUpdate) {
   }
 }
 
-function MoveButtons({ desk, message, position, last, id }: RowProps) {
-  const move = (action: "up" | "down" | "remove") =>
+interface IconActionProps {
+  icon: "edit" | "down" | "close";
+  label: string;
+  title: string;
+  className?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}
+
+function IconAction({ icon, label, ...button }: IconActionProps) {
+  return (
+    <button type="button" aria-label={label} {...button}>
+      <Icon name={icon} size={15} />
+    </button>
+  );
+}
+
+interface SteerButtonProps {
+  position: number;
+  onClick: () => void;
+}
+
+function SteerButton({ position, onClick }: SteerButtonProps) {
+  return (
+    <button
+      type="button"
+      className="queued-send"
+      aria-label={`Steer with ${position}`}
+      title="Send into the running turn"
+      onClick={onClick}
+    >
+      <Icon name="handoff" size={14} /> Steer
+    </button>
+  );
+}
+
+function RowActions({ desk, message, position, last, steerable, id, onEdit }: ActionsProps) {
+  const act = (action: "up" | "down" | "remove" | "steer") => () =>
     void update(desk, { id, messageId: message.id, action });
   return (
-    <>
-      <button
-        type="button"
-        aria-label={`Move ${position} up`}
+    <div className="queued-actions">
+      {steerable && <SteerButton position={position} onClick={act("steer")} />}
+      <IconAction icon="edit" label={`Edit ${position}`} title="Edit" onClick={onEdit} />
+      <IconAction
+        icon="down"
+        className="queued-up"
+        label={`Move ${position} up`}
+        title="Move up"
         disabled={position === 1}
-        onClick={() => move("up")}
-      >
-        ↑
-      </button>
-      <button
-        type="button"
-        aria-label={`Move ${position} down`}
+        onClick={act("up")}
+      />
+      <IconAction
+        icon="down"
+        label={`Move ${position} down`}
+        title="Move down"
         disabled={last}
-        onClick={() => move("down")}
-      >
-        ↓
-      </button>
-      <button type="button" aria-label={`Remove ${position}`} onClick={() => move("remove")}>
-        ×
-      </button>
-    </>
+        onClick={act("down")}
+      />
+      <IconAction
+        icon="close"
+        label={`Remove ${position}`}
+        title="Remove"
+        onClick={act("remove")}
+      />
+    </div>
   );
 }
 
@@ -153,17 +207,16 @@ function Message({ c, ...row }: MessageProps) {
   };
   return (
     <div className="queued-line">
-      <span>{position}.</span>
+      <span className="queued-place">{position}</span>
       <span className="queued-text" title={message.text}>
         {message.text}
       </span>
       {Boolean(message.images?.length) && (
-        <span title={message.images?.join("\n")}>{message.images?.length} img</span>
+        <span className="queued-images" title={message.images?.join("\n")}>
+          <Icon name="image" size={14} /> {message.images?.length}
+        </span>
       )}
-      <button type="button" aria-label={`Edit ${position}`} onClick={open}>
-        Edit
-      </button>
-      <MoveButtons {...row} />
+      <RowActions {...row} onEdit={open} />
     </div>
   );
 }
@@ -216,17 +269,33 @@ interface QueueProps {
   c: Composer;
   queue: Followups;
   id: string;
-  busy: boolean;
 }
 
-function Heading({ c, queue, id, busy }: QueueProps) {
-  const count = queue.messages.length;
+function DeliveryChoice({ c, queue }: Pick<QueueProps, "c" | "queue">) {
+  const steers = enterDelivery(c) === "steer";
   return (
-    <div className="queued-line">
-      {count > 0 && <strong>{count} queued</strong>}
+    <div className="queued-delivery">
+      <span>{steers ? "Enter steers this turn" : "Enter queues a follow-up"}</span>
+      {queue.canSteer && (
+        <button
+          type="button"
+          disabled={!canSend(c)}
+          onClick={() => void submit(c, steers ? "queue" : "steer")}
+        >
+          {steers ? "Queue" : "Steer"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Heading({ c, queue, id }: QueueProps) {
+  return (
+    <div className="queued-head">
+      <strong>{queue.messages.length} queued</strong>
       {queue.paused && (
         <>
-          <span className="queued-text" title={queue.paused}>
+          <span className="queued-paused" title={queue.paused}>
             Paused · {queue.paused}
           </span>
           <button type="button" onClick={() => void update(c.desk, { id, action: "resume" })}>
@@ -234,44 +303,51 @@ function Heading({ c, queue, id, busy }: QueueProps) {
           </button>
         </>
       )}
-      {busy && !queue.paused && <span>Enter queues a follow-up</span>}
-      {busy && queue.canSteer && (
-        <button type="button" disabled={!canSend(c)} onClick={() => void submit(c, "steer")}>
-          Steer
-        </button>
-      )}
     </div>
   );
+}
+
+function Queue({ c, queue, id }: QueueProps) {
+  return (
+    <div className="queued" data-paused={Boolean(queue.paused)}>
+      <Heading c={c} queue={queue} id={id} />
+      <div className="queued-list">
+        {queue.messages.map((message, index) => (
+          <Message
+            key={message.id}
+            c={c}
+            id={id}
+            message={message}
+            position={index + 1}
+            last={index === queue.messages.length - 1}
+            steerable={queue.canSteer && running(c)}
+            desk={c.desk}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Tray({ c, queue, id }: QueueProps) {
+  const waiting = queue.messages.length > 0;
+  const busy = running(c) && !isCommand(c.entry.text);
+  return waiting || busy ? (
+    <section className="followups" aria-label="Follow-ups">
+      {waiting && <Queue c={c} queue={queue} id={id} />}
+      {busy && <DeliveryChoice c={c} queue={queue} />}
+    </section>
+  ) : null;
 }
 
 export function FollowupTray({ c }: { c: Composer }) {
   const { detail } = c.desk.snapshot();
   const queue = followupsOf(c);
-  const busy = running(c) && !isCommand(c.entry.text);
   useDepartures(c);
   if (!detail || !queue || readOnly(c)) {
     return null;
   }
-  const { id } = detail.session;
-  if (!busy && !queue.messages.length) {
-    return null;
-  }
-  return (
-    <section className="followups" aria-label="Follow-ups">
-      <Heading c={c} queue={queue} id={id} busy={busy} />
-      {queue.messages.map((message, index) => (
-        <Message
-          key={message.id}
-          c={c}
-          id={id}
-          message={message}
-          position={index + 1}
-          last={index === queue.messages.length - 1}
-          desk={c.desk}
-        />
-      ))}
-    </section>
-  );
+  return <Tray c={c} queue={queue} id={detail.session.id} />;
 }
 
 interface KeptProps {

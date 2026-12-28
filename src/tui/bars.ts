@@ -4,9 +4,10 @@ import { cells, clipCells, wrapCells } from "../native/cells.ts";
 import { queuedLabel } from "../shared/followups.ts";
 import { PROVIDER_COLOR, modelName } from "../shared/format.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
-import type { BootstrapProject, PendingPrompt } from "../types.ts";
+import type { BootstrapProject, Followups, PendingPrompt, QueuedMessage } from "../types.ts";
 import type { Command } from "./keybindings.ts";
 import { wrappedMarkdownRows } from "./md.ts";
+import { canSteer, inTurn, pickedMessage, shownQueue } from "./queue.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
   activeReview,
@@ -53,6 +54,10 @@ export const READABLE_CELLS = 2;
 const DETAIL_ROWS = 3;
 const ANSWER_ROWS = 8;
 const SHELL_ROWS = 8;
+/** queued messages shown, and with the panel open */
+const QUEUE_ROWS = 3;
+const PANEL_ROWS = 8;
+const PICKED_LINES = 4;
 
 function shortcut(state: TuiState, action: Command, label: string) {
   const key = state.bindings.hint(action, state.focus !== "list");
@@ -603,18 +608,60 @@ function composerHints(state: TuiState, width: number, spare: number, active: nu
   return slashRows(state, width).slice(0, limit);
 }
 
-function queueRows(state: TuiState, width: number): Row[] {
-  const queue = state.timelines.get(state.selected ?? "")?.followups;
-  if (!queue?.messages.length || state.marked.size || state.focus === "orchestrate") {
+/** The picked message in whole up to PICKED_LINES rows, any other on one. */
+function messageRows(message: QueuedMessage, index: number, mark: string, width: number): Row[] {
+  const label = queuedLabel(message, index);
+  const room = width - INDENT.length;
+  if (!mark) {
+    return [tinted([TONE.subtle.fg(INDENT + clipCells(label, room))], width)];
+  }
+  const lines = wrapCells(label, room);
+  const shown = lines.slice(0, PICKED_LINES);
+  if (lines.length > PICKED_LINES) {
+    shown[PICKED_LINES - 1] = clipCells(lines.slice(PICKED_LINES - 1).join(""), room);
+  }
+  return shown.map((line, i) => {
+    const row = [TONE.accent.fg(bold(i ? INDENT : `${mark} `)), TONE.cream.fg(line)];
+    const pad = chunk(" ".repeat(Math.max(0, width - widthOf(row))));
+    return over([...row, pad], TONE.select);
+  });
+}
+
+function queueHead(state: TuiState, queue: Followups, width: number): Row {
+  const keys = state.queuePanel ? "" : shortcut(state, "prompt.queue", "manage");
+  const resume = state.queuePanel ? "" : " · /queue resume";
+  const paused = queue.paused ? ` · paused: ${queue.paused}${resume}` : "";
+  const count = `${queue.messages.length} queued`;
+  const aside = keys && GAP + keys;
+  return [
+    TONE.orange.fg(bold(count)),
+    TONE.yellow.fg(clipCells(paused, Math.max(0, width - cells(count + aside)))),
+    TONE.subtle.fg(aside),
+  ];
+}
+
+/** Up to `most` messages around the picked or edited one, which is marked. */
+function queuedRows(state: TuiState, messages: QueuedMessage[], width: number, most: number) {
+  const picked = pickedMessage(state);
+  const at = picked?.index ?? messages.findIndex(({ id }) => id === state.queuePanel?.edit?.id);
+  const from = Math.max(0, Math.min(at - Math.floor(most / 2), messages.length - most));
+  const mark = picked ? "›" : "✎";
+  return messages
+    .slice(from, from + most)
+    .flatMap((m, i) => messageRows(m, from + i, from + i === at ? mark : "", width));
+}
+
+/** The selected session's queue behind a rail; the panel's keys act on the marked message. */
+function queueRows(state: TuiState, width: number, rows: number): Row[] {
+  const queue = shownQueue(state);
+  if (!queue) {
     return [];
   }
-  const status = queue.paused ? `paused · /queue resume · ${queue.paused}` : "/queue";
-  const heading = `${queue.messages.length} queued · ${status}`;
-  const rows = queue.messages.slice(0, 3).map(queuedLabel);
-  return [
-    [TONE.orange.fg(clipCells(heading, width))],
-    ...rows.map((line) => [TONE.subtle.fg(clipCells(line, width))]),
-  ];
+  const inner = width - cells(RAIL);
+  const fits = Math.max(QUEUE_ROWS, Math.min(PANEL_ROWS, rows - PICKED_LINES));
+  const messages = queuedRows(state, queue.messages, inner, state.queuePanel ? fits : QUEUE_ROWS);
+  const head = tinted(queueHead(state, queue, inner), inner);
+  return [head, ...messages].map((row) => [TONE.orange.fg(RAIL), ...row]);
 }
 
 /** What the answer keys act on: an enhanced draft, a setup review or the selected session's prompt. */
@@ -634,19 +681,23 @@ export function promptBar(state: TuiState, room: BarRoom) {
   const hints = composerHints(state, room.width, room.spare - foot.length, active.length);
   // A shell run or an answer waits until dismissed, so it takes the rows the hints leave.
   const block = active.length > 0 ? active : heldBlock(state, room.width, rows - hints.length);
-  const content = [...block, ...hints, ...foot, ...queueRows(state, room.width)];
+  const above = [...block, ...hints, ...foot];
+  const content = [...above, ...queueRows(state, room.width, room.rows - above.length)];
   const shown = content.slice(0, room.most);
   const chunks = shown.flatMap((row, i) => (i > 0 ? [chunk(NL), ...row] : row));
   return { content: new StyledText(chunks), lines: shown.length, review };
 }
 
+const STEER_HINTS = {
+  queue: "enter queues a follow-up · /steer TEXT",
+  steer: "enter steers this turn · /queue TEXT",
+};
+
 function followupHint(state: TuiState, id: string) {
-  const session = state.sessions.find((s) => s.id === id);
-  if (session?.state !== "running" && session?.state !== "waiting") {
+  if (!inTurn(state, id)) {
     return "";
   }
-  const steer = state.timelines.get(id)?.followups?.canSteer ? " · /steer TEXT" : "";
-  return `enter queues a follow-up${steer}`;
+  return canSteer(state, id) ? STEER_HINTS[state.midTurn] : "enter queues a follow-up";
 }
 
 export function composerPlaceholder(state: TuiState, width: number) {

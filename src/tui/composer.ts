@@ -3,6 +3,8 @@ import { afterSend, EMPTY_DRAFT, prepareSend, type SavedDraft } from "../shared/
 /** Slots besides the sessions', whose ids start with a provider or `category:`. */
 export const NOBODY = "nobody";
 export const ORCHESTRATE = "orchestrate";
+/** a queued message under edit */
+export const QUEUED = "queued";
 
 /** Sent lines and unsent text put aside this run, oldest first. */
 export interface History {
@@ -343,5 +345,6 @@ export function sessionDrafts(c: ComposerState) {
   const drafts = new Map([...c.drafts, [c.composing, slotText(c)]]);
   drafts.delete(NOBODY);
   drafts.delete(ORCHESTRATE);
+  drafts.delete(QUEUED);
   return drafts;
 }

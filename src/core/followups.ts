@@ -2,7 +2,7 @@ import { errorText } from "../shared/errors.ts";
 import type { Followups, Input, Item, NoticeItem, QueuedMessage, QueueUpdate } from "../types.ts";
 import { notice } from "./items.ts";
 
-type Deliver = (input: Input) => Promise<void>;
+type Deliver = (input: Input, steer: boolean) => Promise<void>;
 
 interface Entry {
   message: QueuedMessage;
@@ -19,6 +19,10 @@ function checkContent({ text, images }: Input) {
   if (typeof text !== "string" || (!text.trim() && !images?.length)) {
     throw new Error("empty follow-up");
   }
+}
+
+function inputOf({ message: { text, images } }: Entry): Input {
+  return { text, ...(images ? { images } : {}) };
 }
 
 /** The whole text and image paths, so the user can send them again. */
@@ -85,8 +89,11 @@ export class FollowupQueue {
     }
   }
 
-  update(req: QueueUpdate) {
+  async update(req: QueueUpdate) {
     this.checkOpen();
+    if (req.action === "steer") {
+      return this.steer(req.messageId);
+    }
     if (req.action === "resume") {
       this.paused = null;
     } else {
@@ -97,14 +104,59 @@ export class FollowupQueue {
     }
     this.publish();
     this.drain();
+    return undefined;
   }
 
-  private change(req: Exclude<QueueUpdate, { action: "resume" }>) {
-    const index = this.entries.findIndex(({ message }) => message.id === req.messageId);
+  private find(messageId: string) {
+    const index = this.entries.findIndex(({ message }) => message.id === messageId);
     const entry = this.entries[index];
     if (!entry) {
       throw new Error("message is no longer queued");
     }
+    return { index, entry };
+  }
+
+  /** Holds the queue until it is given back, so a turn that ends meanwhile cannot send the message again. */
+  private take(messageId: string) {
+    if (!this.host.canSteer()) {
+      throw new Error("no running turn to steer");
+    }
+    if (this.dispatching) {
+      throw new Error("another message is being sent");
+    }
+    const taken = this.find(messageId);
+    this.entries.splice(taken.index, 1);
+    this.paused = this.entries.length ? this.paused : null;
+    this.dispatching = true;
+    this.sending = taken.entry;
+    return taken;
+  }
+
+  private async steer(messageId: string) {
+    const { index, entry } = this.take(messageId);
+    this.publish();
+    try {
+      await entry.deliver(inputOf(entry), true);
+    } catch (error) {
+      this.putBack(index, entry, errorText(error));
+      throw error;
+    } finally {
+      this.dispatching = false;
+      this.sending = null;
+      this.drain();
+    }
+  }
+
+  private putBack(index: number, entry: Entry, reason: string) {
+    if (!this.closed) {
+      this.entries.splice(index, 0, entry);
+      this.paused = reason || "send failed";
+      this.publish();
+    }
+  }
+
+  private change(req: Exclude<QueueUpdate, { action: "resume" }>) {
+    const { index, entry } = this.find(req.messageId);
     if (req.action === "edit") {
       const message = { ...entry.message, text: req.text };
       checkContent(message);
@@ -151,8 +203,7 @@ export class FollowupQueue {
     }
     const next = this.entries.shift();
     if (next) {
-      const { text, images } = next.message;
-      void this.dispatch({ text, ...(images ? { images } : {}) }, next.deliver, next);
+      void this.dispatch(inputOf(next), next.deliver, next);
     }
   }
 
@@ -162,11 +213,7 @@ export class FollowupQueue {
       this.pause(reason);
       throw error;
     }
-    if (!this.closed) {
-      this.entries.unshift(queued);
-      this.paused = reason || "send failed";
-      this.publish();
-    }
+    this.putBack(0, queued, reason);
   }
 
   private async dispatch(input: Input, deliver: Deliver, queued?: Entry) {
@@ -176,7 +223,7 @@ export class FollowupQueue {
       if (queued) {
         this.publish();
       }
-      await deliver(input);
+      await deliver(input, false);
     } catch (error) {
       this.failed(queued, error);
     } finally {

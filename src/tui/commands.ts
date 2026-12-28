@@ -4,7 +4,7 @@ import { userInfo } from "node:os";
 import { prepareSend } from "../shared/drafts.ts";
 import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { filterChange } from "../shared/filter.ts";
-import { deliveryOptions, queueChange, queuedLabel } from "../shared/followups.ts";
+import { deliveryOptions, queueChange } from "../shared/followups.ts";
 import { amphetamineSetup } from "../shared/format.ts";
 import { isPermissionMode, parseAgent } from "../shared/modes.ts";
 import { outputCommand, parseHandoffArgs } from "../shared/slash.ts";
@@ -67,6 +67,7 @@ export interface CommandResult {
   agentOutput?: TuiState["agentOutput"];
   timeline?: boolean;
   files?: true;
+  queue?: true;
   swarm?: string;
   search?: true;
   select?: string;
@@ -124,6 +125,7 @@ const labels: Record<Command, string> = {
   "prompt.command": "start a command",
   "prompt.permissions": "cycle permissions (ask, auto, full)",
   "prompt.history": "search sent lines (↑ older, ↓ newer, enter edit, esc cancel)",
+  "prompt.queue": "manage queued messages (enter edit, s steer, x remove)",
   "prompt.selectAll": "select the whole draft",
   "prompt.copy": "copy selected text again (drag copies on release)",
   "prompt.enhance": "enhance the draft with handyman",
@@ -657,16 +659,16 @@ const queueCmd: Handler = async (client, state, arg) => {
   if (!state.followupsEnabled) {
     throw new Error("host does not support follow-ups");
   }
-  const id = selectedOrThrow(state);
-  const queue = state.timelines.get(id)?.followups;
-  if (arg) {
-    await client.updateQueue(queueChange(id, queue, arg));
-    return {};
+  if (!arg && !attached(state).images?.length) {
+    return { queue: true };
   }
-  const lines = queue?.messages.map(queuedLabel) ?? [];
-  return lines.length
-    ? { output: { text: lines.join("\n"), raw: true } }
-    : { notice: "queue empty" };
+  const id = selectedOrThrow(state);
+  const change = queueChange(id, state.timelines.get(id)?.followups, arg);
+  if (!change) {
+    return sendPlain(client, state, arg, "queue");
+  }
+  await client.updateQueue(change);
+  return {};
 };
 
 const HANDLERS: Record<CommandName, Handler> = {
@@ -808,7 +810,7 @@ async function sendPlain(
   client: PanClient,
   state: TuiState,
   text: string,
-  delivery: Delivery = "queue",
+  delivery: Delivery,
 ): Promise<CommandResult> {
   const ids = sendTargets(state);
   const files = attached(state);
@@ -836,7 +838,8 @@ export async function runComposer(
     return answerPrompt(client, state, (options) => options[Number(answer) - 1]?.id);
   }
   if (!text.startsWith("/")) {
-    return sendPlain(client, state, prepared);
+    const delivery = state.followupsEnabled ? state.midTurn : "queue";
+    return sendPlain(client, state, prepared, delivery);
   }
   return runSlash(client, state, prepared);
 }

@@ -28,6 +28,7 @@ export function testConfig(home: string): Config {
     panLocation: "left",
     assistantBorder: true,
     agentOutput: "default",
+    midTurn: "queue",
     sessionBackgrounds: SESSION_BACKGROUNDS,
     profiles: [
       { id: "claude", provider: "claude" },

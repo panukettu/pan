@@ -8,6 +8,7 @@ import {
   AGENT_OUTPUTS,
   CATEGORIZATION_LEVELS,
   COMPOSER_STYLES,
+  DELIVERIES,
   IMG_PROVIDERS,
   PAN_LOCATIONS,
   PERMISSION_MODES,
@@ -181,6 +182,7 @@ const DEFAULTS = {
   panLocation: "left",
   assistantBorder: true,
   agentOutput: "default",
+  midTurn: "queue",
 } satisfies Omit<Config, Nested>;
 
 const IMG_PROVIDER: ImgProvider = "openrouter";
@@ -368,6 +370,7 @@ const CHOICES: [keyof Settings, readonly unknown[]][] = [
   ["panLocation", PAN_LOCATIONS],
   ["assistantBorder", [true, false]],
   ["agentOutput", AGENT_OUTPUTS],
+  ["midTurn", DELIVERIES],
   ["worktree", WORKTREE_MODES],
   ["worktreeCleanup", WORKTREE_CLEANUPS],
   ["permissions", PERMISSION_MODES],

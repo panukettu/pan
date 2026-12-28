@@ -65,6 +65,7 @@ interface Rig {
 }
 
 interface RigOptions {
+  kittyKeyboard?: boolean;
   store?: TuiStore;
   refreshCategories?: TuiInit["refreshCategories"];
   refreshDrafts?: TuiInit["refreshDrafts"];
@@ -263,7 +264,8 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
     ...(options.sessions ?? []),
   ]);
   // as runTui's renderer: ctrl+c is the app's to handle
-  const t = await createTestRenderer({ width, height, exitOnCtrlC: false });
+  const { kittyKeyboard = false } = options;
+  const t = await createTestRenderer({ width, height, exitOnCtrlC: false, kittyKeyboard });
   let bells = 0;
   let title = "";
   const terminal = {
@@ -292,6 +294,7 @@ async function rig(width: number, options: RigOptions = {}): Promise<Rig> {
       sessionBackgrounds: { ...pan.config.sessionBackgrounds, ...options.sessionBackgrounds },
       assistantBorder: pan.config.assistantBorder,
       agentOutput: pan.config.agentOutput,
+      midTurn: pan.config.midTurn,
       panchestrator: pan.config.panchestrator,
       saveConfig,
       store: options.store ?? { categorized: false, categories: {}, categoryColors: {} },
@@ -1398,6 +1401,30 @@ describe("mouse", () => {
     const x = MASCOT_SLOT + "│› my ".length;
     await r.t.mockMouse.drag(x, y, x + 4, y);
     expect(copy).toHaveBeenCalledWith("draft");
+  });
+
+  test("cmd+c copies the selection and cmd with a letter never runs that letter's shortcut", async () => {
+    const r = await rig(100, { kittyKeyboard: true });
+    const copy = spyOn(r.t.renderer, "copyToClipboardOSC52").mockReturnValue(true);
+    const keys = r.t.mockInput;
+    for (const letter of ["c", "t"]) {
+      keys.pressKey(letter, { super: true });
+      const f = await r.frame();
+      expect(f).not.toContain("categorized");
+      expect(statusRow(f)).toContain("enter write");
+    }
+    expect(copy).not.toHaveBeenCalled();
+    keys.pressTab();
+    await keys.typeText("my draft");
+    keys.pressKey("a", { super: true });
+    keys.pressKey("c", { super: true });
+    await r.until(() => copy.mock.calls.length > 0, "the copy");
+    expect(copy).toHaveBeenCalledWith("my draft");
+    expect(composerRow(await r.frame())).toContain("my draft");
+    keys.pressEscape();
+    await r.until((f) => statusRow(f).includes("enter write"), "the list");
+    keys.pressKey("c");
+    await r.until((f) => f.includes("· categorized"), "c alone still groups by category");
   });
 
   test("a click on a list row selects it; a click on the composer writes there", async () => {
@@ -4211,7 +4238,7 @@ test("/settings changes the composer's style live, the host's worktree mode, and
   await r.until((f) => f.includes("› composerStyle") && f.includes("worktreeCleanup"), "the panel");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ docked ›") && f.includes("├"), "the docked composer");
-  for (let i = 0; i < 5; i++) r.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 6; i++) r.t.mockInput.pressArrow("down");
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ worktree ›"), "worktree picked");
   expect(r.pan.config.worktree).toBe("worktree");
@@ -4274,7 +4301,7 @@ test("/settings rows for the host's defaults take effect in the running host and
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
   await pickSetting(r, 2, "0");
-  await pickSetting(r, 5, "auto");
+  await pickSetting(r, 6, "auto");
   await pickSetting(r, 1, "agy");
   await pickSetting(r, 1, "24000");
   await pickSetting(r, 1, "48000");
@@ -4316,13 +4343,13 @@ test("/settings rows for the host's defaults take effect in the running host and
 });
 
 test("/settings max agents steps by one in both directions and stops at one", async () => {
-  const r = await rig(100, { height: 38 });
+  const r = await rig(100, { height: 39 });
   const input = r.t.mockInput;
   input.pressKey("/");
   await input.typeText("settings");
   input.pressEnter();
   await r.until((f) => f.includes("panchestrator.maxAgents"), "the panel");
-  await pickSetting(r, 19, "5");
+  await pickSetting(r, 20, "5");
   await pickSetting(r, 0, "6");
   for (const count of [5, 4, 3, 2, 1]) {
     input.pressArrow("left");
@@ -4342,7 +4369,7 @@ test("/settings in a small terminal: tabs stay above the selected row while scro
   expect(top).toMatch(/Settings +\[General\] +MCP +Providers/u);
   expect(statusRow(top)).toContain("tab switch");
   expect(top).not.toContain("enter write");
-  for (let i = 0; i < 20; i++) r.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 21; i++) r.t.mockInput.pressArrow("down");
   const last = await r.until(
     (f) => /› panchestrator\.worktree +‹ worktree ›/u.test(f),
     "the last row",
@@ -4351,7 +4378,7 @@ test("/settings in a small terminal: tabs stay above the selected row while scro
   expect(last.indexOf("[General]")).toBeLessThan(last.indexOf("› panchestrator.worktree"));
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ none ›"), "the last row changed in view");
-  for (let i = 0; i < 20; i++) r.t.mockInput.pressArrow("up");
+  for (let i = 0; i < 21; i++) r.t.mockInput.pressArrow("up");
   const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
   expect(first).toContain("[General]");
   const patchCount = r.patches.length;
@@ -4408,7 +4435,7 @@ test("/settings applies handyman choices to the next enhancement and drops incom
 });
 
 test("/settings picks the panchestrator's profile, then a model and effort from that profile's saved catalog", async () => {
-  const r = await rig(120, { height: 36 });
+  const r = await rig(120, { height: 37 });
   await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "FAST models" });
   const step = async (downs: number, arrow: "left" | "right", shown: string) => {
     for (let i = 0; i < downs; i++) r.t.mockInput.pressArrow(downs > 0 ? "down" : "up");
@@ -4419,7 +4446,7 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.effort"), "the panel");
-  await step(16, "right", "fake-opus");
+  await step(17, "right", "fake-opus");
   await step(1, "right", "low");
   r.t.mockInput.pressArrow("up");
   const haiku = await step(0, "right", "fake-haiku");
@@ -5178,6 +5205,110 @@ test("the composer shows queued follow-ups and edits by position before delivery
   keys.pressEnter();
   await r.until((f) => f.includes("codex heard: updated"), "edited reply");
   expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT", "updated"]);
+});
+
+async function queueThree(r: Rig) {
+  const keys = r.t.mockInput;
+  r.world.steers = true;
+  keys.pressTab();
+  for (const [line, shown] of [
+    ["PERMIT", "rm -rf build"],
+    ["/queue remove the old tests", "1. remove the old tests"],
+    ["/queue second", "2. second"],
+    ["/queue third", "3. third"],
+  ] as const) {
+    await keys.typeText(line);
+    keys.pressEnter();
+    await r.until((f) => f.includes(shown), shown);
+  }
+}
+
+test("/queue TEXT queues a prompt and /queue steer sends the first one into the turn", async () => {
+  const r = await rig(115, { height: 36 });
+  const keys = r.t.mockInput;
+  await queueThree(r);
+  await keys.typeText("/queue remove");
+  keys.pressEnter();
+  await r.until((f) => f.includes("usage: /queue"), "a command without its number");
+  keys.pressKey("u", { ctrl: true });
+  await keys.typeText("/queue steer");
+  keys.pressEnter();
+  await r.until((f) => f.includes("1. second"), "the first left the queue");
+  expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT", "remove the old tests"]);
+});
+
+test("the queue panel picks, moves, edits, steers and removes messages by key", async () => {
+  const r = await rig(115, { height: 36 });
+  const keys = r.t.mockInput;
+  await queueThree(r);
+  await keys.typeText("unsent draft");
+  keys.pressKey("q", { meta: true });
+  await r.until((f) => f.includes("› 1. remove the old tests"), "the first is picked");
+  keys.pressArrow("down");
+  await r.until((f) => f.includes("› 2. second"), "the second is picked");
+  keys.pressArrow("up", { shift: true });
+  await r.until((f) => f.includes("› 1. second"), "it moved up, still picked");
+  keys.pressEnter();
+  await r.until((f) => f.includes("✎ 1. second") && f.includes("enter save"), "it is edited");
+  await keys.typeText(" edited");
+  keys.pressEnter();
+  await r.until((f) => f.includes("1. second edited") && f.includes("unsent draft"), "saved");
+  keys.pressKey("q", { meta: true });
+  await r.until((f) => f.includes("› 1. second edited"), "open again");
+  await keys.typeText("s");
+  await r.until((f) => f.includes("› 1. remove the old tests"), "steered");
+  await keys.typeText("x");
+  const last = await r.until((f) => f.includes("› 1. third"), "removed");
+  expect(last).toContain("unsent draft");
+  expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT", "second edited"]);
+  keys.pressEscape();
+  await r.until((f) => !f.includes("› 1. third") && f.includes("1. third"), "closed");
+});
+
+test("an edit of a queued message that was sent meanwhile changes no other and is kept", async () => {
+  const r = await rig(115, { height: 36 });
+  const keys = r.t.mockInput;
+  await queueThree(r);
+  keys.pressKey("q", { meta: true });
+  await r.until((f) => f.includes("› 1. remove"), "the panel");
+  keys.pressEnter();
+  await r.until((f) => f.includes("✎ 1. remove"), "the edit");
+  await keys.typeText(" please");
+  const { id } = (await r.pan.sessions())[0]!;
+  const [first] = (await r.pan.detail(id)).followups!.messages;
+  await r.pan.updateQueue({ id, action: "steer", messageId: first!.id });
+  await r.until((f) => f.includes("1. second"), "the message left");
+  keys.pressEnter();
+  await r.until((f) => f.includes("no longer queued"), "the refusal");
+  keys.pressEscape();
+  const f = await r.until((f) => f.includes("↑ recalls"), "kept in the history");
+  expect(f).toContain("1. second");
+  expect(f).toContain("2. third");
+  keys.pressArrow("up");
+  await r.until((f) => f.includes("remove the old tests please"), "the edit is recalled");
+});
+
+test("/settings makes Enter steer the running turn and saves the choice", async () => {
+  const r = await rig(115, { height: 40 });
+  r.world.steers = true;
+  const keys = r.t.mockInput;
+  keys.pressTab();
+  await keys.typeText("PERMIT");
+  keys.pressEnter();
+  await r.until((f) => f.includes("enter queues a follow-up"), "queues by default");
+  await keys.typeText("/settings");
+  keys.pressEnter();
+  await r.until((f) => f.includes("› composerStyle"), "the panel");
+  await pickSetting(r, 5, "steer");
+  expect(r.patches).toEqual([{ midTurn: "steer" }]);
+  keys.pressEscape();
+  await r.until((f) => !f.includes("[General]"), "the panel closed");
+  keys.pressTab();
+  await r.until((f) => f.includes("enter steers this turn"), "the steer hint");
+  await keys.typeText("turn left");
+  keys.pressEnter();
+  await r.until(() => r.world.sent.length === 2, "delivered while approval is pending");
+  expect(r.world.sent.map((s) => s.text)).toEqual(["PERMIT", "turn left"]);
 });
 
 test("a host without follow-ups keeps a draft while approval is pending", async () => {

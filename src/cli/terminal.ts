@@ -13,6 +13,7 @@ function laptopPatch({
   filter,
   assistantBorder,
   agentOutput,
+  midTurn,
 }: ConfigPatch): ConfigPatch {
   return {
     ...(composerStyle === undefined ? {} : { composerStyle }),
@@ -20,6 +21,7 @@ function laptopPatch({
     ...(listRefreshMs === undefined ? {} : { listRefreshMs }),
     ...(filter === undefined ? {} : { filter }),
     ...(agentOutput === undefined ? {} : { agentOutput }),
+    ...(midTurn === undefined ? {} : { midTurn }),
     ...(assistantBorder === undefined ? {} : { assistantBorder }),
   };
 }
@@ -38,6 +40,7 @@ function tuiPreferences(config: Config) {
   return {
     home: config.home,
     agentOutput: config.agentOutput,
+    midTurn: config.midTurn,
     listRefreshMs,
     filter,
     composerStyle,

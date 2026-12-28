@@ -77,6 +77,36 @@ test("two clients see and change waiting follow-ups before the provider receives
   expect((await client.detail(id)).followups?.messages).toEqual([]);
 });
 
+test("a queued message can join the running turn, and one the provider refuses goes back to its place", async () => {
+  const id = await start();
+  world.steers = true;
+  try {
+    for (const text of ["first", "second", "third"]) {
+      await queue(id, text);
+    }
+    const [first, second] = (await client.detail(id)).followups!.messages;
+    world.failNextSend.add(id);
+    await expect(
+      client.updateQueue({ id, action: "steer", messageId: second!.id }),
+    ).rejects.toThrow("send failed");
+    const kept = (await peer.detail(id)).followups!;
+    expect(kept.messages.map((m) => m.text)).toEqual(["first", "second", "third"]);
+    expect(kept.paused).toContain("send failed");
+    await client.updateQueue({ id, action: "steer", messageId: first!.id });
+    expect(sent(id)).toEqual(["PERMIT", "first"]);
+    expect((await peer.detail(id)).followups!.messages.map((m) => m.text)).toEqual([
+      "second",
+      "third",
+    ]);
+  } finally {
+    world.steers = false;
+  }
+  await expect(client.updateQueue({ id, action: "steer", messageId: "x" })).rejects.toThrow(
+    "no running turn to steer",
+  );
+  await client.release(id);
+});
+
 test("interrupt pauses pending work until resumed, release retires it even on reattach", async () => {
   const id = await start();
   await queue(id, "PERMIT next");

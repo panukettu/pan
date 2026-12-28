@@ -32,6 +32,8 @@ export interface FakeWorld {
   sinks: Map<string, DriverSink>;
   /** `provider:nativeId` whose next send throws once */
   failNextSend: Set<string>;
+  /** agents accept a message into the running turn */
+  steers: boolean;
   /** every turn reports a full context, a compacted one too */
   alwaysFull: boolean;
   /** how long a `/compact` turn runs, the error it ends with, and how long after that it is acknowledged */
@@ -121,6 +123,20 @@ class FakeHandle implements Handle {
       return;
     }
     void (input.text === "/compact" ? this.compact() : this.reply(input.text));
+  }
+
+  canSteer() {
+    return this.world.steers;
+  }
+
+  async steer({ text, images = [] }: Input) {
+    if (this.world.failNextSend.delete(this.key())) {
+      throw new Error("send failed");
+    }
+    this.world.sent.push({ provider: this.provider, nativeId: this.nativeId, text, images });
+    const user = item("user", text);
+    this.record(user);
+    this.sink({ type: "item", item: user });
   }
 
   async interrupt() {
@@ -347,6 +363,7 @@ export function fakeDrivers() {
     sinks: new Map(),
     alive: new Set(),
     failNextSend: new Set(),
+    steers: false,
     alwaysFull: false,
     compaction: { ms: 5, error: null, ackMs: 0 },
   };
@@ -389,6 +406,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     panLocation: "left",
     assistantBorder: true,
     agentOutput: "default",
+    midTurn: "queue",
     sessionBackgrounds: SESSION_BACKGROUNDS,
     profiles: [
       { id: "claude", provider: "claude" },

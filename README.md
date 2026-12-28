@@ -70,7 +70,11 @@ Scripts: `--json` on `ls`, `search`, `pending`, `profiles`, `groups`, `usage`. P
 
 In the desktop and TUI, Enter sends immediately to an idle session. While a turn runs or waits for approval, Enter queues the message for a new turn. Use **Steer** on desktop or `/steer TEXT` in either composer to redirect an active Claude or Codex turn. Antigravity queues the message instead.
 
-Desktop shows edit, move and remove controls above the composer. In the TUI, `/queue` lists the selected session's messages. Use `/queue edit 2 NEW TEXT`, `/queue up 2`, `/queue down 1` or `/queue remove 2`. Editing the text keeps attached images. On desktop, `enter` saves an edit, `⇧enter` adds a line and `esc` cancels. If the message leaves the queue first, your changed text moves to the composer, or stays above it with a **restore** button when the composer holds other text.
+To steer by default, set **message during a turn** to `steer` in `/settings` or the desktop **appearance** tab. Enter then steers a running Claude or Codex turn. Use **Queue** on desktop or `/queue TEXT` in either composer to queue a single message. The TUI and desktop each keep their own choice.
+
+Queued messages show above the composer. On desktop each one has **Steer**, edit, move and remove controls. **Steer** sends it into the running turn at once. In the TUI, `⌥q` or `/queue` opens the queue: `↑`/`↓` pick a message, `enter` edits it in the composer, `s` steers with it, `⇧↑`/`⇧↓` move it, `x` removes it, `r` resumes a paused queue and `esc` closes. The unsent draft in the composer comes back after an edit.
+
+Both composers also take `/queue steer` (the first message, or `/queue steer 2`), `/queue edit 2 NEW TEXT`, `/queue up 2`, `/queue down 1` and `/queue remove 2`. Any other text after `/queue` is queued as a message. Editing the text keeps attached images. On desktop, `enter` saves an edit, `⇧enter` adds a line and `esc` cancels. If the message leaves the queue first, your changed text moves to the composer, or stays above it with a **restore** button when the composer holds other text. In the TUI the change is not saved, and `esc` keeps your text in the history, where `↑` recalls it.
 
 Interrupting a turn or encountering an error pauses pending messages. Choose **Resume** or type `/queue resume` to continue. The queue lives on the host while the session is attached. Releasing the session clears it. If the agent's process dies, the transcript shows the unsent messages so you can copy them.
 
@@ -90,6 +94,7 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 | `/consult P1,P2 [Q]`                       | peers review, answers sent back                     |
 | `/ask [P1,P2] Q`                           | inline answers above composer                       |
 | `/model`, `/effort`, `/perm`               | per-session model, effort, `ask`/`auto`/`full`      |
+| `⌥q` / `/queue [TEXT]`                     | manage queued messages, or queue one                |
 | `⇧tab`                                     | cycle permission mode                               |
 | `⌃f` / `/filter`                           | filter: profile, age (`2d`), `"text"`, count        |
 | `/agent-output [MODE]`                     | set or cycle the agent output mode                  |

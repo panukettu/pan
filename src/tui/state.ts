@@ -31,6 +31,7 @@ import type {
   Profile,
   PermissionMode,
   ProviderId,
+  QueuedMessage,
   RemoteHost,
   SessionCommand,
   SessionModel,
@@ -42,10 +43,12 @@ import type { ArenaPanel } from "./arena.ts";
 import {
   type ComposerState,
   edit,
+  editSlot,
   enhance,
   initialComposer,
   NOBODY,
   ORCHESTRATE,
+  QUEUED,
   remember,
   renameSlot,
   replaceSlot,
@@ -57,6 +60,7 @@ import {
 import type { DraftChange, DraftNews } from "./draft-sync.ts";
 import type { FilesPanel } from "./files.ts";
 import { keybindings, type Keybindings } from "./keybindings.ts";
+import type { QueuePanel } from "./queue.ts";
 import type { Search } from "./search.ts";
 import { type ProvidersPanel, providersPanel } from "./settings-providers.ts";
 import type { SettingsPanel } from "./settings.ts";
@@ -148,6 +152,7 @@ export interface FolderGit {
 export interface TuiState extends ComposerState {
   bindings: Keybindings;
   renaming: string | null;
+  queuePanel: QueuePanel | null;
   sessions: SessionInfo[];
   selected: string | null;
   /** what the top list shows */
@@ -242,6 +247,7 @@ export interface TuiState extends ComposerState {
   /** a bar in the provider's color left of each reply */
   assistantBorder: boolean;
   agentOutput: Config["agentOutput"];
+  midTurn: Config["midTurn"];
   /** per-category overrides from /color */
   categoryColors: Map<string, CategoryColor>;
 }
@@ -253,7 +259,7 @@ export interface TuiStore extends Categories {
 
 type TuiStart = Pick<
   TuiState,
-  "cwd" | "permissions" | "filter" | "panchestrator" | "assistantBorder" | "agentOutput"
+  "cwd" | "permissions" | "filter" | "panchestrator" | "assistantBorder" | "agentOutput" | "midTurn"
 > & {
   sessionBackgrounds: Config["sessionBackgrounds"];
   store: TuiStore;
@@ -283,6 +289,7 @@ function initialCollections() {
   return {
     bindings: keybindings(),
     renaming: null,
+    queuePanel: null,
     sessions: [],
     prompts: [],
     reviews: [],
@@ -1105,12 +1112,22 @@ export function blockedNotice(state: TuiState) {
   return `${host} is ${phase}… · wait until it is connected`;
 }
 
+type FollowupsEvent = Extract<PanEvent, { type: "followups" }>;
+
+function applyFollowups(state: TuiState, { sessionId, followups }: FollowupsEvent) {
+  const timeline = state.timelines.get(sessionId);
+  if (timeline) {
+    timeline.followups = followups;
+  }
+  const emptied = sessionId === state.selected && !followups.messages.length;
+  if (emptied && !state.queuePanel?.edit) {
+    state.queuePanel = null;
+  }
+}
+
 function applyOffer(state: TuiState, event: PanEvent) {
   if (event.type === "followups") {
-    const timeline = state.timelines.get(event.sessionId);
-    if (timeline) {
-      timeline.followups = event.followups;
-    }
+    applyFollowups(state, event);
   }
   if (event.type === "commands") {
     state.commands.set(event.sessionId, event.commands);
@@ -1350,12 +1367,15 @@ export function toggleGroupMarks(state: TuiState, group: Group) {
 /** Selects `id`, whose text the composer then shows, unless it holds text for marked sessions. */
 export function selectDraft(state: TuiState, id: string | null) {
   state.selected = id;
+  closeQueue(state);
   settleDraft(state);
 }
 
 /** The composer follows the focus, the selection and the marks. */
 export function settleDraft(state: TuiState) {
-  if (state.focus === "orchestrate") {
+  if (state.queuePanel?.edit) {
+    settle(state, QUEUED);
+  } else if (state.focus === "orchestrate") {
     settle(state, ORCHESTRATE);
   } else {
     settle(state, state.marked.size > 0 ? null : (draftOwner(state) ?? NOBODY));
@@ -1363,6 +1383,35 @@ export function settleDraft(state: TuiState) {
 }
 
 /** Text edited while sessions are marked is for them, no longer its session's. */
+/** Its text takes the composer; the session's draft waits in its slot. */
+export function editQueued(state: TuiState, message: QueuedMessage, index: number) {
+  state.queuePanel = { id: message.id, index, edit: message };
+  state.drafts.set(QUEUED, { text: message.text, attachments: [] });
+  settleDraft(state);
+}
+
+/** The edit is saved: its text goes and the session's draft is back. */
+export function endQueueEdit(state: TuiState) {
+  state.queuePanel = null;
+  editSlot(state, QUEUED, () => EMPTY_DRAFT);
+  settleDraft(state);
+}
+
+/** Closes the queue panel; an unsaved rewrite goes to the history. */
+export function closeQueue(state: TuiState) {
+  const edit = state.queuePanel?.edit;
+  state.queuePanel = null;
+  if (!edit) {
+    return;
+  }
+  const draft = slotText(state);
+  if (draft.text !== edit.text) {
+    remember(state, draft);
+    state.notice = "edit kept in history (↑ recalls it)";
+  }
+  endQueueEdit(state);
+}
+
 export function editDraft(state: TuiState, next: SavedDraft) {
   edit(state, next, state.marked.size > 0);
 }

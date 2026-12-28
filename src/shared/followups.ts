@@ -15,28 +15,44 @@ export function queuedLabel(message: QueuedMessage, index: number) {
   return `${index + 1}. ${images}${message.text.replaceAll(/\s+/gu, " ")}`;
 }
 
-function parseAction(args: string) {
-  const match = /^(?<action>\w+)\s+(?<n>\d+)(?:\s+(?<text>[\s\S]+))?$/u.exec(args);
-  return match?.groups;
+const MOVES = ["up", "down", "remove"] as const;
+const CHANGE = /^(?<action>edit|steer|up|down|remove)(?:\s+(?<n>\d+)(?:\s+(?<text>[\s\S]+))?)?$/u;
+
+type Parsed = NonNullable<ReturnType<typeof parsed>>;
+
+function parsed(args: string) {
+  return CHANGE.exec(args)?.groups;
 }
 
-function parseChange(args: string) {
-  const { action, n, text } = parseAction(args) ?? {};
+function changeOf({ action, n, text }: Parsed) {
   if (action === "edit" && text) {
-    return { position: Number(n), change: { action, text } } as const;
+    return { action, text } as const;
   }
-  if (!text && (action === "up" || action === "down" || action === "remove")) {
-    return { position: Number(n), change: { action } } as const;
+  if (action === "steer" && !text) {
+    return { action } as const;
   }
-  throw new Error(`usage: /queue ${SLASH_COMMANDS.queue.usage}`);
+  const move = MOVES.find((name) => name === action);
+  if (!move || !n || text) {
+    throw new Error(`usage: /queue ${SLASH_COMMANDS.queue.usage}`);
+  }
+  return { action: move };
 }
 
-export function queueChange(id: string, queue: Followups | undefined, args: string): QueueUpdate {
+/** The change `/queue ARGS` asks for; null when ARGS is a message to queue. */
+export function queueChange(
+  id: string,
+  queue: Followups | undefined,
+  args: string,
+): QueueUpdate | null {
   if (args === "resume") {
     return { id, action: "resume" };
   }
-  const { position, change } = parseChange(args);
-  const message = queue?.messages[position - 1];
+  const typed = parsed(args);
+  if (!typed) {
+    return null;
+  }
+  const change = changeOf(typed);
+  const message = queue?.messages[Number(typed["n"] ?? 1) - 1];
   if (!message) {
     throw new Error("no such follow-up");
   }

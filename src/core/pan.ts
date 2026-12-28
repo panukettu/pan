@@ -1264,8 +1264,8 @@ export class Pan implements PanClient {
         const steer = req.delivery === "steer" && live.canSteer();
         if (req.delivery && !steer) {
           live.app?.checkText(input.text);
-          await live.followups.submit(input, async (message) =>
-            this.deliver(live, message, callerId, req.agentOutput),
+          await live.followups.submit(input, async (message, steered) =>
+            this.deliver(live, message, callerId, req.agentOutput, steered),
           );
         } else {
           await this.deliver(live, input, callerId, req.agentOutput, steer);
@@ -1286,7 +1286,7 @@ export class Pan implements PanClient {
     if (req.action === "edit") {
       live.app?.checkText(req.text);
     }
-    live.followups.update(req);
+    await live.followups.update(req);
   }
 
   private async deliver(

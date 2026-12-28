@@ -1,6 +1,7 @@
 import type {
   AgentOutput,
   ComposerStyle,
+  Delivery,
   HandoffWorkers,
   ImgProvider,
   PanLocation,
@@ -19,6 +20,7 @@ export const WEB_PROVIDERS: readonly WebProvider[] = ["exa", "zai"];
 export const IMG_ASPECT_RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"] as const;
 export const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "auto", "full"];
 export const HANDOFF_WORKERS: readonly HandoffWorkers[] = ["none", "same-profile", "all"];
+export const DELIVERIES: readonly Delivery[] = ["queue", "steer"];
 export const AGENT_OUTPUTS: readonly AgentOutput[] = ["default", "compact", "task-list"];
 export const COMPOSER_STYLES: readonly ComposerStyle[] = [
   "classic",

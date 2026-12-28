@@ -20,13 +20,8 @@ async function openMap(page: Page, pan: Pan) {
 }
 
 function steerDrivers() {
-  const { drivers } = fakeDrivers();
-  const { open } = drivers.codex;
-  drivers.codex.open = async (opts, sink) => {
-    const handle = await open(opts, sink);
-    handle.steer = async () => {};
-    return handle;
-  };
+  const { drivers, world } = fakeDrivers();
+  world.steers = true;
   return drivers;
 }
 

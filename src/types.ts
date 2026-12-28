@@ -439,7 +439,8 @@ export interface Followups {
 
 export type QueueUpdate =
   | { id: string; action: "resume" }
-  | { id: string; messageId: string; action: "remove" | "up" | "down" }
+  /** `steer` sends it into the running turn */
+  | { id: string; messageId: string; action: "remove" | "up" | "down" | "steer" }
   | { id: string; messageId: string; action: "edit"; text: string };
 
 export type Delivery = "queue" | "steer";
@@ -1337,12 +1338,14 @@ export interface Config {
   /** the TUI draws a bar in the provider's color left of each reply */
   assistantBorder: boolean;
   agentOutput: AgentOutput;
+  /** what Enter does with a message while a turn runs */
+  midTurn: Delivery;
 }
 
 /** The config values `/settings` changes that only the TUI reads: they are this machine's. */
 export type LocalSettings = Pick<
   Config,
-  "composerStyle" | "panLocation" | "listRefreshMs" | "assistantBorder" | "agentOutput"
+  "composerStyle" | "panLocation" | "listRefreshMs" | "assistantBorder" | "agentOutput" | "midTurn"
 >;
 
 export type ExperimentalSettings = Record<`experimental.${keyof ExperimentalConfig}`, boolean>;

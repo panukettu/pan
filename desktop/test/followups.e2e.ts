@@ -42,6 +42,32 @@ test("the desktop edits and reorders queued messages while approval is pending",
   }, drivers);
 }, 15000);
 
+test("a queued message steers the running turn, and /queue TEXT queues when Enter steers", async () => {
+  const { world, drivers } = fakeDrivers();
+  world.steers = true;
+  await withDesk(async (page) => {
+    await page.evaluate(() => localStorage.setItem("midTurn", "steer"));
+    await page.reload();
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("PERMIT");
+    await input.press("Enter");
+    await page.getByRole("button", { name: "deny", exact: true }).waitFor();
+    const queue = page.getByRole("region", { name: "Follow-ups" });
+    for (const text of ["first", "remove the old tests"]) {
+      await input.fill(`/queue ${text}`);
+      await input.press("Enter");
+      await queue.getByText(text, { exact: true }).waitFor();
+    }
+    expect(world.sent.map((s) => s.text)).toEqual(["PERMIT"]);
+    await queue.getByRole("button", { name: "Steer with 1" }).click();
+    await queue.getByText("1 queued").waitFor();
+    expect(world.sent.map((s) => s.text)).toEqual(["PERMIT", "first"]);
+    await page.getByRole("button", { name: "interrupt", exact: true }).click();
+    await queue.getByRole("button", { name: "Resume" }).waitFor();
+    expect(await queue.getByRole("button", { name: "Steer with 1" }).count()).toBe(0);
+  }, drivers);
+}, 15000);
+
 test("a host without follow-ups leaves a pending approval in control of the composer", async () => {
   await withDesk(async (page, pan) => {
     const host = await pan.hostInfo();
@@ -105,6 +131,36 @@ test("Steer sends images to the current Codex turn and Enter delivers images on 
     expect(calls[1].params.expectedTurnId).toBe("turn-1");
     expect(calls[1].params.input[1]).toEqual({ type: "localImage", path: "/tmp/blue.png" });
     expect(calls[2].params.input[1]).toEqual({ type: "localImage", path: "/tmp/later.png" });
+  } finally {
+    cli.remove();
+  }
+}, 15000);
+
+test("the mid-turn setting makes Enter steer, offers Queue and survives a reload", async () => {
+  const cli = fakeCli("codex");
+  const { drivers } = fakeDrivers();
+  drivers.codex = codexDriver({ codexHome: cli.root, host: (env) => new CodexHost(env) });
+  try {
+    await withDesk(async (page) => {
+      await page.evaluate(() => localStorage.setItem("midTurn", "steer"));
+      await page.reload();
+      const box = page.getByRole("textbox", { name: "message", exact: true });
+      await box.fill("ASK-ASYNC-ONE");
+      await box.press("Enter");
+      const queue = page.getByRole("button", { name: "Queue", exact: true });
+      await queue.waitFor();
+      await page.getByText("Enter steers this turn", { exact: true }).waitFor();
+      await box.fill("later");
+      await queue.click();
+      await page
+        .getByRole("region", { name: "Follow-ups" })
+        .getByText("later", { exact: true })
+        .waitFor();
+      await box.fill("blue");
+      await box.press("Enter");
+      await page.getByText("steered: blue", { exact: true }).waitFor();
+      await page.getByText("heard: later", { exact: true }).waitFor();
+    }, drivers);
   } finally {
     cli.remove();
   }

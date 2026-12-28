@@ -146,6 +146,7 @@ function stateWith(selected: string | null, prompts: PendingPrompt[]): TuiState 
     sessionBackgrounds: SESSION_BACKGROUNDS,
     assistantBorder: true,
     agentOutput: "default",
+    midTurn: "queue",
     store: EMPTY_STORE,
   });
   state.sessions = [session("a", "alpha", 3), session("b", "beta", 2), session("c", "gamma", 1)];
@@ -229,6 +230,7 @@ describe("/settings steps", () => {
     listRefreshMs: 0,
     assistantBorder: true,
     agentOutput: "default",
+    midTurn: "queue",
     worktree: "none",
     worktreeCleanup: "keep",
     permissions: "ask",
@@ -264,7 +266,7 @@ describe("/settings steps", () => {
     models,
     host: null,
   });
-  const MODEL_ROW = 16;
+  const MODEL_ROW = 17;
 
   test("a catalog model named default is left out: null already is the default", () => {
     const models = { claude: [model("default", ["high"]), model("opus", ["high", "max"])] };
@@ -277,14 +279,14 @@ describe("/settings steps", () => {
   });
 
   test("img.aspectRatio and panchestrator.permissions step cleanly from default", () => {
-    expect(steppedSetting(panel(13, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
-    expect(steppedSetting(panel(14, {}), 1)).toEqual({ "web.provider": "zai" });
-    expect(steppedSetting(panel(18, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
+    expect(steppedSetting(panel(14, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
+    expect(steppedSetting(panel(15, {}), 1)).toEqual({ "web.provider": "zai" });
+    expect(steppedSetting(panel(19, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
   });
 
   test("max agents continues beyond the preset list without wrapping or skipping values", () => {
     const key = "panchestrator.maxAgents";
-    const current = panel(19, {});
+    const current = panel(20, {});
     current.values = { ...values, [key]: 12 };
     expect(steppedSetting(current, 1)).toEqual({ [key]: 13 });
     current.values = { ...values, [key]: 20 };
@@ -807,6 +809,7 @@ describe("layout", () => {
         listRefreshMs: 10_000,
         assistantBorder: true,
         agentOutput: "default",
+        midTurn: "queue",
         worktree: "none",
         worktreeCleanup: "keep",
         permissions: "ask",
@@ -1333,6 +1336,7 @@ describe("/filter", () => {
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
       agentOutput: "default",
+      midTurn: "queue",
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1368,6 +1372,7 @@ describe("/filter", () => {
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
       agentOutput: "default",
+      midTurn: "queue",
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1390,6 +1395,7 @@ describe("/filter", () => {
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
       agentOutput: "default",
+      midTurn: "queue",
       store: EMPTY_STORE,
     });
     state.sessions = [
@@ -1419,6 +1425,7 @@ describe("/filter", () => {
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
       agentOutput: "default",
+      midTurn: "queue",
       store: EMPTY_STORE,
     });
     const now = Date.now();
@@ -1453,6 +1460,7 @@ describe("/filter", () => {
       sessionBackgrounds: SESSION_BACKGROUNDS,
       assistantBorder: true,
       agentOutput: "default",
+      midTurn: "queue",
       store: EMPTY_STORE,
     });
     expect(await runComposer(client, state, "/filter --set-default agy 12h")).toMatchObject({

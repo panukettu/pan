@@ -353,6 +353,7 @@ class Window {
       panchestrator: { profile: "claude", maxAgents: 1, worktree: "none" },
       assistantBorder: true,
       agentOutput: "default",
+      midTurn: "queue",
       sessionBackgrounds: SESSION_BACKGROUNDS,
       store: {
         categorized: false,

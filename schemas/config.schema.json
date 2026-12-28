@@ -147,6 +147,12 @@
       "default": "default",
       "description": "Use the normal transcript, request concise replies or show a task list in the TUI."
     },
+    "midTurn": {
+      "type": "string",
+      "enum": ["queue", "steer"],
+      "default": "queue",
+      "description": "Whether Enter in the TUI queues a message for the next turn or steers the running one. Agents that cannot steer queue it."
+    },
     "assistantBorder": {
       "type": "boolean",
       "default": true,

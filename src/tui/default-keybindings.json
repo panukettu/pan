@@ -36,6 +36,7 @@
   "prompt.command": "/",
   "prompt.permissions": "shift+tab",
   "prompt.history": "ctrl+r",
+  "prompt.queue": "opt+q",
   "prompt.selectAll": "opt+a",
   "prompt.copy": "opt+c",
   "prompt.enhance": "opt+shift+e",

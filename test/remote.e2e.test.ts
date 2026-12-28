@@ -610,7 +610,7 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
   expect(panel).toMatch(/permissions +ask/u);
   expect(panel).toMatch(/panchestrator\.maxAgents +7/u);
   expect(panel).toMatch(/panchestrator\.worktree +none/u);
-  for (let i = 0; i < 5; i++) tui.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 6; i++) tui.t.mockInput.pressArrow("down");
   tui.t.mockInput.pressArrow("right");
   await tui.until((f) => f.includes(`host setting is read-only on ${ALIAS}`), "read-only");
   const layout = {
@@ -619,7 +619,11 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
     listRefreshMs: 0,
     assistantBorder: false,
     agentOutput: "compact",
+    midTurn: "steer",
   };
+  tui.t.mockInput.pressArrow("up");
+  tui.t.mockInput.pressArrow("right");
+  await tui.until((f) => f.includes(`‹ ${layout.midTurn} ›`), "steer during a turn");
   tui.t.mockInput.pressArrow("up");
   tui.t.mockInput.pressArrow("right");
   await tui.until((f) => f.includes(`‹ ${layout.agentOutput} ›`), "compact output");

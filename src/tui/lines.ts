@@ -17,6 +17,7 @@ import { checkedOut } from "./files.ts";
 import type { Command } from "./keybindings.ts";
 import { pageKeys } from "./keys.ts";
 import { filesLayout, type Layout } from "./layout.ts";
+import { canSteer, inTurn, pickedMessage, queueHints } from "./queue.ts";
 import { signInKeys } from "./settings-mcp.ts";
 import { selectedMcpServer } from "./settings.ts";
 import {
@@ -469,10 +470,15 @@ function sendHint(state: TuiState) {
   if (!session || /^[/!]/u.test(state.draft.text)) {
     return "enter send";
   }
-  const queued = state.timelines.get(session.id)?.followups?.messages.length;
-  return queued || session.state === "running" || session.state === "waiting"
-    ? "enter queue"
-    : "enter send";
+  return deliveryHint(state, session.id);
+}
+
+function deliveryHint(state: TuiState, id: string) {
+  if (state.midTurn === "steer" && canSteer(state, id)) {
+    return "enter steer";
+  }
+  const queued = state.timelines.get(id)?.followups?.messages.length;
+  return queued || inTurn(state, id) ? "enter queue" : "enter send";
 }
 
 function activeHint(state: TuiState, hint: Hint) {
@@ -573,7 +579,11 @@ function modeOf(state: TuiState): Mode {
   if (state.focus === "orchestrate") {
     return state.orchestratePick === null ? "orchestrate" : "workers";
   }
-  return state.focus === "composer" ? "composer" : state.view;
+  return state.focus === "composer" ? composerMode(state) : state.view;
+}
+
+function composerMode({ queuePanel }: TuiState) {
+  return queuePanel?.edit ? "rename" : "composer";
 }
 
 /** The more a mode lets through unasked, the louder it shows. */
@@ -634,10 +644,19 @@ function signInHints({ settings }: TuiState) {
   return picked ? signInKeys(picked) : [];
 }
 
+function modeHints(state: TuiState): Hint[] {
+  if (state.settings || state.search) {
+    return KEYS[state.search?.mode ?? "settings"];
+  }
+  if (pickedMessage(state)) {
+    return queueHints(state);
+  }
+  return KEYS[modeOf(state)];
+}
+
 /** The key hints of the focus at the line's right end, the most useful kept on a narrow line. */
 export function hintSegments(state: TuiState): Segment[] {
-  const mode = state.settings ? "settings" : (state.search?.mode ?? modeOf(state));
-  const keys = KEYS[mode].map((h) => activeHint(state, h));
+  const keys = modeHints(state).map((h) => activeHint(state, h));
   const editable = state.files && !state.remote && checkedOut(state.files);
   const hints = editable ? [...keys, "o editor"] : keys;
   return [
