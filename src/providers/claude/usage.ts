@@ -136,7 +136,7 @@ export function parseUsageText(text: string): UsageWindow[] {
 }
 
 export async function fetchClaudeUsage(env: Record<string, string>): Promise<UsageReport> {
-  const result = await run(["claude", "-p", "--no-session-persistence", "/usage"], {
+  const result = await run(["claude", "-p", "--no-session-persistence", "--safe-mode", "/usage"], {
     env,
     timeoutMs: 45_000,
   });
