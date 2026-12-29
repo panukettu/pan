@@ -8,6 +8,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 
 import { clipOutput, commandExit, notice, textItem, toolItem } from "../../core/items.ts";
+import { shownMessage } from "../../shared/images.ts";
 import type { DriverEvent, DriverSink, ToolAction, ToolItem, ToolStatus } from "../../types.ts";
 import { planSteps } from "../plan.ts";
 
@@ -108,9 +109,16 @@ export function configEvents(options: SessionConfigOption[]): DriverEvent[] {
 
 const AGENT_ERROR = /^\s*⚠ (?<message>\S[\s\S]*?)\s*$/u;
 
+interface Current {
+  kind: TextKind;
+  id: string;
+  text: string;
+  images: string[];
+}
+
 /** Folds ACP session updates into timeline items; text chunks coalesce until something else happens. */
 export class AcpTimeline {
-  private current: { kind: TextKind; id: string } | null = null;
+  private current: Current | null = null;
   private lastError: string | null = null;
   private readonly tools = new Map<string, ToolItem>();
   private readonly sink: DriverSink;
@@ -178,6 +186,9 @@ export class AcpTimeline {
   }
 
   private onChunk(update: Extract<SessionUpdate, { content: unknown; sessionUpdate: ChunkKind }>) {
+    if (update.content.type === "image" && update.sessionUpdate === "user_message_chunk") {
+      this.userImage();
+    }
     if (update.content.type !== "text") {
       return;
     }
@@ -216,10 +227,20 @@ export class AcpTimeline {
     }
     this.lastError = null;
     if (this.current?.kind !== kind) {
-      this.current = { kind, id: crypto.randomUUID() };
+      this.current = { kind, id: crypto.randomUUID(), text: "", images: [] };
       this.sink({ type: "item", item: textItem(kind, "", this.current.id) });
     }
+    this.current.text += text;
     this.sink({ type: "delta", itemId: this.current.id, text });
+  }
+
+  private userImage() {
+    this.chunk("user", "");
+    if (this.current?.kind === "user") {
+      const { id, text, images } = this.current;
+      images.push("");
+      this.sink({ type: "item", item: textItem("user", shownMessage(text, images), id) });
+    }
   }
 
   private setTool(item: ToolItem) {

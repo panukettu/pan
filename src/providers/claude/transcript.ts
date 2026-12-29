@@ -1,5 +1,6 @@
 import { notice, textItem, toolItem, withTime } from "../../core/items.ts";
-import { stripBridgeNote, stripBridgePreview } from "../../shared/bridge.ts";
+import { stripBridgePreview } from "../../shared/bridge.ts";
+import { shownMessage } from "../../shared/images.ts";
 import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson } from "../../shared/wire.ts";
 import type { Item, ToolAction, ToolItem } from "../../types.ts";
@@ -97,7 +98,12 @@ export function userText(line: Line) {
   if (HIDDEN_USER_PREFIXES.some((p) => text.startsWith(p))) {
     return "";
   }
-  return stripBridgeNote(text.trim());
+  return shownMessage(text, imagesOf(content));
+}
+
+/** One "" per image: Claude saves the picture without its name. */
+function imagesOf(content: string | Block[] | undefined) {
+  return Array.isArray(content) ? content.flatMap((b) => (b.type === "image" ? [""] : [])) : [];
 }
 
 function textOfBlocks(blocks: Block[]) {

@@ -38,6 +38,22 @@ test("claude streams a turn's text deltas into one assistant item", async () => 
   await handle.close();
 });
 
+test("a sent image shows by name under the message, without the hidden note", async () => {
+  const pan = panOn(driver);
+  try {
+    const { id } = await afterFirstTurn(pan, "claude", "hello");
+    const image = path.join(pan.config.home, "shot.png");
+    await Bun.write(image, "png");
+    await pan.send({ ids: [id], text: "look", images: [image] });
+    const { items } = await pan.detail(id);
+    expect(items.findLast((i) => i.kind === "user")).toMatchObject({
+      text: "look\n\n[image: shot.png]",
+    });
+  } finally {
+    await pan.dispose();
+  }
+});
+
 test("claude reports only unambiguous foreground Bash exits in the live transcript", async () => {
   const pan = panOn(driver);
   try {

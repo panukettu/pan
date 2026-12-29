@@ -18,6 +18,7 @@ import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, raceTimeout, spawnLines, stopProc } from "../../core/proc.ts";
 import { isJson } from "../../shared/config.ts";
+import { shownMessage } from "../../shared/images.ts";
 import { clip, sliceDetached } from "../../shared/text.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
 import type {
@@ -309,7 +310,10 @@ export class ClaudeSession implements Handle {
       message: { role: "user", content },
       parent_tool_use_id: null,
     });
-    this.sink({ type: "item", item: textItem("user", input.text) });
+    this.sink({
+      type: "item",
+      item: textItem("user", shownMessage(input.text, input.images ?? [])),
+    });
     this.sink({ type: "turn", phase: "started", error: null });
   }
 
@@ -331,7 +335,10 @@ export class ClaudeSession implements Handle {
       message: { role: "user", content },
       parent_tool_use_id: null,
     });
-    this.sink({ type: "item", item: textItem("user", input.text) });
+    this.sink({
+      type: "item",
+      item: textItem("user", shownMessage(input.text, input.images ?? [])),
+    });
   }
 
   private async prepareContent(input: Input) {

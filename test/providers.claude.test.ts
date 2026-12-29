@@ -34,6 +34,15 @@ test("claude transcript maps prompts, replies, reasoning and tool results", () =
   expect(titleOf(lines)).toBe("Fix failing build");
 });
 
+test("a saved claude message lists its images, even without text", () => {
+  const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "" } };
+  const user = (content: object[]) => JSON.stringify({ type: "user", message: { content } });
+  const noted = "look\n\n<pan-bridge>\nhidden\n</pan-bridge>";
+  const raw = [user([{ type: "text", text: noted }, image, image]), user([image])].join("\n");
+  const shown = linesToItems(parseLines(raw)).map((i) => i.kind === "user" && i.text);
+  expect(shown).toEqual(["look\n\n[image]\n[image]", "[image]"]);
+});
+
 test("claude compaction: boundary is a notice, summary and /compact noise are hidden", () => {
   const users = items
     .filter((i) => i.kind === "user")

@@ -18,6 +18,7 @@ import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { CLOSE_RPC_TIMEOUT_MS, raceTimeout } from "../../core/proc.ts";
 import { appendBridgeNote } from "../../shared/bridge.ts";
 import { isJson } from "../../shared/config.ts";
+import { shownMessage } from "../../shared/images.ts";
 import type {
   DriverPrompt,
   DriverSink,
@@ -215,7 +216,10 @@ export class AgySession implements Handle {
   }
 
   async enqueue(input: Input, prepare: () => PreparedPrompt) {
-    this.sink({ type: "item", item: textItem("user", input.text) });
+    this.sink({
+      type: "item",
+      item: textItem("user", shownMessage(input.text, input.images ?? [])),
+    });
     this.queue.push(prepare);
     if (!this.running) {
       void this.drain();

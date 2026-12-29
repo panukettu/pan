@@ -30,7 +30,7 @@ test("codex thread items map to timeline items", () => {
     ["i6", "assistant"],
   ]);
   expect(items[0]).toMatchObject({
-    text: "Rename the config loader\n[localImage]",
+    text: "Rename the config loader\n\n[image: shot.png]",
     at: 1764583200000,
   });
   expect(items[2]).toMatchObject({

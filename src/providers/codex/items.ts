@@ -1,5 +1,6 @@
 import { clipOutput, textItem, toolItem } from "../../core/items.ts";
 import { stripBridgeNote, stripBridgePreview } from "../../shared/bridge.ts";
+import { shownMessage } from "../../shared/images.ts";
 import { parseMarkdown } from "../../shared/markdown.ts";
 import { clip } from "../../shared/text.ts";
 import type { Item, PlanStep, ToolAction, ToolStatus } from "../../types.ts";
@@ -24,10 +25,19 @@ function status(value: unknown, done: boolean): ToolStatus {
 }
 
 function userText(content: UserInput[]) {
-  return content
-    .map((part) => (part.type === "text" ? stripBridgeNote(part.text) : `[${part.type}]`))
-    .join("\n")
-    .trim();
+  const texts = content.flatMap((part) => {
+    if (part.type === "text") {
+      return [stripBridgeNote(part.text)];
+    }
+    return part.type === "image" || part.type === "localImage" ? [] : [`[${part.type}]`];
+  });
+  const images = content.flatMap((part) => {
+    if (part.type === "localImage") {
+      return [part.path];
+    }
+    return part.type === "image" ? [""] : [];
+  });
+  return shownMessage(texts.join("\n"), images);
 }
 
 /** How a call shows in a transcript: what it does, and what it is about when its input doesn't say. */

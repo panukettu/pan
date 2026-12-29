@@ -744,6 +744,26 @@ test("agy without append hides the unbridged fallback from live turns, history a
   expect(listed[0]?.title).toBe("Use codex to review");
 });
 
+test("agy history shows an image after the message without exposing the hidden note", async () => {
+  const text = "look\n\n<pan-bridge>\nhidden\n</pan-bridge>";
+  const { host, listeners } = fakeHost((method) => {
+    if (method === "session/load") {
+      for (const content of [
+        { type: "text" as const, text },
+        { type: "image" as const, data: "", mimeType: "image/png" },
+      ]) {
+        listeners
+          .get("s1")
+          ?.update({ sessionId: "s1", update: { sessionUpdate: "user_message_chunk", content } });
+      }
+    }
+    return {};
+  });
+  const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
+  const history = await driver.history("s1", "/w");
+  expect(history.map((i) => i.kind === "user" && i.text)).toEqual(["look\n\n[image]"]);
+});
+
 test("agy without append sends the current instructions once on resume and skips absent guidance", async () => {
   const { host, sent, calls } = replayingHost();
   const driver = agyDriver({ host: () => host, summaries: "/nonexistent" });
