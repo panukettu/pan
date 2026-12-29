@@ -4,7 +4,7 @@ import { errorText } from "../src/shared/errors.ts";
 import { tildify } from "../src/shared/format.ts";
 import { AGENT_OUTPUTS, DELIVERIES } from "../src/shared/modes.ts";
 import { EXPERIMENTAL_ROWS, LIST_REFRESHES, counts } from "../src/shared/settings.ts";
-import { AppIconChoice, FontFace, Typography, Layout } from "./appearance.tsx";
+import { AppIconChoice, Typography, Layout } from "./appearance.tsx";
 import { applyTheme, themes } from "./colors.ts";
 import type { Controls } from "./controls.ts";
 import type { Workspace } from "./desk.ts";
@@ -146,7 +146,6 @@ function Appearance({ theme, onTheme, desk }: SettingsProps) {
   return (
     <section className="preferences appearance">
       <ThemeChoice theme={theme} onTheme={onTheme} />
-      <FontFace />
       <Typography />
       <Layout />
       <AppIconChoice api={desk.api} />

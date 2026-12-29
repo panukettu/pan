@@ -3,19 +3,19 @@ import { useEffect, useState } from "react";
 import { appIcons, type AppIcon, type DesktopApi } from "./bridge.ts";
 
 const layouts = ["terminal", "compact", "panel"] as const;
-const faces = [
-  { id: "term", label: "Erisevka Term" },
-  { id: "term-semi-extended", label: "Erisevka Term Semi-Extended" },
-  { id: "term-extended", label: "Erisevka Term Extended" },
-  { id: "term-semi-condensed", label: "Erisevka Term Semi-Condensed" },
-  { id: "term-condensed", label: "Erisevka Term Condensed" },
-  { id: "sans", label: "Erisevka Sans" },
-] as const;
+const faces = new Map([
+  ["term", "Term"],
+  ["term-semi-extended", "Term Semi-Extended"],
+  ["term-extended", "Term Extended"],
+  ["term-semi-condensed", "Term Semi-Condensed"],
+  ["term-condensed", "Term Condensed"],
+  ["sans", "Sans"],
+]);
 const fonts = [
-  { area: "sidebar", size: 15, leading: 1.2, weight: 500 },
-  { area: "composer", size: 17, leading: 1.4, weight: 450 },
-  { area: "transcript", size: 16, leading: 1.48, weight: 450 },
-  { area: "others", size: 16, leading: 1.45, weight: 450 },
+  { area: "sidebar", face: "term", size: 15, leading: 1.2, weight: 500 },
+  { area: "composer", face: "term", size: 17, leading: 1.4, weight: 450 },
+  { area: "transcript", face: "term", size: 16, leading: 1.48, weight: 450 },
+  { area: "others", face: "term", size: 16, leading: 1.45, weight: 450 },
 ] as const;
 type Font = (typeof fonts)[number];
 type Property = Exclude<keyof Font, "area">;
@@ -29,34 +29,30 @@ const weights = new Map([
   [700, "bold"],
 ]);
 const fields = [
+  { key: "face", name: "font", values: [...faces.keys()] },
   { key: "size", name: "font size", values: sizes },
   { key: "leading", name: "line height", values: heights },
   { key: "weight", name: "weight", values: [...weights.keys()] },
 ] as const;
 type Field = (typeof fields)[number];
+type Value = string | number;
 
 function storageKey(area: Font["area"], key: Property) {
   return area === "transcript" && key === "size" ? "size" : `${area}-${key}`;
 }
 
-function valueOf(font: Font, field: Field) {
-  const value = Number(localStorage.getItem(storageKey(font.area, field.key)));
-  return field.values.find((choice) => choice === value) ?? font[field.key];
+function valueOf(font: Font, field: Field): Value {
+  const saved = localStorage.getItem(storageKey(font.area, field.key));
+  const values: readonly Value[] = field.values;
+  return values.find((choice) => String(choice) === saved) ?? font[field.key];
 }
 
-function setFont(area: Font["area"], key: Property, value: number) {
-  const unit = key === "size" ? "px" : "";
-  document.documentElement.style.setProperty(`--${area}-${key}`, `${value}${unit}`);
-}
-
-function faceChoice() {
-  return faces.find(({ id }) => id === localStorage.getItem("font"))?.id ?? faces[0].id;
-}
-
-function setFaceStyle(face: string) {
+function setFont(area: Font["area"], key: Property, value: Value) {
   const { style } = document.documentElement;
-  style.setProperty("--font-face", face);
-  style.setProperty("--code-face", face === "sans" ? faces[0].id : face);
+  style.setProperty(`--${area}-${key}`, key === "size" ? `${value}px` : String(value));
+  if (key === "face") {
+    style.setProperty(`--${area}-code-face`, value === "sans" ? "term" : String(value));
+  }
 }
 
 function layoutChoice() {
@@ -64,16 +60,18 @@ function layoutChoice() {
 }
 
 document.documentElement.dataset["layout"] = layoutChoice();
-setFaceStyle(faceChoice());
 for (const font of fonts) {
   for (const field of fields) {
     setFont(font.area, field.key, valueOf(font, field));
   }
 }
 
-function labelFor(key: Property, value: number) {
+function labelFor(key: Property, value: Value) {
+  if (key === "face") {
+    return faces.get(String(value));
+  }
   if (key === "weight") {
-    return weights.get(value);
+    return weights.get(Number(value));
   }
   return key === "size" ? `${value} px` : value;
 }
@@ -93,7 +91,7 @@ function FontChoice({ font, field }: ChoiceProps) {
       onChange={(event) => {
         const { value } = event.target;
         localStorage.setItem(storageKey(area, key), value);
-        setFont(area, key, Number(value));
+        setFont(area, key, value);
       }}
     >
       {field.values.map((value) => (
@@ -102,31 +100,6 @@ function FontChoice({ font, field }: ChoiceProps) {
         </option>
       ))}
     </select>
-  );
-}
-
-export function FontFace() {
-  const [face, setFace] = useState(faceChoice);
-  return (
-    <label>
-      font
-      <select
-        aria-label="font"
-        value={face}
-        onChange={(event) => {
-          const next = faces.find(({ id }) => id === event.target.value)?.id ?? faces[0].id;
-          localStorage.setItem("font", next);
-          setFaceStyle(next);
-          setFace(next);
-        }}
-      >
-        {faces.map(({ id, label }) => (
-          <option key={id} value={id}>
-            {label}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 

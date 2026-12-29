@@ -686,7 +686,7 @@ test("appearance persists independent type scales and composer layouts without l
     ] as const) {
       await dialog.getByLabel(area + " font size").selectOption(size);
     }
-    await dialog.getByLabel("font", { exact: true }).selectOption("term-semi-extended");
+    await dialog.getByLabel("transcript font", { exact: true }).selectOption("term-semi-extended");
     await dialog.getByLabel("composer weight").selectOption("400");
     await dialog.getByLabel("transcript weight").selectOption("450");
     await dialog.getByLabel("transcript line height").selectOption("1.8");
