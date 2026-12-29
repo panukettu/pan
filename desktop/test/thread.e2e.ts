@@ -589,6 +589,19 @@ test("code and tables respect the 11px transcript minimum", async () => {
   });
 }, 15000);
 
+test("Erisevka Sans applies to prose and keeps code fixed-width", async () => {
+  await withDesk(async (page) => {
+    const user = await sendMarkdown(page, "read `this`\n\n```ts\nconst n = 8\n```");
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("font", { exact: true }).selectOption({ label: "Erisevka Sans" });
+    await page.keyboard.press("Escape");
+    const family = (node: Element) => getComputedStyle(node).fontFamily.split(",")[0];
+    expect(await user.locator("p").first().evaluate(family)).toBe("sans");
+    expect(await user.locator("p code").evaluate(family)).toBe("term");
+    expect(await user.locator("pre code").evaluate(family)).toBe("term");
+  });
+}, 15000);
+
 test("code fences in a known language highlight and others stay plain", async () => {
   await withDesk(async (page) => {
     const user = await sendMarkdown(page, "```ts\nconst n = 8\n```\n\n```zz\nconst n = 8\n```");

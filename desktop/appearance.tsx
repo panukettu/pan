@@ -9,6 +9,7 @@ const faces = [
   { id: "term-extended", label: "Erisevka Term Extended" },
   { id: "term-semi-condensed", label: "Erisevka Term Semi-Condensed" },
   { id: "term-condensed", label: "Erisevka Term Condensed" },
+  { id: "sans", label: "Erisevka Sans" },
 ] as const;
 const fonts = [
   { area: "sidebar", size: 15, leading: 1.2, weight: 500 },
@@ -53,7 +54,9 @@ function faceChoice() {
 }
 
 function setFaceStyle(face: string) {
-  document.documentElement.style.setProperty("--font-face", face);
+  const { style } = document.documentElement;
+  style.setProperty("--font-face", face);
+  style.setProperty("--code-face", face === "sans" ? faces[0].id : face);
 }
 
 function layoutChoice() {

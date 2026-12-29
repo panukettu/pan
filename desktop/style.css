@@ -189,6 +189,43 @@
   font-style: italic;
 }
 @font-face {
+  font-family: sans;
+  src: local("Erisevka-Sans"), local("Erisevka Sans");
+  font-weight: 400;
+}
+@font-face {
+  font-family: sans;
+  src: local("Erisevka-Sans-Book"), local("Erisevka Sans Book");
+  font-weight: 450;
+}
+@font-face {
+  font-family: sans;
+  src: local("Erisevka-Sans-Medium"), local("Erisevka Sans Medium");
+  font-weight: 500;
+}
+@font-face {
+  font-family: sans;
+  src: local("Erisevka-Sans-Semibold"), local("Erisevka Sans Semibold");
+  font-weight: 600;
+}
+@font-face {
+  font-family: sans;
+  src: local("Erisevka-Sans-Bold"), local("Erisevka Sans Bold");
+  font-weight: 700;
+}
+@font-face {
+  font-family: sans;
+  src: local("Erisevka-Sans-Italic"), local("Erisevka Sans Italic");
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: sans;
+  src: local("Erisevka-Sans-Book-Italic"), local("Erisevka Sans Book Italic");
+  font-weight: 450;
+  font-style: italic;
+}
+@font-face {
   font-family: wide;
   src: local("Erisevka-Term-Heavy-Extended");
 }
@@ -215,6 +252,7 @@
   --mint: color-mix(in srgb, var(--accent), white 28%);
   --tint: color-mix(in srgb, var(--accent) 10%, var(--side));
   --font: var(--font-face, term), "Erisevka Term", monospace;
+  --code-font: var(--code-face, term), "Erisevka Term", monospace;
   font: var(--others-weight, 450) var(--others-size, 16px)/var(--others-leading, 1.45) var(--font);
   color: var(--text);
   background: var(--base);
@@ -241,6 +279,12 @@ pre,
 code {
   font: inherit;
   color: inherit;
+}
+pre,
+code,
+.editor textarea,
+.mcp-field textarea {
+  font-family: var(--code-font);
 }
 button,
 input,
