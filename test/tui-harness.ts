@@ -38,6 +38,7 @@ export function testConfig(home: string): Config {
     img: { provider: "openrouter", model: "x", dir: home },
     web: { provider: "exa" },
     mcpServers: {},
+    remoteHosts: [],
     panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     handyman: { profile: "claude", model: "haiku" },
     instructions: { ...INSTRUCTIONS_DEFAULTS, curator: "Name this session." },

@@ -1,6 +1,6 @@
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
-import type { ClientToolBridge, McpHandler, PanApi } from "../types.ts";
+import type { ClientToolBridge, McpHandler, PanApi, Peers } from "../types.ts";
 import { ARENA_TOOLS } from "./arena.ts";
 import { TOOLS, type ToolContext } from "./tools.ts";
 
@@ -8,6 +8,7 @@ type Id = number | string;
 
 export interface McpHttpOptions {
   clientTools?: ClientToolBridge;
+  peers?: Peers;
   /** SSE keepalive / progress notification interval in ms (default 15_000) */
   keepaliveMs?: number;
 }

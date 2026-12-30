@@ -14,6 +14,7 @@ import type {
   AskResult,
   ClientToolBridge,
   PanApi,
+  Peers,
   SessionSettings,
   StartAgent,
   WaitEntry,
@@ -30,6 +31,7 @@ export interface ToolContext {
   api: PanApi;
   sessionToken: string;
   clientTools?: ClientToolBridge;
+  peers?: Peers;
   /** `bridge:<token>`: the session that called the tool */
   self: string;
   /** aborted when the MCP stream disconnects */

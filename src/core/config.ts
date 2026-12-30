@@ -173,6 +173,7 @@ const DEFAULTS = {
   listRefreshMs: 10_000,
   handoffChars: 192_000,
   consultChars: 192_000,
+  remoteHosts: [],
   compactAt: null,
   classifierModel: "jev-latest",
   categorizationLevel: 1,
