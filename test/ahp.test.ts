@@ -1150,8 +1150,8 @@ test("transcript-only sessions and chats advertise read-only interactivity", asy
   const {
     sessions: [session],
   } = await pan.start({ agents: [{ profile: "claude" }], cwd: pan.config.home, text: "FAST" });
-  await pan.release(session!.id);
   world.saved.get(session!.id)!.session.parent = "parent";
+  await pan.release(session!.id);
   await initialize();
   const [entry] = (await client.request("listSessions", { channel: root })).items;
   expect(entry).toMatchObject({

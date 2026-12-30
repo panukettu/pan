@@ -1390,12 +1390,16 @@ export class Pan implements PanClient, PeerParents {
     const all = await this.allSessionInfos();
     const byId = new Map(all.map((s) => [s.id, s]));
     const affected = collectDescendants(roots, all);
-    this.store.setArchived(affected, req.archived);
-    for (const id of affected) {
-      await this.emitArchived(id, req.archived, byId);
+    await this.setArchived(affected, req.archived, byId);
+    return affected;
+  }
+
+  private async setArchived(ids: string[], archived: boolean, byId: Map<string, SessionInfo>) {
+    this.store.setArchived(ids, archived);
+    for (const id of ids) {
+      await this.emitArchived(id, archived, byId);
     }
     this.invalidateListCache();
-    return affected;
   }
 
   private async emitArchived(id: string, archived: boolean, byId: Map<string, SessionInfo>) {
@@ -1584,6 +1588,13 @@ export class Pan implements PanClient, PeerParents {
   /** With `worktreeCleanup: "delete"`, the session's worktree goes too unless it has changes. */
   async release(id: string, owner?: AbortSignal) {
     const live = this.requireLive(id, owner);
+    await this.releaseTree(live);
+    if (!live.info.ephemeral && !this.disposed) {
+      await this.trackOpen(this.archiveReleased(live.info.id));
+    }
+  }
+
+  private async releaseTree(live: LiveSession) {
     const { id: rootId, orchestrator } = live.info;
     if (orchestrator) {
       this.releasing.add(rootId);
@@ -1598,6 +1609,16 @@ export class Pan implements PanClient, PeerParents {
       }
     } finally {
       this.releasing.delete(rootId);
+    }
+  }
+
+  /** What still runs, or was resumed meanwhile, stays listed with all below it. */
+  private async archiveReleased(id: string) {
+    const all = await this.allSessionInfos();
+    const released = all.filter((s) => !this.live.has(s.id) && !this.opening.has(s.id));
+    if (released.some((s) => s.id === id)) {
+      const ids = collectDescendants([id], released);
+      await this.setArchived(ids, true, new Map(all.map((s) => [s.id, s])));
     }
   }
 
@@ -2728,11 +2749,20 @@ export class Pan implements PanClient, PeerParents {
     const rootId = orchestratorRoot(info.parentId, this.live, this.store);
     const slots = rootId ? this.reserveSlots(rootId, [profile]) : undefined;
     try {
-      return await this.withRestored(info.id, undefined, async () =>
+      const live = await this.withRestored(info.id, undefined, async () =>
         this.openResume(info, profile, slots),
       );
+      this.unarchive(live);
+      return live;
     } finally {
       this.releaseSlots(slots, 1);
+    }
+  }
+
+  private unarchive(live: LiveSession) {
+    if (live.info.archived) {
+      this.store.setArchived([live.info.id], false);
+      live.setArchived(false);
     }
   }
 

@@ -15,6 +15,8 @@ export interface NotifyHost {
 }
 
 const NOTIFY_BATCH_MS = 50;
+const RELEASE_HINT =
+  "[pan] Release sessions you no longer need with release_session; you can still resume them later.";
 
 /** The worker's whole final reply: the update is its result, as a sub-agent's final message is. */
 function formatReply(reply: string) {
@@ -45,8 +47,13 @@ function currentUpdates(entries: WaitEntry[], host: NotifyHost) {
     .filter((entry) => !entry.prompt || entry.state === "waiting");
 }
 
+function isReleasable({ attached, state }: WaitEntry) {
+  return attached && (state === "idle" || state === "error");
+}
+
 function formatWorkerUpdates(entries: WaitEntry[]) {
-  return `${WORKER_UPDATE}\n${entries.map(formatEntry).join("\n\n")}`;
+  const hint = entries.some(isReleasable) ? [RELEASE_HINT] : [];
+  return `${WORKER_UPDATE}\n${[...entries.map(formatEntry), ...hint].join("\n\n")}`;
 }
 
 function parentBlocked(parentId: string, host: NotifyHost) {

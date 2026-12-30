@@ -534,7 +534,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "start_sessions",
     description:
-      'Start new agent sessions with a prompt, without your context. Defaults to your working folder. They are listed under your session and you can read, message and release them. When one finishes, needs an answer or fails, pan sends you a `[pan] worker update:` message with its final reply: once you have nothing else to do, end your turn instead of polling or waiting. For a code review, start the reviewers here with worktree: "none" (a new worktree lacks your uncommitted changes), name what to review (e.g. `git diff`, `git diff main...HEAD`) and tell them not to edit; never run `codex review` or another agent CLI from your shell.',
+      'Start new agent sessions with a prompt, without your context. Defaults to your working folder. They are listed under your session and you can read, message and release them. Release each one once you no longer need it. When one finishes, needs an answer or fails, pan sends you a `[pan] worker update:` message with its final reply: once you have nothing else to do, end your turn instead of polling or waiting. For a code review, start the reviewers here with worktree: "none" (a new worktree lacks your uncommitted changes), name what to review (e.g. `git diff`, `git diff main...HEAD`) and tell them not to edit; never run `codex review` or another agent CLI from your shell.',
     inputSchema: {
       type: "object",
       properties: {
@@ -663,7 +663,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "release_session",
     description:
-      "Stop pan's process for a session to free memory and an orchestrator maxAgents slot (removes a clean worktree for orchestrator workers or when worktreeCleanup is delete). The session remains resumable via send_to_sessions.",
+      "Stop pan's process for a session to free memory and an orchestrator maxAgents slot (removes a clean worktree for orchestrator workers or when worktreeCleanup is delete). The session is archived, so list_sessions leaves it out; send_to_sessions with its id resumes and unarchives it.",
     inputSchema: {
       type: "object",
       properties: {
