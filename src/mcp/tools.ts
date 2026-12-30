@@ -1,6 +1,5 @@
 import path from "node:path";
 
-import { ID_LOOKUP, matchSessionId, providerPrefixOf } from "../shared/format.ts";
 import {
   expandAll,
   HANDOFF_WORKERS,
@@ -14,6 +13,7 @@ import type {
   AskResult,
   ClientToolBridge,
   PanApi,
+  PeerApi,
   Peers,
   SessionSettings,
   StartAgent,
@@ -25,6 +25,7 @@ import type {
   WebReturnFormat,
   WorktreeMode,
 } from "../types.ts";
+import { hostOf, panAt, resolveSession, resolveSessions } from "./peers.ts";
 import { SEARCH_TOOL, readTranscript } from "./search.ts";
 
 export interface ToolContext {
@@ -125,72 +126,44 @@ export function requiredString(value: unknown, name: string) {
   return value;
 }
 
-const MCP_ID_OPTIONS = {
-  listHint: "list_sessions lists them",
-  allowUnknownFull: true,
-} as const;
-
-async function resolveSessionId(ctx: ToolContext, raw: string) {
-  const id = raw.trim();
-  if (!id) {
-    throw new Error("session id is required");
-  }
-  if (id.startsWith("bridge:")) {
-    return id;
-  }
-  const provider = providerPrefixOf(id);
-  const list = await ctx.api.sessions({
-    limit: ID_LOOKUP,
-    ...(provider ? { provider } : {}),
-    search: id,
-  });
-  return matchSessionId(list, id, MCP_ID_OPTIONS);
-}
-
-async function resolveSessionIds(ctx: ToolContext, rawIds: string[]) {
-  if (rawIds.length === 0) {
-    return [];
-  }
-  if (rawIds.length === 1) {
-    return [await resolveSessionId(ctx, rawIds[0] ?? "")];
-  }
-  const list = await ctx.api.sessions({ limit: Number.MAX_SAFE_INTEGER });
-  return rawIds.map((raw) => {
-    const id = raw.trim();
-    return id.startsWith("bridge:") ? id : matchSessionId(list, id, MCP_ID_OPTIONS);
-  });
+function hostArg(args: Record<string, unknown>) {
+  return optionalString(args["host"], "host").trim() || null;
 }
 
 async function handoff(ctx: ToolContext, args: Record<string, unknown>) {
   const rawTarget = optionalString(args["session_id"], "session_id").trim();
-  const targetId = rawTarget ? await resolveSessionId(ctx, rawTarget) : "";
+  if (hostOf(rawTarget) !== null) {
+    throw new Error("handoff only takes sessions on this machine");
+  }
+  const target = rawTarget ? await resolveSession(ctx, rawTarget) : null;
   const workers = handoffWorkersOf(args["workers"]);
   const session = await ctx.api.handoff({
-    from: targetId || ctx.self,
+    from: target?.id ?? ctx.self,
     to: requiredString(args["agent"], "agent"),
     instruction: requiredString(args["instruction"], "instruction"),
     ...(workers ? { workers } : {}),
   });
-  const whose = targetId ? `${targetId}'s` : "your";
+  const whose = target ? `${target.id}'s` : "your";
   return `Started ${session.profile} session ${session.id} in ${session.cwd}. It has ${whose} conversation as context.`;
 }
 
 async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
   const search = typeof args["search"] === "string" ? args["search"] : undefined;
-  const list = await ctx.api.sessions({
-    limit: optionalInt(args["limit"], "limit", 1) ?? 20,
-    archived: false,
-    ...(search ? { search } : {}),
-  });
-  return list
-    .map((s) => `${s.id}\t${s.state}${s.attached ? "*" : ""}\t${s.cwd}\t${s.name || s.title}`)
-    .join("\n");
+  const limit = optionalInt(args["limit"], "limit", 1) ?? 20;
+  const host = hostArg(args);
+  const api = await panAt(ctx, host);
+  const list = await api.sessions({ limit, archived: false, ...(search ? { search } : {}) });
+  const lines = list.map(
+    (s) => `${s.id}\t${s.state}${s.attached ? "*" : ""}\t${s.cwd}\t${s.name || s.title}`,
+  );
+  const others = host === null ? (ctx.peers?.hosts ?? []) : [];
+  return [...lines, ...(others.length > 0 ? [`other hosts: ${others.join(", ")}`] : [])].join("\n");
 }
 
 async function read(ctx: ToolContext, args: Record<string, unknown>) {
   const maxChars = optionalInt(args["max_chars"], "max_chars", 1) ?? 20_000;
-  const id = await resolveSessionId(ctx, str(args["session_id"]));
-  const detail = await ctx.api.detail(id);
+  const { api, id } = await resolveSession(ctx, str(args["session_id"]));
+  const detail = await api.detail(id);
   return readTranscript(detail.items, maxChars, args["around"]);
 }
 
@@ -200,11 +173,11 @@ export async function callerCwd(ctx: ToolContext) {
 }
 
 async function send(ctx: ToolContext, args: Record<string, unknown>) {
-  const ids = await resolveSessionIds(ctx, strings(args["session_ids"]));
-  await ctx.api.send({
+  const { host, api, ids } = await resolveSessions(ctx, strings(args["session_ids"]));
+  await api.send({
     ids,
     text: str(args["text"]),
-    images: await imagesOf(ctx, args),
+    images: host === null ? await imagesOf(ctx, args) : noImages(args),
     callerId: ctx.self,
   });
   return `Sent to ${ids.join(", ")}.`;
@@ -220,8 +193,10 @@ function settingsOf(args: Record<string, unknown>): SessionSettings {
 async function configure(ctx: ToolContext, args: Record<string, unknown>) {
   const settings = settingsOf(args);
   const rawTarget = optionalString(args["session_id"], "session_id").trim();
-  const id = rawTarget ? await resolveSessionId(ctx, rawTarget) : ctx.self;
-  await ctx.api.configure({ id, ...settings });
+  const { api, id } = rawTarget
+    ? await resolveSession(ctx, rawTarget)
+    : { api: ctx.api, id: ctx.self };
+  await api.configure({ id, ...settings });
   const set = Object.entries(settings).map(([name, value]) => `${name} ${value}`);
   return `Set ${set.join(", ")} from the next turn.`;
 }
@@ -234,6 +209,13 @@ async function imagesOf(ctx: ToolContext, args: Record<string, unknown>, cwd?: s
   }
   const base = cwd ?? (await callerCwd(ctx));
   return images.map((p) => path.resolve(base, p));
+}
+
+function noImages(args: Record<string, unknown>): string[] {
+  if (strings(args["images"]).length > 0) {
+    throw new Error("images can't be sent to another machine");
+  }
+  return [];
 }
 
 function worktreeModeOf(value: unknown): WorktreeMode | undefined {
@@ -266,16 +248,38 @@ export function agentsOf(args: Record<string, unknown>): StartAgent[] {
   return agents.map(parseStartAgent);
 }
 
+interface StartPlace {
+  api: PeerApi;
+  cwd: string;
+  images: string[];
+}
+
+async function startPlace(ctx: ToolContext, args: Record<string, unknown>): Promise<StartPlace> {
+  const host = hostArg(args);
+  if (host === null) {
+    const base = await callerCwd(ctx);
+    const cwd = typeof args["cwd"] === "string" ? path.resolve(base, args["cwd"]) : base;
+    return { api: ctx.api, cwd, images: await imagesOf(ctx, args, base) };
+  }
+  const folder = str(args["cwd"]).trim();
+  if (!folder) {
+    throw new Error("cwd is required with host: a folder on that machine, e.g. ~/projects/app");
+  }
+  const images = noImages(args);
+  const api = await panAt(ctx, host);
+  return { api, cwd: await api.resolveDir({ path: folder }), images };
+}
+
 async function start(ctx: ToolContext, args: Record<string, unknown>) {
-  const base = await callerCwd(ctx);
-  const cwd = typeof args["cwd"] === "string" ? path.resolve(base, args["cwd"]) : base;
+  const agents = agentsOf(args);
   const worktree = worktreeModeOf(args["worktree"]);
   const readOnly = args["read_only"] === true;
-  const result = await ctx.api.start({
-    agents: agentsOf(args),
+  const { api, cwd, images } = await startPlace(ctx, args);
+  const result = await api.start({
+    agents,
     cwd,
     text: str(args["prompt"]),
-    images: await imagesOf(ctx, args, base),
+    images,
     parentId: ctx.self,
     ...(worktree ? { worktree } : {}),
     ...(readOnly ? { readOnly } : {}),
@@ -307,12 +311,12 @@ function waitModeOf(value: unknown): WaitMode {
 }
 
 async function waitSessions(ctx: ToolContext, args: Record<string, unknown>) {
-  const ids = await resolveSessionIds(ctx, strings(args["session_ids"]));
+  const { api, ids } = await resolveSessions(ctx, strings(args["session_ids"]));
   const mode = waitModeOf(args["mode"]);
   const rawTimeout = args["timeout_sec"];
   const timeoutSec =
     rawTimeout === undefined || rawTimeout === null ? undefined : Number(rawTimeout);
-  const result = await ctx.api.wait(
+  const result = await api.wait(
     {
       ids,
       mode,
@@ -340,20 +344,22 @@ async function resolveTarget(ctx: ToolContext, raw: string, action: string) {
   if (!trimmed) {
     throw new Error(`session_id is required for ${action}`);
   }
-  const id = await resolveSessionId(ctx, trimmed);
-  await forbidSelf(ctx, id, action);
-  return id;
+  const target = await resolveSession(ctx, trimmed);
+  if (target.host === null) {
+    await forbidSelf(ctx, target.id, action);
+  }
+  return target;
 }
 
 async function interruptSession(ctx: ToolContext, args: Record<string, unknown>) {
-  const id = await resolveTarget(ctx, str(args["session_id"]), "interrupt");
-  await ctx.api.interrupt(id, args["cascade"] === true ? { cascade: true } : undefined);
+  const { api, id } = await resolveTarget(ctx, str(args["session_id"]), "interrupt");
+  await api.interrupt(id, args["cascade"] === true ? { cascade: true } : undefined);
   return `Interrupted ${id}.`;
 }
 
 async function releaseSession(ctx: ToolContext, args: Record<string, unknown>) {
-  const id = await resolveTarget(ctx, str(args["session_id"]), "release");
-  await ctx.api.release(id);
+  const { api, id } = await resolveTarget(ctx, str(args["session_id"]), "release");
+  await api.release(id);
   return `Released ${id}.`;
 }
 
@@ -536,6 +542,11 @@ export const TOOLS: ToolDef[] = [
       properties: {
         agents: START_AGENTS_PROP,
         prompt: { type: "string" },
+        host: {
+          type: "string",
+          description:
+            "Start them on another machine's pan, when the work belongs there: a host list_sessions names. Needs `cwd`, a folder on that machine (~ works). Their ids look like HOST/claude:0b23…; the other session tools take those as they are.",
+        },
         cwd: { type: "string" },
         images: IMAGES_PROP,
         worktree: {
@@ -557,10 +568,14 @@ export const TOOLS: ToolDef[] = [
   {
     name: "list_sessions",
     description:
-      "List recent agent sessions (id, state, folder, title), newest first, without archived ones. * marks sessions pan is running.",
+      "List recent agent sessions (id, state, folder, title), newest first, without archived ones. * marks sessions pan is running. Ends with the other hosts you can use, if any.",
     inputSchema: {
       type: "object",
-      properties: { limit: { type: "integer", minimum: 1 }, search: { type: "string" } },
+      properties: {
+        limit: { type: "integer", minimum: 1 },
+        search: { type: "string" },
+        host: { type: "string", description: "List that machine's sessions instead." },
+      },
     },
     run: sessions,
   },

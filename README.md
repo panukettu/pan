@@ -190,6 +190,10 @@ Open **A/B** or run `/arena` again to return. Compare the replies and diffs, the
 | `web_search` / `web_reader`                                   | via `exa` / `zai-*`, `web.provider` primary, auto fallback         |
 | `<server>__<tool>`                                            | relayed from configured `mcpServers`                               |
 
+### Sessions on another machine
+
+List SSH aliases in the `remoteHosts` config and agents can start sessions on the pan of those machines: `start_sessions` and `list_sessions` take `host`, and the ids read `HOST/ID` (`m4/claude:0b23…`). Every session tool in the table takes those ids, short ones too (`m4/0b23`). `handoff`, `ask_agents`, `search_transcripts` and images stay on this machine.
+
 ### Connect an OAuth server
 
 Open `/settings mcp` and press `o` for an OAuth template, or open **Settings → MCP** on desktop. Enter the server and OAuth client details. Select the server and press `l` to sign in through your browser. Press `x` to cancel or sign out.
