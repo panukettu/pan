@@ -602,7 +602,7 @@ export const TOOLS: ToolDef[] = [
       required: ["session_ids", "text"],
     },
     remote: {
-      note: "Sessions on other machines (HOST/ID) take no images. Once you message one, you get an update for every turn it finishes, whoever asked for it, until it is released. If it also follows you, what you do on its update alone isn't reported to it: send it the result yourself.",
+      note: "Sessions on other machines (HOST/ID) take no images. Once you message one, you get an update for every turn it finishes, whoever asked for it, until it is released. `automatic turn N` in an update counts the turns in a row that only updates set off; what you do on one that says 3 isn't reported to other machines, so send it yourself.",
     },
     run: send,
   },

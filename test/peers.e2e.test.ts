@@ -524,37 +524,77 @@ function updatesOn({ agents }: Machine, id: string) {
   return sent.map((m) => m.text).filter((text) => text.startsWith("[pan] worker update:"));
 }
 
-test("sessions that follow each other fall quiet once each has the other's answer", async () => {
+/** A session on one machine and the worker it started on another, each within the other's reach. */
+async function starterAndWorker(task: string) {
   const [office, home] = [await machine("office"), await machine()];
   const [there, back] = [office.reach(ALIAS), home.reach("office")];
   const agents = [{ profile: "claude" }];
   const started = await office.pan.start({ agents, cwd: office.checkout, text: "FAST boss" });
   const boss = started.sessions[0]!.id;
   const api = await there.api(ALIAS, boss);
-  const { sessions } = await api.start({ agents, cwd: home.checkout, text: "SLOW task" });
+  const { sessions } = await api.start({ agents, cwd: home.checkout, text: task });
   const worker = sessions[0]!.id;
-  const reply = await back.api("office", worker);
-  await reply.send({ ids: [boss], text: "FAST question" });
-  await Bun.sleep(1200);
-  expect(updatesOn(office, boss)).toEqual([expect.stringContaining("claude heard: SLOW task")]);
-  expect(updatesOn(home, worker)).toEqual([expect.stringContaining("claude heard: FAST question")]);
+  const local = async (text: string) => {
+    const result = await home.pan.start({ agents, cwd: home.checkout, text, parentId: worker });
+    return result.sessions[0]!.id;
+  };
+  const ask = async (id: string, text: string) => {
+    const reply = await back.api("office", id);
+    await reply.send({ ids: [boss], text });
+  };
+  const toBoss = () => updatesOn(office, boss);
+  /** Waits until the starter hears no more, or fails. */
+  const quiet = async () => {
+    await Bun.sleep(1500);
+    const count = toBoss().length;
+    await Bun.sleep(1000);
+    expect(toBoss()).toHaveLength(count);
+    return toBoss();
+  };
+  return { home, boss, worker, local, ask, toBoss, quiet };
+}
 
-  await home.pan.start({ agents, cwd: home.checkout, text: "SLOW leaf", parentId: worker });
-  await Bun.sleep(1200);
-  expect(updatesOn(home, worker)).toHaveLength(2);
-  expect(updatesOn(office, boss)).toHaveLength(2);
-  expect(updatesOn(office, boss)[1]).toContain("claude heard: [pan] worker update:");
+test("a worker that asks its starter and finishes on the answer is heard, and then both fall quiet", async () => {
+  const { home, boss, worker, ask, toBoss, quiet } = await starterAndWorker("SLOW task");
+  await ask(worker, "FAST question");
+  const told = await quiet();
+  expect(told[0]).toContain("(claude, idle)\nclaude heard: SLOW task");
+  expect(told[1]).toContain("(claude, idle, automatic turn 1)\nclaude heard: [pan] worker update:");
+  expect(told.length).toBeLessThan(5);
+  expect(updatesOn(home, worker)[0]).toContain("(claude, idle)\nclaude heard: FAST question");
 
   await cut();
-  const quoted = `## ${ALIAS}/${worker} (claude, idle)`;
-  const thanks = `[pan] worker update:\n\n## office/${boss} (claude, idle)\nthanks for\n${quoted}`;
-  await home.pan.send({ ids: [worker], text: thanks });
+  const last = `[pan] worker update:\n\n## office/${boss} (claude, idle, automatic turn 3)\nthanks`;
+  await home.pan.send({ ids: [worker], text: last });
   await overflow(home);
   await setNetwork({ down: false });
-  await Bun.sleep(1200);
-  expect(updatesOn(office, boss)).toHaveLength(2);
+  expect(await quiet()).toHaveLength(told.length);
   await home.pan.send({ ids: [worker], text: "FAST more" });
-  await eventually(() => updatesOn(office, boss).length === 3, "the next result");
+  await eventually(() => toBoss().length === told.length + 1, "the next result");
+}, 30_000);
+
+test("a ring of three sessions over two machines falls quiet", async () => {
+  const { home, worker, local, ask, quiet } = await starterAndWorker("FAST task");
+  const leaf = await local("SLOW leaf");
+  await ask(leaf, "FAST question");
+  const told = await quiet();
+  expect(told.join("\n")).toContain("automatic turn 3)");
+  expect(told.join("\n")).not.toContain("automatic turn 4)");
+  expect(updatesOn(home, worker).join("\n")).toContain(`## ${leaf} (claude, idle)\n`);
+}, 30_000);
+
+test("a worker woken again and again by its own workers reports every turn", async () => {
+  const { local, toBoss } = await starterAndWorker("FAST task");
+  await eventually(() => toBoss().length === 1, "the first result");
+  for (let count = 2; count <= 7; count += 1) {
+    await local(`FAST leaf ${count}`);
+    await eventually(() => toBoss().length === count, `result ${count}`);
+  }
+  for (const update of toBoss().slice(1)) {
+    expect(update).toContain(
+      "(claude, idle, automatic turn 1)\nclaude heard: [pan] worker update:",
+    );
+  }
 }, 30_000);
 
 test("an aborted wait hands on every result it held", async () => {

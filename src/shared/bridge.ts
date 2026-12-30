@@ -2,17 +2,17 @@ import type { Item, WaitEntry } from "../types.ts";
 
 /** How the message that brings a session its workers' results begins. */
 export const WORKER_UPDATE = "[pan] worker update:\n";
-const UPDATE_HEAD = /^## (?<id>\S+) \(.+, [a-z]+\)$/gmu;
+const UPDATE_HEAD = /^## \S+ \(.+, [a-z]+(?:, automatic turn (?<chain>\d+))?\)$/gmu;
 
-export function updateHead({ id, profile, state }: WaitEntry) {
-  return `## ${id} (${profile}, ${state})`;
+export function updateHead({ id, profile, state, chain }: WaitEntry) {
+  return `## ${id} (${profile}, ${state}${chain ? `, automatic turn ${chain}` : ""})`;
 }
 
-/** Whether a message is an update about these sessions of other machines and no others. */
-export function bringsOnly(message: string, ids: string[]) {
-  const heads = message.startsWith(WORKER_UPDATE) ? [...message.matchAll(UPDATE_HEAD)] : [];
-  const known = heads.filter((head) => ids.some((id) => head.groups?.["id"]?.endsWith(`/${id}`)));
-  return heads.length > 0 && known.length === heads.length;
+/** The longest chain of automatic turns that led to these updates; null if another message is among them. */
+export function chainOf(asks: string[]) {
+  const heads = asks.flatMap((ask) => [...ask.matchAll(UPDATE_HEAD)]);
+  const automatic = asks.length > 0 && asks.every((ask) => ask.startsWith(WORKER_UPDATE));
+  return automatic ? Math.max(0, ...heads.map((h) => Number(h.groups?.["chain"] ?? 0))) : null;
 }
 
 const BRIDGE_OPEN = "<pan-bridge>";

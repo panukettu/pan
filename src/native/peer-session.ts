@@ -1,4 +1,4 @@
-import { bringsOnly } from "../shared/bridge.ts";
+import { chainOf } from "../shared/bridge.ts";
 import * as text from "../shared/items.ts";
 import type {
   Item,
@@ -16,6 +16,8 @@ export interface Report {
 }
 
 const BUSY: SessionState[] = ["starting", "running", "waiting"];
+/** turns in a row that only updates set off */
+const CHAIN_MAX = 3;
 const EXITED = "session process exited";
 
 function newestId(items: Item[]) {
@@ -31,7 +33,6 @@ export class PeerSession {
   moved = false;
   prompts = new Set<string>();
   private readonly ref: string;
-  private readonly follower: string;
   private info: Pick<WaitEntry, "profile" | "state" | "attached"> = {
     profile: "",
     state: "starting",
@@ -45,10 +46,9 @@ export class PeerSession {
   private reply = "";
   private error: string | null = null;
 
-  constructor(id: string, ref: string, follower: string) {
+  constructor(id: string, ref: string) {
     this.id = id;
     this.ref = ref;
-    this.follower = follower;
   }
 
   get ended() {
@@ -129,13 +129,13 @@ export class PeerSession {
     return [];
   }
 
-  /** Two sessions that follow each other would never end if told what only their own results set off. */
+  /** Sessions that follow each other in a ring would never end without a limit. */
   private finish(error: string | null) {
     const at = this.items.findLastIndex(({ id }) => id === this.newest);
     const asks = this.items.slice(at + 1).flatMap((i) => (i.kind === "user" ? [i.text] : []));
-    const echo = asks.every((ask) => bringsOnly(ask, [this.follower, this.id]));
-    const ended = this.endTurn(error);
-    return echo && asks.length > 0 ? [] : [ended];
+    const chain = (chainOf(asks) ?? -1) + 1;
+    const { promptId, entry } = this.endTurn(error);
+    return chain > CHAIN_MAX ? [] : [{ promptId, entry: { ...entry, chain } }];
   }
 
   private endTurn(error: string | null) {

@@ -778,7 +778,7 @@ interface ActiveWait {
 /** What a settled worker event contributes to an orchestrator notification, or null if not a settlement. */
 function settledEntry(live: LiveSession, event: PanEvent): WaitEntry | null {
   if (event.type === "turn" && event.phase === "ended") {
-    return { ...liveEntry(live), state: event.error ? "error" : "idle" };
+    return { ...liveEntry(live), state: event.error ? "error" : "idle", chain: live.chain() };
   }
   if (event.type === "prompt") {
     return { ...liveEntry(live), state: "waiting" };

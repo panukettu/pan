@@ -1,5 +1,5 @@
 import { withPlan } from "../shared/agent-output.ts";
-import { stripBridgeNoteItem, stripBridgePreview } from "../shared/bridge.ts";
+import { chainOf, stripBridgeNoteItem, stripBridgePreview } from "../shared/bridge.ts";
 import { errorText } from "../shared/errors.ts";
 import { contextPercent } from "../shared/format.ts";
 import { lastReply as replyFromItems, promptSummary } from "../shared/items.ts";
@@ -152,6 +152,12 @@ export class LiveSession {
   /** Final reply: assistant text after the most recent user message or tool call. */
   lastReply() {
     return replyFromItems(this.items);
+  }
+
+  /** Local turns pass a chain on without adding to it. */
+  chain() {
+    const ask = this.items.findLast((i) => i.kind === "user");
+    return (ask?.kind === "user" && chainOf([ask.text])) || 0;
   }
 
   get preparing() {

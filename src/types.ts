@@ -598,6 +598,8 @@ export interface WaitRequest {
 }
 
 export interface WaitEntry {
+  /** how many turns in a row only updates from other machines set off, this one included */
+  chain?: number;
   id: string;
   profile: string;
   state: SessionState;

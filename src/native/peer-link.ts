@@ -225,7 +225,7 @@ export class PeerLink implements PeerWork {
     if (known) {
       return known;
     }
-    const session = new PeerSession(id, peerId({ host: this.host, id }), parentId);
+    const session = new PeerSession(id, peerId({ host: this.host, id }));
     const about = { parentId, session, ready: Promise.resolve(), news: [] };
     const follow: Follow = { ...about, sending: 0, sure: false, over: false };
     this.follows.push(follow);
