@@ -560,8 +560,8 @@ test("a worker that asks its starter and finishes on the answer is heard, and th
   const told = await quiet();
   expect(told[0]).toContain("(claude, idle)\nclaude heard: SLOW task");
   expect(told[1]).toContain("(claude, idle, automatic turn 1)\nclaude heard: [pan] worker update:");
-  expect(told.length).toBeLessThan(5);
-  expect(updatesOn(home, worker)[0]).toContain("(claude, idle)\nclaude heard: FAST question");
+  expect(told.join("\n")).not.toContain("automatic turn 4)");
+  expect(updatesOn(home, worker).join("\n")).toContain("\nclaude heard: FAST question");
 
   await cut();
   const last = `[pan] worker update:\n\n## office/${boss} (claude, idle, automatic turn 3)\nthanks`;
@@ -571,6 +571,11 @@ test("a worker that asks its starter and finishes on the answer is heard, and th
   expect(await quiet()).toHaveLength(told.length);
   await home.pan.send({ ids: [worker], text: "FAST more" });
   await eventually(() => toBoss().length === told.length + 1, "the next result");
+
+  const settled = await quiet();
+  const found = `${last}\n\n## claude:leaf (claude, idle)\nfound it`;
+  await home.pan.send({ ids: [worker], text: found });
+  await eventually(() => toBoss().length > settled.length, "a new result beside an old chain");
 }, 30_000);
 
 test("a ring of three sessions over two machines falls quiet", async () => {

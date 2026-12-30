@@ -8,11 +8,11 @@ export function updateHead({ id, profile, state, chain }: WaitEntry) {
   return `## ${id} (${profile}, ${state}${chain ? `, automatic turn ${chain}` : ""})`;
 }
 
-/** The longest chain of automatic turns that led to these updates; null if another message is among them. */
+/** The shortest chain of automatic turns that led to these updates; null if another message is among them. */
 export function chainOf(asks: string[]) {
   const heads = asks.flatMap((ask) => [...ask.matchAll(UPDATE_HEAD)]);
-  const automatic = asks.length > 0 && asks.every((ask) => ask.startsWith(WORKER_UPDATE));
-  return automatic ? Math.max(0, ...heads.map((h) => Number(h.groups?.["chain"] ?? 0))) : null;
+  const automatic = heads.length > 0 && asks.every((ask) => ask.startsWith(WORKER_UPDATE));
+  return automatic ? Math.min(...heads.map((h) => Number(h.groups?.["chain"] ?? 0))) : null;
 }
 
 const BRIDGE_OPEN = "<pan-bridge>";
