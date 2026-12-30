@@ -3529,19 +3529,17 @@ export class Pan implements PanClient, PeerParents {
 
   /** A panchestrator's limits can't be enforced on another machine, so nothing in its tree may use one. */
   peerParent(callerId: string): PeerParent {
-    const id = this.resolveId(callerId);
+    const { id } = this.requireLive(callerId).info;
     if (orchestratorRoot(id, this.live, this.store)) {
       throw new Error("a panchestrator and its workers cannot give work to other machines");
     }
     return { id, permissions: this.lineage({ parentId: id }).permissions };
   }
 
-  peerWait(callerId: string, ids: string[]): PeerWait {
-    const id = this.resolveId(callerId);
+  peerWait(id: string, ids: string[]): PeerWait {
     const turn = this.joinTurn(id);
     const { wake, leave } = this.registerWait(id, ids);
     return {
-      id,
       turn: turn.signal,
       wake,
       leave: (deliveredIds) => {
@@ -3555,8 +3553,12 @@ export class Pan implements PanClient, PeerParents {
     this.notifier.enqueue(parentId, entry);
   }
 
-  peerReleased(parentId: string, id: string) {
-    this.notifier.clearFor(parentId, [id]);
+  peerTakeBack(parentId: string, id: string) {
+    return this.notifier.takeBack(parentId, id);
+  }
+
+  peerReleased(id: string) {
+    this.notifier.clearWorker(id);
   }
 
   private wakeWaits(callerId: string) {

@@ -1,4 +1,5 @@
 import { isJson } from "../shared/config.ts";
+import { isCompaction } from "../shared/items.ts";
 import { clip, sliceDetached } from "../shared/text.ts";
 import type {
   Item,
@@ -144,9 +145,7 @@ export function latestMessage(items: Item[]) {
 function beforeCompaction(items: Item[]): Item[] {
   const at = items.findLastIndex((i) => i.kind === "user");
   const last = items[at];
-  return last?.kind === "user" && last.text.trim() === "/compact"
-    ? beforeCompaction(items.slice(0, at))
-    : items;
+  return last && isCompaction(last) ? beforeCompaction(items.slice(0, at)) : items;
 }
 
 /** Final reply: assistant text after the most recent user message or tool call. */

@@ -2,6 +2,7 @@ import { withPlan } from "../shared/agent-output.ts";
 import { stripBridgeNoteItem, stripBridgePreview } from "../shared/bridge.ts";
 import { errorText } from "../shared/errors.ts";
 import { contextPercent } from "../shared/format.ts";
+import { promptSummary } from "../shared/items.ts";
 import { clip } from "../shared/text.ts";
 import type {
   AgentOutput,
@@ -335,11 +336,7 @@ export class LiveSession {
   /** One-line summary of the oldest pending prompt, or null when nothing waits. */
   pendingSummary() {
     const first = this.prompts.values().next().value;
-    if (!first) {
-      return null;
-    }
-    const line = first.detail.split("\n").find((l) => l.trim()) ?? "";
-    return clip(line ? `${first.title}: ${line}` : first.title, 160);
+    return first ? promptSummary(first) : null;
   }
 
   async nextTurnEnd() {

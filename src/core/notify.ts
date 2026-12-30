@@ -112,6 +112,19 @@ export class WorkerNotifier {
     }
   }
 
+  /** The update about a worker that its parent wasn't sent yet, taken off the queue. */
+  takeBack(parentId: string, workerId: string) {
+    const entry = this.pending.get(parentId)?.get(workerId) ?? null;
+    this.clearFor(parentId, [workerId]);
+    return entry;
+  }
+
+  clearWorker(workerId: string) {
+    for (const parentId of this.pending.keys()) {
+      this.clearFor(parentId, [workerId]);
+    }
+  }
+
   drop(parentId: string) {
     const timer = this.timers.get(parentId);
     if (timer) {
