@@ -15,7 +15,7 @@ checksum() {
 compile() {
   bun build --compile --aot --trim --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
     --minify --target=bun-darwin-arm64 "src/cli/$1.ts" --outfile "dist/$2"
-  gzip -n -9 -c "dist/$2" > "dist/$2.gz"
+  gzip -n -6 -c "dist/$2" > "dist/$2.gz"
   checksum "$2.gz"
 }
 

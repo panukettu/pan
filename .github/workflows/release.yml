@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   release-darwin-arm64:
-    runs-on: macos-15
+    runs-on: avrea-macos-26-8-vcpu
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:

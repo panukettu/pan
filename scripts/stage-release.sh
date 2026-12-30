@@ -6,20 +6,23 @@ tag="${1:?expected a release tag}"
 [[ "$(bun -p 'require("./src/shared/version.ts").VERSION')" == "$(plutil -extract version raw -o - package.json)" ]]
 manifest=stable-macos-arm64-update.json
 archive=stable-macos-arm64-pan.app.tar.zst
+core_source="$(plutil -extract core raw -o - versions.json)"
+desktop_source="$(plutil -extract desktop raw -o - versions.json)"
+if [[ "$core_source" != "$tag" && "$desktop_source" != "$tag" ]]; then
+  echo "Tag $tag is absent from versions.json" >&2
+  exit 1
+fi
 rm -rf dist/publish
 mkdir -p dist/publish
 rm -f "dist/$manifest" "dist/$archive"
 cp versions.json install.sh dist/publish/
-built=false
 
 stage() {
-  local component="$1" asset="$2" source
-  shift 2
-  source="$(plutil -extract "$component" raw -o - versions.json)"
+  local component="$1" asset="$2" source="$3"
+  shift 3
   if [[ "$source" == "$tag" ]]; then
     bun run build:release "$component"
     ln "dist/$asset" "dist/$asset.sha256" dist/publish/
-    built=true
   else
     gh release download "$source" --dir dist --pattern "$asset" --pattern "$asset.sha256" "$@" --clobber
     (cd dist && [[ "$(shasum -a 256 "$asset")" == "$(cat "$asset.sha256")" ]])
@@ -33,8 +36,13 @@ stage() {
   fi
 }
 
-stage core pan-darwin-arm64.gz
-stage desktop pan-desktop-darwin-arm64.zip --pattern "$manifest" --pattern "$archive"
+stage core pan-darwin-arm64.gz "$core_source" &
+core_pid=$!
+stage desktop pan-desktop-darwin-arm64.zip "$desktop_source" --pattern "$manifest" --pattern "$archive" &
+desktop_pid=$!
+fail=0
+wait "$core_pid" || fail=1
+wait "$desktop_pid" || fail=1
+(( fail == 0 ))
 gzip -dc dist/pan-darwin-arm64.gz > dist/pan-darwin-arm64
 chmod +x dist/pan-darwin-arm64
-"$built" || { echo "Tag $tag is absent from versions.json" >&2; exit 1; }
