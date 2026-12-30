@@ -2,9 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { waitFor } from "../shared/wait.ts";
 import { parseJson } from "../shared/wire.ts";
 import type { McpOAuthConfig, McpOAuthStatus } from "../types.ts";
-import { waitFor } from "./mcp-wait.ts";
 
 export interface McpOAuthOptions {
   home: string;

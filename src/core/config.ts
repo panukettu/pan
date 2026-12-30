@@ -302,6 +302,10 @@ export function configPath(home = panHome()) {
   return nodePath.join(home, "config.json");
 }
 
+function changed(seen: unknown, current: unknown) {
+  return JSON.stringify(seen) !== JSON.stringify(current);
+}
+
 /** The file with missing defaults added and values whose default differs from `seen` set to the current one. */
 function withDefaults(file: Json, seen: Json, current: Json): Json {
   const next = { ...file };
@@ -309,7 +313,7 @@ function withDefaults(file: Json, seen: Json, current: Json): Json {
     const own = file[key];
     if (isJson(value)) {
       next[key] = withDefaults(isJson(own) ? own : {}, isJson(seen[key]) ? seen[key] : {}, value);
-    } else if (!(key in file) || (key in seen && seen[key] !== value)) {
+    } else if (!(key in file) || (key in seen && changed(seen[key], value))) {
       next[key] = value;
     }
   }
@@ -624,6 +628,24 @@ function checkMcpServers(value: unknown) {
   }
 }
 
+/** What ssh takes as a host; without `/`, which ends the host in a remote session's `HOST/ID`. */
+const SSH_ALIAS = /^[^-\s/\p{Cc}][^\s/\p{Cc}]*$/u;
+
+function checkRemoteHosts(value: unknown) {
+  if (value === undefined) {
+    return;
+  }
+  const valid =
+    Array.isArray(value) &&
+    new Set(value).size === value.length &&
+    value.every((alias) => typeof alias === "string" && SSH_ALIAS.test(alias));
+  if (!valid) {
+    throw new Error(
+      `remoteHosts must be an array of unique SSH aliases without "/" or spaces, got ${JSON.stringify(value)}`,
+    );
+  }
+}
+
 /** Each of those the config (or a change to it) has must name one of its choices, be a count, or a name. */
 export function checkConfig(config: object) {
   checkExperimental(Reflect.get(config, "experimental"));
@@ -635,6 +657,7 @@ export function checkConfig(config: object) {
     }
   }
   checkMcpServers(Reflect.get(config, "mcpServers"));
+  checkRemoteHosts(Reflect.get(config, "remoteHosts"));
 }
 
 /** The host's `/settings` values in the config. */

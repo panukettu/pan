@@ -1,9 +1,12 @@
-import type { WaitEntry } from "../types.ts";
+import { WORKER_UPDATE } from "../shared/bridge.ts";
+import type { SessionState, WaitEntry } from "../types.ts";
 import type { LiveSession } from "./live.ts";
 
 export interface NotifyHost {
   delivered: (from: string, to: string) => void;
   liveOf: (id: string) => LiveSession | undefined;
+  /** the state of a worker on another machine */
+  peerState: (id: string) => SessionState | undefined;
   isClosing: (id: string) => boolean;
   isPaused?: (parentId: string) => boolean;
   isWaitedBy: (parentId: string, workerId: string) => boolean;
@@ -29,19 +32,20 @@ function formatEntry(entry: WaitEntry) {
 }
 
 /** A worker that compacts its context has finished its work. */
-function currentState(entry: WaitEntry, live: LiveSession | undefined) {
-  return live?.compacting ? "idle" : (live?.info.state ?? entry.state);
+function currentState(entry: WaitEntry, host: NotifyHost) {
+  const live = host.liveOf(entry.id);
+  return live?.compacting ? "idle" : (live?.info.state ?? host.peerState(entry.id) ?? entry.state);
 }
 
 /** Updates as they stand now: a worker may have been sent more work since, and an answered prompt is no news. */
 function currentUpdates(entries: WaitEntry[], host: NotifyHost) {
   return entries
-    .map((entry) => ({ ...entry, state: currentState(entry, host.liveOf(entry.id)) }))
+    .map((entry) => ({ ...entry, state: currentState(entry, host) }))
     .filter((entry) => !entry.prompt || entry.state === "waiting");
 }
 
 function formatWorkerUpdates(entries: WaitEntry[]) {
-  return `[pan] worker update:\n\n${entries.map(formatEntry).join("\n\n")}`;
+  return `${WORKER_UPDATE}\n${entries.map(formatEntry).join("\n\n")}`;
 }
 
 function parentBlocked(parentId: string, host: NotifyHost) {

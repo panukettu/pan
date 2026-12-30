@@ -881,17 +881,32 @@ export interface PeerParent {
 }
 
 export interface PeerWait {
+  /** the waiting session's id */
+  id: string;
+  /** aborts when the waiting session's turn ends */
+  turn: AbortSignal;
   /** aborts when a message reaches the waiting session */
   wake: AbortSignal;
   leave: (deliveredIds?: string[]) => void;
 }
 
+/** What the core here asks of peers about the work its sessions gave to other machines. */
+export interface PeerWork {
+  /** the remote session's state now; undefined once it owes nothing here */
+  stateOf: (id: string) => SessionState | undefined;
+  /** whether a session here still awaits a result */
+  owes: (parentId: string) => boolean;
+}
+
 /** What peers need of the core here. Remote session ids are written `HOST/ID`. */
 export interface PeerParents {
+  trackPeers: (work: PeerWork) => void;
   /** the caller, or an error if it may not start sessions on another machine */
   peerParent: (callerId: string) => PeerParent;
   peerWait: (callerId: string, ids: string[]) => PeerWait;
   peerUpdate: (parentId: string, entry: WaitEntry) => void;
+  /** drops the updates queued about a session that was released */
+  peerReleased: (parentId: string, id: string) => void;
 }
 
 export interface RpcRequest<M extends PanMethod = PanMethod> {

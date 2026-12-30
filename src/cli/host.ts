@@ -1,6 +1,7 @@
 import { ahpHandler } from "../ahp/server.ts";
 import { Pan } from "../core/pan.ts";
 import { mcpHttpHandler } from "../mcp/server.ts";
+import { createPeers } from "../native/peers.ts";
 import { serve } from "../server/server.ts";
 import type { Config, DaemonInfo } from "../types.ts";
 import { ensureAhpToken } from "./ahp-token.ts";
@@ -24,11 +25,12 @@ export function startHost(config: Config) {
   });
   const ahpToken = ensureAhpToken(config.home);
   const ahp = ahpHandler(pan);
+  const peers = createPeers(config.remoteHosts, pan);
   const server = serve(pan, config.port, {
     token,
     ahpToken,
     mcpToken,
-    mcp: mcpHttpHandler(pan, { clientTools: ahp.clientTools }),
+    mcp: mcpHttpHandler(pan, { clientTools: ahp.clientTools, peers }),
     ahp,
   });
   port = server.port ?? config.port;
@@ -39,7 +41,7 @@ export function startHost(config: Config) {
     home: config.home,
   };
   writeDaemonInfo(info);
-  return { pan, server, ahp, info };
+  return { pan, server, ahp, peers, info };
 }
 
 export type Host = ReturnType<typeof startHost>;
@@ -48,10 +50,11 @@ export type Host = ReturnType<typeof startHost>;
  * Stop serving, drain the sessions, then unpublish `daemon.json`, all under the launch lock: a launcher that comes
  * in meanwhile waits and then starts a fresh daemon, never one beside this one while its CLIs are still exiting.
  */
-export async function stopHost({ pan, server, ahp, info }: Host) {
+export async function stopHost({ pan, server, ahp, peers, info }: Host) {
   const lock = lockLaunch(info.home);
   try {
     ahp.dispose();
+    peers.dispose();
     await server.stop(true);
     await pan.dispose();
     await removeDaemonInfo(info.home);

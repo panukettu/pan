@@ -2,6 +2,7 @@ import type { Subprocess } from "bun";
 
 import { envRefsOf, expandEnvTemplate, headlessEnv } from "../shared/env.ts";
 import { VERSION } from "../shared/version.ts";
+import { waitFor } from "../shared/wait.ts";
 import { parseJson, wire } from "../shared/wire.ts";
 import type {
   AppMcp,
@@ -17,7 +18,6 @@ import type {
 } from "../types.ts";
 import { expandHome } from "./config.ts";
 import { McpOAuth } from "./mcp-oauth.ts";
-import { waitFor } from "./mcp-wait.ts";
 import { eachLine, stopProc } from "./proc.ts";
 
 type Env = Record<string, string | undefined>;
