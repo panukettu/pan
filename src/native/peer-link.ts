@@ -20,10 +20,14 @@ import { connectRemote, type RemoteOps } from "./remote.ts";
 interface Follow {
   parentId: string;
   session: PeerSession;
+  /** the latest read of the session */
+  ready: Promise<void>;
   /** messages from the parent on their way there */
   sending: number;
   /** the parent started it, or a message got there */
   sure: boolean;
+  /** only `news` is left of it */
+  over: boolean;
   /** what the parent wasn't told yet */
   news: Report[];
 }
@@ -140,21 +144,26 @@ export class PeerLink implements PeerWork {
       this.onConnection(event);
       return;
     }
-    const session = this.sessionOf(subjectOf(event));
-    if (session && !session.stale) {
-      this.report(session, session.apply(event));
+    const id = subjectOf(event);
+    for (const follow of this.open().filter((f) => f.session.id === id)) {
+      const { session } = follow;
+      session.moved ||= event.type === "turn";
+      if (!session.stale) {
+        this.report(follow, session.apply(event));
+      }
     }
   }
 
   private onConnection({ state, resync, reason }: Extract<PanEvent, { type: "connection" }>) {
     this.connected = state === "open";
-    for (const session of new Set(this.follows.map((f) => f.session))) {
+    for (const follow of this.open()) {
+      const { session } = follow;
       session.stale ||= Boolean(resync);
       if (state === "disconnected") {
         const error = `connection lost, so it sends no more updates · ${reason ?? state}`;
-        this.report(session, [session.gone(error)]);
+        this.report(follow, [session.gone(error)]);
       } else if (this.connected && session.stale) {
-        void this.read(session);
+        follow.ready = this.read(follow);
       }
     }
     if (state === "disconnected") {
@@ -163,38 +172,42 @@ export class PeerLink implements PeerWork {
     this.update();
   }
 
-  /** Reports what its events didn't, or would have. */
-  private async read(session: PeerSession) {
+  /** Reports what events didn't, or would have. What was there before the first message from here is no news. */
+  private async read(follow: Follow) {
+    const reports = await this.missed(follow.session);
+    this.report(follow, follow.sure ? reports : []);
+  }
+
+  /** The error comes from one call, the reply from the next: both must tell of the same turn. */
+  private async missed(session: PeerSession): Promise<Report[]> {
     const { id } = session;
+    session.moved = false;
     try {
       const { entries } = await this.remote.wait({ ids: [id], timeoutSec: AT_ONCE_SEC });
       const detail = await this.remote.detail(id);
-      this.report(session, session.load(detail, entries[0]?.error ?? null));
+      return session.moved
+        ? await this.missed(session)
+        : session.load(detail, entries[0]?.error ?? null);
     } catch (error) {
-      if (!isDropped(error)) {
-        this.report(session, [session.gone(`its result can't be read · ${errorText(error)}`)]);
-      }
+      const unread = `its result can't be read · ${errorText(error)}`;
+      return isDropped(error) ? [] : [session.gone(unread)];
     }
   }
 
-  private report(session: PeerSession, reports: Report[]) {
-    for (const follow of this.follows.filter((f) => f.session === session)) {
-      follow.news.push(...structuredClone(reports));
-    }
+  private report(follow: Follow, reports: Report[]) {
+    follow.news.push(...reports);
     this.update();
   }
 
-  /** Drops answered prompts, follows that are over, and a lost connection that none needs. */
+  /** Ends follows whose session is gone. Drops answered prompts, what is told, and a lost connection that none needs. */
   private update() {
-    this.follows = this.follows.filter((follow) => {
-      const { session, sending, sure } = follow;
-      follow.news = follow.news.filter(
-        ({ promptId }) => promptId === null || session.prompts.has(promptId),
-      );
-      const open = session.attached || session.stale || follow.news.length > 0;
-      return sending > 0 || (sure && open);
-    });
-    if (!this.connected && this.follows.length === 0) {
+    for (const follow of this.follows) {
+      const { session, sending, sure, news } = follow;
+      follow.news = news.filter(({ promptId }) => !promptId || session.prompts.has(promptId));
+      follow.over ||= sending === 0 && (!sure || session.ended);
+    }
+    this.follows = this.follows.filter((f) => !f.over || (f.sure && f.news.length > 0));
+    if (!this.connected && this.open().length === 0) {
       this.close();
     }
     for (const { parentId } of this.follows.filter((f) => f.news.length > 0)) {
@@ -202,17 +215,21 @@ export class PeerLink implements PeerWork {
     }
   }
 
-  private sessionOf(id: string) {
-    return this.follows.find((f) => f.session.id === id)?.session;
+  private open() {
+    return this.follows.filter((f) => !f.over);
   }
 
   private follow(parentId: string, id: string) {
     this.parents.peerParent(parentId);
-    const session = this.sessionOf(id) ?? new PeerSession(id, peerId({ host: this.host, id }));
-    const known = this.follows.find((f) => f.parentId === parentId && f.session === session);
-    const follow = known ?? { parentId, session, sending: 0, sure: false, news: [] };
-    this.follows = known ? this.follows : [...this.follows, follow];
-    session.ready ??= this.read(session);
+    const known = this.open().find((f) => f.parentId === parentId && f.session.id === id);
+    if (known) {
+      return known;
+    }
+    const session = new PeerSession(id, peerId({ host: this.host, id }), parentId);
+    const about = { parentId, session, ready: Promise.resolve(), news: [] };
+    const follow: Follow = { ...about, sending: 0, sure: false, over: false };
+    this.follows.push(follow);
+    follow.ready = this.read(follow);
     return follow;
   }
 
@@ -222,7 +239,7 @@ export class PeerLink implements PeerWork {
     for (const follow of follows) {
       follow.sure = true;
     }
-    await Promise.all(follows.map(async ({ session }) => session.ready));
+    await Promise.all(follows.map(async ({ ready }) => ready));
     return result;
   }
 
@@ -236,12 +253,11 @@ export class PeerLink implements PeerWork {
     }
   }
 
-  /** A session is read before its first message from here, so that nothing older is taken for news. */
+  /** Not before the session is read, as its events are ignored until then. */
   private async sendOne(follow: Follow, req: SendRequest) {
     follow.sending += 1;
     try {
-      await follow.session.ready;
-      follow.news = follow.sure ? follow.news : [];
+      await follow.ready;
       await this.remote.send(req);
       follow.sure = true;
     } catch (error) {
@@ -281,13 +297,20 @@ export class PeerLink implements PeerWork {
     }
   }
 
-  /** The remote's own wait, unless a message reaches the caller first. */
+  /** The remote's own wait. What it returns is known here by then, so that it isn't told again. */
+  private async settled(req: WaitRequest) {
+    const read = this.open().filter((f) => req.ids.includes(f.session.id));
+    await Promise.all(read.map(async ({ ready }) => ready));
+    return this.remote.wait(req);
+  }
+
+  /** That, unless a message reaches the caller first. */
   private async outcome(req: WaitRequest, wake: AbortSignal, stop: AbortSignal) {
     stop.throwIfAborted();
     const woken = new Promise<null>((resolve) => {
       wake.addEventListener("abort", () => resolve(null), { once: true });
     });
-    const result = await waitFor(Promise.race([this.remote.wait(req), woken]), stop);
+    const result = await waitFor(Promise.race([this.settled(req), woken]), stop);
     if (result) {
       return result;
     }
@@ -298,10 +321,10 @@ export class PeerLink implements PeerWork {
   /** What a wait returned as settled needs no update. */
   private handOver(parentId: string, entries: WaitEntry[]) {
     for (const { id, state, reply, error, prompt } of entries) {
-      const follow = this.follows.find((f) => f.parentId === parentId && f.session.id === id);
-      const held = follow?.news.find(
-        ({ entry: e }) => e.reply === reply && e.error === error && e.prompt === prompt,
-      );
+      const follows = this.follows.filter((f) => f.parentId === parentId && f.session.id === id);
+      const held = follows
+        .flatMap(({ news }) => news)
+        .find(({ entry: e }) => e.reply === reply && e.error === error && e.prompt === prompt);
       if (held && state !== "running") {
         this.told([held.entry]);
       }

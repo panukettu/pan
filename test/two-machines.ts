@@ -142,6 +142,7 @@ export class Machine {
   token = "";
   port = 0;
   private stopServer: () => Promise<void> = async () => {};
+  private readonly links: Peers[] = [];
 
   constructor(readonly alias: string) {
     machines.push(this);
@@ -192,9 +193,17 @@ export class Machine {
     };
   }
 
+  /** Lets the sessions here use the pan of another machine. */
+  reach(alias: string) {
+    const peers = createPeers([alias], this.pan, { ssh: sshPath() });
+    this.links.push(peers);
+    return peers;
+  }
+
   async stop() {
     const stop = this.stopServer;
     this.stopServer = async () => {};
+    for (const peers of this.links.splice(0)) peers.dispose();
     await stop();
   }
 }
@@ -341,10 +350,10 @@ export async function startRemote(laptop: Laptop, home: Machine, self: string, t
   return { api, id: sessions[0]!.id };
 }
 
-/** The link drops and nothing reconnects until the network is back up. */
-export async function cut() {
+/** The link to `alias` drops and nothing reconnects until the network is back up. */
+export async function cut(alias = ALIAS) {
   await setNetwork({ down: true });
-  process.kill(forwards().at(-1)!.pid, "SIGKILL");
+  process.kill(forwards().findLast((call) => call.args.includes(alias))!.pid, "SIGKILL");
 }
 
 export async function stopAll() {

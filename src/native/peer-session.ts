@@ -1,3 +1,4 @@
+import { bringsOnly } from "../shared/bridge.ts";
 import * as text from "../shared/items.ts";
 import type {
   Item,
@@ -26,10 +27,11 @@ export class PeerSession {
   readonly id: string;
   /** events are ignored until it is read */
   stale = true;
-  /** the first read */
-  ready: Promise<void> | null = null;
+  /** a turn began or ended while it was read */
+  moved = false;
   prompts = new Set<string>();
   private readonly ref: string;
+  private readonly follower: string;
   private info: Pick<WaitEntry, "profile" | "state" | "attached"> = {
     profile: "",
     state: "starting",
@@ -41,14 +43,16 @@ export class PeerSession {
   /** how the last turn reported ended */
   private newest: string | null = null;
   private reply = "";
+  private error: string | null = null;
 
-  constructor(id: string, ref: string) {
+  constructor(id: string, ref: string, follower: string) {
     this.id = id;
     this.ref = ref;
+    this.follower = follower;
   }
 
-  get attached() {
-    return this.info.attached;
+  get ended() {
+    return !this.info.attached && !this.stale;
   }
 
   /** One that compacts its context has finished its work. */
@@ -81,41 +85,57 @@ export class PeerSession {
   }
 
   /** After a gap in its events. Once its process is gone, saved items have new ids and only their text tells. */
-  load({ session, items, prompts }: SessionDetail, error: string | null): Report[] {
+  load(detail: SessionDetail, error: string | null): Report[] {
     const cut = BUSY.includes(this.state);
-    const same = session.attached
-      ? newestId(items) === this.newest
-      : text.lastReply(items) === this.reply;
-    const asked = prompts.filter(({ id }) => !this.prompts.has(id));
-    this.info = session;
-    this.stale = false;
-    this.prompts = new Set(prompts.map(({ id }) => id));
-    this.items = items;
-    this.compacting = this.busy() && text.beforeCompaction(items).length < items.length;
+    const asked = detail.prompts.filter(({ id }) => !this.prompts.has(id));
+    this.take(detail);
     if (BUSY.includes(this.state)) {
       return asked.map((prompt) => this.onPrompt(prompt));
     }
-    const ended = this.endTurn(session.attached ? error : `${EXITED}; its reply may be incomplete`);
-    return cut || !same ? [ended] : [];
+    const { newest, reply, error: known } = this;
+    const { attached } = this.info;
+    const ended = attached
+      ? this.finish(error)
+      : [this.endTurn(`${EXITED}; its reply may be incomplete`)];
+    const same = attached
+      ? newest === this.newest && (!error || error === known)
+      : reply === this.reply;
+    return cut || !same ? ended : [];
   }
 
   /** Nothing more is heard of it. */
   gone(error: string): Report {
     this.info = { ...this.info, state: "error", attached: false };
     this.stale = false;
-    this.ready = null;
     this.prompts.clear();
     return this.report({ error });
+  }
+
+  private take({ session, items, prompts }: SessionDetail) {
+    this.info = session;
+    this.stale = false;
+    this.prompts = new Set(prompts.map(({ id }) => id));
+    this.items = items;
+    this.compacting = this.busy() && text.beforeCompaction(items).length < items.length;
   }
 
   private onTurnEnd(error: string | null) {
     this.info = { ...this.info, state: "idle" };
     if (!this.compacting) {
-      return [this.endTurn(error)];
+      return this.finish(error);
     }
     this.compacting = false;
-    this.items = [];
+    this.items = text.beforeCompaction(this.items);
     return [];
+  }
+
+  /** Two sessions that follow each other would never end if told what only their own results set off. */
+  private finish(error: string | null) {
+    const at = this.items.findLastIndex(({ id }) => id === this.newest);
+    const asks = this.items.slice(at + 1).flatMap((i) => (i.kind === "user" ? [i.text] : []));
+    const echo = asks.every((ask) => bringsOnly(ask, [this.follower, this.id]));
+    const ended = this.endTurn(error);
+    return echo && asks.length > 0 ? [] : [ended];
   }
 
   private endTurn(error: string | null) {
@@ -124,6 +144,7 @@ export class PeerSession {
     this.newest = newest;
     this.items = text.finalItems(this.items);
     this.reply = text.lastReply(this.items);
+    this.error = error;
     return this.report({ error, reply: silent ? "" : this.reply });
   }
 
@@ -137,7 +158,7 @@ export class PeerSession {
     if (event.type === "item") {
       const { item } = event;
       const at = this.items.findIndex(({ id }) => id === item.id);
-      this.items.splice(at === -1 ? this.items.length : at, 1, item);
+      this.items.splice(at === -1 ? this.items.length : at, 1, { ...item });
       this.compacting = item.kind === "user" ? text.isCompaction(item) : this.compacting;
     } else if (event.type === "delta") {
       const item = this.items.findLast(({ id }) => id === event.itemId);

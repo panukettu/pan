@@ -1,4 +1,4 @@
-import { WORKER_UPDATE } from "../shared/bridge.ts";
+import { updateHead, WORKER_UPDATE } from "../shared/bridge.ts";
 import type { WaitEntry } from "../types.ts";
 import type { LiveSession } from "./live.ts";
 
@@ -22,7 +22,7 @@ function formatReply(reply: string) {
 }
 
 function formatEntry(entry: WaitEntry) {
-  const head = `## ${entry.id} (${entry.profile}, ${entry.state})`;
+  const head = updateHead(entry);
   if (entry.prompt) {
     return `${head}\nwaiting on user prompt: ${entry.prompt}`;
   }
@@ -111,6 +111,7 @@ export class WorkerNotifier {
     }
     if (batch.size === 0) {
       this.drop(parentId);
+      this.onNews(parentId);
     }
   }
 

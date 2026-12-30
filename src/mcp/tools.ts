@@ -602,7 +602,7 @@ export const TOOLS: ToolDef[] = [
       required: ["session_ids", "text"],
     },
     remote: {
-      note: "Sessions on other machines (HOST/ID) take no images. Once you message one, you get an update for every turn it finishes, whoever asked for it, until it is released.",
+      note: "Sessions on other machines (HOST/ID) take no images. Once you message one, you get an update for every turn it finishes, whoever asked for it, until it is released. If it also follows you, what you do on its update alone isn't reported to it: send it the result yourself.",
     },
     run: send,
   },
