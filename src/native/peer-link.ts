@@ -104,7 +104,8 @@ export class PeerLink implements PeerWork {
       .flatMap(({ session, news }) => {
         const known = this.connected && !session.stale;
         const told = news.filter(({ promptId }) => known || !promptId);
-        return told.map(({ entry }) => Object.assign(entry, { state: session.state }));
+        const now = { state: session.state, attached: !session.ended };
+        return told.map(({ entry }) => Object.assign(entry, now));
       });
   }
 

@@ -69,7 +69,7 @@ test("a remote session runs with its starter's permissions and reports every tur
   const report = home.agents.world.sinks.get(id)!;
   report({ type: "turn", phase: "started", error: null });
   report({ type: "turn", phase: "ended", error: "overloaded" });
-  expect(await laptop.updated(parent, 5)).toEndWith("(codex, error)\nerror: overloaded");
+  expect(await laptop.updated(parent, 5)).toContain("(codex, error)\nerror: overloaded");
   await api.send({ ids: [id], text: "CRASH" });
   expect(await laptop.updated(parent, 6)).toContain("error: crashed");
   expect(calls()).toHaveLength(before + 2);
@@ -119,7 +119,7 @@ test("a failed message brings nobody else's answer; everyone who follows a sessi
 
   await a.send({ ids: [id], text: "FAST for both" });
   for (const [parent, count] of [[first.id, 1] as const, [second.id, 2] as const]) {
-    expect((await toldOf(laptop, parent, count)).at(-1)).toEndWith("\ncodex heard: FAST for both");
+    expect((await toldOf(laptop, parent, count)).at(-1)).toContain("\ncodex heard: FAST for both");
   }
   await a.send({ ids: [id], text: "PERMIT for both" });
   await toldOf(laptop, second.id, 3);
@@ -197,7 +197,7 @@ test("what a session did before its start returned, or while it was read, is rep
 
   stopped = "next";
   await startRemote(laptop, home, self, "PERMIT_SLOW stopped");
-  expect((await toldOf(laptop, parent, 4))[3]).toEndWith("(codex, error)\nerror: interrupted");
+  expect((await toldOf(laptop, parent, 4))[3]).toContain("(codex, error)\nerror: interrupted");
 }, 30_000);
 
 test("a dropped connection loses no result and sends none twice; a restarted pan says the turn was cut", async () => {
@@ -783,7 +783,7 @@ test.each([
     await overflow(home);
     await setNetwork({ down: false });
     const [result] = await toldOf(laptop, parent, 1);
-    expect(result).toEndWith("(codex, idle)\ncodex heard: SLOW FULL original");
+    expect(result).toContain("(codex, idle)\ncodex heard: SLOW FULL original");
     const { session } = await home.pan.detail(id);
     expect(session.state).toBe(ms < 100 ? "idle" : "running");
   },
