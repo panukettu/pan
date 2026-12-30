@@ -8,11 +8,12 @@ import type { Endpoint, PanClient } from "../types.ts";
 export interface RemoteOps {
   ssh: string;
   timeoutMs: number;
+  /** kills the ssh processes, those of a dial in progress too */
+  signal: AbortSignal;
 }
 
 interface Target extends RemoteOps {
   alias: string;
-  signal: AbortSignal;
 }
 
 interface Discovery {
@@ -27,10 +28,11 @@ const PRIVATE = ["-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "Cont
 const TIMEOUT = ["-o", "ConnectTimeout=10"];
 const LOOPBACK = "127.0.0.1";
 
-function targetFor(alias: string, ops: Partial<RemoteOps>, signal: AbortSignal): Target {
+function targetFor(alias: string, ops: Partial<RemoteOps>, shutdown: AbortSignal): Target {
   if (!alias || alias.startsWith("-") || /[\s\p{Cc}]/u.test(alias)) {
     throw new PermanentConnectError(`${JSON.stringify(alias)}: invalid host alias`);
   }
+  const signal = ops.signal ? AbortSignal.any([shutdown, ops.signal]) : shutdown;
   return { ssh: "ssh", timeoutMs: 15_000, ...ops, alias, signal };
 }
 
@@ -271,7 +273,7 @@ export async function connectRemote(
   try {
     const client = await connect(
       async (signal) => {
-        const stop = signal ? AbortSignal.any([shutdown.signal, signal]) : shutdown.signal;
+        const stop = signal ? AbortSignal.any([remote.signal, signal]) : remote.signal;
         const target = { ...remote, signal: stop };
         return forward(target, await discover(target));
       },

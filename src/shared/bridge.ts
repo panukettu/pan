@@ -1,5 +1,8 @@
 import type { Item } from "../types.ts";
 
+/** How the message that brings a session its workers' results begins. */
+export const WORKER_UPDATE = "[pan] worker update:\n";
+
 const BRIDGE_OPEN = "<pan-bridge>";
 const BRIDGE_CLOSE = "</pan-bridge>";
 const BRIDGE_BLOCK = /(?:^|\n\n)<pan-bridge>\n(?:(?!<\/pan-bridge>)[\s\S])*\n<\/pan-bridge>$/u;

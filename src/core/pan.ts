@@ -66,6 +66,10 @@ import type {
   OrchestratorPolicy,
   PanClient,
   PanEvent,
+  PeerParent,
+  PeerParents,
+  PeerWait,
+  PeerWork,
   ArenaRequest,
   ArenaStart,
   PermissionMode,
@@ -861,7 +865,7 @@ function inProcessLatency() {
 }
 
 /** The core service. Every UI talks to this, in-process or through the server. */
-export class Pan implements PanClient {
+export class Pan implements PanClient, PeerParents {
   readonly config: Config;
   private readonly store: Store;
   private readonly runs: Arenas;
@@ -894,6 +898,7 @@ export class Pan implements PanClient {
   /** by worktree path */
   private readonly restoring = new Map<string, Restore>();
   private readonly notifier: WorkerNotifier;
+  private peerWork: PeerWork | null = null;
   private readonly listeners = new Set<Listener>();
   private readonly shells = new Map<string, ActiveShell>();
   private readonly sources = new Set<OpeningSource>();
@@ -931,6 +936,7 @@ export class Pan implements PanClient {
     this.notifier = new WorkerNotifier({
       delivered: (from, to) => this.hop("update", from, to),
       liveOf: (id) => this.live.get(id),
+      peerState: (id) => this.peerWork?.stateOf(id),
       isClosing: (id) => this.closing.has(id),
       isPaused: (id) => (this.handingOff.get(id) ?? 0) > 0,
       isWaitedBy: (rootId, workerId) => this.isWaitedBy(rootId, workerId),
@@ -2587,7 +2593,7 @@ export class Pan implements PanClient {
   }
 
   /** A session started from another (start_sessions) records it as parent and runs in its mode by default. */
-  private lineage(req: StartRequest) {
+  private lineage(req: Pick<StartRequest, "parentId" | "permissions">) {
     const parentId = req.parentId ? this.resolveId(req.parentId) : null;
     const parent = parentId ? this.store.meta(parentId) : null;
     if (parent?.appBound) {
@@ -3168,6 +3174,7 @@ export class Pan implements PanClient {
     return (
       live.isInFlight() ||
       this.notifier.hasPending(live.info.id) ||
+      Boolean(this.peerWork?.owes(live.info.id)) ||
       [...this.live.values()].some(
         (child) =>
           child.info.parentId === live.info.id && child.owesParent && this.isWorking(child),
@@ -3514,6 +3521,42 @@ export class Pan implements PanClient {
         }
       },
     };
+  }
+
+  trackPeers(work: PeerWork) {
+    this.peerWork = work;
+  }
+
+  /** A panchestrator's limits can't be enforced on another machine, so nothing in its tree may use one. */
+  peerParent(callerId: string): PeerParent {
+    const id = this.resolveId(callerId);
+    if (orchestratorRoot(id, this.live, this.store)) {
+      throw new Error("a panchestrator and its workers cannot give work to other machines");
+    }
+    return { id, permissions: this.lineage({ parentId: id }).permissions };
+  }
+
+  peerWait(callerId: string, ids: string[]): PeerWait {
+    const id = this.resolveId(callerId);
+    const turn = this.joinTurn(id);
+    const { wake, leave } = this.registerWait(id, ids);
+    return {
+      id,
+      turn: turn.signal,
+      wake,
+      leave: (deliveredIds) => {
+        this.leaveTurn(id, turn);
+        leave(deliveredIds);
+      },
+    };
+  }
+
+  peerUpdate(parentId: string, entry: WaitEntry) {
+    this.notifier.enqueue(parentId, entry);
+  }
+
+  peerReleased(parentId: string, id: string) {
+    this.notifier.clearFor(parentId, [id]);
   }
 
   private wakeWaits(callerId: string) {

@@ -219,6 +219,16 @@
         }
       }
     },
+    "remoteHosts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\-\\s/\\u0000-\\u001f\\u007f][^\\s/\\u0000-\\u001f\\u007f]*$"
+      },
+      "uniqueItems": true,
+      "default": [],
+      "description": "SSH aliases of machines whose pan agents here may start and steer sessions on. Empty: none."
+    },
     "mcpServers": {
       "type": "object",
       "description": "Upstream MCP servers. Defaults include `exa`, `zai-search`, and `zai-reader` (backing `web_search` and `web_reader`, overridable here); all other entries are relayed to sessions as `<name>__<tool>`.",

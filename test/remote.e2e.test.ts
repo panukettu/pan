@@ -1,23 +1,31 @@
 import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { createTestRenderer, type TestRendererSetup } from "@opentui/core/testing";
 
-import { removeDaemonInfo, writeDaemonInfo } from "../src/cli/daemon.ts";
 import { Pan } from "../src/core/pan.ts";
 import * as remote from "../src/native/remote.ts";
-import { serve } from "../src/server/server.ts";
 import { COMPOSER_STYLES } from "../src/shared/modes.ts";
-import { HOST_PROTOCOL } from "../src/shared/version.ts";
 import { type Terminal, TuiApp } from "../src/tui/app.ts";
 import type { TuiInit } from "../src/tui/state.ts";
-import type { Driver, PanClient, ProviderId } from "../src/types.ts";
+import type { PanClient } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import {
+  ALIAS,
+  calls,
+  eventually,
+  forwards,
+  type Machine,
+  machine,
+  net,
+  noSshSurvives,
+  setNetwork,
+  setupSsh,
+  sshPath,
+  stopMachines,
+} from "./two-machines.ts";
 
-const ALIAS = "home-macbook";
-const REMOTE_USER = "remote-user";
-const ROOT = path.join(import.meta.dir, "..");
 const PRIVATE_SSH = ["ControlMaster=no", "ControlPath=none", "ControlPersist=no"];
 const LAYOUT = { composerStyle: "classic", panLocation: "left" } as const;
 /** what the laptop's config.json says about the host's settings: never what a remote TUI shows */
@@ -29,69 +37,6 @@ const LAPTOP_CONFIG = {
   listRefreshMs: 60_000,
   panchestrator: { profile: "codex", maxAgents: 2, worktree: "none" },
 };
-
-/**
- * Stands in for the system ssh: an unknown alias does not resolve, `down` refuses connections, a command runs in
- * `/bin/sh` under the alias's home (so `pan discover` is the real CLI), and `-N -L` forwards TCP in its own process
- * until killed; SIGUSR1 swallows the host's replies, as a dying link does. Without `ControlPath=none` it leaves a
- * persistent master behind, as `ControlPersist yes` in ssh_config would.
- */
-const SSH = `#!${process.execPath}
-import { appendFileSync, readFileSync } from "node:fs";
-import { createConnection, createServer } from "node:net";
-const args = Bun.argv.slice(2);
-const dir = import.meta.dir;
-const net = JSON.parse(readFileSync(dir + "/network.json", "utf8"));
-const leaked = Object.values(process.env).some((value) => net.secrets.some((s) => value.includes(s)));
-appendFileSync(dir + "/calls", JSON.stringify({ pid: process.pid, args, leaked }) + "\\n");
-const alias = args[args.indexOf("--") + 1];
-const home = net.hosts[alias];
-if (!home) {
-  process.stderr.write("ssh: Could not resolve hostname " + alias + ": nodename nor servname provided\\n");
-  process.exit(255);
-}
-if (net.down) {
-  process.stderr.write("ssh: connect to host " + alias + " port 22: Connection refused\\n");
-  process.exit(255);
-}
-if (!args.includes("ControlPath=none")) {
-  const master = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "ignore"] });
-  master.unref();
-  appendFileSync(dir + "/masters", master.pid + "\\n");
-}
-if (!args.includes("-N")) {
-  const sh = Bun.spawn(["/bin/sh", "-c", args.at(-1)], {
-    cwd: home,
-    env: { HOME: home, PATH: "/usr/bin:/bin" },
-    stdio: ["ignore", "inherit", "inherit"],
-  });
-  process.exit(await sh.exited);
-}
-let frozen = false;
-process.on("SIGUSR1", () => { frozen = true; });
-const [local, port, remote, target] = args[args.indexOf("-L") + 1].split(":");
-createServer((socket) => {
-  const upstream = createConnection(Number(target), remote);
-  socket.on("error", () => upstream.destroy());
-  socket.on("close", () => upstream.destroy());
-  upstream.on("error", () => socket.destroy());
-  upstream.on("close", () => socket.destroy());
-  socket.pipe(upstream);
-  upstream.on("data", (data) => { if (!frozen) socket.write(data); });
-}).listen(Number(port), local);
-`;
-
-interface Network {
-  hosts: Record<string, string>;
-  down: boolean;
-  secrets: string[];
-}
-
-interface Call {
-  pid: number;
-  args: string[];
-  leaked: boolean;
-}
 
 interface Opened {
   t: TestRendererSetup;
@@ -106,15 +51,12 @@ interface Tui extends Opened {
   until: (check: (frame: string) => boolean, what: string, ms?: number) => Promise<string>;
 }
 
-const net: Network = { hosts: {}, down: false, secrets: [] };
-let sshDir = "";
 let laptopHome = "";
 let savedPanHome: string | undefined;
 let main: (argv: string[]) => Promise<void>;
 let opening: ((opened: Opened) => void) | null = null;
 const frames: string[] = [];
 const errors: string[] = [];
-const machines: Machine[] = [];
 const tuis: Tui[] = [];
 
 const realConnectRemote = remote.connectRemote;
@@ -130,8 +72,8 @@ const terminal: Terminal = {
 /** `pan --host` itself; only the ssh executable and the TUI's terminal are the test's. */
 mock.module("../src/native/remote.ts", () => ({
   ...remote,
-  connectRemote: async (alias: string) =>
-    realConnectRemote(alias, { ssh: path.join(sshDir, "ssh") }),
+  connectRemote: async (alias: string, ops: Partial<remote.RemoteOps> = {}) =>
+    realConnectRemote(alias, { ssh: sshPath(), ...ops }),
 }));
 mock.module("../src/tui/app.ts", () => ({
   TuiApp,
@@ -142,155 +84,6 @@ mock.module("../src/tui/app.ts", () => ({
     await run;
   },
 }));
-
-/** An agent that writes `TOUCH name` as a file in its folder and counts the answers it accepts. */
-function agentDrivers() {
-  const { world, drivers } = fakeDrivers();
-  const answers: string[] = [];
-  const wrap = (driver: Driver): Driver => ({
-    ...driver,
-    open: async (opts, sink) => {
-      const handle = await driver.open(opts, sink);
-      const send = handle.send.bind(handle);
-      const answer = handle.answer.bind(handle);
-      handle.send = async (input) => {
-        const file = /TOUCH (?<name>\S+)/u.exec(input.text)?.groups?.["name"];
-        if (file) await Bun.write(path.join(opts.cwd, file), "made by the agent\n");
-        await send(input);
-      };
-      handle.answer = async (promptId, optionId, text) => {
-        await answer(promptId, optionId, text);
-        answers.push(optionId);
-      };
-      return handle;
-    },
-  });
-  const wrapped = Object.fromEntries(
-    Object.entries(drivers).map(([id, driver]) => [id, wrap(driver)]),
-  ) as Record<ProviderId, Driver>;
-  return { world, drivers: wrapped, answers };
-}
-
-async function git(cwd: string, ...args: string[]) {
-  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" });
-  if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
-}
-
-/** The home Mac: its own $HOME with pan on PATH, a project only it has, and a pan host it can restart. */
-class Machine {
-  readonly home = tempHome();
-  readonly panHome = path.join(this.home, ".pan");
-  readonly checkout = path.join(this.home, "projects", "app");
-  readonly agents = agentDrivers();
-  pan!: Pan;
-  token = "";
-  port = 0;
-  private stopServer: () => Promise<void> = async () => {};
-
-  constructor(readonly alias: string) {
-    machines.push(this);
-    net.hosts[alias] = this.home;
-  }
-
-  async setup() {
-    const bin = path.join(this.panHome, "bin", "pan");
-    mkdirSync(path.dirname(bin), { recursive: true });
-    await Bun.write(bin, `#!/bin/sh\nexec "${process.execPath}" "${ROOT}/src/cli/cli.ts" "$@"\n`);
-    chmodSync(bin, 0o755);
-    mkdirSync(this.checkout, { recursive: true });
-    await git(this.checkout, "init", "-q", "-b", "remote-main");
-    await Bun.write(path.join(this.checkout, "README"), "home only\n");
-    await git(this.checkout, "add", ".");
-    await git(this.checkout, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
-    return this;
-  }
-
-  /** A fresh daemon: new port, new token, the same sessions on disk. */
-  async start(protocol = HOST_PROTOCOL) {
-    const config = testConfig(this.panHome, {
-      bridge: false,
-      permissions: "ask",
-      worktree: "none",
-      worktreeCleanup: "delete",
-      panchestrator: { profile: "claude", maxAgents: 7, worktree: "none" },
-    });
-    const pan = new Pan({ config, drivers: this.agents.drivers });
-    const info = pan.hostInfo.bind(pan);
-    // The test process is both machines; the host reports its own account.
-    pan.hostInfo = async () => ({
-      ...(await info()),
-      protocol,
-      homeDir: this.home,
-      username: REMOTE_USER,
-    });
-    this.token = crypto.randomUUID();
-    await setNetwork({ secrets: [...net.secrets, this.token] });
-    const server = serve(pan, 0, { token: this.token });
-    this.port = server.port ?? 0;
-    writeDaemonInfo({ port: this.port, pid: process.pid, token: this.token, home: this.panHome });
-    this.pan = pan;
-    this.stopServer = async () => {
-      await server.stop(true);
-      await pan.dispose();
-      await removeDaemonInfo(this.panHome);
-    };
-  }
-
-  async stop() {
-    const stop = this.stopServer;
-    this.stopServer = async () => {};
-    await stop();
-  }
-}
-
-async function machine(alias = ALIAS, protocol = HOST_PROTOCOL) {
-  const m = await new Machine(alias).setup();
-  await m.start(protocol);
-  return m;
-}
-
-async function setNetwork(patch: Partial<Network>) {
-  Object.assign(net, patch);
-  await Bun.write(path.join(sshDir, "network.json"), JSON.stringify(net));
-}
-
-function calls(): Call[] {
-  const log = path.join(sshDir, "calls");
-  if (!existsSync(log)) return [];
-  return readFileSync(log, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line) as Call);
-}
-
-function forwards() {
-  return calls().filter((call) => call.args.includes("-N"));
-}
-
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function eventually(check: () => boolean | Promise<boolean>, what: string, ms = 5000) {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (await check()) return;
-    await Bun.sleep(20);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-/** Every ssh this run started has exited: discovery, forwards, and any master a shared connection left. */
-async function noSshSurvives() {
-  const masters = path.join(sshDir, "masters");
-  expect(existsSync(masters) ? readFileSync(masters, "utf8") : "").toBe("");
-  await eventually(() => calls().every((call) => !alive(call.pid)), "every ssh to exit");
-}
 
 /** `pan --host ALIAS` with a test renderer for its terminal. */
 async function launch(alias = ALIAS): Promise<Tui> {
@@ -388,10 +181,7 @@ function noSecrets() {
 }
 
 beforeAll(async () => {
-  sshDir = tempHome();
-  await Bun.write(path.join(sshDir, "ssh"), SSH);
-  chmodSync(path.join(sshDir, "ssh"), 0o700);
-  await setNetwork({});
+  await setupSsh();
   laptopHome = tempHome();
   await Bun.write(path.join(laptopHome, "config.json"), JSON.stringify(LAPTOP_CONFIG));
   savedPanHome = process.env["PAN_HOME"];
@@ -415,9 +205,7 @@ afterEach(async () => {
     tui.t.renderer.destroy();
     tui.client.close();
   }
-  for (const m of machines.splice(0)) await m.stop();
-  net.hosts = {};
-  net.down = false;
+  await stopMachines();
 });
 
 afterAll(async () => {

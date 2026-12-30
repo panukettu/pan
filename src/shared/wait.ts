@@ -1,4 +1,4 @@
-/** Cancelling one caller leaves a shared handshake or token refresh running. */
+/** Cancelling one caller leaves the work running: others may share it. */
 export async function waitFor<T>(work: Promise<T>, signal?: AbortSignal) {
   if (!signal) {
     return work;

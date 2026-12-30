@@ -276,6 +276,32 @@ describe("pan CLI", () => {
     });
   });
 
+  test("`config` takes unique SSH aliases as remoteHosts and keeps them when another default changes", async () => {
+    const home = tempHome();
+    const file = path.join(home, "config.json");
+    expect(JSON.parse((await cli(["config"], home)).stdout).remoteHosts).toEqual([]);
+    await Bun.write(file, JSON.stringify({ remoteHosts: ["m4", "me@studio.local"] }));
+    await cli(["config"], home);
+    const seen = path.join(home, "defaults.json");
+    const recorded = await Bun.file(seen).json();
+    await Bun.write(seen, JSON.stringify({ ...recorded, askProfile: "old" }));
+    expect(JSON.parse((await cli(["config"], home)).stdout)).toMatchObject({
+      askProfile: "codex",
+      remoteHosts: ["m4", "me@studio.local"],
+    });
+    const { pattern } = (await Bun.file(SCHEMA).json()).properties.remoteHosts.items;
+    expect("me@studio.local").toMatch(new RegExp(pattern, "u"));
+    for (const alias of ["", "-oProxyCommand=x", "two words", "a/b", "a\u001bb"]) {
+      expect(alias).not.toMatch(new RegExp(pattern, "u"));
+      await Bun.write(file, JSON.stringify({ remoteHosts: [alias] }));
+      expect((await cli(["config"], home)).stderr).toContain("remoteHosts must be");
+    }
+    for (const remoteHosts of ["m4", null, [4], ["m4", "m4"]]) {
+      await Bun.write(file, JSON.stringify({ remoteHosts }));
+      expect((await cli(["config"], home)).stderr).toContain("remoteHosts must be");
+    }
+  });
+
   test("`profiles` and `config` mask literal env values but show `$NAME` references and empty strings; `config --write` keeps them", async () => {
     const home = tempHome();
     const file = path.join(home, "config.json");
