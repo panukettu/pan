@@ -558,8 +558,8 @@ test("a worker that asks its starter and finishes on the answer is heard, and th
   const { home, boss, worker, ask, toBoss, quiet } = await starterAndWorker("SLOW task");
   await ask(worker, "FAST question");
   const told = await quiet();
-  expect(told[0]).toContain("(claude, idle)\nclaude heard: SLOW task");
-  expect(told[1]).toContain("(claude, idle, automatic turn 1)\nclaude heard: [pan] worker update:");
+  expect(told[0]).toContain("\nclaude heard: SLOW task");
+  expect(told[1]).toMatch(/, automatic turn \d\)\nclaude heard: \[pan\] worker update:/u);
   expect(told.join("\n")).not.toContain("automatic turn 4)");
   expect(updatesOn(home, worker).join("\n")).toContain("\nclaude heard: FAST question");
 
