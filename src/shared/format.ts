@@ -229,6 +229,22 @@ export function matchSessionId(
   );
 }
 
+interface PeerRef {
+  host: string;
+  id: string;
+}
+
+/** `HOST/ID`, or null for a session here: only configured hosts count as a prefix. */
+export function splitPeerId(ref: string, hosts: readonly string[]): PeerRef | null {
+  const at = ref.indexOf("/");
+  const host = ref.slice(0, Math.max(at, 0));
+  return hosts.includes(host) ? { host, id: ref.slice(at + 1) } : null;
+}
+
+export function peerId({ host, id }: PeerRef) {
+  return `${host}/${id}`;
+}
+
 export const SESSION_REF =
   /(?<![A-Za-z0-9_:-])(?:claude|codex|agy):[0-9a-fA-F-]{6,}(?![A-Za-z0-9_-])(?<!:\/\/[^\s<>]*)/gu;
 

@@ -853,6 +853,47 @@ export interface PanClient extends PanApi {
   close: () => void;
 }
 
+/** The session methods agents here may call on another machine's pan. */
+export type PeerMethod =
+  | "resolveDir"
+  | "start"
+  | "sessions"
+  | "detail"
+  | "send"
+  | "wait"
+  | "interrupt"
+  | "configure"
+  | "release";
+
+/** Session ids are the remote pan's own; `parentId` and `callerId` name the calling session here. */
+export type PeerApi = Pick<PanApi, PeerMethod>;
+
+/** The pans in `config.remoteHosts`, dialed over SSH on first use. */
+export interface Peers {
+  hosts: readonly string[];
+  api: (host: string, signal?: AbortSignal) => Promise<PeerApi>;
+  dispose: () => void;
+}
+
+export interface PeerParent {
+  id: string;
+  permissions: PermissionMode;
+}
+
+export interface PeerWait {
+  /** aborts when a message reaches the waiting session */
+  wake: AbortSignal;
+  leave: (deliveredIds?: string[]) => void;
+}
+
+/** What peers need of the core here. Remote session ids are written `HOST/ID`. */
+export interface PeerParents {
+  /** the caller, or an error if it may not start sessions on another machine */
+  peerParent: (callerId: string) => PeerParent;
+  peerWait: (callerId: string, ids: string[]) => PeerWait;
+  peerUpdate: (parentId: string, entry: WaitEntry) => void;
+}
+
 export interface RpcRequest<M extends PanMethod = PanMethod> {
   id: number;
   method: M;
@@ -1315,6 +1356,8 @@ export interface Config {
   experimental: ExperimentalConfig;
   /** MCP servers pan relays to its sessions, by name; their tools show as `<name>__<tool>` */
   mcpServers: Record<string, McpRelayConfig>;
+  /** SSH aliases of the machines whose pan agents here may start sessions on */
+  remoteHosts: string[];
   panchestrator: PanchestratorConfig;
   handyman: HandymanConfig;
   instructions: InstructionsConfig;
