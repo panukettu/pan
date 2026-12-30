@@ -865,13 +865,13 @@ export type PeerMethod =
   | "configure"
   | "release";
 
-/** Session ids are the remote pan's own; `parentId` and `callerId` name the calling session here. */
+/** Session ids are the remote pan's own; `parentId` and `callerId` stay here. */
 export type PeerApi = Pick<PanApi, PeerMethod>;
 
 /** The pans in `config.remoteHosts`, dialed over SSH on first use. */
 export interface Peers {
   hosts: readonly string[];
-  api: (host: string, signal?: AbortSignal) => Promise<PeerApi>;
+  api: (host: string, callerId: string, signal?: AbortSignal) => Promise<PeerApi>;
   dispose: () => void;
 }
 
@@ -881,8 +881,6 @@ export interface PeerParent {
 }
 
 export interface PeerWait {
-  /** the waiting session's id */
-  id: string;
   /** aborts when the waiting session's turn ends */
   turn: AbortSignal;
   /** aborts when a message reaches the waiting session */
@@ -892,21 +890,23 @@ export interface PeerWait {
 
 /** What the core here asks of peers about the work its sessions gave to other machines. */
 export interface PeerWork {
-  /** the remote session's state now; undefined once it owes nothing here */
+  /** the remote session's state now; undefined when it isn't followed */
   stateOf: (id: string) => SessionState | undefined;
-  /** whether a session here still awaits a result */
+  /** whether a session here has a result coming */
   owes: (parentId: string) => boolean;
 }
 
 /** What peers need of the core here. Remote session ids are written `HOST/ID`. */
 export interface PeerParents {
   trackPeers: (work: PeerWork) => void;
-  /** the caller, or an error if it may not start sessions on another machine */
+  /** the caller, or an error if it may not use other machines */
   peerParent: (callerId: string) => PeerParent;
-  peerWait: (callerId: string, ids: string[]) => PeerWait;
+  peerWait: (parentId: string, ids: string[]) => PeerWait;
   peerUpdate: (parentId: string, entry: WaitEntry) => void;
-  /** drops the updates queued about a session that was released */
-  peerReleased: (parentId: string, id: string) => void;
+  /** takes an update not delivered yet off the parent's queue */
+  peerTakeBack: (parentId: string, id: string) => WaitEntry | null;
+  /** drops every update queued about a session that was released */
+  peerReleased: (id: string) => void;
 }
 
 export interface RpcRequest<M extends PanMethod = PanMethod> {

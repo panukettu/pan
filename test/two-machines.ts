@@ -4,9 +4,11 @@ import path from "node:path";
 
 import { removeDaemonInfo, writeDaemonInfo } from "../src/cli/daemon.ts";
 import { Pan } from "../src/core/pan.ts";
+import { mcpHttpHandler } from "../src/mcp/server.ts";
+import { createPeers } from "../src/native/peers.ts";
 import { serve } from "../src/server/server.ts";
 import { HOST_PROTOCOL } from "../src/shared/version.ts";
-import type { Driver, ProviderId } from "../src/types.ts";
+import type { Config, Driver, Peers, ProviderId } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 export const ALIAS = "home-macbook";
@@ -244,4 +246,109 @@ export async function noSshSurvives() {
   const masters = path.join(sshDir, "masters");
   expect(existsSync(masters) ? readFileSync(masters, "utf8") : "").toBe("");
   await eventually(() => calls().every((call) => !alive(call.pid)), "every ssh to exit");
+}
+
+const laptops: Laptop[] = [];
+
+/** The pan here: its sessions have MCP tokens, and its peers dial through the fake ssh. */
+export class Laptop {
+  readonly world;
+  readonly pan: Pan;
+  readonly peers: Peers;
+
+  constructor(extra: Partial<Config> = {}) {
+    const { world, drivers } = fakeDrivers();
+    this.world = world;
+    this.pan = new Pan({
+      config: testConfig(tempHome(), { remoteHosts: [ALIAS], ...extra }),
+      drivers,
+      bridge: (token) => ({ url: "", headers: { token }, instructions: "" }),
+    });
+    this.pan.subscribe((event) => {
+      // A quoted PERMIT in an update makes the fake parent ask too.
+      if (
+        event.type === "prompt" &&
+        this.received(event.prompt.sessionId).at(-1)?.startsWith("[")
+      ) {
+        void this.pan.answer({
+          sessionId: event.prompt.sessionId,
+          promptId: event.prompt.id,
+          optionId: "allow",
+        });
+      }
+    });
+    this.peers = createPeers([ALIAS], this.pan, { ssh: sshPath() });
+    laptops.push(this);
+  }
+
+  async session(text = "FAST parent", parentId?: string) {
+    const { sessions } = await this.pan.start({
+      agents: [{ profile: "claude" }],
+      cwd: "/work",
+      text,
+      ...(parentId ? { parentId } : {}),
+    });
+    return { id: sessions[0]!.id, self: `bridge:${this.lastToken()}` };
+  }
+
+  lastToken() {
+    return this.world.opened.at(-1)?.bridge?.headers["token"] ?? "";
+  }
+
+  received(id: string) {
+    return this.world.sent.filter((m) => `${m.provider}:${m.nativeId}` === id).map((m) => m.text);
+  }
+
+  updates(id: string) {
+    return this.received(id).filter((text) => text.startsWith("[pan] worker update:"));
+  }
+
+  async updated(id: string, count: number) {
+    await eventually(() => this.updates(id).length >= count, `update ${count}`);
+    await Bun.sleep(150);
+    expect(this.updates(id)).toHaveLength(count);
+    return this.updates(id).at(-1)!;
+  }
+
+  async mcp(token: string, name: string, args: object) {
+    const request = new Request("http://127.0.0.1/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    const response = await mcpHttpHandler(this.pan, { peers: this.peers })(request, token);
+    return response.text();
+  }
+
+  async stop() {
+    this.peers.dispose();
+    await this.pan.dispose();
+  }
+}
+
+export async function startRemote(laptop: Laptop, home: Machine, self: string, text: string) {
+  const api = await laptop.peers.api(ALIAS, self);
+  const { sessions } = await api.start({
+    agents: [{ profile: "codex" }],
+    cwd: home.checkout,
+    text,
+  });
+  return { api, id: sessions[0]!.id };
+}
+
+/** The link drops and nothing reconnects until the network is back up. */
+export async function cut() {
+  await setNetwork({ down: true });
+  process.kill(forwards().at(-1)!.pid, "SIGKILL");
+}
+
+export async function stopAll() {
+  for (const laptop of laptops.splice(0)) await laptop.stop();
+  await stopMachines();
+  await noSshSurvives();
 }
