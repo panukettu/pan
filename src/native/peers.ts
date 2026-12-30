@@ -1,82 +1,6 @@
-import { splitPeerId } from "../shared/format.ts";
-import { waitFor } from "../shared/wait.ts";
-import type { PanClient, PeerParents, Peers, PeerWork } from "../types.ts";
+import type { PeerParents, Peers } from "../types.ts";
 import { PeerLink } from "./peer-link.ts";
-import { connectRemote, type RemoteOps } from "./remote.ts";
-
-class PeerPool implements Peers, PeerWork {
-  readonly hosts: readonly string[];
-  private readonly parents: PeerParents;
-  private readonly ops: Partial<RemoteOps>;
-  private readonly links = new Map<string, PeerLink>();
-  private readonly dials = new Map<string, Promise<PeerLink>>();
-  private readonly shutdown = new AbortController();
-
-  constructor(hosts: readonly string[], parents: PeerParents, ops: Partial<RemoteOps>) {
-    this.hosts = hosts;
-    this.parents = parents;
-    this.ops = { ...ops, signal: this.shutdown.signal };
-  }
-
-  async api(host: string, callerId: string, signal?: AbortSignal) {
-    signal?.throwIfAborted();
-    this.shutdown.signal.throwIfAborted();
-    if (!this.hosts.includes(host)) {
-      const known = this.hosts.join(", ") || "none";
-      throw new Error(`${JSON.stringify(host)} is not a configured remote host (${known})`);
-    }
-    const parent = this.parents.peerParent(callerId);
-    const link = this.links.get(host) ?? (await waitFor(this.dial(host), signal));
-    return link.apiFor(parent);
-  }
-
-  dispose() {
-    for (const link of this.links.values()) {
-      link.close();
-    }
-    this.shutdown.abort(new Error("pan is shutting down"));
-  }
-
-  stateOf(ref: string) {
-    const peer = splitPeerId(ref, this.hosts);
-    return peer ? this.links.get(peer.host)?.stateOf(peer.id) : undefined;
-  }
-
-  owes(parentId: string) {
-    return [...this.links.values()].some((link) => link.awaits(parentId));
-  }
-
-  private async dial(host: string) {
-    const dialing = this.dials.get(host) ?? this.connect(host);
-    this.dials.set(host, dialing);
-    return dialing;
-  }
-
-  private async connect(host: string) {
-    try {
-      const client = await connectRemote(host, this.ops);
-      return this.join(host, client);
-    } finally {
-      this.dials.delete(host);
-    }
-  }
-
-  private join(host: string, client: PanClient) {
-    const link = new PeerLink(host, client, this.parents);
-    if (this.shutdown.signal.aborted) {
-      link.close();
-    }
-    this.shutdown.signal.throwIfAborted();
-    this.links.set(host, link);
-    client.subscribe((event) => {
-      link.observe(event);
-      if (event.type === "connection" && event.state === "closed") {
-        this.links.delete(host);
-      }
-    });
-    return link;
-  }
-}
+import type { RemoteOps } from "./remote.ts";
 
 /** The pans on `hosts`, for sessions of `parents`. */
 export function createPeers(
@@ -84,7 +8,31 @@ export function createPeers(
   parents: PeerParents,
   ops: Partial<RemoteOps> = {},
 ): Peers {
-  const pool = new PeerPool(hosts, parents, ops);
-  parents.trackPeers(pool);
-  return pool;
+  const shutdown = new AbortController();
+  const { signal: disposed } = shutdown;
+  const links = new Map<string, PeerLink>();
+  for (const host of hosts) {
+    const link = new PeerLink(host, parents, { ...ops, signal: disposed });
+    links.set(host, link);
+    parents.trackPeers(link);
+  }
+  return {
+    hosts,
+    api: async (host, callerId, signal) => {
+      signal?.throwIfAborted();
+      disposed.throwIfAborted();
+      const link = links.get(host);
+      if (!link) {
+        const known = hosts.join(", ") || "none";
+        throw new Error(`${JSON.stringify(host)} is not a configured remote host (${known})`);
+      }
+      return link.api(parents.peerParent(callerId), signal);
+    },
+    dispose: () => {
+      for (const link of links.values()) {
+        link.close();
+      }
+      shutdown.abort(new Error("pan is shutting down"));
+    },
+  };
 }

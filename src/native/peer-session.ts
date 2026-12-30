@@ -1,164 +1,155 @@
-import { isCompaction, promptSummary } from "../shared/items.ts";
+import * as text from "../shared/items.ts";
 import type {
   Item,
+  PanEvent,
   PendingPrompt,
   SessionDetail,
-  SessionInfo,
   SessionState,
-  TextItem,
   WaitEntry,
 } from "../types.ts";
 
-/** A session on another machine as its events tell it, kept the way `LiveSession` keeps it there. */
+/** The end of a turn or an open prompt, for whoever follows the session. */
+export interface Report {
+  promptId: string | null;
+  entry: WaitEntry;
+}
+
+const BUSY: SessionState[] = ["starting", "running", "waiting"];
+const EXITED = "session process exited";
+
+function newestId(items: Item[]) {
+  return text.beforeCompaction(items).findLast((i) => i.kind !== "notice")?.id ?? null;
+}
+
+/** A session on another machine that one here follows, as its events tell it. */
 export class PeerSession {
   readonly id: string;
-  profile: string;
-  state: SessionState = "idle";
-  attached = false;
-  parentId: string | null = null;
-  running = false;
-  compacting = false;
-  prompts: PendingPrompt[] = [];
-  /** senders of the messages it took but hasn't shown yet, oldest first */
-  expected: string[] = [];
-  /** no message has come since its last turn ended */
-  fresh = false;
-  /** its reply and prompts are complete, not just what came since it was first heard of */
-  whole = false;
-  /** events were lost: those that follow are ignored until it is read again */
-  stale = false;
-  /** a release from here is in progress */
-  closing = false;
-  /** its newest item */
-  last: string | null = null;
-  private error: string | null = null;
-  private reply: TextItem[] = [];
-  private readonly seen = new Set<string>();
+  /** events are ignored until it is read */
+  stale = true;
+  /** the first read */
+  ready: Promise<void> | null = null;
+  prompts = new Set<string>();
+  private readonly ref: string;
+  private info: Pick<WaitEntry, "profile" | "state" | "attached"> = {
+    profile: "",
+    state: "starting",
+    attached: true,
+  };
+  private compacting = false;
+  /** from the last message or tool call on, or more */
+  private items: Item[] = [];
+  /** how the last turn reported ended */
+  private newest: string | null = null;
+  private reply = "";
 
-  constructor(id: string) {
+  constructor(id: string, ref: string) {
     this.id = id;
-    this.profile = id.slice(0, id.indexOf(":"));
+    this.ref = ref;
+  }
+
+  get attached() {
+    return this.info.attached;
+  }
+
+  /** One that compacts its context has finished its work. */
+  get state() {
+    return this.compacting ? "idle" : this.info.state;
   }
 
   busy() {
-    return this.running || this.compacting || this.expected.length > 0;
+    return BUSY.includes(this.info.state);
   }
 
-  entry(): WaitEntry {
-    const { id, profile, state, attached, error } = this;
-    const [prompt] = this.prompts;
-    const texts = this.reply.flatMap(({ text }) => (text.trim() ? [text] : []));
-    return {
-      id,
-      profile,
-      state,
-      attached,
-      reply: texts.join("\n\n").trim(),
-      error,
-      prompt: prompt ? promptSummary(prompt) : null,
-    };
-  }
-
-  update({ profile, state, attached, parentId }: SessionInfo) {
-    this.profile = profile;
-    this.state = state;
-    this.attached = attached;
-    this.parentId = parentId;
-    this.running ||= state === "running" || state === "starting";
-  }
-
-  startTurn() {
-    this.running = true;
-    this.error = null;
-  }
-
-  /** False for a turn that compacted the context: it has no result. */
-  endTurn(error: string | null) {
-    const compacted = this.compacting;
-    this.rest();
-    this.fresh = true;
-    if (!compacted) {
-      this.error = error;
+  apply(event: PanEvent): Report[] {
+    if (event.type === "session") {
+      const cut = BUSY.includes(this.state) && !event.session.attached;
+      this.info = event.session;
+      return cut ? [this.endTurn(EXITED)] : [];
     }
-    return !compacted;
+    if (event.type === "turn") {
+      return event.phase === "ended" ? this.onTurnEnd(event.error) : [];
+    }
+    if (event.type === "prompt") {
+      return [this.onPrompt(event.prompt)];
+    }
+    if (event.type === "prompt_resolved") {
+      this.prompts.delete(event.promptId);
+    } else {
+      this.onItem(event);
+    }
+    return [];
   }
 
-  rest() {
-    this.running = false;
+  /** After a gap in its events. Once its process is gone, saved items have new ids and only their text tells. */
+  load({ session, items, prompts }: SessionDetail, error: string | null): Report[] {
+    const cut = BUSY.includes(this.state);
+    const same = session.attached
+      ? newestId(items) === this.newest
+      : text.lastReply(items) === this.reply;
+    const asked = prompts.filter(({ id }) => !this.prompts.has(id));
+    this.info = session;
+    this.stale = false;
+    this.prompts = new Set(prompts.map(({ id }) => id));
+    this.items = items;
+    this.compacting = this.busy() && text.beforeCompaction(items).length < items.length;
+    if (BUSY.includes(this.state)) {
+      return asked.map((prompt) => this.onPrompt(prompt));
+    }
+    const ended = this.endTurn(session.attached ? error : `${EXITED}; its reply may be incomplete`);
+    return cut || !same ? [ended] : [];
+  }
+
+  /** Nothing more is heard of it. */
+  gone(error: string): Report {
+    this.info = { ...this.info, state: "error", attached: false };
+    this.stale = false;
+    this.ready = null;
+    this.prompts.clear();
+    return this.report({ error });
+  }
+
+  private onTurnEnd(error: string | null) {
+    this.info = { ...this.info, state: "idle" };
+    if (!this.compacting) {
+      return [this.endTurn(error)];
+    }
     this.compacting = false;
-    this.prompts = [];
+    this.items = [];
+    return [];
   }
 
-  /** Its process is gone. */
-  leave() {
-    this.rest();
-    this.expected = [];
-    this.closing = false;
-    this.seen.clear();
+  private endTurn(error: string | null) {
+    const newest = newestId(this.items);
+    const silent = newest === this.newest;
+    this.newest = newest;
+    this.items = text.finalItems(this.items);
+    this.reply = text.lastReply(this.items);
+    return this.report({ error, reply: silent ? "" : this.reply });
   }
 
-  close(state: SessionState, error: string | null) {
-    this.rest();
-    this.stale = false;
-    this.attached = false;
-    this.state = state;
-    this.error = error;
+  private onPrompt(prompt: PendingPrompt): Report {
+    this.prompts.add(prompt.id);
+    const told = { prompt: text.promptSummary(prompt), reply: text.lastReply(this.items) };
+    return { ...this.report(told), promptId: prompt.id };
   }
 
-  /** True when the item is new. */
-  add(item: Item) {
-    if (this.seen.has(item.id)) {
-      this.reply = this.reply.map((r) =>
-        r.id === item.id && item.kind === "assistant" ? item : r,
-      );
-      return false;
+  private onItem(event: PanEvent) {
+    if (event.type === "item") {
+      const { item } = event;
+      const at = this.items.findIndex(({ id }) => id === item.id);
+      this.items.splice(at === -1 ? this.items.length : at, 1, item);
+      this.compacting = item.kind === "user" ? text.isCompaction(item) : this.compacting;
+    } else if (event.type === "delta") {
+      const item = this.items.findLast(({ id }) => id === event.itemId);
+      if (item && "text" in item) {
+        item.text += event.text;
+      }
     }
-    this.seen.add(item.id);
-    this.last = item.id;
-    this.fresh = false;
-    this.place(item);
-    return true;
   }
 
-  append(itemId: string, text: string) {
-    this.reply = this.reply.map((r) => (r.id === itemId ? { ...r, text: r.text + text } : r));
-  }
-
-  load({ session, items, prompts }: SessionDetail) {
-    this.read(items);
-    this.update(session);
-    this.prompts = prompts;
-    this.whole = true;
-    this.stale = false;
-  }
-
-  /** Takes `items` as all there were so far. */
-  read(items: Item[]) {
-    const { fresh } = this;
-    this.seen.clear();
-    this.reply = [];
-    for (const item of items) {
-      this.add(item);
-    }
-    this.fresh = fresh;
-  }
-
-  /** The reply is the agent's text after the last message or tool call, compaction aside. */
-  private place(item: Item) {
-    if (isCompaction(item)) {
-      this.compacting = !this.running;
-      return;
-    }
-    if (item.kind === "user") {
-      this.compacting = false;
-    }
-    if (this.compacting) {
-      return;
-    }
-    if (item.kind === "user" || item.kind === "tool") {
-      this.reply = [];
-    } else if (item.kind === "assistant") {
-      this.reply.push(item);
-    }
+  private report(told: Partial<WaitEntry>): Report {
+    const { profile, attached } = this.info;
+    const about = { id: this.ref, profile, state: this.state, attached };
+    return { promptId: null, entry: { ...about, reply: "", error: null, prompt: null, ...told } };
   }
 }

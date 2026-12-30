@@ -9,13 +9,13 @@ import type {
   SessionUpdate,
 } from "@agentclientprotocol/sdk";
 
-import { lastReply } from "../src/core/items.ts";
 import { Pan } from "../src/core/pan.ts";
 import { runningConversations } from "../src/providers/agy/busy.ts";
 import { collector } from "../src/providers/agy/history.ts";
 import type { AcpHost, AcpListener } from "../src/providers/agy/host.ts";
 import { agyDriver, listSessions } from "../src/providers/agy/index.ts";
 import { AcpTimeline } from "../src/providers/agy/timeline.ts";
+import { lastReply } from "../src/shared/items.ts";
 import type { DriverEvent, Profile } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 import { fakeCli, openOptions, Recorder, until } from "./fakes/harness.ts";

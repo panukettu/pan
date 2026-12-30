@@ -1,5 +1,5 @@
 import { isJson } from "../shared/config.ts";
-import { isCompaction } from "../shared/items.ts";
+import { beforeCompaction } from "../shared/items.ts";
 import { clip, sliceDetached } from "../shared/text.ts";
 import type {
   Item,
@@ -139,24 +139,6 @@ export function latestMessage(items: Item[]) {
     i.kind === "user" || i.kind === "assistant" ? [i.text] : [],
   );
   return clip(texts.findLast((t) => t.trim()) ?? "", MESSAGE_MAX);
-}
-
-/** The items without closing `/compact` turns, which say nothing about the work. */
-function beforeCompaction(items: Item[]): Item[] {
-  const at = items.findLastIndex((i) => i.kind === "user");
-  const last = items[at];
-  return last && isCompaction(last) ? beforeCompaction(items.slice(0, at)) : items;
-}
-
-/** Final reply: assistant text after the most recent user message or tool call. */
-export function lastReply(all: Item[]) {
-  const items = beforeCompaction(all);
-  const after = items.findLastIndex((i) => i.kind === "user" || i.kind === "tool");
-  return items
-    .slice(after + 1)
-    .flatMap((i) => (i.kind === "assistant" && i.text.trim() ? [i.text] : []))
-    .join("\n\n")
-    .trim();
 }
 
 export function withTime<T extends Item>(item: T, at: number): T {

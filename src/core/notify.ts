@@ -1,12 +1,13 @@
 import { WORKER_UPDATE } from "../shared/bridge.ts";
-import type { SessionState, WaitEntry } from "../types.ts";
+import type { WaitEntry } from "../types.ts";
 import type { LiveSession } from "./live.ts";
 
 export interface NotifyHost {
   delivered: (from: string, to: string) => void;
   liveOf: (id: string) => LiveSession | undefined;
-  /** the state of a worker on another machine */
-  peerState: (id: string) => SessionState | undefined;
+  /** what a parent wasn't told yet of sessions on other machines */
+  peerNews: (parentId: string) => WaitEntry[];
+  peerTold: (entries: WaitEntry[]) => void;
   isClosing: (id: string) => boolean;
   isPaused?: (parentId: string) => boolean;
   isWaitedBy: (parentId: string, workerId: string) => boolean;
@@ -34,7 +35,7 @@ function formatEntry(entry: WaitEntry) {
 /** A worker that compacts its context has finished its work. */
 function currentState(entry: WaitEntry, host: NotifyHost) {
   const live = host.liveOf(entry.id);
-  return live?.compacting ? "idle" : (live?.info.state ?? host.peerState(entry.id) ?? entry.state);
+  return live?.compacting ? "idle" : (live?.info.state ?? entry.state);
 }
 
 /** Updates as they stand now: a worker may have been sent more work since, and an answered prompt is no news. */
@@ -93,8 +94,9 @@ export class WorkerNotifier {
     return this.pending.has(parentId);
   }
 
-  onParentSettled(parentId: string) {
-    if (this.pending.has(parentId)) {
+  /** The parent may have something to be told, or has become free to be. */
+  onNews(parentId: string) {
+    if (this.hasNews(parentId)) {
       this.schedule(parentId);
     }
   }
@@ -109,19 +111,6 @@ export class WorkerNotifier {
     }
     if (batch.size === 0) {
       this.drop(parentId);
-    }
-  }
-
-  /** The update about a worker that its parent wasn't sent yet, taken off the queue. */
-  takeBack(parentId: string, workerId: string) {
-    const entry = this.pending.get(parentId)?.get(workerId) ?? null;
-    this.clearFor(parentId, [workerId]);
-    return entry;
-  }
-
-  clearWorker(workerId: string) {
-    for (const parentId of this.pending.keys()) {
-      this.clearFor(parentId, [workerId]);
     }
   }
 
@@ -153,6 +142,10 @@ export class WorkerNotifier {
     this.pending.clear();
   }
 
+  private hasNews(parentId: string) {
+    return this.pending.has(parentId) || this.host.peerNews(parentId).length > 0;
+  }
+
   private schedule(parentId: string) {
     if (this.timers.has(parentId)) {
       return;
@@ -170,28 +163,27 @@ export class WorkerNotifier {
   private async flush(parentId: string) {
     this.timers.delete(parentId);
     const parent = readyParent(parentId, this.host);
-    const batch = this.pending.get(parentId);
-    if (!parent || this.flushing.has(parent) || !batch || batch.size === 0) {
-      return;
+    if (parent && !this.flushing.has(parent) && this.hasNews(parentId)) {
+      await this.deliver(parentId, parent);
     }
-    await this.deliver(parentId, parent, batch);
   }
 
-  private async deliver(parentId: string, parent: LiveSession, batch: Map<string, WaitEntry>) {
+  private async deliver(parentId: string, parent: LiveSession) {
+    const batch = this.pending.get(parentId) ?? new Map<string, WaitEntry>();
     const sent = new Map(batch);
+    const remote = this.host.peerNews(parentId);
     this.flushing.add(parent);
     try {
-      await this.sendCurrent(parent, [...sent.values()]);
+      await this.sendCurrent(parent, [...sent.values(), ...remote]);
+      this.pruneSent(parentId, batch, sent);
+      this.host.peerTold(remote);
     } catch (error) {
-      this.flushing.delete(parent);
       logSendFailure(parentId, error);
       return;
+    } finally {
+      this.flushing.delete(parent);
     }
-    this.pruneSent(parentId, batch, sent);
-    this.flushing.delete(parent);
-    if (this.pending.has(parentId)) {
-      this.schedule(parentId);
-    }
+    this.onNews(parentId);
   }
 
   private async sendCurrent(parent: LiveSession, entries: WaitEntry[]) {

@@ -1,10 +1,9 @@
 import { afterEach, beforeAll, expect, test } from "bun:test";
 
-import { toolItem } from "../src/core/items.ts";
 import type { Pan } from "../src/core/pan.ts";
 import type { DriverEvent, WaitRequest, WaitResult } from "../src/types.ts";
 import type { FakeWorld } from "./fake-driver.ts";
-import { ALIAS, eventually, Laptop, machine, setupSsh, stopAll } from "./two-machines.ts";
+import { ALIAS, Laptop, machine, setupSsh, stopAll } from "./two-machines.ts";
 
 type WaitSpec = Pick<WaitRequest, "ids" | "mode" | "timeoutSec">;
 
@@ -112,16 +111,8 @@ async function both(steps: Steps) {
   return here.updates;
 }
 
-async function idle({ there }: Side, id: string) {
-  await eventually(async () => {
-    const { session } = await there.detail(id);
-    return session.state === "idle";
-  }, `${id} to finish`);
-  await Bun.sleep(100);
-}
-
-async function child({ there, cwd }: Side, parentId: string, text: string) {
-  const result = await there.start({ agents: [{ profile: "claude" }], cwd, text, parentId });
+async function unrelated({ there, cwd }: Side, text: string) {
+  const result = await there.start({ agents: [{ profile: "claude" }], cwd, text });
   return result.sessions[0]!.id;
 }
 
@@ -137,65 +128,6 @@ function permission(id: string): DriverEvent {
 
 beforeAll(setupSsh);
 afterEach(stopAll);
-
-test("a turn someone else queued doesn't replace the answer", async () => {
-  const updates = await both(async ({ there, start }) => {
-    const id = await start("SLOW original");
-    await there.send({ ids: [id], text: "SLOW unrelated", delivery: "queue" });
-  });
-  expect(updates).toEqual([
-    expect.stringContaining("(codex, running)\ncodex heard: SLOW original"),
-  ]);
-}, 30_000);
-
-test("work sent while a turn runs, or joined by someone else, is answered", async () => {
-  const updates = await both(async (side) => {
-    const id = await side.start("SLOW one");
-    await side.ask(id, "SLOW two");
-    await Bun.sleep(700);
-    await side.ask(id, "SLOW three");
-    await side.there.send({ ids: [id], text: "FAST joins" });
-  });
-  expect(updates.at(0)).toContain("codex heard: SLOW two");
-  expect(updates.join("\n")).toContain("codex heard: SLOW three");
-}, 30_000);
-
-test("a worker's answers stay owed while its own worker runs, not after", async () => {
-  const updates = await both(async (side) => {
-    const id = await side.start("FAST middle");
-    await Bun.sleep(150);
-    await child(side, id, "SLOW leaf");
-    await side.there.send({ ids: [id], text: "FAST hello" });
-    await Bun.sleep(900);
-    await side.there.send({ ids: [id], text: "FAST only for them" });
-  });
-  expect(updates).toHaveLength(3);
-  expect(updates[1]).toContain("codex heard: FAST hello");
-  expect(updates[2]).toContain("codex heard: [pan] worker update:");
-}, 30_000);
-
-test("a message queued with a nested result leaves both answers owed", async () => {
-  const updates = await both(async (side) => {
-    const id = await side.start("SLOW middle");
-    await child(side, id, "FAST leaf");
-    await side.there.send({ ids: [id], text: "SLOW hello", delivery: "queue" });
-  });
-  expect(updates[0]).toContain("codex heard: SLOW middle");
-  expect(updates.at(-1)).toContain("codex heard: [pan] worker update:");
-}, 30_000);
-
-test("a worker that waited for its own worker owes nothing for later messages of others", async () => {
-  const updates = await both(async (side) => {
-    const id = await side.start("SLOW middle");
-    const leaf = await child(side, id, "FAST leaf");
-    await side.there.wait({ ids: [leaf], callerId: id });
-    const call = { id: "w1", name: "mcp__pan__wait_sessions", action: "other" as const, input: {} };
-    emit(side, id, { type: "item", item: toolItem({ ...call, status: "done" }) });
-    await idle(side, id);
-    await side.there.send({ ids: [id], text: "FAST only for them" });
-  });
-  expect(updates).toEqual([expect.stringContaining("codex heard: SLOW middle")]);
-}, 30_000);
 
 test("each prompt is reported once, alike or not, and a reply after them", async () => {
   const updates = await both(async (side) => {
@@ -228,18 +160,6 @@ test("steps, a crash, an idle exit and an interrupt read the same", async () => 
   expect(updates[2]).toContain("error: interrupted");
 }, 30_000);
 
-test("a result comes when its turn ends, before the compaction that follows", async () => {
-  await both(async (side) => {
-    await side.there.settings({ compactAt: 80 });
-    side.world.compaction.ms = 600;
-    await side.start("FULL job");
-    await Bun.sleep(300);
-    expect(side.updates().map(plain)).toEqual([
-      expect.stringContaining("(codex, idle)\ncodex heard: FULL job"),
-    ]);
-  });
-}, 30_000);
-
 test("wait hands over only what settled; the rest comes as updates", async () => {
   const updates = await both(async (side) => {
     const quick = await side.start("SLOW quick");
@@ -258,12 +178,51 @@ test("wait hands over only what settled; the rest comes as updates", async () =>
   expect(updates).toEqual([expect.stringContaining("codex heard: SLOW slow")]);
 }, 30_000);
 
-test("a failed message leaves the answer to a nested result owed", async () => {
-  const updates = await both(async (side) => {
-    const id = await side.start("FAST middle");
-    await child(side, id, "SLOW leaf");
-    await expect(side.ask(id, "BADSEND")).rejects.toThrow("send failed");
-    await expect(side.there.send({ ids: [id], text: "BADSEND" })).rejects.toThrow("send failed");
+test("a result comes when its turn ends; a wait goes on through the compaction that follows", async () => {
+  const { updates } = await run(await remote(), async (side) => {
+    await side.there.settings({ compactAt: 80 });
+    side.world.compaction.ms = 600;
+    const id = await side.start("SLOW FULL one");
+    expect(await side.wait({ ids: [id], timeoutSec: 0.5 })).toMatchObject({
+      timedOut: true,
+      entries: [{ state: "running" }],
+    });
+    await Bun.sleep(1000);
+    await side.ask(id, "FULL two");
   });
-  expect(updates.at(-1)).toContain("codex heard: [pan] worker update:");
+  expect(updates).toEqual([
+    expect.stringContaining("(codex, idle)\ncodex heard: SLOW FULL one"),
+    expect.stringContaining("(codex, idle)\ncodex heard: FULL two"),
+  ]);
+}, 30_000);
+
+test("while a wait reads a slow history, a result or a prompt ends it, and a later one is an update", async () => {
+  const updates = await both(async (side) => {
+    const other = await unrelated(side, "FAST other");
+    await Bun.sleep(100);
+    await side.there.release(other);
+    const { claude } = side.there["drivers"];
+    const { history } = claude;
+    claude.history = async (...args) => {
+      await Bun.sleep(400);
+      return history(...args);
+    };
+    const id = await side.start("SLOW first");
+    const first = await side.busy(async () => {
+      const waiting = side.wait({ ids: [id, other], timeoutSec: 5 });
+      await Bun.sleep(400);
+      await side.ask(id, "FAST second");
+      return waiting;
+    });
+    await Bun.sleep(300);
+    const second = await side.busy(async () => {
+      await side.ask(id, "SLOW PERMIT third");
+      return side.wait({ ids: [id, other], timeoutSec: 0.6 });
+    });
+    return [first, second].map(({ entries, ...how }) => ({
+      ...how,
+      replies: entries.map((e) => [e.reply, e.prompt]),
+    }));
+  });
+  expect(updates).toEqual([expect.stringContaining("codex heard: FAST second")]);
 }, 30_000);

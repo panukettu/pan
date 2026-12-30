@@ -1,5 +1,4 @@
 import { expandAll } from "../shared/modes.ts";
-import { waitTimeoutMs } from "../shared/wait.ts";
 import type {
   Config,
   HandoffWorkers,
@@ -40,6 +39,9 @@ export interface WaitHost {
   joinTurn?: (callerId: string) => { signal: AbortSignal; leave: () => void };
   registerWait?: (callerId: string, ids: string[]) => WaitRegistration;
 }
+
+const DEFAULT_WAIT_SEC = 300;
+const MAX_WAIT_SEC = 600;
 
 function requireMaxAgents(value: number) {
   if (!Number.isInteger(value) || value < 1) {
@@ -276,6 +278,14 @@ async function entryFor(id: string, host: WaitHost): Promise<WaitEntry> {
   return host.exitedOf(id) ?? host.fallbackEntry(id);
 }
 
+function clampTimeoutMs(timeoutSec: number | undefined) {
+  const sec = timeoutSec ?? DEFAULT_WAIT_SEC;
+  if (!Number.isFinite(sec) || sec <= 0) {
+    throw new Error(`timeoutSec must be a positive number, got ${String(timeoutSec)}`);
+  }
+  return Math.min(sec, MAX_WAIT_SEC) * 1000;
+}
+
 function clearWaitingIfChanged(event: PanEvent, initiallyWaiting: Set<string>) {
   if (event.type === "session" && event.session.state !== "waiting") {
     initiallyWaiting.delete(event.session.id);
@@ -407,7 +417,7 @@ function buildWaitSpec(req: WaitRequest, ids: string[], host: WaitHost): WaitSpe
   return {
     ids,
     mode: req.mode ?? "all",
-    timeoutMs: waitTimeoutMs(req.timeoutSec),
+    timeoutMs: clampTimeoutMs(req.timeoutSec),
     initiallyWaiting: new Set(ids.filter((id) => host.liveOf(id)?.info.state === "waiting")),
   };
 }

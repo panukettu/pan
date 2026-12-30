@@ -2,7 +2,7 @@ import { withPlan } from "../shared/agent-output.ts";
 import { stripBridgeNoteItem, stripBridgePreview } from "../shared/bridge.ts";
 import { errorText } from "../shared/errors.ts";
 import { contextPercent } from "../shared/format.ts";
-import { promptSummary } from "../shared/items.ts";
+import { lastReply as replyFromItems, promptSummary } from "../shared/items.ts";
 import { clip } from "../shared/text.ts";
 import type {
   AgentOutput,
@@ -24,7 +24,7 @@ import type {
 } from "../types.ts";
 import type { AppBinding } from "./app-mcp.ts";
 import { FollowupQueue, unsentNotice } from "./followups.ts";
-import { lastReply as replyFromItems, latestMessage, liveStatus, notice } from "./items.ts";
+import { latestMessage, liveStatus, notice } from "./items.ts";
 import type { ReplyStyle } from "./reply-style.ts";
 
 const TITLE_CHARS = 80;

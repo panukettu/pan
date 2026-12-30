@@ -557,7 +557,7 @@ export const TOOLS: ToolDef[] = [
       required: ["agents", "prompt"],
     },
     remote: {
-      host: "Start them on another machine's pan, when the work belongs there. Needs `cwd`, a folder on that machine (~ works). Their ids look like HOST/claude:0b23…, which the other session tools take, one machine per call. They report to you like the rest but aren't listed under your session.",
+      host: "Start them on another machine's pan, when the work belongs there. Needs `cwd`, a folder on that machine (~ works). Their ids look like HOST/claude:0b23…, which the other session tools take, one machine per call. You get an update for every turn they finish, whoever asked for it, but they aren't listed under your session.",
     },
     run: start,
   },
@@ -602,7 +602,7 @@ export const TOOLS: ToolDef[] = [
       required: ["session_ids", "text"],
     },
     remote: {
-      note: "Sessions on other machines (HOST/ID) send theirs back whoever started them, and take no images.",
+      note: "Sessions on other machines (HOST/ID) take no images. Once you message one, you get an update for every turn it finishes, whoever asked for it, until it is released.",
     },
     run: send,
   },

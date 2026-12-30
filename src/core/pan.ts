@@ -12,6 +12,7 @@ import { maskedMcpServers, maskedProfile, unmaskRelay } from "../shared/env.ts";
 import { errorText } from "../shared/errors.ts";
 import { knownSources, newestTrees, parseFilter, sessionMatches } from "../shared/filter.ts";
 import { matchesPrefix } from "../shared/format.ts";
+import { lastReply } from "../shared/items.ts";
 import {
   expandAgents,
   expandAll,
@@ -126,7 +127,7 @@ import {
   generateImages,
   imageFileName,
 } from "./img.ts";
-import { lastReply, latestMessage, notice } from "./items.ts";
+import { latestMessage, notice } from "./items.ts";
 import { LiveSession } from "./live.ts";
 import { createMcpRelays, type McpRelayService } from "./mcp-client.ts";
 import { ModelCatalog } from "./model-catalog.ts";
@@ -898,7 +899,7 @@ export class Pan implements PanClient, PeerParents {
   /** by worktree path */
   private readonly restoring = new Map<string, Restore>();
   private readonly notifier: WorkerNotifier;
-  private peerWork: PeerWork | null = null;
+  private readonly peerWork: PeerWork[] = [];
   private readonly listeners = new Set<Listener>();
   private readonly shells = new Map<string, ActiveShell>();
   private readonly sources = new Set<OpeningSource>();
@@ -936,7 +937,12 @@ export class Pan implements PanClient, PeerParents {
     this.notifier = new WorkerNotifier({
       delivered: (from, to) => this.hop("update", from, to),
       liveOf: (id) => this.live.get(id),
-      peerState: (id) => this.peerWork?.stateOf(id),
+      peerNews: (id) => this.peerWork.flatMap((work) => work.news(id)),
+      peerTold: (entries) => {
+        for (const work of this.peerWork) {
+          work.told(entries);
+        }
+      },
       isClosing: (id) => this.closing.has(id),
       isPaused: (id) => (this.handingOff.get(id) ?? 0) > 0,
       isWaitedBy: (rootId, workerId) => this.isWaitedBy(rootId, workerId),
@@ -1711,7 +1717,7 @@ export class Pan implements PanClient, PeerParents {
     }
     this.handingOff.delete(fromId);
     if (flush) {
-      this.notifier.onParentSettled(fromId);
+      this.notifier.onNews(fromId);
     }
   }
 
@@ -3145,7 +3151,7 @@ export class Pan implements PanClient, PeerParents {
       event.type === "session" &&
       (event.session.state === "idle" || event.session.state === "error")
     ) {
-      this.notifier.onParentSettled(live.info.id);
+      this.notifier.onNews(live.info.id);
     }
     this.enqueueWorkerUpdate(live, event);
   }
@@ -3174,7 +3180,7 @@ export class Pan implements PanClient, PeerParents {
     return (
       live.isInFlight() ||
       this.notifier.hasPending(live.info.id) ||
-      Boolean(this.peerWork?.owes(live.info.id)) ||
+      this.peerWork.some((work) => work.owes(live.info.id)) ||
       [...this.live.values()].some(
         (child) =>
           child.info.parentId === live.info.id && child.owesParent && this.isWorking(child),
@@ -3241,6 +3247,9 @@ export class Pan implements PanClient, PeerParents {
     this.invalidateListCache();
     this.policies.delete(id);
     this.notifier.drop(id);
+    for (const work of this.peerWork) {
+      work.dropParent(id);
+    }
     this.cancelTurn(id);
   }
 
@@ -3524,7 +3533,7 @@ export class Pan implements PanClient, PeerParents {
   }
 
   trackPeers(work: PeerWork) {
-    this.peerWork = work;
+    this.peerWork.push(work);
   }
 
   /** A panchestrator's limits can't be enforced on another machine, so nothing in its tree may use one. */
@@ -3536,29 +3545,21 @@ export class Pan implements PanClient, PeerParents {
     return { id, permissions: this.lineage({ parentId: id }).permissions };
   }
 
-  peerWait(id: string, ids: string[]): PeerWait {
+  peerWait(id: string): PeerWait {
     const turn = this.joinTurn(id);
-    const { wake, leave } = this.registerWait(id, ids);
+    const { wake, leave } = this.registerWait(id, []);
     return {
       turn: turn.signal,
       wake,
-      leave: (deliveredIds) => {
+      leave: () => {
         this.leaveTurn(id, turn);
-        leave(deliveredIds);
+        leave();
       },
     };
   }
 
-  peerUpdate(parentId: string, entry: WaitEntry) {
-    this.notifier.enqueue(parentId, entry);
-  }
-
-  peerTakeBack(parentId: string, id: string) {
-    return this.notifier.takeBack(parentId, id);
-  }
-
-  peerReleased(id: string) {
-    this.notifier.clearWorker(id);
+  peerNews(parentId: string) {
+    this.notifier.onNews(parentId);
   }
 
   private wakeWaits(callerId: string) {

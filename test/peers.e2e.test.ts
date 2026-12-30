@@ -19,13 +19,33 @@ import {
   stopAll,
 } from "./two-machines.ts";
 
+/** What the parent was told of remote sessions, one text for each, oldest first. */
+function told(laptop: Laptop, parent: string) {
+  return laptop.updates(parent).flatMap((text) => text.split(`\n## ${ALIAS}/`).slice(1));
+}
+
+/** Waits for `count` of them, and that no more come. */
+async function toldOf(laptop: Laptop, parent: string, count: number) {
+  await eventually(() => told(laptop, parent).length >= count, `result ${count}`);
+  await Bun.sleep(300);
+  expect(told(laptop, parent)).toHaveLength(count);
+  return told(laptop, parent);
+}
+
+async function idleHere(laptop: Laptop, id: string) {
+  await eventually(async () => {
+    const { session } = await laptop.pan.detail(id);
+    return session.state === "idle";
+  }, "the parent to finish");
+}
+
 const ROOT = path.join(import.meta.dir, "..");
 
 beforeAll(setupSsh);
 
 afterEach(stopAll);
 
-test("a remote session runs with its starter's permissions and reports each turn asked for, once", async () => {
+test("a remote session runs with its starter's permissions and reports every turn, whoever asked for it, once", async () => {
   const home = await machine();
   const laptop = new Laptop({ permissions: "auto" });
   const { id: parent, self } = await laptop.session();
@@ -40,14 +60,18 @@ test("a remote session runs with its starter's permissions and reports each turn
   expect(first).toContain(`## ${ALIAS}/${id} (codex, idle)\ncodex heard: FAST first job`);
 
   await home.pan.send({ ids: [id], text: "FAST from someone there" });
-  await laptop.updated(parent, 1);
+  expect(await laptop.updated(parent, 2)).toContain("codex heard: FAST from someone there");
   await api.send({ ids: [id], text: "PERMIT second" });
-  expect(await laptop.updated(parent, 2)).toContain("waiting on user prompt: Bash: rm -rf build");
+  expect(await laptop.updated(parent, 3)).toContain("waiting on user prompt: Bash: rm -rf build");
   await home.pan.answer({ sessionId: id, promptId: "p1", optionId: "allow" });
-  expect(await laptop.updated(parent, 3)).toContain("codex heard: PERMIT second (allow)");
+  expect(await laptop.updated(parent, 4)).toContain("codex heard: PERMIT second (allow)");
 
+  const report = home.agents.world.sinks.get(id)!;
+  report({ type: "turn", phase: "started", error: null });
+  report({ type: "turn", phase: "ended", error: "overloaded" });
+  expect(await laptop.updated(parent, 5)).toEndWith("(codex, error)\nerror: overloaded");
   await api.send({ ids: [id], text: "CRASH" });
-  expect(await laptop.updated(parent, 4)).toContain("error: crashed");
+  expect(await laptop.updated(parent, 6)).toContain("error: crashed");
   expect(calls()).toHaveLength(before + 2);
 }, 30_000);
 
@@ -66,46 +90,101 @@ test("a failed send names only the sessions it failed for; the others still repo
   expect(await laptop.updated(parent, known + 1)).toContain(`${ALIAS}/${b.id}`);
 }, 30_000);
 
-test("a remote worker woken by its own worker reports its final answer too", async () => {
+test("a failed message brings nobody else's answer; everyone who follows a session is told", async () => {
   const home = await machine();
   const laptop = new Laptop();
-  const { id: parent, self } = await laptop.session();
-  const { id } = await startRemote(laptop, home, self, "FAST middle");
-  await laptop.updated(parent, 1);
-  await home.pan.start({
-    agents: [{ profile: "claude" }],
+  const [first, second] = [await laptop.session(), await laptop.session()];
+  const theirs = await home.pan.start({
+    agents: [{ profile: "codex" }],
     cwd: home.checkout,
-    text: "FAST leaf",
-    parentId: id,
+    text: "FAST theirs",
   });
-  expect(await laptop.updated(parent, 2)).toContain("codex heard: [pan] worker update:");
+  const { id } = theirs.sessions[0]!;
+  const send = home.pan.send.bind(home.pan);
+  home.pan.send = async (req) => {
+    await Bun.sleep(150);
+    if (!req.text.includes("REFUSED")) return send(req);
+    await Bun.sleep(150);
+    throw new Error("refused there");
+  };
+  const a = await laptop.peers.api(ALIAS, first.self);
+  const b = await laptop.peers.api(ALIAS, second.self);
+  const refused = a.send({ ids: [id], text: "REFUSED" });
+  refused.catch(() => {});
+  await b.send({ ids: [id], text: "FAST for second" });
+  await expect(refused).rejects.toThrow("refused there");
+  expect(await toldOf(laptop, second.id, 1)).toEqual([expect.stringContaining("FAST for second")]);
+  await toldOf(laptop, first.id, 0);
+  expect(await b.wait({ ids: [id], timeoutSec: 0.5 })).toMatchObject({ timedOut: false });
+
+  await a.send({ ids: [id], text: "PERMIT for both" });
+  await toldOf(laptop, second.id, 2);
+  await a.release(id);
+  expect((await toldOf(laptop, second.id, 3))[2]).toContain(
+    "(codex, closed)\nerror: session process exited",
+  );
+  expect(await toldOf(laptop, first.id, 1)).toEqual([expect.stringContaining("waiting on user")]);
 }, 30_000);
 
-test("an update queued for a busy parent shows the state at delivery, without prompts answered by then", async () => {
+test("a busy parent gets every result it missed, as sessions stand then, without answered prompts", async () => {
   const home = await machine();
   const laptop = new Laptop();
   const { id: parent, self } = await laptop.session();
   const { api, id } = await startRemote(laptop, home, self, "FAST warm up");
-  await laptop.updated(parent, 1);
-  await api.send({ ids: [id], text: "PERMIT_SLOW ask" });
-  while ((await home.pan.pending()).length === 0) await Bun.sleep(2);
-  await Bun.sleep(20);
+  await toldOf(laptop, parent, 1);
+  await idleHere(laptop, parent);
+  await laptop.pan.send({ ids: [parent], text: "PERMIT busy" });
+  const asked = async () => (await home.pan.pending()).length === 1;
+  await api.send({ ids: [id], text: "PERMIT mine" });
+  await eventually(asked, "the prompt");
   await home.pan.answer({ sessionId: id, promptId: "p1", optionId: "allow" });
-  const answered = await laptop.updated(parent, 2);
-  expect(answered).toContain("PERMIT_SLOW ask (allow)");
-  expect(answered).not.toContain("waiting on user prompt");
-
-  await eventually(async () => {
-    const { session } = await laptop.pan.detail(parent);
-    return session.state === "idle";
-  }, "the parent to finish");
-  await laptop.pan.send({ ids: [parent], text: "SLOW busy" });
-  await api.send({ ids: [id], text: "FAST quick" });
+  await Bun.sleep(50);
+  await home.pan.send({ ids: [id], text: "FAST theirs" });
+  await api.send({ ids: [id], text: "PERMIT next" });
+  await eventually(asked, "the next prompt");
+  const options = [{ id: "allow", label: "Allow", kind: "allow" as const }];
+  const prompt = {
+    id: "gone",
+    kind: "permission" as const,
+    title: "Answered",
+    detail: "",
+    options,
+  };
+  const report = home.agents.world.sinks.get(id)!;
+  report({ type: "prompt", prompt: { ...prompt, at: 1 } });
+  report({ type: "prompt_resolved", promptId: "gone" });
   await Bun.sleep(100);
-  await api.send({ ids: [id], text: "SLOW next" });
-  await eventually(() => laptop.updates(parent).length === 3, "the queued update");
-  expect(laptop.updates(parent)[2]).toContain("(codex, running)\ncodex heard: FAST quick");
-  expect(await laptop.updated(parent, 4)).toContain("(codex, idle)\ncodex heard: SLOW next");
+  await laptop.pan.answer({ sessionId: parent, promptId: "p1", optionId: "allow" });
+  const missed = (await toldOf(laptop, parent, 4)).slice(1);
+  expect(missed[0]).toContain("(codex, waiting)\ncodex heard: PERMIT mine (allow)");
+  expect(missed[1]).toContain("(codex, waiting)\ncodex heard: FAST theirs");
+  expect(missed[2]).toContain("(codex, waiting)\nwaiting on user prompt: Bash");
+}, 30_000);
+
+test("what a session did before its start returned, or while it was read, is reported once", async () => {
+  const home = await machine();
+  const start = home.pan.start.bind(home.pan);
+  home.pan.start = async (req) => {
+    const result = await start(req);
+    await Bun.sleep(200);
+    return result;
+  };
+  const detail = home.pan.detail.bind(home.pan);
+  home.pan.detail = async (...args) => {
+    await Bun.sleep(200);
+    return detail(...args);
+  };
+  const laptop = new Laptop();
+  const { id: parent, self } = await laptop.session();
+  await Promise.all(
+    ["FAST over", "PERMIT open", "SLOW read"].map((text) => startRemote(laptop, home, self, text)),
+  );
+  const { api, id } = await startRemote(laptop, home, self, "FAST waited");
+  expect((await api.wait({ ids: [id] })).entries[0]!.reply).toBe("codex heard: FAST waited");
+  const all = (await toldOf(laptop, parent, 3)).join("\n");
+  expect(all).toContain("codex heard: FAST over");
+  expect(all).toContain("waiting on user prompt: Bash: rm -rf build");
+  expect(all).toContain("codex heard: SLOW read");
 }, 30_000);
 
 test("a dropped connection loses no result and sends none twice; a restarted pan says the turn was cut", async () => {
@@ -124,12 +203,31 @@ test("a dropped connection loses no result and sends none twice; a restarted pan
   await setNetwork({ down: false });
   expect(await laptop.updated(parent, 2)).toContain("codex heard: SLOW during");
 
+  const theirs = await home.pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: home.checkout,
+    text: "FAST theirs",
+  });
+  const ids = [theirs.sessions[0]!.id];
+  await home.pan.release(ids[0]!);
+  const send = home.pan.send.bind(home.pan);
+  home.pan.send = async (req) => {
+    await cut();
+    await Bun.sleep(100);
+    await send(req);
+  };
+  await expect(api.send({ ids, text: "FAST unsure" })).rejects.toThrow("delivery unknown");
+  home.pan.send = send;
+  await Bun.sleep(200);
+  await setNetwork({ down: false });
+  expect(await laptop.updated(parent, 3)).toContain("claude heard: FAST unsure");
+
   await api.send({ ids: [id], text: "PERMIT cut short" });
-  await laptop.updated(parent, 3);
+  await laptop.updated(parent, 4);
   await home.stop();
   await home.start();
-  expect(await laptop.updated(parent, 4)).toContain(
-    `## ${ALIAS}/${id} (codex, closed)\nerror: session process exited`,
+  expect(await laptop.updated(parent, 5)).toContain(
+    `## ${ALIAS}/${id} (codex, idle)\nerror: session process exited`,
   );
 }, 30_000);
 
@@ -138,30 +236,83 @@ test("a permanent disconnect tells the parent, and the next call dials again", a
   const laptop = new Laptop();
   const { id: parent, self } = await laptop.session();
   const first = await laptop.peers.api(ALIAS, self);
-  await first.start({ agents: [{ profile: "work" }], cwd: home.checkout, text: "PERMIT waiting" });
+  const agents = [{ profile: "work" }];
+  const { sessions } = await first.start({ agents, cwd: home.checkout, text: "PERMIT waiting" });
+  const { id } = sessions[0]!;
   await laptop.updated(parent, 1);
-  await home.stop();
-  await home.start(99);
-  const lost = await laptop.updated(parent, 2);
-  expect(lost).toContain("(work, error)\nerror: connection lost");
+  await idleHere(laptop, parent);
+  await laptop.pan.send({ ids: [parent], text: "PERMIT busy" });
+  const info = home.pan.hostInfo.bind(home.pan);
+  home.pan.hostInfo = async () => ({ ...(await info()), protocol: 99 });
+  await cut();
+  await setNetwork({ down: false });
+  await eventually(async () => {
+    const [dial] = await Promise.allSettled([laptop.peers.api(ALIAS, self)]);
+    return dial.status === "rejected" && String(dial.reason).includes("incompatible protocol");
+  }, "the permanent disconnect");
+  home.pan.hostInfo = info;
+  const again = await laptop.peers.api(ALIAS, self);
+  await again.send({ ids: [id], text: "FAST more", delivery: "queue" });
+  await laptop.pan.answer({ sessionId: parent, promptId: "p1", optionId: "allow" });
+  const [, lost, open] = await toldOf(laptop, parent, 3);
+  expect(lost).toContain("(work, waiting)\nerror: connection lost");
   expect(lost).toContain("incompatible protocol");
-  await expect(laptop.peers.api(ALIAS, self)).rejects.toThrow("incompatible protocol");
-  await home.stop();
-  await home.start();
-  const api = await laptop.peers.api(ALIAS, self);
-  expect(await api.sessions()).toHaveLength(1);
+  expect(open).toContain("waiting on user prompt");
+  await home.pan.answer({ sessionId: id, promptId: "p1", optionId: "allow" });
+  const answers = (await toldOf(laptop, parent, 5)).slice(3);
+  expect(answers[0]).toContain("claude heard: PERMIT waiting (allow)");
+  expect(answers[1]).toContain("claude heard: FAST more");
 }, 30_000);
 
-test("an idle connection that drops isn't redialed until the next call", async () => {
-  await machine();
+test("ssh is retried while a session is followed, and no longer once it or its parent is gone", async () => {
+  const home = await machine();
   const laptop = new Laptop();
-  const { self } = await laptop.session();
-  await laptop.peers.api(ALIAS, self);
-  const dialed = calls().length;
-  process.kill(forwards().at(-1)!.pid, "SIGKILL");
-  await Bun.sleep(400);
-  expect(calls()).toHaveLength(dialed);
-  expect(await (await laptop.peers.api(ALIAS, self)).sessions()).toEqual([]);
+  const { id: parent, self } = await laptop.session();
+  const dialsIn = async (ms: number) => {
+    await Bun.sleep(100);
+    const before = calls().length;
+    await Bun.sleep(ms);
+    return calls().length - before;
+  };
+  const theirs = await home.pan.start({
+    agents: [{ profile: "codex" }],
+    cwd: home.checkout,
+    text: "PERMIT theirs",
+  });
+  const ids = [theirs.sessions[0]!.id];
+  const asks = async () => (await home.pan.pending()).length === 1;
+  await eventually(asks, "the first prompt");
+  await home.pan.interrupt(ids[0]!);
+  const api = await laptop.peers.api(ALIAS, self);
+  expect(await api.wait({ ids })).toEqual(await home.pan.wait({ ids }));
+  await home.pan.send({ ids, text: "PERMIT theirs" });
+  await eventually(asks, "the prompt");
+  home.agents.world.failNextSend.add(ids[0]!);
+  await expect(api.send({ ids, text: "refused" })).rejects.toThrow("send failed");
+  const waiting = api.wait({ ids });
+  waiting.catch(() => {});
+  await Bun.sleep(50);
+  await cut();
+  await expect(waiting).rejects.toThrow(`connection to ${ALIAS} lost`);
+  expect(await dialsIn(700)).toBe(0);
+
+  await setNetwork({ down: false });
+  await startRemote(laptop, home, self, "FAST followed");
+  await toldOf(laptop, parent, 1);
+  await cut();
+  expect(await dialsIn(700)).toBeGreaterThan(0);
+  await laptop.pan.release(parent);
+  expect(await dialsIn(1200)).toBe(0);
+
+  await setNetwork({ down: false });
+  const next = await laptop.session();
+  const { id } = await startRemote(laptop, home, next.self, "FAST followed");
+  await toldOf(laptop, next.id, 1);
+  await home.pan.release(id);
+  await Bun.sleep(50);
+  await cut();
+  expect(await dialsIn(700)).toBe(0);
+  await toldOf(laptop, next.id, 1);
 }, 30_000);
 
 test("wait returns the result instead of an update; a timeout, a message and an interrupt leave it owed", async () => {
@@ -203,35 +354,78 @@ test("wait returns the result instead of an update; a timeout, a message and an 
   expect(await laptop.updated(parent, 2)).toContain("codex heard: SLOW three");
 
   await laptop.pan.send({ ids: [parent], text: "SLOW busy" });
+  await home.pan.send({ ids: [id], text: "FAST theirs" });
   await api.send({ ids: [id], text: "FAST queued" });
   await Bun.sleep(50);
   expect(await wait(5)).toMatchObject({ entries: [{ reply: "codex heard: FAST queued" }] });
-  await Bun.sleep(450);
-  expect(laptop.updates(parent)).toHaveLength(2);
+  expect((await toldOf(laptop, parent, 3))[2]).toContain("codex heard: FAST theirs");
 }, 30_000);
 
-test("releasing a remote session drops what it owed; released there, it reports", async () => {
+test("releasing a remote session drops what its parent wasn't told; released there, it reports", async () => {
   const home = await machine();
   const laptop = new Laptop();
   const { id: parent, self } = await laptop.session();
   const { api, id } = await startRemote(laptop, home, self, "PERMIT one");
-  await laptop.updated(parent, 1);
+  await toldOf(laptop, parent, 1);
   await api.release(id);
-  await Bun.sleep(200);
-  expect(laptop.updates(parent)).toHaveLength(1);
+  await toldOf(laptop, parent, 1);
   await expect(api.release(id)).rejects.toThrow("not attached");
 
   await laptop.pan.send({ ids: [parent], text: "SLOW busy" });
   await api.send({ ids: [id], text: "FAST queued" });
-  await Bun.sleep(100);
+  await home.pan.send({ ids: [id], text: "FAST from someone there" });
+  await Bun.sleep(50);
   await api.release(id);
-  await Bun.sleep(500);
-  expect(laptop.updates(parent)).toHaveLength(1);
+  await Bun.sleep(400);
+  await toldOf(laptop, parent, 1);
 
   await api.send({ ids: [id], text: "PERMIT again" });
-  await laptop.updated(parent, 2);
+  await toldOf(laptop, parent, 2);
   await home.pan.release(id);
-  expect(await laptop.updated(parent, 3)).toContain("(codex, closed)");
+  expect((await toldOf(laptop, parent, 3))[2]).toContain("(codex, closed)");
+}, 30_000);
+
+test("work sent while a release finishes is answered", async () => {
+  const home = await machine();
+  const laptop = new Laptop();
+  const { id: parent, self } = await laptop.session();
+  const { api, id } = await startRemote(laptop, home, self, "FAST first");
+  await toldOf(laptop, parent, 1);
+  const release = home.pan.release.bind(home.pan);
+  home.pan.release = async (target) => {
+    await release(target);
+    await Bun.sleep(300);
+  };
+  const released = api.release(id);
+  await Bun.sleep(5);
+  await api.send({ ids: [id], text: "FAST again" });
+  await released;
+  expect((await toldOf(laptop, parent, 2))[1]).toContain("codex heard: FAST again");
+}, 30_000);
+
+test("an aborted wait hands on every result it held", async () => {
+  const home = await machine();
+  const laptop = new Laptop();
+  const { id: parent, self } = await laptop.session();
+  const theirs = await home.pan.start({
+    agents: [{ profile: "claude" }],
+    cwd: home.checkout,
+    text: "PERMIT never answered",
+  });
+  await eventually(async () => (await home.pan.pending()).length === 1, "the prompt");
+  const { api, id } = await startRemote(laptop, home, self, "SLOW first");
+  const gone = new AbortController();
+  const waiting = api.wait({ ids: [id, theirs.sessions[0]!.id] }, gone.signal);
+  waiting.catch(() => {});
+  await Bun.sleep(350);
+  await api.send({ ids: [id], text: "FAST second" });
+  await Bun.sleep(100);
+  expect(told(laptop, parent)).toEqual([]);
+  gone.abort(new Error("stream gone"));
+  await expect(waiting).rejects.toThrow("stream gone");
+  const [first, second] = await toldOf(laptop, parent, 2);
+  expect(first).toContain("codex heard: SLOW first");
+  expect(second).toContain("codex heard: FAST second");
 }, 30_000);
 
 test("a session here that awaits remote work still owes its own parent", async () => {
@@ -295,10 +489,13 @@ test("disposing during a dial or with work owed leaves no ssh and refuses new ca
   const home = await machine();
   const dialing = new Laptop();
   const caller = await dialing.session();
+  await dialing.session("SLOW here", caller.id);
   const before = calls().length;
   const dial = dialing.peers.api(ALIAS, caller.self);
   dial.catch(() => {});
   await eventually(() => calls().length > before, "ssh to start");
+  process.kill(calls().at(-1)!.pid, "SIGSTOP");
+  expect(await dialing.updated(caller.id, 1)).toContain("claude heard: SLOW here");
   dialing.peers.dispose();
   await expect(dial).rejects.toThrow(ALIAS);
   await expect(dialing.peers.api(ALIAS, caller.self)).rejects.toThrow("shutting down");
@@ -333,7 +530,7 @@ async function idleThere(home: Machine, id: string, sent: number) {
 }
 
 test.each([false, true])(
-  "turns that end while disconnected keep their own answers (events lost: %p)",
+  "turns that end while disconnected are reported (events lost: %p)",
   async (lost) => {
     const home = await machine();
     const laptop = new Laptop();
@@ -341,7 +538,8 @@ test.each([false, true])(
     const { id } = await startRemote(laptop, home, self, "SLOW original");
     await home.pan.send({ ids: [id], text: "SLOW unrelated", delivery: "queue" });
     const nested = await startRemote(laptop, home, self, "FAST middle");
-    await laptop.updated(parent, 1);
+    const quiet = await startRemote(laptop, home, self, "FAST quiet");
+    await eventually(() => told(laptop, parent).length === 2, "the first results");
     await cut();
     await home.pan.start({
       agents: [{ profile: "claude" }],
@@ -353,38 +551,144 @@ test.each([false, true])(
     await idleThere(home, nested.id, 2);
     if (lost) await overflow(home);
     await setNetwork({ down: false });
-    const update = await laptop.updated(parent, 2);
-    expect(update).toContain("codex heard: SLOW original");
-    expect(update).toContain("codex heard: [pan] worker update:");
-    expect(update).not.toContain("unrelated");
+    const missed = (await toldOf(laptop, parent, lost ? 4 : 5)).slice(2).join("\n");
+    expect(missed.includes("codex heard: SLOW original")).toBe(!lost);
+    expect(missed).toContain("codex heard: SLOW unrelated");
+    expect(missed).toContain("codex heard: [pan] worker update:");
+    expect(missed).not.toContain(quiet.id);
   },
   30_000,
 );
 
-test("a prompt answered while disconnected isn't reported; one still open is, once", async () => {
+test.each([
+  ["over", 5],
+  ["still running", 4000],
+])(
+  "a missed result is told without the compaction after it, %s on reconnect",
+  async (_, ms) => {
+    const home = await machine();
+    await home.pan.settings({ compactAt: 80 });
+    const { world } = home.agents;
+    world.compaction.ms = ms;
+    const laptop = new Laptop();
+    const { id: parent, self } = await laptop.session();
+    const { id } = await startRemote(laptop, home, self, "SLOW FULL original");
+    await cut();
+    await eventually(() => world.sent.some((m) => m.text === "/compact"), "the compaction");
+    if (ms < 100) await idleThere(home, id, 2);
+    await overflow(home);
+    await setNetwork({ down: false });
+    const [result] = await toldOf(laptop, parent, 1);
+    expect(result).toEndWith("(codex, idle)\ncodex heard: SLOW FULL original");
+    const { session } = await home.pan.detail(id);
+    expect(session.state).toBe(ms < 100 ? "idle" : "running");
+  },
+  30_000,
+);
+
+test("prompts answered while disconnected aren't reported, one still open is, once; a wait ends", async () => {
   const home = await machine();
   const laptop = new Laptop();
   const { id: parent, self } = await laptop.session();
   const answered = await startRemote(laptop, home, self, "FAST a");
   const open = await startRemote(laptop, home, self, "FAST b");
-  await eventually(() => laptop.updates(parent).join("\n").includes("FAST b"), "both results");
-  await eventually(async () => {
-    const { session } = await laptop.pan.detail(parent);
-    return session.state === "idle";
-  }, "the parent to finish");
-  const known = laptop.updates(parent).length;
+  const missed = await startRemote(laptop, home, self, "FAST c");
+  await toldOf(laptop, parent, 3);
+  await idleHere(laptop, parent);
   await laptop.pan.send({ ids: [parent], text: "SLOW busy" });
-  await answered.api.send({ ids: [answered.id, open.id], text: "PERMIT ask" });
+  const { api } = answered;
+  await api.send({ ids: [answered.id, open.id], text: "PERMIT ask" });
+  await api.send({ ids: [missed.id], text: "SLOW PERMIT later" });
   await eventually(async () => (await home.pan.pending()).length === 2, "both prompts");
+  const waiting = api.wait({ ids: [open.id, missed.id], mode: "any" });
+  waiting.catch(() => {});
   await Bun.sleep(50);
   await cut();
+  await expect(waiting).rejects.toThrow(
+    new RegExp(`connection to ${ALIAS} lost.*started or messaged.*updates`, "u"),
+  );
   await home.pan.answer({ sessionId: answered.id, promptId: "p1", optionId: "allow" });
-  await Bun.sleep(500);
-  expect(laptop.updates(parent)).toHaveLength(known);
+  await eventually(async () => (await home.pan.pending()).length === 2, "the missed prompt");
+  await home.pan.answer({ sessionId: missed.id, promptId: "p1", optionId: "allow" });
+  await Bun.sleep(300);
+  expect(told(laptop, parent)).toHaveLength(3);
   await setNetwork({ down: false });
-  const update = await laptop.updated(parent, known + 1);
-  expect(update).toContain("codex heard: PERMIT ask (allow)");
-  expect(update.split("waiting on user prompt")).toHaveLength(2);
+  const all = (await toldOf(laptop, parent, 6)).slice(3).join("\n");
+  expect(all).toContain("codex heard: PERMIT ask (allow)");
+  expect(all).toContain("codex heard: SLOW PERMIT later (allow)");
+  expect(all).toContain(`${open.id} (codex, waiting)\nwaiting on user prompt`);
+}, 30_000);
+
+test("prompts whose events were lost are reported once, and the answers after them", async () => {
+  const home = await machine();
+  showLate(home);
+  const theirs = await home.pan.start({
+    agents: [{ profile: "codex" }],
+    cwd: home.checkout,
+    text: "FAST theirs",
+  });
+  const laptop = new Laptop();
+  const { id: parent, self } = await laptop.session();
+  const { api, id } = await startRemote(laptop, home, self, "LATE PERMIT mine");
+  const ids = [id, theirs.sessions[0]!.id];
+  await api.send({ ids: [ids[1]!], text: "LATE PERMIT mine" });
+  await cut();
+  await eventually(async () => (await home.pan.pending()).length === 2, "the prompts");
+  await overflow(home);
+  await setNetwork({ down: false });
+  await toldOf(laptop, parent, 2);
+  for (const sessionId of ids) {
+    await home.pan.answer({ sessionId, promptId: "p1", optionId: "allow" });
+  }
+  const results = (await toldOf(laptop, parent, 4)).slice(2);
+  for (const result of results) expect(result).toContain("codex heard: LATE PERMIT mine");
+}, 30_000);
+
+test("after a restart there, sessions with anything new are reported as cut, and no others", async () => {
+  const home = await machine();
+  const { codex } = home.agents.drivers;
+  const { history } = codex;
+  // As from Claude and agy, whose saved texts get new ids with every read.
+  codex.history = async (...args) =>
+    (await history(...args)).map((item) => ({ ...item, id: crypto.randomUUID() }));
+  const laptop = new Laptop();
+  const { id: parent, self } = await laptop.session();
+  const quiet = await startRemote(laptop, home, self, "FAST quiet");
+  const later = await startRemote(laptop, home, self, "FAST before");
+  const running = await startRemote(laptop, home, self, "SLOW original");
+  await home.pan.send({ ids: [running.id], text: "SLOW unrelated", delivery: "queue" });
+  await eventually(() => told(laptop, parent).length === 2, "the first results");
+  await cut();
+  await home.pan.send({ ids: [later.id], text: "FAST after" });
+  await idleThere(home, running.id, 2);
+  await home.stop();
+  await home.start();
+  await setNetwork({ down: false });
+  const all = (await toldOf(laptop, parent, 4)).slice(2).join("\n");
+  const cutShort = "(codex, idle)\nerror: session process exited; its reply may be incomplete";
+  expect(all).toContain(`${later.id} ${cutShort}\n\ncodex heard: FAST after`);
+  expect(all).toContain(`${running.id} ${cutShort}\n\ncodex heard: SLOW unrelated`);
+  expect(all).not.toContain(quiet.id);
+}, 30_000);
+
+test("only followed sessions are kept in memory, until they are gone", async () => {
+  const home = await machine();
+  const laptop = new Laptop();
+  const { id: parent, self } = await laptop.session();
+  const { id } = await startRemote(laptop, home, self, "FAST followed");
+  await toldOf(laptop, parent, 1);
+  const followed = mirrors();
+  const others = await home.pan.start({
+    agents: Array.from({ length: 5 }, () => ({ profile: "codex" })),
+    cwd: home.checkout,
+    text: "FAST unrelated",
+  });
+  await Bun.sleep(100);
+  expect(mirrors()).toBe(followed);
+  for (const session of [id, ...others.sessions.map((other) => other.id)]) {
+    await home.pan.release(session);
+  }
+  await eventually(() => mirrors() === followed - 1, "its mirror to go");
 }, 30_000);
 
 test("a result that can't be read after a restart is reported as an error", async () => {
@@ -403,72 +707,13 @@ test("a result that can't be read after a restart is reported as an error", asyn
   expect(update).toContain("history is locked");
 }, 30_000);
 
-test("work sent while a release finishes is answered", async () => {
-  const home = await machine();
-  const laptop = new Laptop();
-  const { id: parent, self } = await laptop.session();
-  const { api, id } = await startRemote(laptop, home, self, "FAST first");
-  await laptop.updated(parent, 1);
-  const release = home.pan.release.bind(home.pan);
-  home.pan.release = async (target) => {
-    await release(target);
-    await Bun.sleep(300);
-  };
-  const released = api.release(id);
-  await eventually(() => !home.agents.world.alive.has(id), "the process to close");
-  await api.send({ ids: [id], text: "FAST again" });
-  await released;
-  expect(await laptop.updated(parent, 2)).toContain("codex heard: FAST again");
-}, 30_000);
-
-test("a release drops a queued result, also once someone else has sent work", async () => {
-  const home = await machine();
-  const laptop = new Laptop();
-  const { id: parent, self } = await laptop.session();
-  const { api, id } = await startRemote(laptop, home, self, "FAST first");
-  await laptop.updated(parent, 1);
-  await laptop.pan.send({ ids: [parent], text: "SLOW busy" });
-  await api.send({ ids: [id], text: "FAST queued" });
-  await Bun.sleep(50);
-  await home.pan.send({ ids: [id], text: "FAST from someone there" });
-  await api.release(id);
-  await Bun.sleep(400);
-  await laptop.updated(parent, 1);
-}, 30_000);
-
-test("an aborted wait hands on every result it held and leaves nothing running there", async () => {
-  const home = await machine();
-  const laptop = new Laptop();
-  const { id: parent, self } = await laptop.session();
-  const theirs = await home.pan.start({
-    agents: [{ profile: "claude" }],
-    cwd: home.checkout,
-    text: "FAST for them",
-  });
-  const other = theirs.sessions[0]!.id;
-  let open = 0;
-  const wait = home.pan.wait.bind(home.pan);
-  home.pan.wait = async (...args) => {
-    open += 1;
-    try {
-      return await wait(...args);
-    } finally {
-      open -= 1;
-    }
-  };
-  const { api, id } = await startRemote(laptop, home, self, "SLOW mine");
-  const gone = new AbortController();
-  const waiting = api.wait({ ids: [id, other], timeoutSec: 60 }, gone.signal);
-  await Bun.sleep(50);
-  await api.send({ ids: [other], text: "FAST for us" });
-  await Bun.sleep(50);
-  expect(laptop.updates(parent)).toEqual([]);
-  gone.abort(new Error("stream gone"));
-  await expect(waiting).rejects.toThrow("stream gone");
-  await eventually(() => open === 0, "the waits there to end", 200);
-  expect(await laptop.updated(parent, 2)).toContain("codex heard: SLOW mine");
-  expect(laptop.updates(parent)[0]).toContain("claude heard: FAST for us");
-}, 30_000);
+/** The remote sessions this process holds in memory. */
+function mirrors() {
+  Bun.gc(true);
+  const { nodes, nodeClassNames } = Bun.generateHeapSnapshot();
+  const name = nodeClassNames.indexOf("PeerSession");
+  return nodes.filter((value, at) => at % 4 === 2 && value === name).length;
+}
 
 /** Codex there takes a LATE message at once, but shows it and starts its turn a moment later. */
 function showLate(home: Machine) {
@@ -484,80 +729,6 @@ function showLate(home: Machine) {
     return handle;
   };
 }
-
-test("a wait on a turn that hasn't begun yet times out and leaves the answer owed", async () => {
-  const home = await machine();
-  showLate(home);
-  const laptop = new Laptop();
-  const { id: parent, self } = await laptop.session();
-  const { api, id } = await startRemote(laptop, home, self, "FAST first");
-  await laptop.updated(parent, 1);
-  await api.send({ ids: [id], text: "LATE second" });
-  expect(await api.wait({ ids: [id], timeoutSec: 0.05 })).toMatchObject({ timedOut: true });
-  expect(await laptop.updated(parent, 2)).toContain("codex heard: LATE second");
-}, 30_000);
-
-test.each(["a started session", "a session already there"])(
-  "events lost before %s shows its message don't leave it working forever",
-  async (which) => {
-    const home = await machine();
-    showLate(home);
-    const { sessions } = await home.pan.start({
-      agents: [{ profile: "codex" }],
-      cwd: home.checkout,
-      text: "FAST theirs",
-    });
-    const laptop = new Laptop();
-    const { id: parent, self } = await laptop.session();
-    const api = await laptop.peers.api(ALIAS, self);
-    let { id } = sessions[0]!;
-    if (which === "a started session") {
-      ({ id } = await startRemote(laptop, home, self, "LATE PERMIT mine"));
-    } else {
-      await api.send({ ids: [id], text: "LATE PERMIT mine" });
-    }
-    await cut();
-    await eventually(async () => (await home.pan.pending()).length === 1, "the prompt");
-    await overflow(home);
-    await setNetwork({ down: false });
-    await laptop.updated(parent, 1);
-    await home.pan.answer({ sessionId: id, promptId: "p1", optionId: "allow" });
-    expect(await laptop.updated(parent, 2)).toContain("codex heard: LATE PERMIT mine");
-    expect(await api.wait({ ids: [id], timeoutSec: 0.5 })).toMatchObject({ timedOut: false });
-  },
-  30_000,
-);
-
-test("ssh isn't retried for sessions that can't report anymore", async () => {
-  const home = await machine();
-  const laptop = new Laptop();
-  const { id: parent, self } = await laptop.session();
-  const stopsRetrying = async () => {
-    await setNetwork({ down: true });
-    process.kill(forwards().at(-1)!.pid, "SIGKILL");
-    await Bun.sleep(100);
-    const dialed = calls().length;
-    await Bun.sleep(700);
-    expect(calls()).toHaveLength(dialed);
-    await setNetwork({ down: false });
-  };
-  const waited = await startRemote(laptop, home, self, "SLOW waited");
-  const waiting = waited.api.wait({ ids: [waited.id] });
-  await Bun.sleep(50);
-  await home.pan.release(waited.id);
-  expect(await waiting).toMatchObject({ entries: [{ error: "session process exited" }] });
-  await stopsRetrying();
-
-  await startRemote(laptop, home, self, "FAST finished");
-  await laptop.updated(parent, 1);
-  await laptop.pan.release(parent);
-  await home.stop();
-  const before = forwards().length;
-  await home.start();
-  await eventually(() => forwards().length > before, "the reconnect");
-  await Bun.sleep(300);
-  await stopsRetrying();
-}, 30_000);
 
 test("a panchestrator, its workers and unknown callers are refused every use, before ssh", async () => {
   const home = await machine();

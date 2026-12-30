@@ -194,7 +194,7 @@ Open **A/B** or run `/arena` again to return. Compare the replies and diffs, the
 
 List SSH aliases in the `remoteHosts` config and agents can start sessions on the pan of those machines: `start_sessions` and `list_sessions` take `host`, and the ids read `HOST/ID` (`m4/claude:0b23…`). Every session tool in the table takes those ids, short ones too (`m4/0b23`). `handoff`, `ask_agents`, `search_transcripts` and images stay on this machine.
 
-A session started there gets its starter's permission mode and reports back to it, but isn't listed under it. **A message to a session that already exists runs in that session's own mode**, which may allow more than the sender's; the same holds for sessions on this machine.
+A session started there gets its starter's permission mode, but isn't listed under it. Its starter, and any session here that messages it, is told of every turn it finishes and every prompt it opens, whoever asked for it, until it is released. **A message to a session that already exists runs in that session's own mode**, which may allow more than the sender's; the same holds for sessions on this machine.
 
 ### Connect an OAuth server
 
