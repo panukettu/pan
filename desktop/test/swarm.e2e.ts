@@ -60,6 +60,40 @@ test("swarm map follows spawns, steers, updates, sends and handoffs, and opens a
   }, steerDrivers());
 }, 15000);
 
+test("swarm map lists working agents first, then finished ones from the newest", async () => {
+  await withDesk(async (page, pan) => {
+    const map = await openMap(page, pan);
+    const parentId = (await pan.sessions())[0]!.id;
+    for (const [name, text] of [
+      ["one", "FAST"],
+      ["two", "FAST"],
+      ["busy", "PERMIT"],
+      ["three", "FAST"],
+    ] as const) {
+      const { sessions } = await pan.start({
+        agents: [{ profile: "codex" }],
+        parentId,
+        text,
+        cwd: "/studio",
+      });
+      await pan.rename({ id: sessions[0]!.id, name });
+      await Bun.sleep(5);
+    }
+    await map.getByRole("button", { name: /waiting busy/u }).waitFor();
+    await page.getByRole("button", { name: "Close swarm map" }).click();
+    await page.getByRole("textbox", { name: "message" }).fill("/swarm");
+    await page.keyboard.press("Enter");
+    const workers = map.getByRole("button", { name: /^codex/u });
+    await workers.first().waitFor();
+    const byRow = await workers.evaluateAll((nodes) =>
+      nodes
+        .toSorted((a, b) => a.getBoundingClientRect().y - b.getBoundingClientRect().y)
+        .map((node) => node.getAttribute("aria-label")!.split(" ").at(-1)),
+    );
+    expect(byRow).toEqual(["busy", "three", "two", "one"]);
+  });
+}, 15000);
+
 test("swarm map shows twelve workers with reduced motion, then closes on disabling", async () => {
   await withDesk(async (page, pan) => {
     await page.emulateMedia({ reducedMotion: "reduce" });

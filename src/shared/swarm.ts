@@ -46,14 +46,35 @@ function rootOf(selected: string, sessions: Map<string, SessionInfo>) {
   return root;
 }
 
-function tree(root: SessionInfo, sessions: SessionInfo[], old: Map<string, SwarmNode>) {
-  const children = Map.groupBy(sessions, (s) => s.parentId ?? "");
+const BUSY: ReadonlySet<SessionState> = new Set(["starting", "running", "waiting"]);
+
+/** The sessions at work, with everyone above them. */
+function busyIds(sessions: Map<string, SessionInfo>) {
+  const busy = new Set<string>();
+  for (const session of sessions.values()) {
+    let at = BUSY.has(session.state) ? session : undefined;
+    while (at && !busy.has(at.id)) {
+      busy.add(at.id);
+      at = sessions.get(at.parentId ?? "");
+    }
+  }
+  return busy;
+}
+
+/** Busy siblings first. Within each part, those on the map keep their order and the rest go newest first. */
+function tree(root: SessionInfo, sessions: Map<string, SessionInfo>, old: Map<string, SwarmNode>) {
+  const busy = busyIds(sessions);
+  const children = Map.groupBy(sessions.values(), (s) => s.parentId ?? "");
   children.delete("");
   for (const siblings of children.values()) {
     siblings.sort((a, b) => {
       const first = old.get(a.id)?.row ?? Infinity;
       const second = old.get(b.id)?.row ?? Infinity;
-      return first - second || a.id.localeCompare(b.id);
+      return (
+        Number(busy.has(b.id)) - Number(busy.has(a.id)) ||
+        first - second ||
+        b.updatedAt - a.updatedAt
+      );
     });
   }
   return [root, ...descendantsOf(root.id, children)];
@@ -71,18 +92,10 @@ function node(session: SessionInfo, parent: SwarmNode | undefined, row: number):
   };
 }
 
-/** Keep existing rows on removal and append new siblings. Compact sparse trees. */
-function place(branch: SessionInfo[], old: Map<string, SwarmNode>) {
+function place(branch: SessionInfo[]) {
   const nodes = new Map<string, SwarmNode>();
-  let row = 0;
   for (const session of branch) {
-    const parent = nodes.get(session.parentId ?? "");
-    const prior = old.get(session.id);
-    if (parent && prior && prior.row < branch.length * 2) {
-      row = Math.max(row, prior.row);
-    }
-    nodes.set(session.id, node(session, parent, row));
-    row += 1;
+    nodes.set(session.id, node(session, nodes.get(session.parentId ?? ""), nodes.size));
   }
   return nodes;
 }
@@ -116,7 +129,7 @@ export function layoutSwarm(sessions: SessionInfo[], selected: string, previous:
   if (!root) {
     return { nodes: new Map(), flights: [] };
   }
-  const nodes = place(tree(root, sessions, previous.nodes), previous.nodes);
+  const nodes = place(tree(root, byId, previous.nodes));
   guests(nodes, byId, previous.flights);
   const flights = previous.flights.filter((f) => nodes.has(f.from) && nodes.has(f.to));
   return { nodes, flights };
