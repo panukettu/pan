@@ -561,6 +561,22 @@ describe("panchestrator core and MCP", () => {
     await pan.dispose();
   });
 
+  test("a worker update ends with one release hint once a worker can be released", async () => {
+    const { pan, world } = rig();
+    const parent = await startOne(pan, "FAST parent");
+    const update = async (texts: string[]) => {
+      const known = updatesTo(world, parent).length;
+      await Promise.all(texts.map(async (text) => startOne(pan, text, parent)));
+      await Bun.sleep(150);
+      expect(updatesTo(world, parent)).toHaveLength(known + 1);
+      return updatesTo(world, parent).at(-1)?.split("release_session").length;
+    };
+    expect(await update(["FAST one", "FAST two"])).toBe(2);
+    expect(updatesTo(world, parent)[0]).toMatch(/\n\n\[pan\] Release sessions .*$/u);
+    expect(await update(["CRASH"])).toBe(1);
+    expect(await update(["PERMIT"])).toBe(1);
+  });
+
   test("pushes worker updates on settle (batched when orchestrator is busy, suppressed when waited on)", async () => {
     const { pan, world, handle } = rig({
       panchestrator: { profile: "claude", maxAgents: 6, worktree: "none" },
