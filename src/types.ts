@@ -871,7 +871,7 @@ export type PeerApi = Pick<PanApi, PeerMethod>;
 /** The pans in `config.remoteHosts`, dialed over SSH on first use. */
 export interface Peers {
   hosts: readonly string[];
-  api: (host: string, signal?: AbortSignal) => Promise<PeerApi>;
+  api: (host: string, callerId: string, signal?: AbortSignal) => Promise<PeerApi>;
   dispose: () => void;
 }
 

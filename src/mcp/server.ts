@@ -2,7 +2,7 @@ import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
 import type { ClientToolBridge, McpHandler, PanApi, Peers } from "../types.ts";
 import { ARENA_TOOLS } from "./arena.ts";
-import { TOOLS, type ToolContext } from "./tools.ts";
+import { TOOLS, type ToolContext, type ToolDef } from "./tools.ts";
 
 type Id = number | string;
 
@@ -54,14 +54,28 @@ const KEEPALIVE = ENCODER.encode(": keepalive\n\n");
 const BUILTINS = [...TOOLS, ...ARENA_TOOLS];
 const BUILTIN_NAMES = new Set(BUILTINS.map((t) => t.name));
 
+/** A tool as agents see it; `hosts` are the other machines they may use. */
+function listing({ name, description, inputSchema, remote }: ToolDef, hosts: readonly string[]) {
+  if (!remote || hosts.length === 0) {
+    return { name, description, inputSchema };
+  }
+  const { note, host } = remote;
+  const { properties } = inputSchema;
+  const hostProp = { type: "string", enum: hosts, description: host };
+  return {
+    name,
+    description: note ? `${description} ${note}` : description,
+    inputSchema: host
+      ? { ...inputSchema, properties: { ...properties, host: hostProp } }
+      : inputSchema,
+  };
+}
+
 async function toolList(_params: Params, ctx: ToolContext) {
   const host = await ctx.api.hostInfo();
   const available = host.experimental.arena ? BUILTINS : TOOLS;
-  const builtin = available.map(({ name, description, inputSchema }) => ({
-    name,
-    description,
-    inputSchema,
-  }));
+  const hosts = ctx.peers?.hosts ?? [];
+  const builtin = available.map((tool) => listing(tool, hosts));
   const upstream = await ctx.api.mcpTools(ctx.signal);
   const client = ctx.clientTools?.list(ctx.sessionToken) ?? [];
   const names = new Set(client.map((tool) => tool.name));

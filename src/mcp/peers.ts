@@ -19,16 +19,19 @@ import type {
 } from "../types.ts";
 import type { ToolContext } from "./tools.ts";
 
-const SESSION_ID = /\w+:[\w-]+/gu;
+const SESSION_ID = /(?<![\w/])\w+:[\w-]+/gu;
 
 /** Another machine's pan with its session ids written `HOST/ID`, in its errors too. */
 class HostPan implements PeerApi {
   private readonly host: string;
   private readonly api: PeerApi;
+  /** the calling session here, which a refusal may name */
+  private readonly caller: string;
 
-  constructor(host: string, api: PeerApi) {
+  constructor(host: string, api: PeerApi, caller: string) {
     this.host = host;
     this.api = api;
+    this.caller = caller;
   }
 
   async resolveDir(req: ResolveDirRequest) {
@@ -36,52 +39,45 @@ class HostPan implements PeerApi {
   }
 
   async start(req: StartRequest) {
-    const result = await this.api.start(req);
+    const result = await this.naming(this.api.start(req));
     return {
       ...result,
       sessions: result.sessions.map((s) => this.named(s)),
-      errors: result.errors.map((e) => this.naming(e, (id) => providerPrefixOf(id) !== null)),
+      errors: result.errors.map((e) => this.prefixed(e)),
     };
   }
 
-  async sessions({ search, ...query }: SessionQuery = {}) {
-    const found = await this.api.sessions({
-      ...query,
-      ...(search ? { search: this.bare(search) } : {}),
-    });
+  async sessions(query?: SessionQuery) {
+    const found = await this.api.sessions(query);
     return found.map((s) => this.named(s));
   }
 
   async detail(id: string) {
-    const bare = this.bare(id);
-    const detail = await this.about([bare], this.api.detail(bare));
+    const detail = await this.naming(this.api.detail(this.bare(id)));
     return { ...detail, session: this.named(detail.session) };
   }
 
   async send(req: SendRequest) {
     const ids = req.ids.map((id) => this.bare(id));
-    await this.about(ids, this.api.send({ ...req, ids }));
+    await this.naming(this.api.send({ ...req, ids }));
   }
 
   async wait(req: WaitRequest, signal?: AbortSignal) {
     const ids = req.ids.map((id) => this.bare(id));
-    const result = await this.about(ids, this.api.wait({ ...req, ids }, signal));
+    const result = await this.naming(this.api.wait({ ...req, ids }, signal));
     return { ...result, entries: result.entries.map((e) => ({ ...e, id: this.full(e.id) })) };
   }
 
   async interrupt(id: string, options?: InterruptOptions) {
-    const bare = this.bare(id);
-    await this.about([bare], this.api.interrupt(bare, options));
+    await this.naming(this.api.interrupt(this.bare(id), options));
   }
 
   async configure(req: ConfigureRequest) {
-    const id = this.bare(req.id);
-    await this.about([id], this.api.configure({ ...req, id }));
+    await this.naming(this.api.configure({ ...req, id: this.bare(req.id) }));
   }
 
   async release(id: string) {
-    const bare = this.bare(id);
-    await this.about([bare], this.api.release(bare));
+    await this.naming(this.api.release(this.bare(id)));
   }
 
   private bare(id: string) {
@@ -97,19 +93,17 @@ class HostPan implements PeerApi {
     return { ...session, id: this.full(session.id), nativeId: this.full(session.nativeId) };
   }
 
-  private naming(text: string, isRemote: (id: string) => boolean) {
-    return text.replaceAll(SESSION_ID, (id) => (isRemote(id) ? this.full(id) : id));
+  private prefixed(text: string) {
+    return text.replaceAll(SESSION_ID, (id) =>
+      providerPrefixOf(id) && id !== this.caller ? this.full(id) : id,
+    );
   }
 
-  /** Only `ids` get the host in an error: it may also name the calling session here. */
-  private async about<T>(ids: string[], call: Promise<T>) {
+  private async naming<T>(call: Promise<T>) {
     try {
       return await call;
     } catch (error) {
-      throw new Error(
-        this.naming(errorText(error), (id) => ids.includes(id)),
-        { cause: error },
-      );
+      throw new Error(this.prefixed(errorText(error)), { cause: error });
     }
   }
 }
@@ -125,7 +119,8 @@ export async function panAt(ctx: ToolContext, host: string | null): Promise<Peer
       hosts.length > 0 ? `configured: ${hosts.join(", ")}` : "no remote hosts configured";
     throw new Error(`unknown host "${host}"; ${known}`);
   }
-  return new HostPan(host, await ctx.peers.api(host, ctx.signal));
+  const { session } = await ctx.api.detail(ctx.self);
+  return new HostPan(host, await ctx.peers.api(host, ctx.self, ctx.signal), session.id);
 }
 
 /** The host of `HOST/ID`; null for a session here, whose id never has a slash. */
@@ -143,8 +138,13 @@ interface IdMatch {
   id: string;
 }
 
+/** Like a local one in `matchSessionId`, a full remote id the listing left out goes through as it is. */
+function isUnlisted(list: SessionInfo[], id: string) {
+  return providerPrefixOf(withoutHost(id)) !== null && !list.some((s) => s.id.startsWith(id));
+}
+
 function matchId(list: SessionInfo[], { host, id }: IdMatch) {
-  if (id.startsWith("bridge:")) {
+  if (id.startsWith("bridge:") || (host !== null && isUnlisted(list, id))) {
     return id;
   }
   const listing = host === null ? "list_sessions" : `list_sessions with host "${host}"`;
@@ -156,8 +156,9 @@ async function lookup(api: PeerApi, ids: string[]) {
   if (others.length > 0) {
     return api.sessions({ limit: Number.MAX_SAFE_INTEGER });
   }
-  const provider = providerPrefixOf(withoutHost(id));
-  return api.sessions({ limit: ID_LOOKUP, ...(provider ? { provider } : {}), search: id });
+  const search = withoutHost(id);
+  const provider = providerPrefixOf(search);
+  return api.sessions({ limit: ID_LOOKUP, ...(provider ? { provider } : {}), search });
 }
 
 /** The full ids of sessions on one machine, and its pan. */

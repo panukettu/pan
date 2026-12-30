@@ -42,7 +42,9 @@ export interface ToolContext {
 export interface ToolDef {
   name: string;
   description: string;
-  inputSchema: Record<string, unknown>;
+  inputSchema: { properties: Record<string, unknown>; [key: string]: unknown };
+  /** said only when `remoteHosts` names hosts: what follows the description, and its `host` argument */
+  remote?: { note?: string; host?: string };
   run: (ctx: ToolContext, args: Record<string, unknown>) => Promise<string>;
 }
 
@@ -150,14 +152,11 @@ async function handoff(ctx: ToolContext, args: Record<string, unknown>) {
 async function sessions(ctx: ToolContext, args: Record<string, unknown>) {
   const search = typeof args["search"] === "string" ? args["search"] : undefined;
   const limit = optionalInt(args["limit"], "limit", 1) ?? 20;
-  const host = hostArg(args);
-  const api = await panAt(ctx, host);
+  const api = await panAt(ctx, hostArg(args));
   const list = await api.sessions({ limit, archived: false, ...(search ? { search } : {}) });
-  const lines = list.map(
-    (s) => `${s.id}\t${s.state}${s.attached ? "*" : ""}\t${s.cwd}\t${s.name || s.title}`,
-  );
-  const others = host === null ? (ctx.peers?.hosts ?? []) : [];
-  return [...lines, ...(others.length > 0 ? [`other hosts: ${others.join(", ")}`] : [])].join("\n");
+  return list
+    .map((s) => `${s.id}\t${s.state}${s.attached ? "*" : ""}\t${s.cwd}\t${s.name || s.title}`)
+    .join("\n");
 }
 
 async function read(ctx: ToolContext, args: Record<string, unknown>) {
@@ -173,13 +172,11 @@ export async function callerCwd(ctx: ToolContext) {
 }
 
 async function send(ctx: ToolContext, args: Record<string, unknown>) {
-  const { host, api, ids } = await resolveSessions(ctx, strings(args["session_ids"]));
-  await api.send({
-    ids,
-    text: str(args["text"]),
-    images: host === null ? await imagesOf(ctx, args) : noImages(args),
-    callerId: ctx.self,
-  });
+  const refs = strings(args["session_ids"]);
+  const isRemote = refs.some((ref) => hostOf(ref) !== null);
+  const images = isRemote ? noImages(args) : await imagesOf(ctx, args);
+  const { api, ids } = await resolveSessions(ctx, refs);
+  await api.send({ ids, text: str(args["text"]), images, callerId: ctx.self });
   return `Sent to ${ids.join(", ")}.`;
 }
 
@@ -531,6 +528,7 @@ export const TOOLS: ToolDef[] = [
       },
       required: ["agent", "instruction"],
     },
+    remote: { note: "Takes no sessions on other machines (HOST/ID)." },
     run: handoff,
   },
   {
@@ -542,11 +540,6 @@ export const TOOLS: ToolDef[] = [
       properties: {
         agents: START_AGENTS_PROP,
         prompt: { type: "string" },
-        host: {
-          type: "string",
-          description:
-            "Start them on another machine's pan, when the work belongs there: a host list_sessions names. Needs `cwd`, a folder on that machine (~ works). Their ids look like HOST/claude:0b23…; the other session tools take those as they are.",
-        },
         cwd: { type: "string" },
         images: IMAGES_PROP,
         worktree: {
@@ -563,20 +556,20 @@ export const TOOLS: ToolDef[] = [
       },
       required: ["agents", "prompt"],
     },
+    remote: {
+      host: "Start them on another machine's pan, when the work belongs there. Needs `cwd`, a folder on that machine (~ works). Their ids look like HOST/claude:0b23…, which the other session tools take, one machine per call. They report to you like the rest but aren't listed under your session.",
+    },
     run: start,
   },
   {
     name: "list_sessions",
     description:
-      "List recent agent sessions (id, state, folder, title), newest first, without archived ones. * marks sessions pan is running. Ends with the other hosts you can use, if any.",
+      "List recent agent sessions (id, state, folder, title), newest first, without archived ones. * marks sessions pan is running.",
     inputSchema: {
       type: "object",
-      properties: {
-        limit: { type: "integer", minimum: 1 },
-        search: { type: "string" },
-        host: { type: "string", description: "List that machine's sessions instead." },
-      },
+      properties: { limit: { type: "integer", minimum: 1 }, search: { type: "string" } },
     },
+    remote: { host: "List that machine's sessions instead." },
     run: sessions,
   },
   {
@@ -607,6 +600,9 @@ export const TOOLS: ToolDef[] = [
         images: IMAGES_PROP,
       },
       required: ["session_ids", "text"],
+    },
+    remote: {
+      note: "Sessions on other machines (HOST/ID) send theirs back whoever started them, and take no images.",
     },
     run: send,
   },
