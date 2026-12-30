@@ -184,7 +184,7 @@ Open **A/B** or run `/arena` again to return. Compare the replies and diffs, the
 | `list_sessions` / `read_session`                              | list unarchived sessions, read one                                 |
 | `search_transcripts`                                          | find text in all sessions' messages (`read_session` `around`)      |
 | `send_to_sessions` / `wait_sessions`                          | steer and await workers                                            |
-| `configure_session` / `interrupt_session` / `release_session` | adjust, stop, release                                              |
+| `configure_session` / `interrupt_session` / `release_session` | adjust, stop, release (archives; a message restores)               |
 | `ask_agents` / `handoff`                                      | quick opinion / transfer task                                      |
 | `classify`                                                    | Jev typed questions → answers + probabilities (`TYPESAFE_API_KEY`) |
 | `web_search` / `web_reader`                                   | via `exa` / `zai-*`, `web.provider` primary, auto fallback         |

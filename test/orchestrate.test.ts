@@ -577,6 +577,31 @@ describe("panchestrator core and MCP", () => {
     expect(await update(["PERMIT"])).toBe(1);
   });
 
+  test("a released session is archived with its idle descendants, and back in the list once resumed", async () => {
+    const { pan } = rig({ panchestrator: { profile: "claude", maxAgents: 6, worktree: "none" } });
+    const archived = async () => {
+      const list = await pan.sessions({ archived: true });
+      return list.map((s) => s.id).toSorted();
+    };
+    const parent = await startOne(pan, "FAST parent");
+    const worker = await startOne(pan, "FAST worker", parent);
+    const nested = await startOne(pan, "FAST nested", worker);
+    await pan.release(worker);
+    expect(await archived()).toEqual([worker]);
+    await pan.release(nested);
+    expect(await archived()).toEqual([worker, nested].toSorted());
+
+    await pan.send({ ids: [worker], text: "FAST more", callerId: parent });
+    expect(await archived()).toEqual([nested]);
+    await Promise.all([pan.release(worker), pan.send({ ids: [worker], text: "FAST again" })]);
+    expect(await archived()).toEqual([nested]);
+
+    const boss = await pan.orchestrate({ cwd: "/work", text: "FAST boss" });
+    const helper = await startOne(pan, "FAST helper", boss.id);
+    await pan.release(boss.id);
+    expect(await archived()).toEqual([nested, boss.id, helper].toSorted());
+  });
+
   test("pushes worker updates on settle (batched when orchestrator is busy, suppressed when waited on)", async () => {
     const { pan, world, handle } = rig({
       panchestrator: { profile: "claude", maxAgents: 6, worktree: "none" },

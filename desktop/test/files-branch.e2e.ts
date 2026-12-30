@@ -155,7 +155,8 @@ test("a removed worktree whose first review fails shows that error, not the miss
     await pan.release(id);
     const empty = git(repo, "hash-object", "-t", "tree", "-w", "/dev/null");
     git(repo, "update-ref", `refs/heads/${branch}`, git(repo, "commit-tree", empty, "-m", "lone"));
-    await page.getByRole("navigation").getByText("title codex").click();
+    await page.getByRole("button", { name: "archived", exact: true }).click();
+    await page.getByRole("navigation").getByText("saved", { exact: true }).click();
     const files = await openFiles(page);
     await files.getByText(/shares no history/).waitFor();
     expect(await files.getByText(/ENOENT/).count()).toBe(0);
