@@ -551,20 +551,22 @@ async function starterAndWorker(task: string) {
     expect(toBoss()).toHaveLength(count);
     return toBoss();
   };
-  return { home, boss, worker, local, ask, toBoss, quiet };
+  return { office, home, boss, worker, local, ask, toBoss, quiet };
 }
 
 test("a worker that asks its starter and finishes on the answer is heard, and then both fall quiet", async () => {
-  const { home, boss, worker, ask, toBoss, quiet } = await starterAndWorker("SLOW task");
+  const { office, home, boss, worker, local, ask, toBoss, quiet } =
+    await starterAndWorker("SLOW VERBATIM task");
   await ask(worker, "FAST question");
   const told = await quiet();
-  expect(told[0]).toContain("\nclaude heard: SLOW task");
-  expect(told[1]).toMatch(/, automatic turn \d\)\nclaude heard: \[pan\] worker update:/u);
+  expect(told[0]).toContain("\nclaude heard: SLOW VERBATIM task");
+  expect(told[1]).toMatch(/^\[pan\] worker update: \(automatic turn \d\)\n/u);
+  expect(told[1]).toContain("\nclaude heard: [pan] worker update:");
   expect(told.join("\n")).not.toContain("automatic turn 4)");
   expect(updatesOn(home, worker).join("\n")).toContain("\nclaude heard: FAST question");
 
   await cut();
-  const last = `[pan] worker update:\n\n## office/${boss} (claude, idle, automatic turn 3)\nthanks`;
+  const last = `[pan] worker update: (automatic turn 3)\n\n## office/${boss} (claude, idle)\nthanks\n\n## claude:quoted (claude, idle)\nquoted`;
   await home.pan.send({ ids: [worker], text: last });
   await overflow(home);
   await setNetwork({ down: false });
@@ -572,10 +574,23 @@ test("a worker that asks its starter and finishes on the answer is heard, and th
   await home.pan.send({ ids: [worker], text: "FAST more" });
   await eventually(() => toBoss().length === told.length + 1, "the next result");
 
-  const settled = await quiet();
-  const found = `${last}\n\n## claude:leaf (claude, idle)\nfound it`;
-  await home.pan.send({ ids: [worker], text: found });
-  await eventually(() => toBoss().length > settled.length, "a new result beside an old chain");
+  await quiet();
+  await home.pan.send({ ids: [worker], text: "SLOW hold" });
+  const chain2 = `[pan] worker update: (automatic turn 2)\n\n## home/${worker} (claude, idle)\nhi`;
+  await office.pan.send({ ids: [boss], text: chain2 });
+  await local("FAST VERBATIM leaf");
+  await eventually(
+    () => toBoss().some((u) => u.includes("FAST VERBATIM leaf")),
+    "a new result beside an old chain",
+  );
+  expect(
+    updatesOn(home, worker).some(
+      (u) =>
+        u.startsWith("[pan] worker update:\n") &&
+        u.includes(`## office/${boss}`) &&
+        u.includes("FAST VERBATIM leaf"),
+    ),
+  ).toBe(true);
 }, 30_000);
 
 test("a ring of three sessions over two machines falls quiet", async () => {
@@ -596,9 +611,8 @@ test("a worker woken again and again by its own workers reports every turn", asy
     await eventually(() => toBoss().length === count, `result ${count}`);
   }
   for (const update of toBoss().slice(1)) {
-    expect(update).toContain(
-      "(claude, idle, automatic turn 1)\nclaude heard: [pan] worker update:",
-    );
+    expect(update).toContain("[pan] worker update: (automatic turn 1)\n\n");
+    expect(update).toContain("(claude, idle)\nclaude heard: [pan] worker update:");
   }
 }, 30_000);
 

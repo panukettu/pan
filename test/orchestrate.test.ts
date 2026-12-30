@@ -575,6 +575,19 @@ describe("panchestrator core and MCP", () => {
     expect(updatesTo(world, parent)[0]).toMatch(/\n\n\[pan\] Release sessions .*$/u);
     expect(await update(["CRASH"])).toBe(1);
     expect(await update(["PERMIT"])).toBe(1);
+
+    await pan.send({ ids: [parent], text: "PERMIT hold" });
+    await Bun.sleep(20);
+    const [prompt] = (await pan.pending()).filter((p) => p.sessionId === parent);
+    const gone = await startOne(pan, "FAST gone", parent);
+    await Bun.sleep(100);
+    world.sinks.get(gone)!({ type: "exit", error: null });
+    const known = updatesTo(world, parent).length;
+    await pan.answer({ sessionId: parent, promptId: prompt!.id, optionId: "allow" });
+    await Bun.sleep(150);
+    expect(updatesTo(world, parent)).toHaveLength(known + 1);
+    expect(updatesTo(world, parent).at(-1)).toContain("(claude, closed)");
+    expect(updatesTo(world, parent).at(-1)?.split("release_session").length).toBe(1);
   });
 
   test("a released session is archived with its idle descendants, and back in the list once resumed", async () => {

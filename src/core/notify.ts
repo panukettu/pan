@@ -1,4 +1,4 @@
-import { updateHead, WORKER_UPDATE } from "../shared/bridge.ts";
+import { updateBanner } from "../shared/bridge.ts";
 import type { WaitEntry } from "../types.ts";
 import type { LiveSession } from "./live.ts";
 
@@ -24,7 +24,7 @@ function formatReply(reply: string) {
 }
 
 function formatEntry(entry: WaitEntry) {
-  const head = updateHead(entry);
+  const head = `## ${entry.id} (${entry.profile}, ${entry.state})`;
   if (entry.prompt) {
     return `${head}\nwaiting on user prompt: ${entry.prompt}`;
   }
@@ -34,17 +34,24 @@ function formatEntry(entry: WaitEntry) {
   return `${head}\n${formatReply(entry.reply)}`;
 }
 
-/** A worker that compacts its context has finished its work. */
-function currentState(entry: WaitEntry, host: NotifyHost) {
+/** A local worker's state now: it may have started more work, be compacting, or have exited since settling. */
+function currentLocal(entry: WaitEntry, host: NotifyHost): WaitEntry {
   const live = host.liveOf(entry.id);
-  return live?.compacting ? "idle" : (live?.info.state ?? entry.state);
+  if (!live) {
+    return { ...entry, state: entry.error ? "error" : "closed", attached: false };
+  }
+  return {
+    ...entry,
+    state: live.compacting ? "idle" : live.info.state,
+    attached: live.info.attached,
+  };
 }
 
 /** Updates as they stand now: a worker may have been sent more work since, and an answered prompt is no news. */
-function currentUpdates(entries: WaitEntry[], host: NotifyHost) {
-  return entries
-    .map((entry) => ({ ...entry, state: currentState(entry, host) }))
-    .filter((entry) => !entry.prompt || entry.state === "waiting");
+function currentUpdates(local: WaitEntry[], remote: WaitEntry[], host: NotifyHost) {
+  return [...local.map((entry) => currentLocal(entry, host)), ...remote].filter(
+    (entry) => !entry.prompt || entry.state === "waiting",
+  );
 }
 
 function isReleasable({ attached, state }: WaitEntry) {
@@ -53,7 +60,7 @@ function isReleasable({ attached, state }: WaitEntry) {
 
 function formatWorkerUpdates(entries: WaitEntry[]) {
   const hint = entries.some(isReleasable) ? [RELEASE_HINT] : [];
-  return `${WORKER_UPDATE}\n${[...entries.map(formatEntry), ...hint].join("\n\n")}`;
+  return `${updateBanner(entries)}\n${[...entries.map(formatEntry), ...hint].join("\n\n")}`;
 }
 
 function parentBlocked(parentId: string, host: NotifyHost) {
@@ -182,7 +189,7 @@ export class WorkerNotifier {
     const remote = this.host.peerNews(parentId);
     this.flushing.add(parent);
     try {
-      await this.sendCurrent(parent, [...sent.values(), ...remote]);
+      await this.sendCurrent(parent, [...sent.values()], remote);
       this.pruneSent(parentId, batch, sent);
       this.host.peerTold(remote);
     } catch (error) {
@@ -194,8 +201,8 @@ export class WorkerNotifier {
     this.onNews(parentId);
   }
 
-  private async sendCurrent(parent: LiveSession, entries: WaitEntry[]) {
-    const updates = currentUpdates(entries, this.host);
+  private async sendCurrent(parent: LiveSession, local: WaitEntry[], remote: WaitEntry[]) {
+    const updates = currentUpdates(local, remote, this.host);
     if (updates.length > 0) {
       await parent.send({ text: formatWorkerUpdates(updates) });
       for (const update of updates) {

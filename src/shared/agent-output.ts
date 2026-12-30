@@ -8,7 +8,7 @@ import type {
   ToolItem,
 } from "../types.ts";
 import { stripTerminalEscapes } from "./ansi.ts";
-import { WORKER_UPDATE } from "./bridge.ts";
+import { isWorkerUpdate } from "./bridge.ts";
 import { clip } from "./text.ts";
 
 export interface WorkItem extends PlanStep {
@@ -119,7 +119,7 @@ function isCompaction(item: Item | undefined) {
 function automaticInput(item: TextItem) {
   const { text } = item;
   return (
-    text.startsWith(WORKER_UPDATE) ||
+    isWorkerUpdate(text) ||
     text.startsWith(
       "[pan] Your last response was cut off by a backend error (INVALID_ARGUMENT).",
     ) ||

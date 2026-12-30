@@ -1,18 +1,28 @@
 import type { Item, WaitEntry } from "../types.ts";
 
 /** How the message that brings a session its workers' results begins. */
-export const WORKER_UPDATE = "[pan] worker update:\n";
-const UPDATE_HEAD = /^## \S+ \(.+, [a-z]+(?:, automatic turn (?<chain>\d+))?\)$/gmu;
+const WORKER_UPDATE = "[pan] worker update:";
+const UPDATE_BANNER = /^\[pan\] worker update:(?: \(automatic turn (?<chain>\d+)\))?\n/u;
 
-export function updateHead({ id, profile, state, chain }: WaitEntry) {
-  return `## ${id} (${profile}, ${state}${chain ? `, automatic turn ${chain}` : ""})`;
+export function updateBanner(entries: readonly WaitEntry[]) {
+  const chain = entries.length > 0 ? Math.min(...entries.map((entry) => entry.chain ?? 0)) : 0;
+  return `${WORKER_UPDATE}${chain > 0 ? ` (automatic turn ${chain})` : ""}\n`;
+}
+
+export function isWorkerUpdate(text: string) {
+  return UPDATE_BANNER.test(text);
 }
 
 /** The shortest chain of automatic turns that led to these updates; null if another message is among them. */
 export function chainOf(asks: string[]) {
-  const heads = asks.flatMap((ask) => [...ask.matchAll(UPDATE_HEAD)]);
-  const automatic = heads.length > 0 && asks.every((ask) => ask.startsWith(WORKER_UPDATE));
-  return automatic ? Math.min(...heads.map((h) => Number(h.groups?.["chain"] ?? 0))) : null;
+  if (asks.length === 0) {
+    return null;
+  }
+  const counts = asks.map((ask) => {
+    const match = UPDATE_BANNER.exec(ask);
+    return match ? Number(match.groups?.["chain"] ?? 0) : null;
+  });
+  return counts.every((n) => n !== null) ? Math.min(...counts) : null;
 }
 
 const BRIDGE_OPEN = "<pan-bridge>";
