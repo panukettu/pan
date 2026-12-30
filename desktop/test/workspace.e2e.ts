@@ -709,6 +709,20 @@ test("appearance persists independent type scales and composer layouts without l
   });
 }, 20000);
 
+test("the command palette takes typing after its > when focus leaves the cursor before it", async () => {
+  await withDesk(async (page) => {
+    await page.keyboard.press("Meta+Shift+p");
+    const query = page.getByRole("dialog").getByRole("combobox");
+    await query.evaluate((node: HTMLInputElement) => {
+      node.blur();
+      node.setSelectionRange(0, 0);
+      node.focus();
+    });
+    await page.keyboard.type("key");
+    expect(await query.inputValue()).toBe(">key");
+  });
+}, 15000);
+
 test("large host labels wrap without colliding in a narrow window", async () => {
   await withDesk(async (page) => {
     await page.setViewportSize({ width: 450, height: 760 });

@@ -135,6 +135,11 @@ function navigate(event: React.KeyboardEvent, list: ListProps) {
   }
 }
 
+/** WebKit focuses a filled input with the cursor at its start. */
+function cursorToEnd({ target }: React.FocusEvent<HTMLInputElement>) {
+  target.setSelectionRange(target.value.length, target.value.length);
+}
+
 export function Palette(props: PaletteProps) {
   const [query, setQuery] = useState(props.commandsFirst ? ">" : "");
   const [index, setIndex] = useState(0);
@@ -158,6 +163,7 @@ export function Palette(props: PaletteProps) {
           autoComplete="off"
           placeholder="switch session"
           value={query}
+          onFocus={cursorToEnd}
           onChange={(event) => {
             setQuery(event.target.value);
             setIndex(0);
