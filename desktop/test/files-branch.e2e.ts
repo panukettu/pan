@@ -71,7 +71,7 @@ test("review a worker's commits against its starting point, apart from uncommitt
     expect(await files.getByText("new.txt").count()).toBe(0);
 
     await rm(cwd + "/draft.txt");
-    await pan.settings({ worktreeCleanup: "delete" });
+    await pan.settings({ "worktreeCleanup.release": true });
     await pan.release(id);
     expect(existsSync(cwd)).toBe(false);
     await files.getByLabel("refresh files").click();
@@ -129,7 +129,7 @@ test("a worktree removed under a file preview moves to Branch without the stale 
     await files.locator(".file-preview").waitFor();
 
     await rm(cwd + "/draft.txt");
-    await pan.settings({ worktreeCleanup: "delete" });
+    await pan.settings({ "worktreeCleanup.release": true });
     await pan.release(id);
     await files.getByLabel("refresh files").click();
     await files.getByLabel("commit edit a").waitFor();
@@ -151,7 +151,7 @@ test("a removed worktree whose first review fails shows that error, not the miss
     const { id, cwd, repo } = await worker(pan);
     const { branch = "" } = (await pan.branchReview(id)) ?? {};
     await rm(cwd + "/draft.txt");
-    await pan.settings({ worktreeCleanup: "delete" });
+    await pan.settings({ "worktreeCleanup.release": true });
     await pan.release(id);
     const empty = git(repo, "hash-object", "-t", "tree", "-w", "/dev/null");
     git(repo, "update-ref", `refs/heads/${branch}`, git(repo, "commit-tree", empty, "-m", "lone"));

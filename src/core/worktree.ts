@@ -1,4 +1,14 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync, type BigIntStats } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  type BigIntStats,
+} from "node:fs";
 import nodePath from "node:path";
 
 import { errorText } from "../shared/errors.ts";
@@ -529,11 +539,13 @@ export async function discardWorktree({ tree, attempt }: Checkout, keepHead: Kee
 
 /** Removes the worktree, and its branch when that has no unmerged commits beyond the base; false when Git refuses, say for a file saved just now. */
 async function removeWorktree(tree: Worktree, keepHead: KeepHead) {
-  if (existsSync(tree.path)) {
+  if (isOccupied(tree.path)) {
     const removed = await git(tree.repo, ["worktree", "remove", tree.path]);
     if (!removed.ok) {
       return false;
     }
+  } else if (isLeftover(tree.path)) {
+    rmSync(tree.path, { recursive: true });
   }
   await deleteBranch(tree, keepHead);
   return true;
@@ -581,24 +593,58 @@ export async function removeCleanWorktree(tree: Worktree, isInUse: InUse, keepHe
   return true;
 }
 
+/** A folder at a removed checkout's path: an agent's exit hook can write there after the removal. */
+function isLeftover(path: string) {
+  const folder = lstatSync(path, { throwIfNoEntry: false });
+  return Boolean(folder?.isDirectory()) && !existsSync(nodePath.join(path, ".git"));
+}
+
+function hasOnlyFolders(path: string) {
+  return readdirSync(path, { recursive: true, withFileTypes: true }).every((e) => e.isDirectory());
+}
+
+/** Whether the path holds a checkout, or files that aren't pan's to remove. */
+function isOccupied(path: string) {
+  return existsSync(path) && !(isLeftover(path) && hasOnlyFolders(path));
+}
+
+/** Checks the tree out where a leftover folder is, and puts the folder's files back beside the checkout's own. */
+async function checkoutOver(tree: Worktree, add: () => Promise<Checkout>) {
+  const aside = `${tree.path}.${crypto.randomUUID()}`;
+  renameSync(tree.path, aside);
+  try {
+    return await add();
+  } finally {
+    cpSync(aside, tree.path, { recursive: true, force: false });
+    rmSync(aside, { recursive: true });
+  }
+}
+
 async function restoreCommit(tree: Worktree) {
   const base = await git(tree.repo, ["rev-parse", "--verify", `refs/heads/${tree.base}`]);
   return base.ok ? base.out : tree.baseCommit;
 }
 
+async function checkoutAgain(tree: Worktree, host: SetupHost) {
+  await gitOrThrow(tree.repo, ["worktree", "prune"]);
+  if (!(await branchExists(tree.repo, tree.branch))) {
+    return checkout({ ...tree, baseCommit: await restoreCommit(tree) }, host, "new");
+  }
+  return checkout(tree, host, "existing");
+}
+
 /** Checks a removed worktree out again where it was, on its branch, or on a new one off current base; null when it is still there. */
 export async function restoreWorktree(tree: Worktree, host: SetupHost): Promise<Checkout | null> {
   if (!existsSync(tree.path)) {
-    await gitOrThrow(tree.repo, ["worktree", "prune"]);
-    if (!(await branchExists(tree.repo, tree.branch))) {
-      return checkout({ ...tree, baseCommit: await restoreCommit(tree) }, host, "new");
-    }
-    return checkout(tree, host, "existing");
+    return checkoutAgain(tree, host);
   }
   if (incompleteCheckout(host.home, tree.path)) {
     throw new Error(
       `Worktree setup is incomplete at ${JSON.stringify(tree.path)}. Inspect and remove the failed checkout before retrying.`,
     );
+  }
+  if (isLeftover(tree.path)) {
+    return checkoutOver(tree, async () => checkoutAgain(tree, host));
   }
   mkdirSync(tree.cwd, { recursive: true });
   return null;
@@ -607,7 +653,7 @@ export async function restoreWorktree(tree: Worktree, host: SetupHost): Promise<
 /** The folder is not the tree's own or is locked in Git, or another checkout has the branch. */
 async function heldByGit(tree: Worktree) {
   const records = await worktreeRecords(tree.repo);
-  const hasDir = existsSync(tree.path);
+  const hasDir = isOccupied(tree.path);
   const own = records && hasDir ? await ownRegistration(tree, records) : undefined;
   if (!records || (hasDir && !own)) {
     return true;
@@ -634,9 +680,9 @@ async function pruneOutcome(tree: Worktree): Promise<PruneOutcome> {
   if (!tree.branch.startsWith("pan/")) {
     return "skip";
   }
-  const hasDir = existsSync(tree.path);
+  const hasDir = isOccupied(tree.path);
   const hasBranch = await branchExists(tree.repo, tree.branch);
-  if (!hasDir && !hasBranch) {
+  if (!existsSync(tree.path) && !hasBranch) {
     return "skip";
   }
   return (await mustKeep(tree, hasDir, hasBranch)) ? "kept" : "removable";

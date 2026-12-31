@@ -1263,8 +1263,12 @@ export type McpServersPatch = Record<string, McpRelayConfig | null>;
 /** `none`: new sessions run in the folder they are started in; `worktree`: each in a git worktree of its own. */
 export type WorktreeMode = "none" | "worktree";
 
-/** What `release` does with a session's worktree: `delete` removes it unless it has changes; `keep` leaves it. */
-export type WorktreeCleanup = "keep" | "delete";
+/** When a session's worktree is removed, unless it has changes. */
+export interface WorktreeCleanup {
+  release: boolean;
+  /** archiving also releases the sessions, unless one of them still works */
+  archive: boolean;
+}
 
 /** A session's worktree: a branch off `base` at `baseCommit`, checked out at `path` beside the `repo` it came from. */
 export interface Worktree {
@@ -1415,7 +1419,6 @@ export type ExperimentalSettings = Record<`experimental.${keyof ExperimentalConf
 export type GeneralSettings = Pick<
   Config,
   | "worktree"
-  | "worktreeCleanup"
   | "permissions"
   | "askProfile"
   | "handoffChars"
@@ -1423,6 +1426,8 @@ export type GeneralSettings = Pick<
   | "compactAt"
   | "categorizationLevel"
 > & {
+  "worktreeCleanup.release": boolean;
+  "worktreeCleanup.archive": boolean;
   "img.provider": ImgProvider;
   /** null: no fixed aspect ratio */
   "img.aspectRatio": string | null;

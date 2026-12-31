@@ -11,7 +11,6 @@ import {
   IMG_ASPECT_RATIOS,
   IMG_PROVIDERS,
   PERMISSION_MODES,
-  WORKTREE_CLEANUPS,
   WEB_PROVIDERS,
   WORKTREE_MODES,
 } from "./modes.ts";
@@ -152,9 +151,14 @@ export const HOST_ROWS: HostRow[] = [
     about: "new sessions run in the folder (none) or each in a worktree",
   },
   {
-    key: "worktreeCleanup",
-    choices: () => WORKTREE_CLEANUPS,
-    about: "release keeps a session's worktree, or deletes it when clean",
+    key: "worktreeCleanup.release",
+    choices: () => [false, true],
+    about: "releasing a session deletes its worktree when clean",
+  },
+  {
+    key: "worktreeCleanup.archive",
+    choices: () => [false, true],
+    about: "archiving a session releases it and deletes its worktree when clean",
   },
   { key: "permissions", choices: () => PERMISSION_MODES, about: "the mode new sessions start in" },
   { key: "askProfile", choices: ({ profiles }) => profiles, about: "/ask's profile unless named" },

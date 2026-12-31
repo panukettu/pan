@@ -168,7 +168,7 @@ export class Machine {
       bridge: false,
       permissions: "ask",
       worktree: "none",
-      worktreeCleanup: "delete",
+      worktreeCleanup: { release: true, archive: false },
       panchestrator: { profile: "claude", maxAgents: 7, worktree: "none" },
     });
     const pan = new Pan({ config, drivers: this.agents.drivers });

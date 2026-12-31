@@ -97,7 +97,7 @@ test("arena polling keeps Stop usable, retries after a disconnect and preserves 
   await withDesk(async (page, pan) => {
     const cwd = await arenaRepo();
     await pan.settings({ "experimental.arena": true });
-    pan.config.worktreeCleanup = "delete";
+    pan.config.worktreeCleanup.release = true;
     const arena = pan.arena.bind(pan);
     let reads = 0;
     let hold = true;

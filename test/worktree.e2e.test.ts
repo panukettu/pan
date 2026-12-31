@@ -10,7 +10,10 @@ const home = tempHome();
 const repo = path.join(home, "repo");
 const { world, drivers } = fakeDrivers();
 const pan = new Pan({
-  config: testConfig(home, { worktree: "worktree", worktreeCleanup: "delete" }),
+  config: testConfig(home, {
+    worktree: "worktree",
+    worktreeCleanup: { release: true, archive: false },
+  }),
   drivers,
 });
 
@@ -138,7 +141,10 @@ describe("worktree mode", () => {
 
     const { drivers: localDrivers } = fakeDrivers();
     const localPan = new Pan({
-      config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "delete" }),
+      config: testConfig(localHome, {
+        worktree: "worktree",
+        worktreeCleanup: { release: true, archive: false },
+      }),
       drivers: localDrivers,
     });
     try {
@@ -197,7 +203,10 @@ describe("worktree mode", () => {
 
       // Manually deleted worktree dir (stale git metadata) + dirty worktree + handoff dedupe:
       const extraPan = new Pan({
-        config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "keep" }),
+        config: testConfig(localHome, {
+          worktree: "worktree",
+          worktreeCleanup: { release: false, archive: false },
+        }),
         drivers: localDrivers,
       });
       try {
@@ -316,7 +325,10 @@ describe("worktree mode", () => {
 
     const { drivers: localDrivers } = fakeDrivers();
     const localPan = new Pan({
-      config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "delete" }),
+      config: testConfig(localHome, {
+        worktree: "worktree",
+        worktreeCleanup: { release: true, archive: false },
+      }),
       drivers: localDrivers,
     });
     try {
@@ -430,7 +442,10 @@ describe("worktree mode", () => {
       "init",
     );
     const localPan = new Pan({
-      config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "keep" }),
+      config: testConfig(localHome, {
+        worktree: "worktree",
+        worktreeCleanup: { release: false, archive: false },
+      }),
       drivers: fakeDrivers().drivers,
     });
     const at = new Date(2026, 0, 1, 12, 0);
@@ -477,7 +492,10 @@ describe("worktree mode", () => {
       "init",
     );
     const localPan = new Pan({
-      config: testConfig(localHome, { worktree: "worktree", worktreeCleanup: "delete" }),
+      config: testConfig(localHome, {
+        worktree: "worktree",
+        worktreeCleanup: { release: true, archive: false },
+      }),
       drivers: fakeDrivers().drivers,
     });
     setSystemTime(new Date("2026-01-01T12:00:00Z"));

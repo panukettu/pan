@@ -48,7 +48,10 @@ function project() {
   const { world, drivers } = fakeDrivers();
   const pan = new Pan({
     drivers,
-    config: testConfig(home, { worktree: "worktree", worktreeCleanup: "delete" }),
+    config: testConfig(home, {
+      worktree: "worktree",
+      worktreeCleanup: { release: true, archive: false },
+    }),
     bridge: (token) => ({ url: "http://x/mcp", headers: { token }, instructions: "" }),
   });
   hosts.push(pan);
@@ -262,7 +265,7 @@ function gitState(repo: string) {
 
 test("a dry run changes nothing and lists exactly what prune then removes", async () => {
   const p = project();
-  p.pan.config.worktreeCleanup = "keep";
+  p.pan.config.worktreeCleanup.release = false;
   const open = async (cwd = p.repo) => (await start(p, ["codex"], cwd)).sessions[0]!;
   const merged = await open();
   git(merged.cwd, "commit", "-qm", "merged", "--allow-empty");
@@ -301,7 +304,7 @@ test("a dry run changes nothing and lists exactly what prune then removes", asyn
 
 test("`pan prune --dry-run` prints the branches and leaves them for `pan prune`", async () => {
   const p = project();
-  p.pan.config.worktreeCleanup = "keep";
+  p.pan.config.worktreeCleanup.release = false;
   const { id, cwd } = (await start(p)).sessions[0]!;
   const branch = git(cwd, "branch", "--show-current");
   await p.pan.release(id);
@@ -390,7 +393,7 @@ test("a stopping host hands out no native CLI command", async () => {
 
 test("prune keeps, and its dry run does not list, an unrelated repo at a released checkout's path", async () => {
   const p = project();
-  p.pan.config.worktreeCleanup = "keep";
+  p.pan.config.worktreeCleanup.release = false;
   const { id, cwd } = (await start(p)).sessions[0]!;
   await p.pan.release(id);
   rmSync(cwd, { recursive: true });
@@ -413,10 +416,10 @@ function replaceCheckout({ home, repo }: Project, cwd: string, kind: string) {
 }
 
 for (const kind of ["another branch", "a detached checkout", "a symlinked checkout"]) {
-  for (const worktreeCleanup of ["delete", "keep"] as const) {
-    test(`release (${worktreeCleanup}) and prune leave ${kind} at a Pan checkout's path alone`, async () => {
+  for (const release of [true, false]) {
+    test(`release (cleanup ${release ? "on" : "off"}) and prune leave ${kind} at a Pan checkout's path alone`, async () => {
       const p = project();
-      p.pan.config.worktreeCleanup = worktreeCleanup;
+      p.pan.config.worktreeCleanup.release = release;
       const { id, cwd } = (await start(p)).sessions[0]!;
       const before = branches(p.repo);
       replaceCheckout(p, cwd, kind);
@@ -448,7 +451,7 @@ async function interceptGit({ home }: Project, script: string, run: () => Promis
 for (const cleanup of ["release", "prune"]) {
   test(`${cleanup} keeps a file saved after the checkout was found clean, and its branch`, async () => {
     const p = project();
-    p.pan.config.worktreeCleanup = cleanup === "release" ? "delete" : "keep";
+    p.pan.config.worktreeCleanup.release = cleanup === "release";
     const { id, cwd } = (await start(p)).sessions[0]!;
     const before = branches(p.repo);
     const save = `[ "$2 $5" = '${cwd} --git-common-dir' ] && echo keep > "$2/late"`;
@@ -473,7 +476,7 @@ test("release succeeds when the checkout vanishes after it was found clean", asy
 
 test("prune skips a clean worktree while ask is opening in it", async () => {
   const p = project();
-  p.pan.config.worktreeCleanup = "keep";
+  p.pan.config.worktreeCleanup.release = false;
   const { id, cwd } = (await start(p)).sessions[0]!;
   await p.pan.release(id);
   const { open } = p.drivers.codex;
@@ -527,3 +530,43 @@ for (const kind of ["another branch", "same branch recreated", "a plain folder"]
     expect(await Bun.file(path.join(replaced, "private")).text()).toBe("keep");
   });
 }
+
+test("a worker resumes in its checkout when a late hook left files in the removed folder", async () => {
+  const p = project();
+  const { id, cwd } = (await start(p)).sessions[0]!;
+  await p.pan.release(id);
+  expect(existsSync(cwd)).toBe(false);
+  await Bun.write(path.join(cwd, ".remember/now.md"), "notes");
+  await p.pan.send({ ids: [id], text: "FAST again" });
+  expect(realpathSync(git(cwd, "rev-parse", "--show-toplevel"))).toBe(realpathSync(cwd));
+  expect(git(cwd, "branch", "--show-current")).toStartWith("pan/main/codex/");
+  expect(await Bun.file(path.join(cwd, ".remember/now.md")).text()).toBe("notes");
+});
+
+test("prune removes the empty folders a late hook left at a removed checkout's path", async () => {
+  const p = project();
+  const { id, cwd } = (await start(p)).sessions[0]!;
+  await p.pan.release(id);
+  mkdirSync(path.join(cwd, ".remember/logs"), { recursive: true });
+  const preview = await p.pan.previewPrune();
+  expect(preview).toMatchObject({ removed: [expect.stringContaining("codex")], kept: 0 });
+  expect(existsSync(cwd)).toBe(true);
+  expect(await p.pan.pruneWorktrees()).toEqual(preview);
+  expect(existsSync(cwd)).toBe(false);
+});
+
+test("archiving removes clean worktrees when set to, and keeps changed ones and those of running sessions", async () => {
+  const p = project();
+  p.pan.config.worktreeCleanup = { release: false, archive: true };
+  const open = async (text: string) => {
+    const agents = [{ profile: "codex" }];
+    return (await p.pan.start({ cwd: p.repo, text, agents })).sessions[0]!;
+  };
+  const [clean, changed, running] = [await open("FAST"), await open("FAST"), await open("PERMIT")];
+  await p.pan.wait({ ids: [clean.id, changed.id] });
+  await Bun.write(path.join(changed.cwd, "draft"), "keep");
+  await p.pan.archive({ ids: [clean.id, changed.id, running.id], archived: true });
+  expect([clean, changed, running].map(({ cwd }) => existsSync(cwd))).toEqual([false, true, true]);
+  await p.pan.send({ ids: [clean.id], text: "FAST again" });
+  expect(existsSync(clean.cwd)).toBe(true);
+});

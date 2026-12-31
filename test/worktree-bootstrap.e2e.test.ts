@@ -49,7 +49,7 @@ async function project(home = tempHome(), name = "repo") {
     drivers,
     config: testConfig(home, {
       worktree: "worktree",
-      worktreeCleanup: "delete",
+      worktreeCleanup: { release: true, archive: false },
       permissions: "ask",
     }),
   });

@@ -426,7 +426,7 @@ export function testConfig(home: string, extra: Partial<Config> = {}): Config {
     compactAt: null,
     classifierModel: "jev-test",
     worktree: "none",
-    worktreeCleanup: "keep",
+    worktreeCleanup: { release: false, archive: false },
     ...extra,
   };
 }

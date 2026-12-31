@@ -158,7 +158,7 @@ test("Branch reviews a worker's commits against its starting point, apart from u
   colored(r, "-one", TONE.red);
 
   rmSync(path.join(r.cwd, "draft.txt"));
-  await r.pan.settings({ worktreeCleanup: "delete" });
+  await r.pan.settings({ "worktreeCleanup.release": true });
   await r.pan.release(r.id);
   expect(existsSync(r.cwd)).toBe(false);
   keys.pressKey("r");
@@ -259,7 +259,7 @@ test("a failing status read stays on Changes: Files, Branch and previews still r
   await hidden(r, "commits · 2");
 
   rmSync(path.join(r.cwd, "draft.txt"));
-  await r.pan.settings({ worktreeCleanup: "delete" });
+  await r.pan.settings({ "worktreeCleanup.release": true });
   await r.pan.release(r.id);
   keys.pressKey("x", { ctrl: true });
   expect(await shown(r, "commits · 2")).not.toContain("status broke");
@@ -299,7 +299,7 @@ test("a removed worktree whose first review fails shows that error, not the miss
   const keys = r.t.mockInput;
   const { branch = "" } = (await r.pan.branchReview(r.id)) ?? {};
   rmSync(path.join(r.cwd, "draft.txt"));
-  await r.pan.settings({ worktreeCleanup: "delete" });
+  await r.pan.settings({ "worktreeCleanup.release": true });
   await r.pan.release(r.id);
   const repo = path.join(r.home, "repo");
   const empty = git(repo, "hash-object", "-t", "tree", "-w", "/dev/null");

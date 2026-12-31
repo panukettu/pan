@@ -173,10 +173,12 @@ test("host settings change how the daemon starts worktrees", async () => {
     await page.keyboard.press("Meta+,");
     await page.getByRole("button", { name: "host", exact: true }).click();
     await page.getByLabel("new worktrees").click();
-    await page.getByLabel("delete clean worktrees").click();
-    await page.getByLabel("delete clean worktrees").waitFor();
+    await page.getByLabel("delete clean worktrees on release").click();
+    await page.getByLabel("delete clean worktrees on release").waitFor();
     await page.waitForFunction(() =>
-      document.querySelector("input[aria-label='delete clean worktrees']:enabled:checked"),
+      document.querySelector(
+        "input[aria-label='delete clean worktrees on release']:enabled:checked",
+      ),
     );
     await page.getByLabel("image aspect ratio").selectOption("16:9");
     await page.getByLabel("panchestrator permissions").selectOption("full");
@@ -189,7 +191,7 @@ test("host settings change how the daemon starts worktrees", async () => {
     );
     expect(await pan.settings()).toMatchObject({
       worktree: "worktree",
-      worktreeCleanup: "delete",
+      "worktreeCleanup.release": true,
       "img.aspectRatio": "16:9",
       "panchestrator.permissions": "full",
     });
@@ -198,7 +200,7 @@ test("host settings change how the daemon starts worktrees", async () => {
     await page.keyboard.press("Meta+,");
     await page.getByRole("button", { name: "host", exact: true }).click();
     expect(await page.getByLabel("new worktrees").isChecked()).toBe(true);
-    expect(await page.getByLabel("delete clean worktrees").isChecked()).toBe(true);
+    expect(await page.getByLabel("delete clean worktrees on release").isChecked()).toBe(true);
     expect(await page.getByLabel("image aspect ratio").inputValue()).toBe("16:9");
     expect(await page.getByLabel("panchestrator permissions").inputValue()).toBe("full");
     const agents = page.getByLabel("panchestrator max agents");
@@ -730,7 +732,7 @@ test("large host labels wrap without colliding in a narrow window", async () => 
     await page.getByLabel("others font size").selectOption("24");
     await page.getByLabel("others line height").selectOption("2");
     await page.getByRole("button", { name: "host", exact: true }).click();
-    await page.getByLabel("delete clean worktrees").waitFor();
+    await page.getByLabel("delete clean worktrees on release").waitFor();
     const clipped = await page
       .locator(".host-defaults label")
       .evaluateAll((labels) =>

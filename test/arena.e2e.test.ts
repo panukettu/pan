@@ -20,7 +20,7 @@ afterEach(async () => {
 
 function fixture() {
   const { world, drivers } = fakeDrivers();
-  const config = testConfig(tempHome(), { worktreeCleanup: "delete" });
+  const config = testConfig(tempHome(), { worktreeCleanup: { release: true, archive: false } });
   config.experimental = { ...config.experimental, arena: true };
   const pan = new Pan({ config, drivers });
   hosts.add(pan);
@@ -231,7 +231,7 @@ test("starting with arena off reveals saved sessions and leaves kept checkouts a
   await pan.dispose();
   hosts.delete(pan);
   config.experimental.arena = false;
-  config.worktreeCleanup = "keep";
+  config.worktreeCleanup.release = false;
   const next = new Pan({ config, drivers });
   hosts.add(next);
   expect(await next.sessions()).toHaveLength(2);
@@ -425,7 +425,7 @@ test("polls omit unchanged patches and refresh a modified untracked file", async
 
 test("only the newest twenty decisions survive, ordered by finish time, with open runs intact", async () => {
   const { pan, config } = fixture();
-  config.worktreeCleanup = "keep";
+  config.worktreeCleanup.release = false;
   const cwd = await arenaRepo();
   const request = { action: "start" as const, cwd, agents, prompt: "FAST" };
   const open = await pan.arena(request);

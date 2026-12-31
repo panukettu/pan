@@ -1391,7 +1391,28 @@ export class Pan implements PanClient, PeerParents {
     const byId = new Map(all.map((s) => [s.id, s]));
     const affected = collectDescendants(roots, all);
     await this.setArchived(affected, req.archived, byId);
+    if (req.archived && this.config.worktreeCleanup.archive) {
+      for (const root of roots) {
+        await this.cleanArchived(collectDescendants([root], all));
+      }
+    }
     return affected;
+  }
+
+  /** Releases a session and its descendants, unless one of them is busy, then removes the clean worktrees nobody uses. */
+  private async cleanArchived(ids: string[]) {
+    const attached = ids.flatMap((id) => this.live.get(id) ?? []);
+    if (!attached.some((live) => live.isBusy())) {
+      for (const live of attached) {
+        await this.releaseOne(live);
+      }
+    }
+    for (const id of ids) {
+      const tree = this.store.worktree(id);
+      if (tree && !this.keepTree(tree)) {
+        await this.cleanTree(tree, true);
+      }
+    }
   }
 
   private async setArchived(ids: string[], archived: boolean, byId: Map<string, SessionInfo>) {
@@ -1585,7 +1606,7 @@ export class Pan implements PanClient, PeerParents {
     }
   }
 
-  /** With `worktreeCleanup: "delete"`, the session's worktree goes too unless it has changes. */
+  /** With `worktreeCleanup.release`, the session's worktree goes too unless it has changes. */
   async release(id: string, owner?: AbortSignal) {
     const live = this.requireLive(id, owner);
     await this.releaseTree(live);
@@ -1641,7 +1662,7 @@ export class Pan implements PanClient, PeerParents {
   }
 
   private async cleanTree(tree: Worktree, forceClean: boolean) {
-    if ((forceClean || this.config.worktreeCleanup === "delete") && !this.inUse(tree)) {
+    if ((forceClean || this.config.worktreeCleanup.release) && !this.inUse(tree)) {
       return this.withWorktreeLock(async () =>
         removeCleanWorktree(tree, (used) => this.inUse(used), this.keepHead),
       );

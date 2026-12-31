@@ -335,6 +335,13 @@ export class LiveSession {
     return this.info.attached && (starting || this.running || this.compacting);
   }
 
+  /** Works, waits for an answer, or has messages queued: a release would lose something. */
+  isBusy() {
+    return (
+      this.isInFlight() || this.prompts.size > 0 || this.followups.snapshot().messages.length > 0
+    );
+  }
+
   lastError() {
     return this.turnError;
   }

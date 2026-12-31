@@ -232,7 +232,8 @@ describe("/settings steps", () => {
     agentOutput: "default",
     midTurn: "queue",
     worktree: "none",
-    worktreeCleanup: "keep",
+    "worktreeCleanup.release": false,
+    "worktreeCleanup.archive": false,
     permissions: "ask",
     askProfile: "claude",
     handoffChars: 48_000,
@@ -266,7 +267,7 @@ describe("/settings steps", () => {
     models,
     host: null,
   });
-  const MODEL_ROW = 17;
+  const MODEL_ROW = 18;
 
   test("a catalog model named default is left out: null already is the default", () => {
     const models = { claude: [model("default", ["high"]), model("opus", ["high", "max"])] };
@@ -279,14 +280,14 @@ describe("/settings steps", () => {
   });
 
   test("img.aspectRatio and panchestrator.permissions step cleanly from default", () => {
-    expect(steppedSetting(panel(14, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
-    expect(steppedSetting(panel(15, {}), 1)).toEqual({ "web.provider": "zai" });
-    expect(steppedSetting(panel(19, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
+    expect(steppedSetting(panel(15, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
+    expect(steppedSetting(panel(16, {}), 1)).toEqual({ "web.provider": "zai" });
+    expect(steppedSetting(panel(20, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
   });
 
   test("max agents continues beyond the preset list without wrapping or skipping values", () => {
     const key = "panchestrator.maxAgents";
-    const current = panel(20, {});
+    const current = panel(21, {});
     current.values = { ...values, [key]: 12 };
     expect(steppedSetting(current, 1)).toEqual({ [key]: 13 });
     current.values = { ...values, [key]: 20 };
@@ -811,7 +812,8 @@ describe("layout", () => {
         agentOutput: "default",
         midTurn: "queue",
         worktree: "none",
-        worktreeCleanup: "keep",
+        "worktreeCleanup.release": false,
+        "worktreeCleanup.archive": false,
         permissions: "ask",
         askProfile: "codex",
         handoffChars: 48_000,

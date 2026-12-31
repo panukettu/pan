@@ -75,9 +75,22 @@
       "description": "\"none\": new sessions run in the folder they are started in; \"worktree\": each in a git worktree of its own under ~/.pan/worktrees/."
     },
     "worktreeCleanup": {
-      "enum": ["keep", "delete"],
-      "default": "keep",
-      "description": "On release, \"delete\" removes a clean worktree (and its branch when it has no commits beyond the base); \"keep\" leaves both (clean worktrees of released panchestrator workers are still removed)."
+      "type": "object",
+      "additionalProperties": false,
+      "default": { "release": false, "archive": false },
+      "description": "When a clean worktree is removed (with its branch when that has no commits beyond the base). Clean worktrees of released panchestrator workers are always removed.",
+      "properties": {
+        "release": {
+          "type": "boolean",
+          "default": false,
+          "description": "Releasing a session removes its clean worktree."
+        },
+        "archive": {
+          "type": "boolean",
+          "default": false,
+          "description": "Archiving releases the session and its descendants, unless one of them is busy, and removes their clean worktrees."
+        }
+      }
     },
     "allowedOrigins": {
       "type": "array",

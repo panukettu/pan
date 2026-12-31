@@ -9,7 +9,6 @@ import type {
   ProviderId,
   StartAgent,
   WebProvider,
-  WorktreeCleanup,
   WorktreeMode,
 } from "../types.ts";
 
@@ -34,7 +33,6 @@ export const COMPOSER_STYLES: readonly ComposerStyle[] = [
 ];
 export const PAN_LOCATIONS: readonly PanLocation[] = ["left", "right"];
 export const WORKTREE_MODES: readonly WorktreeMode[] = ["none", "worktree"];
-export const WORKTREE_CLEANUPS: readonly WorktreeCleanup[] = ["keep", "delete"];
 
 export function agentOutputMode(value: string | null) {
   return AGENT_OUTPUTS.find((mode) => mode === value);

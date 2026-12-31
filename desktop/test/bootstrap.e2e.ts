@@ -66,7 +66,11 @@ test("desktop edits host setup and cancels without losing input, then approves o
   await withDesk(async (page, pan) => {
     const root = await repo();
     const file = pan.config.home + "/bootstrap.json";
-    await pan.settings({ worktree: "worktree", worktreeCleanup: "delete", permissions: "ask" });
+    await pan.settings({
+      worktree: "worktree",
+      "worktreeCleanup.release": true,
+      permissions: "ask",
+    });
     await enterRepo(page, root);
     await configureDesktop(page, root, file);
     await submit(page, "FAST build once");
@@ -173,7 +177,7 @@ test("repeated Escape during remote approval sends only the first decision", asy
 test("Escape cancels a handoff restore and leaves the slash draft intact", async () => {
   await withDesk(async (page, pan) => {
     const root = await repo();
-    await pan.settings({ worktree: "worktree", worktreeCleanup: "delete" });
+    await pan.settings({ worktree: "worktree", "worktreeCleanup.release": true });
     await enterRepo(page, root);
     await submit(page, "FAST source");
     await page.getByText("codex heard: FAST source").waitFor();

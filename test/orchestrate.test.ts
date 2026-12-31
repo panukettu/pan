@@ -872,7 +872,7 @@ describe("panchestrator core and MCP", () => {
     const repo = await gitRepo();
     const { pan, world, handle, config } = rig({
       worktree: "none",
-      worktreeCleanup: "keep",
+      worktreeCleanup: { release: false, archive: false },
       panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     });
     config.instructions.worker = "Report verification results.";
@@ -910,7 +910,7 @@ describe("panchestrator core and MCP", () => {
     });
     expect(badWt.isError).toBe(true);
 
-    // Default worker gets a worktree; releasing a clean orchestrator worker removes it even under worktreeCleanup: "keep"
+    // Default worker gets a worktree; releasing a clean orchestrator worker removes it even with worktreeCleanup.release off
     const wt = await callTool(handle, orchToken, "start_sessions", {
       agents: [{ profile: "codex" }],
       prompt: "FAST wt worker",
@@ -935,7 +935,7 @@ describe("panchestrator core and MCP", () => {
     expect(over.isError).toBe(true);
     expect(over.text).toContain("(idle)");
 
-    // Release clean worker -> worktree directory removed despite worktreeCleanup: "keep"
+    // Release clean worker -> worktree directory removed despite worktreeCleanup.release off
     const rel = await callTool(handle, orchToken, "release_session", { session_id: wtId });
     expect(rel.isError).toBe(false);
     expect(existsSync(wtPath)).toBe(false);
@@ -946,7 +946,7 @@ describe("panchestrator core and MCP", () => {
     const repo = await gitRepo();
     const { pan, world, handle } = rig({
       worktree: "none",
-      worktreeCleanup: "keep",
+      worktreeCleanup: { release: false, archive: false },
       panchestrator: { profile: "claude", maxAgents: 4, worktree: "worktree" },
     });
     const orch = await pan.orchestrate({ cwd: repo, text: "FAST boss" });

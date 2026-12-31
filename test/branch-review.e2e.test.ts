@@ -7,7 +7,10 @@ import type { Config } from "../src/types.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const home = tempHome();
-const config: Config = testConfig(home, { worktree: "worktree", worktreeCleanup: "delete" });
+const config: Config = testConfig(home, {
+  worktree: "worktree",
+  worktreeCleanup: { release: true, archive: false },
+});
 const pan = new Pan({ config, drivers: fakeDrivers().drivers });
 
 afterAll(async () => {

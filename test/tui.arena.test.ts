@@ -85,7 +85,7 @@ test("arena starts in the composer, switches from columns to one letter on resiz
     await input.typeText("/arena B");
     input.pressEnter();
     await shown(t, /B · idle/);
-    pan.config.worktreeCleanup = "delete";
+    pan.config.worktreeCleanup.release = true;
     for (const tree of world.opened) {
       git(cwd, "worktree", "lock", tree.cwd);
     }

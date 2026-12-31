@@ -47,7 +47,7 @@ export function testConfig(home: string): Config {
     compactAt: null,
     classifierModel: "jev-test",
     worktree: "none",
-    worktreeCleanup: "keep",
+    worktreeCleanup: { release: false, archive: false },
   };
 }
 

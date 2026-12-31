@@ -33,7 +33,7 @@ const LAPTOP_CONFIG = {
   ...LAYOUT,
   permissions: "full",
   worktree: "worktree",
-  worktreeCleanup: "keep",
+  worktreeCleanup: { release: false, archive: false },
   listRefreshMs: 60_000,
   panchestrator: { profile: "codex", maxAgents: 2, worktree: "none" },
 };
@@ -394,7 +394,7 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
   const panel = await tui.until((f) => f.includes("panchestrator.worktree"), "the panel");
   expect(panel).toContain(`read-only on ${ALIAS}`);
   expect(panel).toMatch(/worktree +none/u);
-  expect(panel).toMatch(/worktreeCleanup +delete/u);
+  expect(panel).toMatch(/worktreeCleanup\.release +true/u);
   expect(panel).toMatch(/permissions +ask/u);
   expect(panel).toMatch(/panchestrator\.maxAgents +7/u);
   expect(panel).toMatch(/panchestrator\.worktree +none/u);
@@ -435,7 +435,7 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
   expect(after).toEqual({ ...before, ...layout });
   expect(home.pan.config).toMatchObject({
     worktree: "none",
-    worktreeCleanup: "delete",
+    worktreeCleanup: { release: true, archive: false },
     permissions: "ask",
   });
   await quit(tui);

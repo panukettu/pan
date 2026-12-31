@@ -4295,13 +4295,13 @@ test("/settings assistantBorder takes the bar off replies and saves the choice",
 });
 
 test("/settings rows for the host's defaults take effect in the running host and the TUI", async () => {
-  const r = await rig(120, { height: 40 });
+  const r = await rig(120, { height: 41 });
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
   await pickSetting(r, 2, "0");
-  await pickSetting(r, 6, "auto");
+  await pickSetting(r, 7, "auto");
   await pickSetting(r, 1, "agy");
   await pickSetting(r, 1, "24000");
   await pickSetting(r, 1, "48000");
@@ -4343,13 +4343,13 @@ test("/settings rows for the host's defaults take effect in the running host and
 });
 
 test("/settings max agents steps by one in both directions and stops at one", async () => {
-  const r = await rig(100, { height: 39 });
+  const r = await rig(100, { height: 40 });
   const input = r.t.mockInput;
   input.pressKey("/");
   await input.typeText("settings");
   input.pressEnter();
   await r.until((f) => f.includes("panchestrator.maxAgents"), "the panel");
-  await pickSetting(r, 20, "5");
+  await pickSetting(r, 21, "5");
   await pickSetting(r, 0, "6");
   for (const count of [5, 4, 3, 2, 1]) {
     input.pressArrow("left");
@@ -4369,7 +4369,7 @@ test("/settings in a small terminal: tabs stay above the selected row while scro
   expect(top).toMatch(/Settings +\[General\] +MCP +Providers/u);
   expect(statusRow(top)).toContain("tab switch");
   expect(top).not.toContain("enter write");
-  for (let i = 0; i < 21; i++) r.t.mockInput.pressArrow("down");
+  for (let i = 0; i < 22; i++) r.t.mockInput.pressArrow("down");
   const last = await r.until(
     (f) => /› panchestrator\.worktree +‹ worktree ›/u.test(f),
     "the last row",
@@ -4378,7 +4378,7 @@ test("/settings in a small terminal: tabs stay above the selected row while scro
   expect(last.indexOf("[General]")).toBeLessThan(last.indexOf("› panchestrator.worktree"));
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ none ›"), "the last row changed in view");
-  for (let i = 0; i < 21; i++) r.t.mockInput.pressArrow("up");
+  for (let i = 0; i < 22; i++) r.t.mockInput.pressArrow("up");
   const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
   expect(first).toContain("[General]");
   const patchCount = r.patches.length;
@@ -4435,7 +4435,7 @@ test("/settings applies handyman choices to the next enhancement and drops incom
 });
 
 test("/settings picks the panchestrator's profile, then a model and effort from that profile's saved catalog", async () => {
-  const r = await rig(120, { height: 37 });
+  const r = await rig(120, { height: 38 });
   await r.pan.start({ agents: [{ profile: "claude" }], cwd: "/work", text: "FAST models" });
   const step = async (downs: number, arrow: "left" | "right", shown: string) => {
     for (let i = 0; i < downs; i++) r.t.mockInput.pressArrow(downs > 0 ? "down" : "up");
@@ -4446,7 +4446,7 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
   await r.until((f) => f.includes("panchestrator.effort"), "the panel");
-  await step(17, "right", "fake-opus");
+  await step(18, "right", "fake-opus");
   await step(1, "right", "low");
   r.t.mockInput.pressArrow("up");
   const haiku = await step(0, "right", "fake-haiku");

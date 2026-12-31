@@ -575,6 +575,7 @@ describe("pan CLI", () => {
 
     const badCases: [object, string][] = [
       [{ web: "zai" }, "web must be an object"],
+      [{ worktreeCleanup: "delete" }, "worktreeCleanup must be an object like"],
       [{ web: { provider: "exa", extra: true } }, "unknown web.extra"],
       [{ mcpServers: { foo_: { type: "http", url: "https://a.test" } } }, 'mcpServers name "foo_"'],
       [

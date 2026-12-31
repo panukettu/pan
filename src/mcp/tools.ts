@@ -663,7 +663,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "release_session",
     description:
-      "Stop pan's process for a session to free memory and an orchestrator maxAgents slot (removes a clean worktree for orchestrator workers or when worktreeCleanup is delete). The session is archived, so list_sessions leaves it out; send_to_sessions with its id resumes and unarchives it.",
+      "Stop pan's process for a session to free memory and an orchestrator maxAgents slot (removes a clean worktree for orchestrator workers or when worktreeCleanup.release is on). The session is archived, so list_sessions leaves it out; send_to_sessions with its id resumes and unarchives it.",
     inputSchema: {
       type: "object",
       properties: {

@@ -47,7 +47,8 @@ function Awake({ desk, report }: ReportProps) {
 
 const names: Record<HostRow["key"], string> = {
   worktree: "new worktrees",
-  worktreeCleanup: "delete clean worktrees",
+  "worktreeCleanup.release": "delete clean worktrees on release",
+  "worktreeCleanup.archive": "release and delete clean worktrees on archive",
   permissions: "default permissions",
   askProfile: "ask profile",
   handoffChars: "handoff characters",
@@ -164,7 +165,7 @@ function Choice({ panel, row: { key }, disabled, choices, select }: ChoiceProps)
       <select
         aria-label={labelOf(key)}
         disabled={disabled || choices.length < 2}
-        value={value ?? ""}
+        value={String(value ?? "")}
         onChange={(event) => void select(event.target.selectedIndex)}
       >
         {choices.map((option) => (
@@ -184,9 +185,21 @@ function Field(props: FieldProps) {
     return <Count panel={panel} disabled={disabled} save={save} />;
   }
   const value = panel.values[key];
-  const choices = [...new Set([...row.choices(panel), value])];
+  if (typeof value === "boolean") {
+    return (
+      <Switch
+        name={names[key]}
+        checked={value}
+        disabled={disabled}
+        change={(active) => void save({ [key]: active })}
+      />
+    );
+  }
+  const choices = [...new Set([...row.choices(panel), value])].filter(
+    (choice) => typeof choice !== "boolean",
+  );
   const select = async (index: number) => save({ [key]: choices[index] });
-  if (key === "worktree" || key === "worktreeCleanup" || key === "panchestrator.worktree") {
+  if (key === "worktree" || key === "panchestrator.worktree") {
     return (
       <Switch
         name={names[key]}
@@ -254,7 +267,7 @@ function Defaults({ desk, panel, report }: DefaultsProps) {
     <Fragment key={row.key}>
       {row.key.endsWith(".profile") && <h3>{row.key.split(".")[0]}</h3>}
       <Field row={row} panel={panel} disabled={disabled} save={save} />
-      {row.key === "worktreeCleanup" && <BootstrapSettings desk={desk} />}
+      {row.key === "worktreeCleanup.archive" && <BootstrapSettings desk={desk} />}
     </Fragment>
   ));
 }

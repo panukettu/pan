@@ -13,7 +13,6 @@ import {
   PAN_LOCATIONS,
   PERMISSION_MODES,
   WEB_PROVIDERS,
-  WORKTREE_CLEANUPS,
   WORKTREE_MODES,
 } from "../shared/modes.ts";
 import { panchestratorWith } from "../shared/panchestrator.ts";
@@ -178,7 +177,7 @@ const DEFAULTS = {
   classifierModel: "jev-latest",
   categorizationLevel: 1,
   worktree: "none",
-  worktreeCleanup: "keep",
+  worktreeCleanup: { release: false, archive: false },
   composerStyle: "classic",
   panLocation: "left",
   assistantBorder: true,
@@ -360,11 +359,13 @@ async function readConfigFile(home: string): Promise<ConfigFile> {
   const raw: Json = await file.json();
   checkBackgrounds(raw["sessionBackgrounds"]);
   checkExperimental(raw["experimental"]);
+  checkWorktreeCleanup(raw["worktreeCleanup"]);
   const synced: ConfigFile = await syncDefaults(home, raw);
   return {
     ...synced,
     experimental: { ...EXPERIMENTAL_DEFAULTS, ...synced.experimental },
     sessionBackgrounds: { ...SESSION_BACKGROUNDS, ...synced.sessionBackgrounds },
+    worktreeCleanup: { ...DEFAULTS.worktreeCleanup, ...synced.worktreeCleanup },
   };
 }
 
@@ -377,7 +378,8 @@ const CHOICES: [keyof Settings, readonly unknown[]][] = [
   ["agentOutput", AGENT_OUTPUTS],
   ["midTurn", DELIVERIES],
   ["worktree", WORKTREE_MODES],
-  ["worktreeCleanup", WORKTREE_CLEANUPS],
+  ["worktreeCleanup.release", [true, false]],
+  ["worktreeCleanup.archive", [true, false]],
   ["permissions", PERMISSION_MODES],
   ["img.provider", IMG_PROVIDERS],
   ["web.provider", WEB_PROVIDERS],
@@ -615,6 +617,14 @@ function checkWeb(value: unknown) {
   }
 }
 
+function checkWorktreeCleanup(value: unknown) {
+  if (value !== undefined && !isJson(value)) {
+    throw new Error(
+      `worktreeCleanup must be an object like {"release": true, "archive": false}, got ${JSON.stringify(value)}`,
+    );
+  }
+}
+
 function checkMcpServers(value: unknown) {
   if (value === undefined) {
     return;
@@ -673,7 +683,8 @@ export function hostSettings(config: Config): HostSettings {
   } = config;
   return {
     worktree,
-    worktreeCleanup,
+    "worktreeCleanup.release": worktreeCleanup.release,
+    "worktreeCleanup.archive": worktreeCleanup.archive,
     permissions,
     askProfile,
     handoffChars,
@@ -698,15 +709,17 @@ export function hostSettings(config: Config): HostSettings {
 
 /** The config with the host's `/settings` values in, a nested one beside its parent's other keys. */
 export function withHostSettings(config: Config, settings: HostSettings): Config {
-  const { worktree, worktreeCleanup, permissions, askProfile, handoffChars, consultChars } =
-    settings;
+  const { worktree, permissions, askProfile, handoffChars, consultChars } = settings;
   const effort = settings["handyman.effort"];
   const aspectRatio = settings["img.aspectRatio"];
   const { aspectRatio: _dropped, ...imgBase } = config.img;
   return {
     ...config,
     worktree,
-    worktreeCleanup,
+    worktreeCleanup: {
+      release: settings["worktreeCleanup.release"],
+      archive: settings["worktreeCleanup.archive"],
+    },
     permissions,
     askProfile,
     handoffChars,

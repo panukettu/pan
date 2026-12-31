@@ -520,7 +520,7 @@ import { mock } from "bun:test";
 mock.module("./src/tui/app.ts", () => ({
   async runTui(client, init) {
     console.log(JSON.stringify(init));
-    await init.saveConfig({composerStyle: "docked", panLocation: "left", assistantBorder: false, agentOutput: "compact", midTurn: "steer", worktree: "worktree", worktreeCleanup: "delete"});
+    await init.saveConfig({composerStyle: "docked", panLocation: "left", assistantBorder: false, agentOutput: "compact", midTurn: "steer", worktree: "worktree", "worktreeCleanup.release": true});
     await init.saveConfig({filter: null});
     await init.saveStore({...init.store, categorized: true, categories: {secret: "private"}});
   }
