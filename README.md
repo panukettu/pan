@@ -202,6 +202,10 @@ Open `/settings mcp` and press `o` for an OAuth template, or open **Settings →
 
 Connected tools are available to **all sessions using this host's MCP bridge**. Start with the narrowest scopes you need. See [OAuth setup and a read-only Gmail example](docs/api.md#oauth-for-http-mcp-servers).
 
+### Skills for every agent
+
+Put a skill in `~/.pan/skills/<name>/SKILL.md`. Every Claude, Codex and Agy session pan starts then offers it as `/<name>`, whatever its profile. If a Claude command already has that name, pan's is `/pan:<name>`. For Agy, pan adds the folder to `~/.gemini/config/skills.json`, so Agy offers these skills outside pan too. Restart pan after creating the first one.
+
 ## Integrations
 
 | target        | how                                                                                                       |

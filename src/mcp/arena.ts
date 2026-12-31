@@ -29,7 +29,7 @@ export const ARENA_TOOLS: ToolDef[] = [
         await ctx.api.arena({
           action: "start",
           cwd,
-          agents: agentsOf(args),
+          agents: await agentsOf(ctx, args),
           prompt: requiredString(args["prompt"], "prompt"),
           parentId: ctx.self,
         }),

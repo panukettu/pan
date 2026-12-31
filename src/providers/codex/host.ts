@@ -1,6 +1,8 @@
 import { homedir } from "node:os";
 
 import { type LineProc, spawnLines, stopProc } from "../../core/proc.ts";
+import { skillNames, skillsDir } from "../../core/skills.ts";
+import { errorText } from "../../shared/errors.ts";
 import { clip } from "../../shared/text.ts";
 import { VERSION } from "../../shared/version.ts";
 import { parseJson, wire } from "../../shared/wire.ts";
@@ -138,6 +140,18 @@ export class CodexHost {
       throw error;
     }
     proc.write({ method: "initialized" });
+    await this.shareSkills();
+  }
+
+  private async shareSkills() {
+    if (skillNames().length === 0) {
+      return;
+    }
+    try {
+      await this.send("skills/extraRoots/set", { extraRoots: [skillsDir()] }, HANDSHAKE_MS);
+    } catch (error) {
+      process.stderr.write(`pan: codex did not load ${skillsDir()}: ${errorText(error)}\n`);
+    }
   }
 
   private armTimeout(id: number, method: string, timeoutMs: number, reject: (err: Error) => void) {

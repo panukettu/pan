@@ -208,6 +208,18 @@ describe("MCP Streamable HTTP server", () => {
     expect(await read(0)).not.toContain("source task");
   });
 
+  test('start_sessions starts a "self" agent on the caller\'s profile', async () => {
+    const { pan, token, self, handle } = await rig();
+    const { session } = await pan.detail(self);
+    const agents = [{ profile: "self" }];
+    const { replies } = await send(
+      handle,
+      token,
+      call(1, "start_sessions", { agents, prompt: "side task" }),
+    );
+    expect(replies[0]?.result?.content?.[0]?.text).toStartWith(`${session.profile}: `);
+  });
+
   test("every tool runs against the core as the calling session", async () => {
     const { world, pan, token, source, self, handle } = await rig();
     const requests = [

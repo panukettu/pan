@@ -7,6 +7,7 @@
  * call and its usage before asking to run it, LINGER keeps the process running after stdin ends; anything else is echoed. Every turn reports
  * a rate limit, and every reply its usage.
  */
+import { readdirSync } from "node:fs";
 import { argv as processArgv, env, stdout } from "node:process";
 
 import { draw } from "./studio.ts";
@@ -46,7 +47,17 @@ let studio: Json | undefined;
 let initSent = false;
 let held: HeldTurn | null = null;
 
+const pluginDir = argv.includes("--plugin-dir") ? argv[argv.indexOf("--plugin-dir") + 1]! : null;
+const PLUGIN_COMMANDS = pluginDir
+  ? readdirSync(`${pluginDir}/skills`).map((name) => ({
+      name: `pan:${name}`,
+      description: "",
+      argumentHint: "",
+    }))
+  : [];
+
 const COMMANDS = [
+  ...PLUGIN_COMMANDS,
   {
     name: "compact",
     description: "Clear history but keep a summary",

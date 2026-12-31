@@ -14,8 +14,10 @@ import type {
 } from "@agentclientprotocol/sdk";
 
 import { raceTimeout, stopProc } from "../../core/proc.ts";
+import { shareSkillsWithAgy } from "../../core/skills.ts";
 import { isJson } from "../../shared/config.ts";
 import { headlessEnv } from "../../shared/env.ts";
+import { errorText } from "../../shared/errors.ts";
 import { VERSION } from "../../shared/version.ts";
 import { elicitationParams } from "./elicitation.ts";
 
@@ -48,6 +50,14 @@ export type AcpHost = Pick<
   AgyHost,
   "agent" | "hold" | "hasListener" | "isListener" | "listen" | "dispose"
 > & { supportsSystemPromptAppend?: () => boolean; supportsHttpMcp?: () => boolean };
+
+function shareSkills() {
+  try {
+    shareSkillsWithAgy();
+  } catch (error) {
+    process.stderr.write(`pan: agy did not get pan's skills: ${errorText(error)}\n`);
+  }
+}
 
 function advertisesAppend(antigravity: unknown) {
   const prompt = isJson(antigravity) ? antigravity["systemPrompt"] : null;
@@ -192,6 +202,8 @@ export class AgyHost {
         "--log-file",
         "/dev/null",
       );
+    } else {
+      shareSkills();
     }
     return Bun.spawn(argv, {
       cwd: homedir(),

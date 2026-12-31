@@ -17,6 +17,7 @@ import { isIsolated, panHome, profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, raceTimeout, spawnLines, stopProc } from "../../core/proc.ts";
+import { CLAUDE_PREFIX, claudeSkillArgs, skillNames } from "../../core/skills.ts";
 import { isJson } from "../../shared/config.ts";
 import { shownMessage } from "../../shared/images.ts";
 import { clip, sliceDetached } from "../../shared/text.ts";
@@ -180,7 +181,7 @@ function permissionArgs(opts: OpenOptions) {
 }
 
 function profileArgs(opts: OpenOptions) {
-  return opts.appMcp ? [] : (opts.profile.args ?? []);
+  return opts.appMcp ? [] : [...claudeSkillArgs(), ...(opts.profile.args ?? [])];
 }
 
 export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: string | null) {
@@ -271,6 +272,8 @@ export class ClaudeSession implements Handle {
   /** what the CLI's `initialize` reply offers; none when it never replied */
   private readonly models: Promise<SessionModel[]>;
   private readonly appName: string | undefined;
+  /** pan's skills that go by their bare name here: no command of the CLI's own has it */
+  private readonly skills = new Set(skillNames());
 
   constructor(opts: OpenOptions, sink: DriverSink) {
     this.nativeId = opts.resume ?? crypto.randomUUID();
@@ -343,7 +346,7 @@ export class ClaudeSession implements Handle {
 
   private async prepareContent(input: Input) {
     const { interrupts } = this;
-    const content = await userContent(input);
+    const content = await userContent({ ...input, text: this.expandSkill(input.text) });
     if (interrupts !== this.interrupts) {
       throw new Error("interrupted");
     }
@@ -556,9 +559,25 @@ export class ClaudeSession implements Handle {
     return matched;
   }
 
+  /** `/name` of one of pan's skills as the CLI knows it. */
+  private expandSkill(text: string) {
+    const name = /^\/(?<name>\S+)/u.exec(text)?.groups?.["name"];
+    return name && !this.appName && this.skills.has(name)
+      ? `/${CLAUDE_PREFIX}${text.slice(1)}`
+      : text;
+  }
+
+  private commandName(name: string) {
+    const bare = name.startsWith(CLAUDE_PREFIX) ? name.slice(CLAUDE_PREFIX.length) : "";
+    return this.skills.has(bare) ? bare : name;
+  }
+
   private offer(commands: SlashCommand[]) {
+    for (const { name } of commands) {
+      this.skills.delete(name);
+    }
     const offered = commands.map((c) => ({
-      name: c.name,
+      name: this.commandName(c.name),
       description: c.description,
       hint: c.argumentHint,
     }));

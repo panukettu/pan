@@ -5,7 +5,7 @@
  * else is echoed. Every reply reports the thread's token usage. Env: FAKE_PID_FILE gets the pid, FAKE_LOG every
  * line received, FAKE_INIT=fail refuses `initialize`.
  */
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readdirSync } from "node:fs";
 
 import { draw } from "./studio.ts";
 
@@ -336,6 +336,13 @@ async function onRequest(message: Json) {
   }
   if (message["method"] === "thread/start") {
     await startThread(message);
+  }
+  if (message["method"] === "skills/extraRoots/set") {
+    for (const root of message["params"]["extraRoots"]) {
+      for (const name of readdirSync(root)) {
+        SKILLS.push({ name, description: "", path: `${root}/${name}/SKILL.md`, enabled: true });
+      }
+    }
   }
   out({ id: message["id"], result: RESULTS[message["method"]] ?? {} });
   if (message["method"] === "thread/compact/start") {

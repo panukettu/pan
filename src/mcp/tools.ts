@@ -59,7 +59,10 @@ export const START_AGENTS_PROP = {
   items: {
     type: "object",
     properties: {
-      profile: { type: "string", description: AGENTS_PROP.description },
+      profile: {
+        type: "string",
+        description: `${AGENTS_PROP.description} "self" is your own profile.`,
+      },
       model: { type: "string", description: "Its first prompt runs on this model." },
       effort: { type: "string", description: "e.g. low, medium, high, xhigh, max" },
     },
@@ -240,9 +243,19 @@ function parseStartAgent(value: unknown): StartAgent {
   return { profile, ...settingsOf(entry) };
 }
 
-export function agentsOf(args: Record<string, unknown>): StartAgent[] {
-  const agents = Array.isArray(args["agents"]) ? args["agents"] : [];
-  return agents.map(parseStartAgent);
+/** The agents to start, with "self" as the caller's own profile. */
+export async function agentsOf(
+  ctx: ToolContext,
+  args: Record<string, unknown>,
+): Promise<StartAgent[]> {
+  const agents = (Array.isArray(args["agents"]) ? args["agents"] : []).map(parseStartAgent);
+  if (!agents.some(({ profile }) => profile === "self")) {
+    return agents;
+  }
+  const { session } = await ctx.api.detail(ctx.self);
+  return agents.map((agent) =>
+    agent.profile === "self" ? { ...agent, profile: session.profile } : agent,
+  );
 }
 
 interface StartPlace {
@@ -268,7 +281,7 @@ async function startPlace(ctx: ToolContext, args: Record<string, unknown>): Prom
 }
 
 async function start(ctx: ToolContext, args: Record<string, unknown>) {
-  const agents = agentsOf(args);
+  const agents = await agentsOf(ctx, args);
   const worktree = worktreeModeOf(args["worktree"]);
   const readOnly = args["read_only"] === true;
   const { api, cwd, images } = await startPlace(ctx, args);
