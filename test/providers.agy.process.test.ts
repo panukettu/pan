@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
 
 import { stopProc } from "../src/core/proc.ts";
+import { pruneStaleAgyMcpDirs } from "../src/providers/agy/busy.ts";
 import { AgyHost } from "../src/providers/agy/host.ts";
 import { agyDriver } from "../src/providers/agy/index.ts";
 import type { OpenOptions, PendingPrompt, Profile, SessionCommand } from "../src/types.ts";
@@ -21,9 +22,13 @@ const cli = fakeCli("agy");
 
 afterAll(cli.remove);
 
+function testDriver() {
+  return agyDriver({ summaries: path.join(cli.root, "conversation_summaries.db") });
+}
+
 async function open(extra: Partial<OpenOptions> = {}, env: Record<string, string> = {}) {
   const profile: Profile = { id: "agy-fake", provider: "agy", env };
-  const driver = agyDriver();
+  const driver = agyDriver({ summaries: path.join(cli.root, "conversation_summaries.db") });
   const rec = new Recorder();
   const handle = await driver.open(openOptions(profile, extra), rec.sink);
   return { driver, handle, rec };
@@ -39,7 +44,7 @@ test("agy streams a turn's text chunks into one assistant item", async () => {
 });
 
 test("agy sessions show their model, thought level and context use", async () => {
-  const pan = panOn(agyDriver());
+  const pan = panOn(testDriver());
   const session = await afterFirstTurn(pan, "agy", "hello");
   expect(session).toMatchObject({
     model: "gemini-fake",
@@ -50,7 +55,7 @@ test("agy sessions show their model, thought level and context use", async () =>
 });
 
 test("agy offers its model options with its thought levels, then switches a session's model and thought level, refusing ones it doesn't offer", async () => {
-  const pan = panOn(agyDriver());
+  const pan = panOn(testDriver());
   const { id } = await afterFirstTurn(pan, "agy", "hello");
   expect((await pan.detail(id)).models).toEqual([
     { name: "gemini-fake", label: "Gemini Fake", id: "gemini-fake", efforts: ["low", "high"] },
@@ -70,7 +75,7 @@ test("agy offers its model options with its thought levels, then switches a sess
 });
 
 test("agy offers the commands it reports and runs one as a turn", async () => {
-  const pan = panOn(agyDriver());
+  const pan = panOn(testDriver());
   const offered = new Promise<SessionCommand[]>((resolve) => {
     pan.subscribe((e) => (e.type === "commands" ? resolve(e.commands) : undefined));
   });
@@ -89,7 +94,7 @@ test("agy offers the commands it reports and runs one as a turn", async () => {
 });
 
 test("agy switched to full approves its permission requests itself", async () => {
-  const pan = panOn(agyDriver());
+  const pan = panOn(testDriver());
   const { id } = await afterFirstTurn(pan, "agy", "hello");
   await pan.configure({ id, permissions: "full" });
   expect((await pan.detail(id)).session.permissions).toBe("full");
@@ -122,7 +127,7 @@ test("agy advertises form elicitation and asks the user even with full permissio
 });
 
 test("agy sends a custom answer from Pan to the paired other field", async () => {
-  const pan = panOn(agyDriver());
+  const pan = panOn(testDriver());
   try {
     const { id } = await afterFirstTurn(pan, "agy", "hello");
     const asked = new Promise<PendingPrompt>((resolve) => {
@@ -188,7 +193,11 @@ test("agy acp that fails initialize is not left running", async () => {
 
 test("AgyHost holds idle shutdown while held and reaps agy acp once idle", async () => {
   const pidFile = path.join(cli.root, "idle.pid");
-  const host = new AgyHost({ FAKE_PID_FILE: pidFile }, 80);
+  const host = new AgyHost(
+    { FAKE_PID_FILE: pidFile },
+    80,
+    path.join(cli.root, "conversation_summaries.db"),
+  );
   const release = host.hold();
   await host.agent();
   const pid = Number(readFileSync(pidFile, "utf8"));
@@ -220,8 +229,68 @@ test("stopProc escalates to SIGKILL when a subprocess ignores SIGTERM", async ()
   expect(isAlive(proc.pid)).toBe(false);
 });
 
+test("AgyHost runs single-process agy acp, shares it across concurrent sessions, and recycles it once idle", async () => {
+  const pidFile = path.join(cli.root, "recycle.pid");
+  const profile: Profile = { id: "agy-fake", provider: "agy", env: { FAKE_PID_FILE: pidFile } };
+  const driver = agyDriver({ summaries: path.join(cli.root, "conversation_summaries.db") });
+  try {
+    const first = await driver.open(openOptions(profile), new Recorder().sink);
+    const firstPid = Number(readFileSync(pidFile, "utf8"));
+    const concurrent = await driver.open(openOptions(profile), new Recorder().sink);
+    expect(Number(readFileSync(pidFile, "utf8"))).toBe(firstPid);
+    await first.close();
+    await concurrent.close();
+
+    const next = await driver.open(openOptions(profile), new Recorder().sink);
+    const nextPid = Number(readFileSync(pidFile, "utf8"));
+    expect(nextPid).not.toBe(firstPid);
+    expect(isAlive(firstPid)).toBe(false);
+    await next.close();
+  } finally {
+    await driver.dispose();
+  }
+});
+
+test("AgyHost does not pass --process-per-session for normal sessions", async () => {
+  const host = new AgyHost({}, 60_000, path.join(cli.root, "conversation_summaries.db"));
+  try {
+    await host.agent();
+    expect(host.supportsHttpMcp()).toBe(false);
+  } finally {
+    await host.dispose();
+  }
+});
+
+test("pruneStaleAgyMcpDirs removes stale pan_<hex> cache dirs while keeping pan and user servers", () => {
+  const root = path.join(cli.root, "agy-mcp-prune");
+  const mcpDir = path.join(root, "mcp");
+  for (const name of ["pan", "colab-mcp", "pan_deadbeef", "pan_01234567", "pan_nothexzz"]) {
+    mkdirSync(path.join(mcpDir, name), { recursive: true });
+  }
+  const now = Date.now();
+  const old = new Date(now - 25 * 60 * 60 * 1000);
+  const recent = new Date(now - 5 * 60 * 1000);
+  utimesSync(path.join(mcpDir, "pan_deadbeef"), old, old);
+  utimesSync(path.join(mcpDir, "pan_01234567"), recent, recent);
+
+  // While an Agy conversation is running, keep recent pan_<hex> dirs and only prune >24h ones.
+  pruneStaleAgyMcpDirs(mcpDir, { active: true, now });
+  expect(existsSync(path.join(mcpDir, "pan_deadbeef"))).toBe(false);
+  expect(existsSync(path.join(mcpDir, "pan_01234567"))).toBe(true);
+  expect(existsSync(path.join(mcpDir, "pan"))).toBe(true);
+  expect(existsSync(path.join(mcpDir, "colab-mcp"))).toBe(true);
+  expect(existsSync(path.join(mcpDir, "pan_nothexzz"))).toBe(true);
+
+  // Once idle, prune recent (>60s) pan_<hex> dirs too, still keeping pan and user servers.
+  pruneStaleAgyMcpDirs(mcpDir, { active: false, now });
+  expect(existsSync(path.join(mcpDir, "pan_01234567"))).toBe(false);
+  expect(existsSync(path.join(mcpDir, "pan"))).toBe(true);
+  expect(existsSync(path.join(mcpDir, "colab-mcp"))).toBe(true);
+  expect(existsSync(path.join(mcpDir, "pan_nothexzz"))).toBe(true);
+});
+
 test("agy prompt preparation failure does not consume compact instructions", async () => {
-  const pan = panOn(agyDriver());
+  const pan = panOn(testDriver());
   try {
     const { id } = await afterFirstTurn(pan, "agy", "hello");
     const prompt = { ids: [id], text: "explain", agentOutput: "compact" as const };

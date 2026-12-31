@@ -132,7 +132,7 @@ async function listConversations(host: AcpHost, summaries?: string, mode?: Nativ
 }
 
 export function agyDriver(options: AgyDriverOptions = {}): Driver {
-  const makeHost = options.host ?? ((env) => new AgyHost(env));
+  const makeHost = options.host ?? ((env) => new AgyHost(env, undefined, options.summaries));
   const hosts = new Map<string, AcpHost>();
   const hostFor = (profile: Profile) => {
     const host = hosts.get(profile.id) ?? makeHost(profileEnv(profile));

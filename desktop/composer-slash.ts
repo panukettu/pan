@@ -34,7 +34,8 @@ type Name = keyof typeof COMMANDS;
 const NAMES = Object.keys(COMMANDS).filter((name): name is Name => Object.hasOwn(COMMANDS, name));
 const WORKFLOWS = new Set(["ask", "consult", "handoff", "img", "chestrator"]);
 
-const PROFILE = /^\/(?<name>new|ask|consult|handoff) +(?<list>(?:[\w.@/-]+,)*)(?<arg>[\w.-]*)$/u;
+const PROFILE =
+  /^\/(?<name>new|ask|consult|handoff|allow) +(?<list>(?:[\w.@/-]+,)*)(?<arg>[\w.-]*)$/u;
 
 function commandRows(draft: string, offer: Offer): Suggestion[] {
   const typing = TYPING.exec(draft)?.groups;
@@ -236,6 +237,23 @@ async function perm(route: Route, arg: string) {
   return { done: true, notice: `permissions ${arg}` };
 }
 
+async function allow(desk: Workspace, arg: string) {
+  const { session } = target(desk);
+  const profiles = arg
+    .split(/[,\s]+/u)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (profiles.length === 0) {
+    if (!session.orchestrator) {
+      throw new Error(`usage · /allow ${COMMANDS.allow.usage}`);
+    }
+    const shown = session.allowedProfiles?.join(", ") || "all";
+    return { done: true, notice: `allowed profiles · ${shown}` };
+  }
+  await desk.api.configure({ id: session.id, allowedProfiles: profiles });
+  return { done: true, notice: `allowed profiles · ${profiles.join(", ")}` };
+}
+
 async function cd({ desk, cwd }: Route, arg: string) {
   const next = await desk.api.resolveDir({ path: arg || "~", base: cwd });
   desk.setCwd(next);
@@ -283,20 +301,26 @@ async function manageQueue({ desk, request }: Route, rest: string): Promise<Outc
   return { done: await desk.submit({ ...request, text: rest }, "queue") };
 }
 
+async function tuneSetting(route: Route, head: "model" | "effort", rest: string): Promise<Outcome> {
+  if (rest) {
+    return setting(route.desk, head, rest);
+  }
+  route.pickModel();
+  return { done: true };
+}
+
 async function own(route: Route, head: string, rest: string): Promise<Outcome | null> {
-  const { desk } = route;
   if (head === "steer" || head === "queue") {
     return followup(route, head, rest);
   }
   if (head === "model" || head === "effort") {
-    if (rest) {
-      return setting(desk, head, rest);
-    }
-    route.pickModel();
-    return { done: true };
+    return tuneSetting(route, head, rest);
   }
   if (head === "perm") {
     return perm(route, rest);
+  }
+  if (head === "allow") {
+    return allow(route.desk, rest);
   }
   return head === "cd" ? cd(route, rest) : null;
 }

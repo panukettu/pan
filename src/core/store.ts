@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import nodePath from "node:path";
 
 import { parseJson, wire } from "../shared/wire.ts";
@@ -157,6 +157,9 @@ create table if not exists leases (
 const BUSY_TIMEOUT_MS = 5000;
 const LEASE_REFRESH_MS = 10_000;
 const LEASE_STALE_MS = 3 * LEASE_REFRESH_MS;
+const EPHEMERAL_TTL_MS = 24 * 60 * 60 * 1000;
+const CHECKPOINT_EVERY = 30;
+const MCP_CONFIG_FILE = /^(?<pid>\d+)-.+\.json$/u;
 
 function alive(pid: number) {
   try {
@@ -165,6 +168,24 @@ function alive(pid: number) {
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "EPERM";
   }
+}
+
+function isStaleMcpConfig(name: string) {
+  const pid = Number(MCP_CONFIG_FILE.exec(name)?.groups?.["pid"]);
+  return Number.isInteger(pid) && pid > 0 && pid !== process.pid && !alive(pid);
+}
+
+/** Removes `<home>/mcp/<pid>-*.json` files left behind by dead pan processes. */
+export function sweepStaleMcpConfigs(home: string) {
+  const dir = nodePath.join(home, "mcp");
+  if (!existsSync(dir)) {
+    return 0;
+  }
+  const stale = readdirSync(dir).filter(isStaleMcpConfig);
+  for (const name of stale) {
+    rmSync(nodePath.join(dir, name), { force: true });
+  }
+  return stale.length;
 }
 
 /** Holders refresh their leases; one that stopped (or whose pid now belongs to another process) is stale. */
@@ -211,6 +232,7 @@ export class Store {
   private readonly db: Database;
   private readonly heartbeat: Timer;
   private readonly leaseTimes = new Map<string, number>();
+  private ticks = 0;
 
   constructor(home: string, onLeaseLost?: (id: string) => void) {
     mkdirSync(home, { recursive: true });
@@ -219,8 +241,16 @@ export class Store {
     this.db.exec("pragma journal_mode = wal;");
     this.db.exec(SCHEMA);
     this.migrate();
-    this.heartbeat = setInterval(() => this.refreshLeases(onLeaseLost), LEASE_REFRESH_MS);
+    this.heartbeat = setInterval(() => this.onHeartbeat(onLeaseLost), LEASE_REFRESH_MS);
     this.heartbeat.unref();
+  }
+
+  private onHeartbeat(onLeaseLost?: (id: string) => void) {
+    this.refreshLeases(onLeaseLost);
+    this.ticks += 1;
+    if (this.ticks % CHECKPOINT_EVERY === 0) {
+      this.checkpoint();
+    }
   }
 
   private migrate() {
@@ -420,6 +450,88 @@ export class Store {
     }
   }
 
+  pruneLeases() {
+    const rows = this.db
+      .query<LeaseRow & { id: string }, []>("select id, pid, at from leases")
+      .all();
+    const stale = rows.filter((row) => row.pid !== process.pid && !held(row));
+    if (stale.length === 0) {
+      return 0;
+    }
+    const drop = this.db.query("delete from leases where id = ?1 and pid = ?2 and at = ?3");
+    this.db.transaction(() => {
+      for (const row of stale) {
+        drop.run(row.id, row.pid, row.at);
+      }
+    })();
+    return stale.length;
+  }
+
+  private pruneExpiredEphemeral(cutoff: number) {
+    const rows = this.db
+      .query<{ id: string }, [number]>(
+        "select id from sessions where ephemeral = 1 and created_at < ?1 and id not in (select id from leases)",
+      )
+      .all(cutoff);
+    if (rows.length === 0) {
+      return;
+    }
+    const tables = ["sessions", "plans", "seen", "names", "archived", "worktrees"] as const;
+    this.db.transaction(() => {
+      for (const table of tables) {
+        const del = this.db.query(`delete from ${table} where id = ?1`);
+        for (const { id } of rows) {
+          del.run(id);
+        }
+      }
+    })();
+  }
+
+  private pruneDeadWorktrees() {
+    const rows = this.db
+      .query<
+        { id: string; repo: string; path: string; head_commit: string | null; tracked: number },
+        []
+      >(
+        `select w.id, w.repo, w.path, w.head_commit,
+           case when s.id is null then 0 else 1 end as tracked
+         from worktrees w left join sessions s on s.id = w.id`,
+      )
+      .all();
+    const dead = rows.filter(
+      (r) => !existsSync(r.path) && (!existsSync(r.repo) || (r.tracked === 0 && !r.head_commit)),
+    );
+    if (dead.length === 0) {
+      return;
+    }
+    const del = this.db.query("delete from worktrees where id = ?1");
+    this.db.transaction(() => {
+      for (const { id } of dead) {
+        del.run(id);
+      }
+    })();
+  }
+
+  pruneDeadRows(now = Date.now()) {
+    this.pruneLeases();
+    this.pruneExpiredEphemeral(now - EPHEMERAL_TTL_MS);
+    this.db.query("delete from plans where id not in (select id from sessions)").run();
+    this.pruneDeadWorktrees();
+  }
+
+  checkpoint() {
+    try {
+      this.db.exec("pragma wal_checkpoint(truncate);");
+    } catch {
+      // busy reader; next checkpoint or close retries
+    }
+  }
+
+  sweep(now = Date.now()) {
+    this.pruneDeadRows(now);
+    this.checkpoint();
+  }
+
   /** An empty message or unknown context/model keeps what was seen before. */
   putSeen(id: string, seen: Seen) {
     this.db
@@ -611,6 +723,7 @@ export class Store {
 
   close() {
     clearInterval(this.heartbeat);
+    this.checkpoint();
     this.db.close();
   }
 }

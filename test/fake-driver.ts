@@ -379,9 +379,9 @@ const TEMP_ROOT = path.join(import.meta.dir, "..", ".agent-temp");
 const homes: string[] = [];
 
 /** A fresh pan home under the repo's .agent-temp (never ~/.pan); test/setup.ts removes it after the run. */
-export function tempHome() {
+export function tempHome(prefix = "pan-test-") {
   mkdirSync(TEMP_ROOT, { recursive: true });
-  const home = mkdtempSync(path.join(TEMP_ROOT, "pan-test-"));
+  const home = mkdtempSync(path.join(TEMP_ROOT, prefix));
   homes.push(home);
   return home;
 }

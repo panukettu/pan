@@ -50,7 +50,7 @@ function requireMaxAgents(value: number) {
   return value;
 }
 
-function validateAllowed(allowed: string[] | undefined, profiles: Profile[]) {
+export function validateAllowed(allowed: string[] | undefined, profiles: Profile[]) {
   if (!allowed) {
     return null;
   }

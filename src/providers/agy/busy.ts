@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,6 +94,45 @@ export function listSummaries(path: string = AGY_SUMMARIES): NativeSession[] | n
   } finally {
     db?.close();
   }
+}
+
+const HASHED_PAN_MCP = /^pan_[0-9a-f]{8}$/u;
+const IDLE_MCP_AGE_MS = 60_000;
+const ACTIVE_MCP_AGE_MS = 24 * 60 * 60 * 1000;
+
+export interface PruneAgyMcpOptions {
+  active?: boolean;
+  now?: number;
+}
+
+export function agyMcpDir(summaries: string = AGY_SUMMARIES) {
+  return nodePath.join(nodePath.dirname(summaries), "mcp");
+}
+
+function isStaleHashedMcp(mcpDir: string, name: string, cutoff: number) {
+  if (!HASHED_PAN_MCP.test(name)) {
+    return false;
+  }
+  const info = statSync(nodePath.join(mcpDir, name), { throwIfNoEntry: false });
+  return Boolean(info?.isDirectory() && info.mtimeMs < cutoff);
+}
+
+/** Removes stale `pan_<8hex>` MCP schema cache folders left by older shared-process Agy sessions. */
+export function pruneStaleAgyMcpDirs(
+  mcpDir: string = agyMcpDir(),
+  options: PruneAgyMcpOptions = {},
+) {
+  if (!existsSync(mcpDir)) {
+    return 0;
+  }
+  const now = options.now ?? Date.now();
+  const active = options.active ?? runningConversations().size > 0;
+  const cutoff = now - (active ? ACTIVE_MCP_AGE_MS : IDLE_MCP_AGE_MS);
+  const stale = readdirSync(mcpDir).filter((name) => isStaleHashedMcp(mcpDir, name, cutoff));
+  for (const name of stale) {
+    rmSync(nodePath.join(mcpDir, name), { recursive: true, force: true });
+  }
+  return stale.length;
 }
 
 /** Conversations an agy process reports as running or not fully idle, from agy's own SQLite index. */

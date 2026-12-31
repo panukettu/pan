@@ -547,6 +547,19 @@
             "type": "string",
             "minLength": 1,
             "description": "claude only: its Claude Code config dir (login, settings, sessions), passed as CLAUDE_CONFIG_DIR; ~ expands."
+          },
+          "skipWorkerPlugins": {
+            "oneOf": [
+              { "type": "boolean" },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            ],
+            "description": "claude only: plugins disabled in worker and ephemeral sessions (true skips every enabled plugin; an array skips matching plugin names or name@marketplace ids)."
           }
         }
       }

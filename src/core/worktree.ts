@@ -349,27 +349,43 @@ export async function setUpCheckouts(checkouts: Checkout[], shutdown: AbortSigna
   }
 }
 
+async function primaryRepo(cwd: string) {
+  const toplevel = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  if (!toplevel.ok) {
+    return null;
+  }
+  const common = await commonDir(cwd);
+  return common && nodePath.basename(common) === ".git" ? nodePath.dirname(common) : toplevel.out;
+}
+
+function branchBase(base: string, pinned?: string) {
+  if (pinned) {
+    return "arena";
+  }
+  return base.startsWith("pan/") ? base.slice("pan/".length).replaceAll("/", "-") : base;
+}
+
 /**
  * A new branch `pan/<base>/<label>/<dd-mm>/<hh-mm>` off the current commit, checked out under
  * `<home>/worktrees/<repo>/`. Null outside a git repo or in one without commits: the session runs in place.
  */
 export async function createWorktree(spec: WorktreeSpec): Promise<Checkout | null> {
-  const repo = await git(spec.cwd, ["rev-parse", "--show-toplevel"]);
+  const repo = await primaryRepo(spec.cwd);
   const head = await git(spec.cwd, ["rev-parse", "--verify", "HEAD"]);
-  if (!repo.ok || !head.ok) {
+  if (!repo || !head.ok) {
     return null;
   }
-  const base = await baseName(repo.out);
+  const base = await baseName(spec.cwd);
   const branch = await freeBranch(
-    repo.out,
-    `pan/${spec.pinned ? "arena" : base}/${spec.label}/${stamp(spec.at)}`,
+    repo,
+    `pan/${branchBase(base, spec.pinned)}/${spec.label}/${stamp(spec.at)}`,
     spec.reserved,
   );
-  const path = worktreePath(spec.home, repo.out, branch);
+  const path = worktreePath(spec.home, repo, branch);
   const prefix = await gitOrThrow(spec.cwd, ["rev-parse", "--show-prefix"]);
   const cwd = nodePath.join(path, prefix);
   return checkout(
-    { repo: repo.out, path, cwd, branch, base, baseCommit: spec.pinned ?? head.out },
+    { repo, path, cwd, branch, base, baseCommit: spec.pinned ?? head.out },
     spec,
     "new",
   );

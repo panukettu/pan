@@ -335,11 +335,10 @@ test("a released parent checkout stays until the nested worktree it started has 
   const p = project();
   const parent = (await start(p)).sessions[0]!;
   const branch = git(parent.cwd, "branch", "--show-current");
-  const nested = { ...p, repo: realpathSync(parent.cwd) };
-  await setup(nested, `touch "$1/started"; ${waitFor('[ -e "$1/go" ]')}; exit 4`);
+  await setup(p, `touch "$1/started"; ${waitFor('[ -e "$1/go" ]')}; exit 4`);
   const link = path.join(p.home, "link");
   symlinkSync(parent.cwd, link);
-  const starting = start(nested, ["codex"], link);
+  const starting = start(p, ["codex"], link);
   const settled = Promise.allSettled([starting]);
   await appears(path.join(p.home, "started"));
   repoint(link);

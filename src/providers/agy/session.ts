@@ -165,22 +165,27 @@ export class AgySession implements Handle {
 
   async open(opts: OpenOptions) {
     this.opts = opts;
+    await this.host.recycleIfIdle?.();
     const release = this.host.hold();
     try {
-      const agent = await this.host.agent();
-      this.agentRef = agent;
-      const base = this.sessionRequest(opts);
-      const opened = opts.resume
-        ? { sessionId: opts.resume }
-        : await agent.request("session/new", base, openingOptions(opts));
-      this.listen(opened);
-      await this.resumeAndConfigure(agent, base, opts);
+      await this.startSession(opts);
     } catch (error) {
       await this.close();
       throw error;
     } finally {
       release();
     }
+  }
+
+  private async startSession(opts: OpenOptions) {
+    const agent = await this.host.agent();
+    this.agentRef = agent;
+    const base = this.sessionRequest(opts);
+    const opened = opts.resume
+      ? { sessionId: opts.resume }
+      : await agent.request("session/new", base, openingOptions(opts));
+    this.listen(opened);
+    await this.resumeAndConfigure(agent, base, opts);
   }
 
   private listen(opened: NewSessionResponse) {

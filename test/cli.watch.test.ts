@@ -348,6 +348,7 @@ describe("id prefixes", () => {
       "model",
       "effort",
       "perm",
+      "allow",
       "run",
       "rename",
       "release",

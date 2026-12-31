@@ -473,6 +473,35 @@ describe("worktree mode", () => {
     }
   });
 
+  test("a worktree started inside another worktree resolves the primary repo root and survives parent removal", async () => {
+    const localHome = tempHome();
+    const localRepo = path.join(localHome, "repo");
+    makeRepo(localRepo);
+    const parent = await createWorktree({
+      home: localHome,
+      permissions: "ask",
+      cwd: path.join(localRepo, "sub"),
+      label: "claude",
+      at: new Date(2026, 0, 1, 12, 0),
+    });
+    expect(parent).not.toBeNull();
+    const child = await createWorktree({
+      home: localHome,
+      permissions: "ask",
+      cwd: parent!.tree.cwd,
+      label: "codex",
+      at: new Date(2026, 0, 1, 12, 1),
+    });
+    expect(child).not.toBeNull();
+    expect(child!.tree.repo).toBe(parent!.tree.repo);
+    expect(child!.tree.path.startsWith(path.join(localHome, "worktrees", "repo") + path.sep)).toBe(
+      true,
+    );
+    expect(child!.tree.base).toBe(parent!.tree.branch);
+    expect(child!.tree.branch.startsWith("pan/pan/")).toBe(false);
+    expect(path.basename(child!.tree.cwd)).toBe("sub");
+  });
+
   test("releasing a worktree whose path is a prefix of a sibling worktree still removes it", async () => {
     const localHome = tempHome();
     const localRepo = path.join(localHome, "repo");

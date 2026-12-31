@@ -974,6 +974,18 @@ const perm = withSecond(
   "MODE",
 );
 
+const allow = withSecond(
+  simple(
+    {
+      group: "sessions",
+      args: "ID P1,P2|all",
+      about: "the orchestrator's allowed worker profiles, kept when it resumes",
+    },
+    async (c, a) => c.configure({ id: a[0] ?? "", allowedProfiles: list(a[1]) }),
+  ),
+  "PROFILES",
+);
+
 const run = withSecond(
   simple(
     {
@@ -1138,6 +1150,7 @@ export const COMMANDS: Record<string, Command> = {
   model: settingCommand("model", "NAME"),
   effort: settingCommand("effort", "LEVEL"),
   perm,
+  allow,
   run,
   rename: simple(
     {

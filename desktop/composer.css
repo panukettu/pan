@@ -119,6 +119,19 @@
   width: 100%;
   cursor: pointer;
 }
+.allow-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  color: var(--text);
+  font-size: clamp(12px, 0.8125rem, 16px);
+  cursor: pointer;
+}
+.allow-option:hover {
+  background: var(--hover);
+}
 
 /* tray: panels between the thread and the prompt */
 .tray {

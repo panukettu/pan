@@ -2,13 +2,14 @@ import { expect, jest, test } from "bun:test";
 import { copyFileSync, mkdirSync, renameSync, rmSync, symlinkSync, utimesSync } from "node:fs";
 import path from "node:path";
 
+import { checkConfig } from "../src/core/config.ts";
 import {
   findSessionFile,
   listClaude,
   readClaudeHistory,
   removeClaudeSession,
 } from "../src/providers/claude/catalog.ts";
-import { ClaudeSession } from "../src/providers/claude/session.ts";
+import { claudeArgs, ClaudeSession } from "../src/providers/claude/session.ts";
 import {
   firstPrompt,
   linesToItems,
@@ -360,4 +361,55 @@ test("an unanswered settings read leaves the Claude session running", async () =
     await session.close();
     cli.remove();
   }
+});
+
+test("skipWorkerPlugins disables named or all Claude plugins on worker and ephemeral sessions only", async () => {
+  const dir = tempHome();
+  await Bun.write(
+    path.join(dir, "settings.json"),
+    JSON.stringify({
+      enabledPlugins: {
+        "remember@claude-plugins-official": true,
+        "superpowers@anthropic-plugin-directory": true,
+        "typescript-lsp@claude-plugins-official": true,
+        "aws-core@synced": false,
+      },
+    }),
+  );
+  const named = {
+    id: "claude",
+    provider: "claude" as const,
+    config: dir,
+    skipWorkerPlugins: ["remember", "superpowers", "extra@vendor"],
+  };
+  const normal = claudeArgs(openOptions(named, { ephemeral: false }), "s1");
+  expect(normal).not.toContain("--settings");
+
+  const worker = claudeArgs(openOptions(named, { ephemeral: false, worker: true }), "s2");
+  const settingsAt = worker.indexOf("--settings");
+  expect(settingsAt).toBeGreaterThan(-1);
+  expect(JSON.parse(worker[settingsAt + 1] ?? "{}")).toEqual({
+    enabledPlugins: {
+      "remember@claude-plugins-official": false,
+      "superpowers@anthropic-plugin-directory": false,
+      "extra@vendor": false,
+    },
+  });
+
+  const all = { ...named, skipWorkerPlugins: true };
+  const eph = claudeArgs(openOptions(all, { ephemeral: true }), "s3");
+  const allAt = eph.indexOf("--settings");
+  expect(allAt).toBeGreaterThan(-1);
+  expect(JSON.parse(eph[allAt + 1] ?? "{}")).toEqual({
+    enabledPlugins: {
+      "remember@claude-plugins-official": false,
+      "superpowers@anthropic-plugin-directory": false,
+      "typescript-lsp@claude-plugins-official": false,
+    },
+  });
+
+  expect(() => checkConfig({ profiles: [named, all] })).not.toThrow();
+  expect(() =>
+    checkConfig({ profiles: [{ id: "claude", provider: "claude", skipWorkerPlugins: [""] }] }),
+  ).toThrow("skipWorkerPlugins");
 });

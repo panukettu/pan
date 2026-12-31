@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import nodePath from "node:path";
 
 import type {
@@ -13,7 +13,7 @@ import type {
   SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { isIsolated, panHome, profileEnv } from "../../core/config.ts";
+import { claudeDir, isIsolated, panHome, profileEnv } from "../../core/config.ts";
 import { encodeImage } from "../../core/images.ts";
 import { notice, summarizeInput, textItem } from "../../core/items.ts";
 import { type LineProc, raceTimeout, spawnLines, stopProc } from "../../core/proc.ts";
@@ -180,8 +180,49 @@ function permissionArgs(opts: OpenOptions) {
     : [...PERMISSION_FLAGS[opts.permissions], "--allow-dangerously-skip-permissions"];
 }
 
+function enabledPluginIds(dir: string) {
+  const file = nodePath.join(dir, "settings.json");
+  if (!existsSync(file)) {
+    return [];
+  }
+  const parsed = parseJson(readFileSync(file, "utf8"));
+  const enabled = isJson(parsed) ? parsed["enabledPlugins"] : null;
+  if (!isJson(enabled)) {
+    return [];
+  }
+  return Object.entries(enabled)
+    .filter(([, active]) => active === true)
+    .map(([id]) => id);
+}
+
+function matchingPluginIds(enabled: string[], name: string) {
+  if (name.includes("@")) {
+    return [name];
+  }
+  return enabled.filter((id) => id === name || id.startsWith(`${name}@`));
+}
+
+function disabledWorkerPlugins(opts: OpenOptions) {
+  const skip = opts.profile.skipWorkerPlugins;
+  if (opts.appMcp || (!opts.worker && !opts.ephemeral) || !skip) {
+    return {};
+  }
+  const enabled = enabledPluginIds(claudeDir(opts.profile));
+  const ids = skip === true ? enabled : skip.flatMap((name) => matchingPluginIds(enabled, name));
+  return Object.fromEntries(ids.map((id) => [id, false] as const));
+}
+
+function workerPluginArgs(opts: OpenOptions) {
+  const disabled = disabledWorkerPlugins(opts);
+  return Object.keys(disabled).length > 0
+    ? ["--settings", JSON.stringify({ enabledPlugins: disabled })]
+    : [];
+}
+
 function profileArgs(opts: OpenOptions) {
-  return opts.appMcp ? [] : [...claudeSkillArgs(), ...(opts.profile.args ?? [])];
+  return opts.appMcp
+    ? []
+    : [...claudeSkillArgs(), ...workerPluginArgs(opts), ...(opts.profile.args ?? [])];
 }
 
 export function claudeArgs(opts: OpenOptions, nativeId: string, mcpConfigPath?: string | null) {

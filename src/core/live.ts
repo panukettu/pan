@@ -685,6 +685,11 @@ export class LiveSession {
     this.publishInfo();
   }
 
+  setAllowedProfiles(allowedProfiles: string[] | null) {
+    this.info = { ...this.info, allowedProfiles };
+    this.publishInfo();
+  }
+
   private publishInfo() {
     this.publish({ type: "session", session: this.info });
   }

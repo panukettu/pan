@@ -85,6 +85,7 @@ import type {
   SessionDetail,
   SessionInfo,
   SessionQuery,
+  SessionSettings,
   ShellRequest,
   StartRequest,
   StartResult,
@@ -143,6 +144,7 @@ import {
   orchestratorRoot,
   resolveOrchestrate,
   transferredPolicy,
+  validateAllowed,
   waitForSessions,
 } from "./orchestrate.ts";
 import { mapConcurrent, raceTimeout } from "./proc.ts";
@@ -168,7 +170,7 @@ import { PROVIDER_CLIS, providerVersion, updateOnHost } from "./provider-updates
 import { ReplyStyle } from "./reply-style.ts";
 import { searchTranscripts } from "./search.ts";
 import { Shell } from "./shell.ts";
-import { type Seen, type SessionMeta, Store } from "./store.ts";
+import { type Seen, type SessionMeta, Store, sweepStaleMcpConfigs } from "./store.ts";
 import { UsageBoard } from "./usage.ts";
 import { createWebService, WEB_RELAY_SERVERS, type WebService } from "./web.ts";
 import {
@@ -624,8 +626,33 @@ function matches(info: SessionInfo, query: SessionQuery) {
 
 type MetaFields = Pick<
   SessionMeta,
-  "profile" | "groupId" | "parentId" | "ephemeral" | "permissions" | "orchestrator"
+  "profile" | "groupId" | "parentId" | "ephemeral" | "permissions" | "orchestrator" | "policy"
 >;
+
+function allowedProfilesField(
+  orchestrator: boolean | undefined,
+  policy?: OrchestratorPolicy | null,
+) {
+  return orchestrator ? { allowedProfiles: policy?.allowedProfiles ?? null } : {};
+}
+
+function hasSessionSettings(settings: SessionSettings) {
+  return Boolean(settings.model || settings.effort || settings.permissions);
+}
+
+function openStore(home: string, onLeaseLost: (id: string) => void) {
+  const store = new Store(home, onLeaseLost);
+  store.sweep();
+  sweepStaleMcpConfigs(home);
+  return store;
+}
+
+function appOpenFields(app: AppBinding | undefined) {
+  return {
+    ...(app ? { appMcp: app.endpoint } : {}),
+    ...(app?.owner ? { appSignal: app.owner.signal } : {}),
+  };
+}
 
 interface ListedSession extends NativeSession {
   profile?: string;
@@ -716,6 +743,7 @@ function nativeInfo(
     ephemeral: meta.ephemeral,
     transcriptOnly: session.parent !== undefined,
     orchestrator: meta.orchestrator,
+    ...allowedProfilesField(meta.orchestrator, meta.policy),
     archived: memory.archived.has(id),
     status: "",
   };
@@ -765,6 +793,7 @@ function placeholder(spec: OpenSpec): SessionInfo {
     ephemeral: spec.ephemeral,
     transcriptOnly: false,
     orchestrator: Boolean(spec.orchestrator),
+    ...allowedProfilesField(spec.orchestrator, spec.policy),
     archived: known.archived,
     status: "",
   };
@@ -917,7 +946,7 @@ export class Pan implements PanClient, PeerParents {
 
   constructor(options: PanOptions) {
     this.config = options.config;
-    this.store = new Store(options.config.home, (id) => this.onLeaseLost(id));
+    this.store = openStore(options.config.home, (id) => this.onLeaseLost(id));
     this.drivers = driversOf(options);
     this.board = new UsageBoard(options.config.profiles, this.drivers);
     this.modelCatalog = new ModelCatalog(options.config.home);
@@ -1358,11 +1387,34 @@ export class Pan implements PanClient, PeerParents {
     );
   }
 
+  private async updateAllowedProfiles(resolved: string, allowedProfiles: string[]) {
+    const live = this.live.get(resolved);
+    const meta = this.store.meta(resolved);
+    if (!live?.info.orchestrator && !meta?.orchestrator) {
+      throw new Error(`session ${resolved} is not an orchestrator`);
+    }
+    const validated = validateAllowed(allowedProfiles, this.config.profiles);
+    const next = { ...this.policyOf(resolved), allowedProfiles: validated };
+    this.policies.set(resolved, next);
+    this.store.setPolicy(resolved, next);
+    if (live) {
+      live.setAllowedProfiles(validated);
+    } else {
+      this.emit({ type: "session", session: await this.findInfo(resolved) });
+    }
+  }
+
   /** A changed permission mode is stored too, so a later resume keeps it. */
-  async configure({ id, ...settings }: ConfigureRequest) {
+  async configure({ id, allowedProfiles, ...settings }: ConfigureRequest) {
     const resolved = this.resolveId(id);
     if (settings.permissions && this.store.meta(resolved)?.readOnly) {
       throw new Error(`cannot change permissions of read-only session ${resolved}`);
+    }
+    if (allowedProfiles !== undefined) {
+      await this.updateAllowedProfiles(resolved, allowedProfiles);
+    }
+    if (!hasSessionSettings(settings)) {
+      return;
     }
     const live = await this.ensureLive(resolved);
     await live.handle?.configure(settings);
@@ -1932,6 +1984,7 @@ export class Pan implements PanClient, PeerParents {
     }
     this.policies.set(live.info.id, policy);
     this.store.setPolicy(live.info.id, policy);
+    live.setAllowedProfiles(policy.allowedProfiles);
   }
 
   private async openMigratedWorkers(
@@ -3048,8 +3101,8 @@ export class Pan implements PanClient, PeerParents {
       readOnly,
       model,
       ephemeral: spec.ephemeral && !spec.kept,
-      ...(spec.app ? { appMcp: spec.app.endpoint } : {}),
-      ...(spec.app?.owner ? { appSignal: spec.app.owner.signal } : {}),
+      worker: Boolean(spec.parentId),
+      ...appOpenFields(spec.app),
       bridge: mcp ? { url: mcp.url, headers: mcp.headers } : null,
       ...(systemPrompt ? { systemPrompt } : {}),
     };
@@ -3538,6 +3591,7 @@ export class Pan implements PanClient, PeerParents {
     live.rename(label);
     this.policies.set(live.info.id, policy);
     this.store.setPolicy(live.info.id, policy);
+    live.setAllowedProfiles(policy.allowedProfiles);
   }
 
   private async launchOrchestrator(

@@ -1853,3 +1853,72 @@ test("orchestrator handoff skips workers that exit during async migration prep",
     await pan.dispose();
   }
 });
+
+test("configure updates an orchestrator's allowedProfiles mid-session, persists across resume, and rejects non-orchestrators", async () => {
+  const { pan, handle, world, config, drivers } = rig({
+    panchestrator: {
+      profile: "claude",
+      maxAgents: 3,
+      allowedProfiles: ["claude"],
+      worktree: "none",
+    },
+  });
+  const events: PanEvent[] = [];
+  pan.subscribe((e) => events.push(e));
+  try {
+    const orch = await pan.orchestrate({ cwd: "/work", text: "FAST root" });
+    expect(orch.allowedProfiles).toEqual(["claude"]);
+    const token = tokenOf(world);
+
+    const blocked = await callTool(handle, token, "start_sessions", {
+      agents: [{ profile: "codex" }],
+      text: "FAST try",
+    });
+    expect(blocked.isError).toBe(true);
+    expect(blocked.text).toContain("not in allowedProfiles");
+
+    await pan.configure({ id: orch.id, allowedProfiles: ["claude", "codex"] });
+    expect((await pan.detail(orch.id)).session.allowedProfiles).toEqual(["claude", "codex"]);
+    expect(
+      events.some(
+        (e) =>
+          e.type === "session" &&
+          e.session.id === orch.id &&
+          JSON.stringify(e.session.allowedProfiles) === JSON.stringify(["claude", "codex"]),
+      ),
+    ).toBe(true);
+
+    const allowed = await callTool(handle, token, "start_sessions", {
+      agents: [{ profile: "codex" }],
+      text: "FAST now works",
+    });
+    expect(allowed.isError).toBe(false);
+
+    // Rejects unknown profiles and non-orchestrators.
+    await expect(pan.configure({ id: orch.id, allowedProfiles: ["nope"] })).rejects.toThrow(
+      "unknown allowedProfiles",
+    );
+    const plain = await startOne(pan, "FAST plain");
+    await expect(pan.configure({ id: plain, allowedProfiles: ["codex"] })).rejects.toThrow(
+      "not an orchestrator",
+    );
+
+    // Works on a detached orchestrator too and expands "all".
+    await pan.release(orch.id);
+    await pan.configure({ id: orch.id, allowedProfiles: ["all"] });
+    expect((await pan.detail(orch.id)).session.allowedProfiles).toEqual(["claude", "codex", "agy"]);
+
+    const pan2 = new Pan({ config, drivers });
+    try {
+      expect((await pan2.detail(orch.id)).session.allowedProfiles).toEqual([
+        "claude",
+        "codex",
+        "agy",
+      ]);
+    } finally {
+      await pan2.dispose();
+    }
+  } finally {
+    await pan.dispose();
+  }
+});

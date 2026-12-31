@@ -55,6 +55,10 @@ export const SLASH_COMMANDS = {
     usage: "ask|auto|full",
     about: "the selected session's permission mode, and new sessions'",
   },
+  allow: {
+    usage: "[P1,P2|all]",
+    about: "show or set the selected orchestrator's allowed worker profiles",
+  },
   rename: { usage: "[NAME]", about: "the selected session's name in the list; alone clears it" },
   curate: {
     usage: "FILTER|all",

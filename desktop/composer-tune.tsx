@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import type {
+  ConfigureRequest,
   PermissionMode,
   Profile,
   SessionDetail,
@@ -409,7 +410,7 @@ function Pick({ label, value, options, onChange, selectRef }: PickProps) {
   );
 }
 
-async function configure(desk: Workspace, id: string, change: Record<string, string>) {
+async function configure(desk: Workspace, id: string, change: Omit<ConfigureRequest, "id">) {
   try {
     await desk.api.configure({ id, ...change });
   } catch (error) {
@@ -457,6 +458,107 @@ function EffortPick({ desk, detail }: Omit<SessionTuneProps, "modelRef">) {
   );
 }
 
+function useAllowedPopover(
+  open: boolean,
+  trigger: RefObject<HTMLButtonElement | null>,
+  onClose: () => void,
+) {
+  const box = useRef<HTMLFieldSetElement>(null);
+  useLayoutEffect(() => {
+    const panel = box.current;
+    const button = trigger.current;
+    if (!open || !panel || !button) {
+      return undefined;
+    }
+    panel.showPopover();
+    positionTune(panel, button);
+    return () => panel.hidePopover();
+  }, [open, trigger]);
+  useEffect(() => {
+    const panel = box.current;
+    const button = trigger.current;
+    return open && panel && button ? dismissAway(panel, button, onClose) : undefined;
+  }, [open, trigger, onClose]);
+  return box;
+}
+
+function toggleAllowed(current: string[], all: Profile[], id: string) {
+  const next = current.includes(id)
+    ? current.filter((item) => item !== id)
+    : all.map((p) => p.id).filter((pid) => pid === id || current.includes(pid));
+  return next.length > 0 ? next : null;
+}
+
+interface AllowedPanelProps {
+  desk: Workspace;
+  session: SessionInfo;
+  profiles: Profile[];
+  active: string[];
+  box: RefObject<HTMLFieldSetElement | null>;
+}
+
+function AllowedPanel({ desk, session, profiles, active, box }: AllowedPanelProps) {
+  return (
+    <fieldset
+      className="tune allow-panel"
+      popover="manual"
+      ref={box}
+      aria-label="allowed worker profiles"
+    >
+      {profiles.map((profile) => {
+        const checked = active.includes(profile.id);
+        return (
+          <label key={profile.id} className="allow-option">
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={checked && active.length === 1}
+              onChange={() => {
+                const next = toggleAllowed(active, profiles, profile.id);
+                if (next) {
+                  void configure(desk, session.id, { allowedProfiles: next });
+                }
+              }}
+            />
+            <Mark provider={profile.provider} />
+            <span>{profile.id}</span>
+          </label>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+function AllowedPick({ desk, session }: { desk: Workspace; session: SessionInfo }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const box = useAllowedPopover(open, trigger, () => setOpen(false));
+  const { profiles } = desk.snapshot();
+  if (!session.orchestrator || profiles.length === 0) {
+    return null;
+  }
+  const active = session.allowedProfiles ?? profiles.map((p) => p.id);
+  const label = active.length === profiles.length ? "all" : active.join(", ");
+  return (
+    <>
+      <button
+        type="button"
+        className="pick"
+        ref={trigger}
+        aria-label="allowed worker profiles"
+        aria-expanded={open}
+        title={`allowed worker profiles · ${label}`}
+        onClick={() => setOpen((was) => !was)}
+      >
+        <span className="trim">workers · {label}</span>
+      </button>
+      {open && (
+        <AllowedPanel desk={desk} session={session} profiles={profiles} active={active} box={box} />
+      )}
+    </>
+  );
+}
+
 /** The target's profile and live model and effort pickers. */
 export function SessionTune(props: SessionTuneProps) {
   const { session } = props.detail;
@@ -471,6 +573,7 @@ export function SessionTune(props: SessionTuneProps) {
         <>
           <ModelPick {...props} />
           <EffortPick desk={props.desk} detail={props.detail} />
+          <AllowedPick desk={props.desk} session={session} />
         </>
       )}
     </div>

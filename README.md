@@ -50,7 +50,7 @@ pan usage                                             # check usages
 | `pan send ID\|g:GROUP "TEXT"`                    | follow-up to one session or a group                                         |
 | `pan show ID -f`                                 | output + live follow                                                        |
 | `pan pending` / `pan answer ID p1 allow`         | list / answer permits, prompts, options                                     |
-| `pan model\|effort\|perm ID VALUE`               | model, effort or permission mode from next turn                             |
+| `pan model\|effort\|perm\|allow ID VALUE`        | model, effort, permission mode, or orchestrator allowed profiles            |
 | `pan rename` / `archive` / `curate`              | name, hide (`unarchive` restores), auto-name via handyman                   |
 | `pan run ID compact`                             | session's own command / skill as a turn                                     |
 | `pan handoff [--workers MODE] ID PROFILE "TEXT"` | continue task on another agent (`MODE`: `same-profile`, `all`, `none`)      |
@@ -82,40 +82,40 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 
 `⌥` means Option (Alt), `⇧` means Shift, and `⌃` means Control. In `keybindings.json`, write `opt+`, `shift+`, and `ctrl+`. For example, `⌥⇧e` is `opt+shift+e`.
 
-| key / command                              | does                                                |
-| ------------------------------------------ | --------------------------------------------------- |
-| `→` / `enter`, `←` / `esc`                 | write to row, back to list                          |
-| `?`                                        | show keys                                           |
-| `F2`                                       | rename session or category in place                 |
-| `/keybindings`                             | edit local shortcuts and reload on editor exit      |
-| `/new P1,P2 TEXT`                          | start group (`profile/model@effort` per agent)      |
-| `⌥p` / `/chestrator PROMPT`                | panchestrator mode / launch                         |
-| `/handoff [--workers MODE] PROFILE [TEXT]` | continue selected session on another profile        |
-| `/consult P1,P2 [Q]`                       | peers review, answers sent back                     |
-| `/ask [P1,P2] Q`                           | inline answers above composer                       |
-| `/model`, `/effort`, `/perm`               | per-session model, effort, `ask`/`auto`/`full`      |
-| `⌥q` / `/queue [TEXT]`                     | manage queued messages, or queue one                |
-| `⇧tab`                                     | cycle permission mode                               |
-| `⌃f` / `/filter`                           | filter: profile, age (`2d`), `"text"`, count        |
-| `/agent-output [MODE]`                     | set or cycle the agent output mode                  |
-| `/cd`, `/editor`, `/settings [mcp]`        | launch folder, open editor, settings panel          |
-| `⌃x` / `/files`                            | files, Git changes, branch commits; `tab` switches  |
-| `S` / `⌥s` / `/search`                     | search all sessions' messages, `enter` opens match  |
-| `!COMMAND`                                 | shell command on host, streamed panel               |
-| `w` / `⌃g`                                 | next waiting prompt (`/1`, `/2`… or `/answer TEXT`) |
-| `space` / `⌥space`, `G`, `g`               | mark session, group view, mark group                |
-| `⌥d`, `A`                                  | archive, archived view                              |
-| `c`, `/category`, `/curate`                | categorized view, file, auto-name                   |
-| `⌥t` / `⌃o`, `⌃t`                          | timeline, find in transcript                        |
-| `fn+←` / `fn+→`                            | jump to the start / latest output from the list     |
-| `fn+↑` / `fn+↓`                            | scroll up / down from the list                      |
-| `⌥c` in the timeline                       | copy the full selected step                         |
-| `y` / `/copy`                              | copy latest reply as Markdown (OSC 52)              |
-| `⌃v`                                       | attach clipboard image                              |
-| `⌥j/k`, `⌥h/l`                             | next / prev session, back / forward                 |
-| `⌥u`                                       | cycle usage views                                   |
-| `o` / `O`                                  | native CLI / Rex pane                               |
-| `q`                                        | quit                                                |
+| key / command                              | does                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------- |
+| `→` / `enter`, `←` / `esc`                 | write to row, back to list                                          |
+| `?`                                        | show keys                                                           |
+| `F2`                                       | rename session or category in place                                 |
+| `/keybindings`                             | edit local shortcuts and reload on editor exit                      |
+| `/new P1,P2 TEXT`                          | start group (`profile/model@effort` per agent)                      |
+| `⌥p` / `/chestrator PROMPT`                | panchestrator mode / launch                                         |
+| `/handoff [--workers MODE] PROFILE [TEXT]` | continue selected session on another profile                        |
+| `/consult P1,P2 [Q]`                       | peers review, answers sent back                                     |
+| `/ask [P1,P2] Q`                           | inline answers above composer                                       |
+| `/model`, `/effort`, `/perm`, `/allow`     | per-session model, effort, `ask`/`auto`/`full`, or allowed profiles |
+| `⌥q` / `/queue [TEXT]`                     | manage queued messages, or queue one                                |
+| `⇧tab`                                     | cycle permission mode                                               |
+| `⌃f` / `/filter`                           | filter: profile, age (`2d`), `"text"`, count                        |
+| `/agent-output [MODE]`                     | set or cycle the agent output mode                                  |
+| `/cd`, `/editor`, `/settings [mcp]`        | launch folder, open editor, settings panel                          |
+| `⌃x` / `/files`                            | files, Git changes, branch commits; `tab` switches                  |
+| `S` / `⌥s` / `/search`                     | search all sessions' messages, `enter` opens match                  |
+| `!COMMAND`                                 | shell command on host, streamed panel                               |
+| `w` / `⌃g`                                 | next waiting prompt (`/1`, `/2`… or `/answer TEXT`)                 |
+| `space` / `⌥space`, `G`, `g`               | mark session, group view, mark group                                |
+| `⌥d`, `A`                                  | archive, archived view                                              |
+| `c`, `/category`, `/curate`                | categorized view, file, auto-name                                   |
+| `⌥t` / `⌃o`, `⌃t`                          | timeline, find in transcript                                        |
+| `fn+←` / `fn+→`                            | jump to the start / latest output from the list                     |
+| `fn+↑` / `fn+↓`                            | scroll up / down from the list                                      |
+| `⌥c` in the timeline                       | copy the full selected step                                         |
+| `y` / `/copy`                              | copy latest reply as Markdown (OSC 52)                              |
+| `⌃v`                                       | attach clipboard image                                              |
+| `⌥j/k`, `⌥h/l`                             | next / prev session, back / forward                                 |
+| `⌥u`                                       | cycle usage views                                                   |
+| `o` / `O`                                  | native CLI / Rex pane                                               |
+| `q`                                        | quit                                                                |
 
 On a MacBook, press `esc` to leave the composer, then `fn+←` to see the first prompt or `fn+→` to follow the latest output. The `fn` key may have a globe on it.
 

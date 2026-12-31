@@ -656,10 +656,34 @@ function checkRemoteHosts(value: unknown) {
   }
 }
 
+function isSkipWorkerPlugins(value: unknown) {
+  return (
+    typeof value === "boolean" || (Array.isArray(value) && value.every((entry) => isFilled(entry)))
+  );
+}
+
+function checkProfiles(value: unknown) {
+  if (value === undefined) {
+    return;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error("profiles must be an array");
+  }
+  for (const profile of value) {
+    const skip = isJson(profile) ? profile["skipWorkerPlugins"] : undefined;
+    if (skip !== undefined && !isSkipWorkerPlugins(skip)) {
+      throw new Error(
+        "profiles[].skipWorkerPlugins must be a boolean or array of non-empty strings",
+      );
+    }
+  }
+}
+
 /** Each of those the config (or a change to it) has must name one of its choices, be a count, or a name. */
 export function checkConfig(config: object) {
   checkExperimental(Reflect.get(config, "experimental"));
   checkWeb(Reflect.get(config, "web"));
+  checkProfiles(Reflect.get(config, "profiles"));
   for (const { key, ok, must } of RULES) {
     const value = valueAt(config, key);
     if (value !== undefined && !ok(value)) {

@@ -19,6 +19,7 @@ import { isJson } from "../../shared/config.ts";
 import { headlessEnv } from "../../shared/env.ts";
 import { errorText } from "../../shared/errors.ts";
 import { VERSION } from "../../shared/version.ts";
+import { AGY_SUMMARIES, agyMcpDir, pruneStaleAgyMcpDirs, runningConversations } from "./busy.ts";
 import { elicitationParams } from "./elicitation.ts";
 
 /** What one ACP session listens to on the shared connection. */
@@ -49,13 +50,27 @@ const INITIALIZE: InitializeRequest = {
 export type AcpHost = Pick<
   AgyHost,
   "agent" | "hold" | "hasListener" | "isListener" | "listen" | "dispose"
-> & { supportsSystemPromptAppend?: () => boolean; supportsHttpMcp?: () => boolean };
+> & {
+  supportsSystemPromptAppend?: () => boolean;
+  supportsHttpMcp?: () => boolean;
+  recycleIfIdle?: () => Promise<void>;
+};
 
 function shareSkills() {
   try {
     shareSkillsWithAgy();
   } catch (error) {
     process.stderr.write(`pan: agy did not get pan's skills: ${errorText(error)}\n`);
+  }
+}
+
+function pruneAgyMcp(summaries: string) {
+  try {
+    pruneStaleAgyMcpDirs(agyMcpDir(summaries), {
+      active: runningConversations(summaries).size > 0,
+    });
+  } catch (error) {
+    process.stderr.write(`pan: failed pruning stale agy MCP cache: ${errorText(error)}\n`);
   }
 }
 
@@ -71,9 +86,12 @@ export class AgyHost {
   private readonly listeners = new Map<string, AcpListener>();
   private readonly env: Record<string, string>;
   private readonly idleMs: number;
+  private readonly summaries: string;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
   private busy = 0;
+  private used = false;
+  private closing: Promise<void> | null = null;
   private canAppend = false;
   private httpMcp = false;
   private appDir: string | null = null;
@@ -84,9 +102,10 @@ export class AgyHost {
     return host;
   }
 
-  constructor(env: Record<string, string>, idleMs = IDLE_MS) {
+  constructor(env: Record<string, string>, idleMs = IDLE_MS, summaries = AGY_SUMMARIES) {
     this.env = env;
     this.idleMs = idleMs;
+    this.summaries = summaries;
   }
 
   /** Hold the idle timer off while an RPC sequence runs without a registered listener. */
@@ -136,9 +155,19 @@ export class AgyHost {
     return this.listeners.get(sessionId) === listener;
   }
 
+  /** Recycle a dirty idle `agy acp` process so a new session starts with clean workspace and MCP state. */
+  async recycleIfIdle() {
+    if (this.used && this.listeners.size === 0 && this.busy === 0 && this.proc) {
+      await this.dispose();
+      return;
+    }
+    await this.closing;
+  }
+
   /** The returned unlisten only removes this listener, never one registered later for the id. */
   listen(sessionId: string, listener: AcpListener) {
     this.clearIdle();
+    this.used = true;
     this.listeners.set(sessionId, listener);
     return () => {
       if (this.listeners.get(sessionId) === listener) {
@@ -149,17 +178,42 @@ export class AgyHost {
   }
 
   async dispose() {
+    const proc = this.detachProc();
+    if (!proc) {
+      this.removeAppDir();
+      await this.closing;
+      return;
+    }
+    const finish = this.stopAndClean(proc);
+    this.closing = finish;
+    try {
+      await finish;
+    } finally {
+      if (this.closing === finish) {
+        this.closing = null;
+      }
+    }
+  }
+
+  private detachProc() {
     this.generation += 1;
+    this.used = false;
     this.clearIdle();
     const { proc } = this;
     this.connection = null;
     this.proc = null;
+    return proc;
+  }
+
+  private async stopAndClean(proc: Bun.Subprocess) {
     try {
-      if (proc) {
-        await stopProc(proc);
-      }
+      await stopProc(proc);
     } finally {
-      this.removeAppDir();
+      if (this.appDir) {
+        this.removeAppDir();
+      } else {
+        pruneAgyMcp(this.summaries);
+      }
     }
   }
 
@@ -204,6 +258,7 @@ export class AgyHost {
       );
     } else {
       shareSkills();
+      pruneAgyMcp(this.summaries);
     }
     return Bun.spawn(argv, {
       cwd: homedir(),
@@ -216,6 +271,7 @@ export class AgyHost {
 
   private async boot(gen: number) {
     const { client, ndJsonStream } = await import("@agentclientprotocol/sdk");
+    await this.closing;
     if (gen !== this.generation) {
       throw new Error("agy host disposed");
     }
@@ -269,6 +325,7 @@ export class AgyHost {
       return;
     }
     this.clearIdle();
+    this.used = false;
     this.connection = null;
     this.proc = null;
     for (const listener of this.listeners.values()) {

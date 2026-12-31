@@ -20,6 +20,8 @@ export interface Profile {
   args?: string[];
   /** claude only: its config dir (login, settings, sessions); `~/.claude` unless an isolated profile's own */
   config?: string;
+  /** claude only: plugins disabled on worker and ephemeral sessions (`true` skips all enabled plugins; string[] skips matching names or ids) */
+  skipWorkerPlugins?: boolean | string[];
 }
 
 export interface SessionInfo {
@@ -53,6 +55,8 @@ export interface SessionInfo {
   transcriptOnly: boolean;
   /** a panchestrator session that coordinates worker sessions over MCP */
   orchestrator: boolean;
+  /** orchestrators only: profiles the coordinator may spawn; null means all configured profiles */
+  allowedProfiles?: string[] | null;
   archived: boolean;
   /** live one-line activity while the session is working; empty when idle or detached */
   status: string;
@@ -470,6 +474,8 @@ export interface CommandRequest {
 
 export interface ConfigureRequest extends SessionSettings {
   id: string;
+  /** orchestrators only: worker profiles this coordinator may spawn */
+  allowedProfiles?: string[];
 }
 
 export interface RenameRequest {
@@ -1091,6 +1097,7 @@ export interface OpenOptions {
   systemPrompt?: string;
   ephemeral: boolean;
   readOnly: boolean;
+  worker?: boolean;
   model: string | null;
 }
 

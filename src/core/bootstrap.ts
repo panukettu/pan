@@ -139,7 +139,15 @@ export async function bootstrapRoot(cwd: string) {
   if (code !== 0) {
     throw new Error("Choose a folder inside the source Git checkout");
   }
-  return realpathSync(stdout.replace(/\n$/u, ""));
+  const common = await run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    cwd,
+  });
+  const commonPath = common.code === 0 ? common.stdout.replace(/\n$/u, "") : "";
+  const root =
+    commonPath && path.basename(commonPath) === ".git"
+      ? path.dirname(commonPath)
+      : stdout.replace(/\n$/u, "");
+  return realpathSync(root);
 }
 
 export async function bootstrapProject(home: string, cwd: string, json?: string) {

@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, jest, setSystemTime, spyOn, test } from "bun:test";
-import { mkdirSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, utimesSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 
@@ -2425,4 +2425,112 @@ test("Codex keeps the latest live plan on resume when native history only includ
   const { items } = await client.detail(id);
   expect(items[0]).toMatchObject({ text: "FAST start work", plan: steps });
   expect(items.filter((i) => i.kind === "user")).toHaveLength(2);
+});
+
+test("Pan startup sweeps dead leases, stale MCP config files, dead DB rows, and checkpoints WAL", async () => {
+  const dir = tempHome();
+  const liveRepo = path.join(dir, "live-repo");
+  mkdirSync(liveRepo, { recursive: true });
+  const mcpDir = path.join(dir, "mcp");
+  mkdirSync(mcpDir, { recursive: true });
+  const deadPid = 2 ** 22 + 7;
+  const staleFile = path.join(mcpDir, `${deadPid}-dead-session-uuid.json`);
+  const liveFile = path.join(mcpDir, `${process.pid}-live-session-uuid.json`);
+  const otherFile = path.join(mcpDir, "keep.txt");
+  await Bun.write(staleFile, "{}");
+  await Bun.write(liveFile, "{}");
+  await Bun.write(otherFile, "ok");
+
+  const seed = new Store(dir);
+  const oldAt = Date.now() - 48 * 60 * 60 * 1000;
+  seed.claim("claude:dead-lease", deadPid);
+  seed.claim("claude:live-lease", process.ppid);
+  seed.putMeta({
+    id: "claude:old-eph",
+    cwd: dir,
+    profile: "claude",
+    groupId: null,
+    parentId: null,
+    ephemeral: true,
+    createdAt: oldAt,
+    permissions: "ask",
+    orchestrator: false,
+  });
+  seed.putMeta({
+    id: "claude:fresh-eph",
+    cwd: dir,
+    profile: "claude",
+    groupId: null,
+    parentId: null,
+    ephemeral: true,
+    createdAt: Date.now(),
+    permissions: "ask",
+    orchestrator: false,
+  });
+  seed.putMeta({
+    id: "claude:normal",
+    cwd: dir,
+    profile: "claude",
+    groupId: null,
+    parentId: null,
+    ephemeral: false,
+    createdAt: oldAt,
+    permissions: "ask",
+    orchestrator: false,
+  });
+  seed.savePlan({ type: "plan", sessionId: "claude:old-eph", itemId: "p1", steps: [] });
+  seed.savePlan({ type: "plan", sessionId: "codex:orphan-plan", itemId: "p2", steps: [] });
+  seed.savePlan({ type: "plan", sessionId: "claude:normal", itemId: "p3", steps: [] });
+  seed.putWorktree("claude:dead-wt", {
+    repo: path.join(dir, "gone-repo"),
+    path: path.join(dir, "gone-wt"),
+    cwd: path.join(dir, "gone-wt"),
+    branch: "pan/main/claude/01-01/00-00",
+    base: "main",
+    baseCommit: "abc",
+  });
+  seed.putWorktree("claude:normal", {
+    repo: liveRepo,
+    path: path.join(dir, "removed-wt"),
+    cwd: path.join(dir, "removed-wt"),
+    branch: "pan/main/claude/01-01/00-01",
+    base: "main",
+    baseCommit: "def",
+  });
+  seed.close();
+
+  const booted = new Pan({ config: testConfig(dir), drivers: fakeDrivers().drivers });
+  await booted.dispose();
+
+  expect(existsSync(staleFile)).toBe(false);
+  expect(existsSync(liveFile)).toBe(true);
+  expect(existsSync(otherFile)).toBe(true);
+
+  const db = new Database(path.join(dir, "pan.db"), { readonly: true });
+  try {
+    const leases = db
+      .query<{ id: string }, []>("select id from leases")
+      .all()
+      .map((r) => r.id);
+    expect(leases).toEqual(["claude:live-lease"]);
+    const metas = db
+      .query<{ id: string }, []>("select id from sessions order by id")
+      .all()
+      .map((r) => r.id);
+    expect(metas).toEqual(["claude:fresh-eph", "claude:normal"]);
+    const plans = db
+      .query<{ id: string }, []>("select id from plans")
+      .all()
+      .map((r) => r.id);
+    expect(plans).toEqual(["claude:normal"]);
+    const wts = db
+      .query<{ id: string }, []>("select id from worktrees")
+      .all()
+      .map((r) => r.id);
+    expect(wts).toEqual(["claude:normal"]);
+  } finally {
+    db.close();
+  }
+  const wal = path.join(dir, "pan.db-wal");
+  expect(!existsSync(wal) || Bun.file(wal).size === 0).toBe(true);
 });

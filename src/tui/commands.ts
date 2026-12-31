@@ -377,6 +377,24 @@ const permCmd: Handler = async (client, state, arg) => {
   return setPermissions(client, state, arg);
 };
 
+const allowCmd: Handler = async (client, state, arg) => {
+  const id = selectedOrThrow(state);
+  const profiles = arg
+    .split(/[,\s]+/u)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (profiles.length === 0) {
+    const session = state.sessions.find((s) => s.id === id);
+    if (!session?.orchestrator) {
+      throw new Error(usage("allow"));
+    }
+    const shown = session.allowedProfiles?.join(", ") || "all";
+    return { notice: `allowed profiles · ${shown}` };
+  }
+  await client.configure({ id, allowedProfiles: profiles });
+  return { notice: `allowed profiles · ${profiles.join(", ")}` };
+};
+
 /** The selected session's mode, and the one new sessions start in. */
 export async function setPermissions(
   client: PanClient,
@@ -694,6 +712,7 @@ const HANDLERS: Record<CommandName, Handler> = {
   search: async (_, _state, arg) =>
     Promise.resolve(arg ? { notice: usage("search") } : { search: true }),
   perm: permCmd,
+  allow: allowCmd,
   rename: renameCmd,
   curate: curateCmd,
   category: categoryCmd,

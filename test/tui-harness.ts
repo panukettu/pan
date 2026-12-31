@@ -1,17 +1,12 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
-import path from "node:path";
-
 import { INSTRUCTIONS_DEFAULTS, SESSION_BACKGROUNDS } from "../src/core/config.ts";
 import { Pan } from "../src/core/pan.ts";
 import { EXPERIMENTAL_DEFAULTS } from "../src/shared/settings.ts";
 import type { Config, Item, Listener, NativeSession } from "../src/types.ts";
-import { fakeDrivers } from "./fake-driver.ts";
+import { fakeDrivers, tempHome as createTempHome } from "./fake-driver.ts";
 
-/** Scratch homes live in the repo's .agent-temp, never in ~/.pan. */
+/** Scratch homes live in the repo's .agent-temp, never in ~/.pan; test/setup.ts removes them after the run. */
 export function tempHome(prefix = "tui-") {
-  const root = path.join(import.meta.dir, "..", ".agent-temp");
-  mkdirSync(root, { recursive: true });
-  return mkdtempSync(path.join(root, prefix));
+  return createTempHome(prefix);
 }
 
 export function testConfig(home: string): Config {
