@@ -15,6 +15,8 @@ const fonts = [
   { area: "sidebar", face: "term", size: 15, leading: 1.2, weight: 500 },
   { area: "composer", face: "term", size: 17, leading: 1.4, weight: 450 },
   { area: "transcript", face: "term", size: 16, leading: 1.48, weight: 450 },
+  { area: "pr", face: "term", size: 14, leading: 1.45, weight: 450 },
+  { area: "pr-code", face: "term", size: 14, leading: 1.45, weight: 450 },
   { area: "others", face: "term", size: 16, leading: 1.45, weight: 450 },
 ] as const;
 type Font = (typeof fonts)[number];
@@ -37,20 +39,31 @@ const fields = [
 type Field = (typeof fields)[number];
 type Value = string | number;
 
+function areaLabel(area: Font["area"]) {
+  return area.replace("-", " ");
+}
+
+function choices(area: Font["area"], field: Field): readonly Value[] {
+  if (area === "pr-code" && field.key === "face") {
+    return field.values.filter((face) => face !== "sans");
+  }
+  return field.values;
+}
+
 function storageKey(area: Font["area"], key: Property) {
   return area === "transcript" && key === "size" ? "size" : `${area}-${key}`;
 }
 
 function valueOf(font: Font, field: Field): Value {
   const saved = localStorage.getItem(storageKey(font.area, field.key));
-  const values: readonly Value[] = field.values;
+  const values = choices(font.area, field);
   return values.find((choice) => String(choice) === saved) ?? font[field.key];
 }
 
 function setFont(area: Font["area"], key: Property, value: Value) {
   const { style } = document.documentElement;
   style.setProperty(`--${area}-${key}`, key === "size" ? `${value}px` : String(value));
-  if (key === "face") {
+  if (key === "face" && area !== "pr" && area !== "pr-code") {
     style.setProperty(`--${area}-code-face`, value === "sans" ? "term" : String(value));
   }
 }
@@ -86,7 +99,7 @@ function FontChoice({ font, field }: ChoiceProps) {
   const { key } = field;
   return (
     <select
-      aria-label={`${area} ${field.name}`}
+      aria-label={`${areaLabel(area)} ${field.name}`}
       defaultValue={valueOf(font, field)}
       onChange={(event) => {
         const { value } = event.target;
@@ -94,7 +107,7 @@ function FontChoice({ font, field }: ChoiceProps) {
         setFont(area, key, value);
       }}
     >
-      {field.values.map((value) => (
+      {choices(area, field).map((value) => (
         <option key={value} value={value}>
           {labelFor(key, value)}
         </option>
@@ -112,7 +125,7 @@ export function Typography() {
       ))}
       {fonts.map((font) => (
         <div key={font.area} className="type-row">
-          <span>{font.area}</span>
+          <span>{areaLabel(font.area)}</span>
           {fields.map((field) => (
             <FontChoice key={field.key} font={font} field={field} />
           ))}

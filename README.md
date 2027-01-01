@@ -137,7 +137,7 @@ Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITO
 
 ## Desktop
 
-`pan --desktop` installs and launches `~/Applications/pan.app` (checksum-verified, not notarized). Best with [Erisevka Term](https://github.com/panukettu/erisevka-monospace) installed. For a proportional font, install [Erisevka Sans](https://github.com/panukettu/erisevka-sans) and choose it per area in **Settings → Appearance**; code stays in Erisevka Term.
+`pan --desktop` installs and launches `~/Applications/pan.app` (checksum-verified, not notarized). Best with [Erisevka Term](https://github.com/panukettu/erisevka-monospace) installed. For a proportional font, install [Erisevka Sans](https://github.com/panukettu/erisevka-sans) and choose it per area in **Settings → Appearance**. Use **pr** for pull request text and **pr code** for the monospace font in diffs, code blocks and job logs.
 
 | shortcut                        | action                                              |
 | ------------------------------- | --------------------------------------------------- |

@@ -30,6 +30,16 @@ main {
   --diffs-line-height: 20px;
   font-size: clamp(12px, 0.875rem, 16px);
 }
+.pull-view .review-code :is(.review-file, .review-note, .pull-thread) {
+  font: var(--pr-weight) var(--pr-size) / var(--pr-leading) var(--font);
+}
+.pull-view .review-code diffs-container:empty {
+  display: none;
+}
+.review-line-height {
+  position: absolute;
+  height: var(--diffs-line-height);
+}
 @container desk (min-width:1000px) {
   .pull-view:has(.review-view[data-thread="true"]) + .session-column,
   .review-view[data-thread="true"] + .session-column {

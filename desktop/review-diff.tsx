@@ -44,7 +44,11 @@ const unsafeCSS = `
   --diffs-light:var(--ink)!important;
   --diffs-fg:var(--ink)!important;
  }
- pre{background:var(--base)!important;color:var(--ink)!important}
+ pre {
+   background:var(--base)!important;
+   color:var(--ink)!important;
+   font-weight:var(--diffs-font-weight, inherit);
+ }
  [data-gutter] {
    -webkit-user-select:none;
    user-select:none;
@@ -283,8 +287,13 @@ function enableGutters(node: HTMLElement, id: string) {
   }
 }
 
-function options(split: boolean, wrap: boolean): CodeViewReactOptions<string, undefined> {
+function options(
+  split: boolean,
+  wrap: boolean,
+  lineHeight?: number,
+): CodeViewReactOptions<string, undefined> {
   return {
+    itemMetrics: { lineHeight },
     themeType: "dark",
     diffStyle: split ? "split" : "unified",
     overflow: wrap ? "wrap" : "scroll",
@@ -335,19 +344,35 @@ function useRenderers({ changes, comments, collapsed, toggle }: DiffProps) {
 export function ReviewDiff(props: DiffProps) {
   const { viewer, split, wrap, select, scroll } = props;
   const items = useItems(props);
-  const settings = useMemo(() => options(split, wrap), [split, wrap]);
+  const [lineHeight, setLineHeight] = useState<number>();
+  const measure = useCallback((line: HTMLSpanElement | null) => {
+    if (!line) {
+      return undefined;
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry?.contentRect.height) {
+        setLineHeight(entry.contentRect.height);
+      }
+    });
+    observer.observe(line);
+    return () => observer.disconnect();
+  }, []);
+  const settings = useMemo(() => options(split, wrap, lineHeight), [split, wrap, lineHeight]);
   const { header, annotation } = useRenderers(props);
   return (
-    <CodeView<string>
-      ref={viewer}
-      containerRef={useGutterKeys(viewer)}
-      className="review-code"
-      options={settings}
-      items={items}
-      onSelectedLinesChange={select}
-      onScroll={scroll}
-      renderCustomHeader={header}
-      renderAnnotation={annotation}
-    />
+    <>
+      <span ref={measure} className="review-line-height" aria-hidden="true" />
+      <CodeView<string>
+        ref={viewer}
+        containerRef={useGutterKeys(viewer)}
+        className="review-code"
+        options={settings}
+        items={items}
+        onSelectedLinesChange={select}
+        onScroll={scroll}
+        renderCustomHeader={header}
+        renderAnnotation={annotation}
+      />
+    </>
   );
 }

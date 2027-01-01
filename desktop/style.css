@@ -267,6 +267,11 @@ aside {
   --face: var(--composer-face);
   --code-face: var(--composer-code-face);
 }
+.pull-bar,
+.pull-view {
+  --face: var(--pr-face);
+  --code-face: var(--pr-code-face);
+}
 .messages,
 .thread-steps,
 .task-list,
@@ -278,6 +283,8 @@ aside {
 :root,
 aside,
 .compose,
+.pull-bar,
+.pull-view,
 .messages,
 .thread-steps,
 .task-list,
@@ -1931,6 +1938,9 @@ dialog header {
 }
 .type-row {
   display: contents;
+}
+.type-row > span {
+  white-space: nowrap;
 }
 .type-row select {
   width: 100%;

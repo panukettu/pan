@@ -1,8 +1,98 @@
 import { expect, test, spyOn } from "bun:test";
 
+import type { Page } from "playwright-core";
+
+import type { FakeGitHub } from "../../test/fake-github.ts";
 import { togglePulls, withGitHub, detail, seed, files } from "./github-fixture.ts";
 import { withDesk } from "./harness.ts";
 import { button, open } from "./review-fixture.ts";
+
+function typography(node: Element) {
+  const { fontFamily, fontSize, lineHeight, fontWeight } = getComputedStyle(node);
+  return [fontFamily.split(",")[0], fontSize, lineHeight, fontWeight];
+}
+
+async function seedDiscussion(github: FakeGitHub) {
+  await seed(github);
+  await github.change(({ pulls }) => {
+    pulls[0]!.threads = [
+      {
+        id: "thread",
+        path: "entry.ts",
+        side: "RIGHT",
+        line: 1,
+        comments: [
+          { author: "bob", id: "comment", body: "Try `title`\n\n```ts\nconst title = 1\n```" },
+        ],
+      },
+    ];
+  });
+}
+
+async function pullFonts(page: Page) {
+  const diff = await page.locator(".review-view").evaluate((node) => {
+    const style = getComputedStyle(node);
+    return ["font-family", "font-size", "line-height", "font-weight"].map((key) =>
+      style.getPropertyValue(`--diffs-${key}`).trim(),
+    );
+  });
+  return {
+    ui: await page.locator(".pull-view").evaluate(typography),
+    code: await page.locator("pre[data-diff]").first().evaluate(typography),
+    diff,
+  };
+}
+
+async function chooseCodeFont(page: Page) {
+  const code = page.getByLabel("pr code font", { exact: true });
+  expect(await code.locator("option").allTextContents()).not.toContain("Sans");
+  await code.selectOption("term-condensed");
+  await page.getByLabel("pr code font size").selectOption("20");
+  await page.getByLabel("pr code line height").selectOption("1.6");
+  await page.getByLabel("pr code weight").selectOption("600");
+}
+
+test("PR text, PR code and other text have independent, persistent typography", async () => {
+  await withGitHub(async (page, github) => {
+    await seedDiscussion(github);
+    await files(page);
+    const initial = await pullFonts(page);
+    await page.keyboard.press("Meta+,");
+    await page.getByLabel("others font size").selectOption("11");
+    const others = await page.locator("html").evaluate(typography);
+    expect(await pullFonts(page)).toEqual(initial);
+
+    await chooseCodeFont(page);
+    const changed = await pullFonts(page);
+    expect(changed.ui).toEqual(["term", "14px", "20.3px", "450"]);
+    expect(changed.code).toEqual(["term-condensed", "20px", "32px", "600"]);
+    expect(changed.diff).toEqual([
+      expect.stringMatching(/^term-condensed,/),
+      "20px",
+      "calc(20px * 1.6)",
+      "600",
+    ]);
+
+    await page.getByLabel("pr font", { exact: true }).selectOption("sans");
+    await page.getByLabel("pr font size").selectOption("16");
+    await page.getByLabel("pr line height").selectOption("1.5");
+    await page.getByLabel("pr weight").selectOption("500");
+    const expected = { ...changed, ui: ["sans", "16px", "24px", "500"] };
+    expect(await pullFonts(page)).toEqual(expected);
+    expect(await page.locator("html").evaluate(typography)).toEqual(others);
+    await page.reload();
+    await page.getByText("connected", { exact: true }).waitFor();
+    await files(page);
+    expect(await pullFonts(page)).toEqual(expected);
+    expect(await page.locator(".review-file").evaluate(typography)).toEqual(expected.ui);
+    expect(await page.locator(".pull-thread p").evaluate(typography)).toEqual(expected.ui);
+    expect(await page.locator(".pull-thread pre").evaluate(typography)).toEqual(expected.code);
+    expect(await page.locator(".pull-thread p code").evaluate(typography)).toEqual([
+      expected.code[0],
+      ...expected.ui.slice(1),
+    ]);
+  });
+}, 15000);
 
 test("GitHub names cannot reorder check states, branches or headings", async () => {
   await withGitHub(async (page, github) => {
