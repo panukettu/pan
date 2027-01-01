@@ -36,7 +36,7 @@ const remote = process.env["PAN_DESKTOP_HOST"] ?? "";
 const keys = keyStore(home);
 const categories = await categoryStore(clientHome(home, remote));
 const desktop: DesktopConnection = new DesktopConnection(
-  async () => (remote ? connectRemote(remote) : connectLocal(endpoint)),
+  async () => (remote ? connectRemote(remote, {}, { client: "desktop" }) : connectLocal(endpoint)),
   (event) => rpc.send.event(event),
 );
 const { current } = desktop;
@@ -141,7 +141,7 @@ const notifications = new Notifications(
         window.unminimize();
       }
       window.activate();
-      rpc.send.openPending(target);
+      rpc.send.openNotification(target);
     },
   },
   remote,
@@ -151,6 +151,7 @@ const rpc = BrowserView.defineRPC<Bridge>({
   handlers: {
     messages: {
       waiting: notifications.sync,
+      pullAlerts: notifications.pulls,
       title: (title) => {
         window.setTitle(title);
       },
@@ -215,6 +216,22 @@ const rpc = BrowserView.defineRPC<Bridge>({
       previewFile: async (input) => current().previewFile(input),
       branchReview: async (input) => current().branchReview(input),
       branchDiff: async (input) => current().branchDiff(input),
+      review: async (input) => current().review(input),
+      reviewVersion: async (input) => current().reviewVersion(input),
+      reviewPatch: async (input) => current().reviewPatch(input),
+      githubAccounts: async () => current().githubAccounts(),
+      switchGitHub: async (input) => current().switchGitHub(input),
+      pullRequests: async (input) => current().pullRequests(input),
+      pullRequest: async (input) => current().pullRequest(input),
+      pullRequestDiscussion: async (input) => current().pullRequestDiscussion(input),
+      writePullRequest: async (input) => current().writePullRequest(input),
+      checkDetail: async (input) => current().checkDetail(input),
+      pullRequestChoices: async (input) => current().pullRequestChoices(input),
+      pushPlan: async (input) => current().pushPlan(input),
+      pushBranch: async (input) => current().pushBranch(input),
+      createPullRequest: async (input) => current().createPullRequest(input),
+      pullRequestNews: async (input) => current().pullRequestNews(input),
+      seePullRequest: async (input) => current().seePullRequest(input),
       gitStatus: async (input) => current().gitStatus(input),
       shell: desktop.shell,
       cancelShell: async (input) => current().cancelShell(input),

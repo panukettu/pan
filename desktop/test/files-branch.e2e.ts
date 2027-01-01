@@ -81,6 +81,7 @@ test("review a worker's commits against its starting point, apart from uncommitt
     await openFiles(page);
     await files.getByLabel("branch a.txt").click();
     await files.getByText("+two", { exact: true }).waitFor();
+    expect(await files.getByRole("button", { name: "open in review" }).count()).toBe(0);
     expect(await files.getByRole("button", { name: /^(files|changes)/ }).count()).toBe(0);
   });
 }, 15000);
@@ -141,6 +142,7 @@ test("a worktree removed under a file preview moves to Branch without the stale 
     git(repo, "update-ref", `refs/heads/${branch}`, git(repo, "commit-tree", empty, "-m", "lone"));
     await files.getByLabel("refresh files").click();
     await files.getByText(/shares no history/).waitFor();
+    expect(await files.getByRole("button", { name: "open in review" }).count()).toBe(0);
     expect(await files.getByRole("button", { name: /^(files|changes)/ }).count()).toBe(0);
     expect(await files.getByText(/ENOENT/).count()).toBe(0);
   });
@@ -160,5 +162,37 @@ test("a removed worktree whose first review fails shows that error, not the miss
     const files = await openFiles(page);
     await files.getByText(/shares no history/).waitFor();
     expect(await files.getByText(/ENOENT/).count()).toBe(0);
+  });
+}, 15000);
+
+test("open a branch review and choose one worktree commit", async () => {
+  await withDesk(async (page, pan) => {
+    const { base } = await worker(pan);
+    await page.getByRole("navigation").getByText("title codex").click();
+    const files = await openFiles(page);
+    await files.getByRole("button", { name: "branch · 2" }).click();
+    await files.getByRole("button", { name: "open in review" }).click();
+    await page.locator("[data-line]").filter({ hasText: "fresh" }).first().waitFor();
+    expect(await page.getByLabel("base", { exact: true }).inputValue()).toStartWith(base);
+    await page.getByLabel("review source").selectOption("commit");
+    await page.getByLabel("branch commit").selectOption({ index: 1 });
+    await page.locator("[data-line]").filter({ hasText: "two" }).first().waitFor();
+    expect(await page.locator("[data-line]").filter({ hasText: "fresh" }).count()).toBe(0);
+  });
+}, 15000);
+
+test("comments on an agent's branch review survive reopening it from the source picker", async () => {
+  await withDesk(async (page, pan) => {
+    const { id, cwd } = await worker(pan);
+    await page.getByRole("navigation").getByText("title codex").click();
+    await pan.showReview({ sessionId: id, source: { kind: "branch", cwd }, files: [], notes: [] });
+    await page.locator('[data-line-type=change-deletion][data-column-number="1"]').first().click();
+    await page.getByRole("button", { name: "add comment" }).click();
+    await page.getByLabel("review comment", { exact: true }).fill("check this change");
+    await page.getByRole("button", { name: "save comment" }).click();
+    await page.getByRole("button", { name: "close review" }).click();
+    await page.getByRole("button", { name: "review", exact: true }).click();
+    await page.getByLabel("review source").selectOption("branch");
+    await page.getByText("check this change", { exact: true }).first().waitFor();
   });
 }, 15000);

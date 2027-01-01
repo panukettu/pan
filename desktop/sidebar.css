@@ -404,7 +404,8 @@ aside .folder[data-tint]:not([data-tint="none"]) .glyph {
   outline-offset: 2px;
 }
 aside .row {
-  border-left: 2px solid color-mix(in srgb, var(--provider) 65%, transparent);
+  --stripe: color-mix(in srgb, var(--provider) 65%, transparent);
+  border-left: 2px solid var(--stripe);
   border-radius: 3px 7px 7px 3px;
   padding-left: 8px;
 }
@@ -504,4 +505,110 @@ aside .item .rename {
   background: var(--base);
   border: 1px solid var(--mint);
   border-radius: 4px;
+}
+.opened-pull .row {
+  --provider: var(--blue);
+  text-transform: none;
+}
+.opened-pull .row:not([aria-current="true"]) {
+  border: none;
+  padding-left: 10px;
+  box-shadow: inset 2px 0 var(--stripe);
+}
+.pull-status {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dim);
+}
+.pull-status:is(.open, .passing) {
+  color: var(--mint);
+}
+.pull-status:is(.closed, .failing) {
+  color: #ff8585;
+}
+.pull-status.merged {
+  color: #c397ff;
+}
+.pull-status.pending {
+  color: #efb761;
+}
+.opened-pull .remove-pull {
+  position: absolute;
+  right: 6px;
+  bottom: 2px;
+  opacity: 0;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+}
+.opened-pull:is(:hover, :focus-within) .remove-pull {
+  opacity: 1;
+}
+.views button[aria-label="archived"] svg {
+  display: none;
+}
+@container (width < 265px) {
+  .views button[aria-label="archived"] span {
+    display: none;
+  }
+  .views button[aria-label="archived"] svg {
+    display: block;
+  }
+}
+aside .fold[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+aside .item .fold {
+  gap: 1px;
+}
+aside .opened-pull .name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+aside .opened-pull .row > .pull-status {
+  align-self: start;
+  margin-top: 2px;
+}
+aside .item.opened-pull .row small {
+  grid-column: 2 / -1;
+  padding-right: 20px;
+}
+aside .item.opened-pull:has(.fold) .row small {
+  padding-right: 70px;
+}
+aside .pull-tree {
+  margin-left: 8px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+aside .review-tree {
+  --positive: #8adb9c;
+  --negative: #ff8997;
+  width: auto;
+  padding: 2px;
+  margin: 0;
+  max-height: min(43dvh, calc(100dvh - 260px));
+  border: none;
+  font-size: max(12px, calc(var(--sidebar-size) - 2px));
+}
+aside .review-tree button {
+  padding-block: 4px;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 20px;
+}
+aside .review-tree summary {
+  padding-inline: 0;
+  max-height: none;
+  font-size: clamp(12px, 4.5cqi, 1em);
+  line-height: 1.35;
+}
+aside .review-tree summary bdi {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+aside .review-tree button:focus-visible {
+  outline-offset: -2px;
 }

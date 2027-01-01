@@ -268,6 +268,7 @@ describe("MCP Streamable HTTP server", () => {
       "wait_sessions",
       "interrupt_session",
       "release_session",
+      "show_review",
       "classify",
       "web_search",
       "web_reader",

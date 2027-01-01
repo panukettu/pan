@@ -65,7 +65,7 @@ async function setup({ home, repo }: Project, script: string) {
   const commands = [["sh", "-c", script, "sh", home]];
   await Bun.write(path.join(home, "bootstrap.json"), JSON.stringify({ [repo]: { commands } }));
   try {
-    approvedBootstrap(home, repo, "ask");
+    approvedBootstrap({ home, permissions: "ask" }, repo);
   } catch (error) {
     if (!(error instanceof BootstrapRequiredError)) throw error;
     error.approve(home);
@@ -453,7 +453,7 @@ for (const cleanup of ["release", "prune"]) {
     p.pan.config.worktreeCleanup.release = cleanup === "release";
     const { id, cwd } = (await start(p)).sessions[0]!;
     const before = branches(p.repo);
-    const save = `[ "$2 $5" = '${cwd} --git-common-dir' ] && echo keep > "$2/late"`;
+    const save = `[ "$2 $7" = '${cwd} --git-common-dir' ] && echo keep > "$2/late"`;
     await interceptGit(p, save, async () => {
       await p.pan.release(id);
       if (cleanup === "prune") {
@@ -468,7 +468,7 @@ for (const cleanup of ["release", "prune"]) {
 test("release succeeds when the checkout vanishes after it was found clean", async () => {
   const p = project();
   const { id, cwd } = (await start(p)).sessions[0]!;
-  const vanish = `[ "$2 $4" = '${cwd} status' ] && "$real" "$@" && rm -rf "$2" && exit 0`;
+  const vanish = `[ "$2 $6" = '${cwd} status' ] && "$real" "$@" && rm -rf "$2" && exit 0`;
   await interceptGit(p, vanish, async () => p.pan.release(id));
   expect(existsSync(cwd)).toBe(false);
 });

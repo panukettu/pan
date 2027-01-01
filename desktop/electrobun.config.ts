@@ -17,6 +17,7 @@ export default {
     views: {
       desk: {
         entrypoint: "view.tsx",
+        external: ["shiki/langs"],
         define: { "process.env.NODE_ENV": JSON.stringify("production") },
       },
     },
@@ -30,6 +31,9 @@ export default {
       "thread.css": "views/desk/thread.css",
       "workflows.css": "views/desk/workflows.css",
       "arena.css": "views/desk/arena.css",
+      "pulls.css": "views/desk/pulls.css",
+      "review.css": "views/desk/review.css",
+      "node_modules/@pierre/diffs/dist/worker/worker-portable.js": "views/desk/review-worker.js",
       "files.css": "views/desk/files.css",
       "swarm.css": "views/desk/swarm.css",
       "index.html": "views/desk/index.html",

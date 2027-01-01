@@ -26,6 +26,7 @@ import type { AppBinding } from "./app-mcp.ts";
 import { FollowupQueue, unsentNotice } from "./followups.ts";
 import { latestMessage, liveStatus, notice } from "./items.ts";
 import type { ReplyStyle } from "./reply-style.ts";
+import { turnSnapshot } from "./review.ts";
 
 const TITLE_CHARS = 80;
 const COMPACT = "compact";
@@ -71,6 +72,8 @@ export class LiveSession {
   owesParent = false;
   /** In the turn that compacts the context; its end is no result. */
   compacting = false;
+  /** The working tree before the latest turn; null when it could not be recorded. */
+  turnStart: Promise<string | null> | null = null;
   /** Threshold (%) of the last compaction, plus the lowest context seen since. */
   private compactedAt: number | null = null;
   private lowestSinceCompact: number | null = null;
@@ -231,7 +234,13 @@ export class LiveSession {
 
   async runCommand(name: string, args: string) {
     if (name !== COMPACT) {
-      return this.handle?.runCommand(name, args);
+      const kept = this.turnStart;
+      try {
+        return await this.handle?.runCommand(name, args);
+      } catch (error) {
+        this.turnStart = kept;
+        throw error;
+      }
     }
     this.manualCompact = true;
     try {
@@ -242,9 +251,16 @@ export class LiveSession {
     }
   }
 
+  /** Whether a turn that starts now can be reviewed: compacting is none, and asks record none. */
+  private startsReviewed() {
+    return !this.running && !this.compacting && !this.info.ephemeral;
+  }
+
   private async startTurn(request: () => Promise<void>) {
     const ended = this.turnsEnded;
+    const snapshot = this.startsReviewed() ? turnSnapshot(this.info.cwd) : null;
     await request();
+    this.turnStart = snapshot ?? this.turnStart;
     // Providers can acknowledge input before turn/start or after turn/end.
     if (this.turnsEnded === ended && this.info.attached) {
       this.running = true;
@@ -481,6 +497,9 @@ export class LiveSession {
 
   private onTurn(phase: "started" | "ended", error: string | null) {
     if (phase === "started") {
+      if (this.startsReviewed() && this.pendingStarts === 0 && !this.manualCompact) {
+        this.turnStart = turnSnapshot(this.info.cwd);
+      }
       this.running = true;
       this.turnError = null;
       this.publish({ type: "turn", sessionId: this.info.id, phase, error });

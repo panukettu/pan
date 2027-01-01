@@ -90,6 +90,9 @@ function streamUrl(url: string, options: ConnectOptions, cursor: StreamCursor | 
   const target = new URL(url);
   const events = options.events ?? "all";
   target.searchParams.set("events", typeof events === "string" ? events : events.join(","));
+  if (options.client) {
+    target.searchParams.set("client", options.client);
+  }
   if (cursor) {
     target.searchParams.set("epoch", cursor.epoch);
     target.searchParams.set("since", String(cursor.seq));

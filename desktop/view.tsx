@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import type { Listener } from "../src/client/client.ts";
 import { App } from "./app.tsx";
-import { openPending, type Bridge, type DesktopApi } from "./bridge.ts";
+import { openNotification, type Bridge, type DesktopApi } from "./bridge.ts";
 import type { KeyStore } from "./keys.ts";
 import { desktopRequests, noDeadline, readTimeout } from "./requests.ts";
 
@@ -12,7 +12,7 @@ const rpc = Electroview.defineRPC<Bridge>({
   maxRequestTime: readTimeout,
   handlers: {
     messages: {
-      openPending,
+      openNotification,
       command: (detail) => globalThis.dispatchEvent(new CustomEvent("pan-command", { detail })),
       event: (event) => {
         for (const listener of listeners) {
@@ -58,6 +58,7 @@ try {
     <App
       api={api}
       waiting={rpc.send.waiting}
+      pullAlerts={rpc.send.pullAlerts}
       keys={keys}
       branch={api.gitStatus}
       remote={remote}

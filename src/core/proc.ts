@@ -20,6 +20,10 @@ const STDERR_TAIL = 4000;
 export const SHUTDOWN_GRACE_MS = 2000;
 export const CLOSE_RPC_TIMEOUT_MS = 2000;
 
+export class TimeoutError extends Error {
+  override name = "TimeoutError";
+}
+
 /** Races `work` against a timeout and clears its timer on settle. */
 export async function raceTimeout<T>(
   work: Promise<T>,
@@ -28,7 +32,7 @@ export async function raceTimeout<T>(
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
+    timer = setTimeout(() => reject(new TimeoutError(message)), ms);
   });
   try {
     return await Promise.race([work, deadline]);
@@ -85,6 +89,29 @@ export async function mapConcurrent<T, R>(
     results.push(...(await Promise.all(items.slice(i, i + limit).map(fn))));
   }
   return results;
+}
+
+/** Runs work of the same key one after another. */
+export class Lanes {
+  private readonly last = new Map<string, Promise<unknown>>();
+
+  async run<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const turn = this.after(this.last.get(key), work);
+    this.last.set(key, turn);
+    try {
+      return await turn;
+    } finally {
+      if (this.last.get(key) === turn) {
+        this.last.delete(key);
+      }
+    }
+  }
+
+  // oxlint-disable-next-line class-methods-use-this -- part of `run`
+  private async after<T>(before: Promise<unknown> | undefined, work: () => Promise<T>) {
+    await Promise.allSettled([before]);
+    return work();
+  }
 }
 
 /** Emit every complete non-empty trimmed line in `text` and return the trailing partial line. */
@@ -205,28 +232,50 @@ async function finish(
 export interface RunOptions {
   cwd?: string;
   env?: Record<string, string>;
+  /** written to stdin, which is closed without it */
+  input?: string;
   timeoutMs?: number;
+  /** bytes of stdout to keep from its end */
+  keepLast?: number;
 }
 
 export interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** stdout had more than `keepLast` */
+  cut: boolean;
+}
+
+async function lastOf(stream: ReadableStream<Uint8Array>, bytes: number) {
+  const chunks: Uint8Array[] = [];
+  let [size, dropped] = [0, 0];
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+    size += chunk.length;
+    while (size - (chunks[0]?.length ?? 0) >= bytes) {
+      const gone = chunks.shift()?.length ?? 0;
+      size -= gone;
+      dropped += gone;
+    }
+  }
+  const end = Buffer.concat(chunks).subarray(-bytes);
+  return { stdout: new TextDecoder().decode(end), cut: dropped > 0 || size > bytes };
 }
 
 export async function run(argv: string[], opts: RunOptions = {}): Promise<RunResult> {
   const proc = Bun.spawn(argv, {
     cwd: opts.cwd ?? process.cwd(),
     env: headlessEnv(process.env, opts.env),
-    stdin: "ignore",
+    stdin: opts.input === undefined ? "ignore" : Buffer.from(opts.input),
     stdout: "pipe",
     stderr: "pipe",
     timeout: opts.timeoutMs ?? 60_000,
   });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
+  const [{ stdout, cut }, stderr, code] = await Promise.all([
+    lastOf(proc.stdout, opts.keepLast ?? Infinity),
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  return { code, stdout, stderr };
+  return { code, stdout, stderr, cut };
 }

@@ -9,6 +9,7 @@ import type {
   OrchestratorPolicy,
   PermissionMode,
   PlanEvent,
+  PullRequestRef,
   Worktree,
 } from "../types.ts";
 
@@ -51,6 +52,13 @@ interface MetaRow {
   policy: string | null;
 }
 
+/** What the user last saw of a pull request. */
+export interface SeenPull {
+  /** those seen while GitHub gave the same time for its last change */
+  heads: string[];
+  updated: number;
+}
+
 /** What pan last saw of a session, for listings that don't tell. */
 export interface Seen {
   lastMessage: string;
@@ -76,11 +84,17 @@ interface WorktreeRow {
   branch: string;
   base: string;
   base_commit: string;
+  /** a `PullRequestRef` */
+  pr: string | null;
+  /** `Worktree.fork` */
+  fork: string | null;
 }
 
 function toWorktree(row: WorktreeRow): Worktree {
-  const { repo, path, cwd, branch, base } = row;
-  return { repo, path, cwd, branch, base, baseCommit: row.base_commit };
+  const { repo, path, cwd, branch, base, base_commit: baseCommit } = row;
+  const pr = row.pr && { pr: wire<PullRequestRef>(parseJson(row.pr)) };
+  const fork = row.fork && { fork: wire<Required<Worktree>["fork"]>(parseJson(row.fork)) };
+  return { repo, path, cwd, branch, base, baseCommit, ...(pr || null), ...(fork || null) };
 }
 
 interface LeaseRow {
@@ -143,6 +157,14 @@ create table if not exists worktrees (
   base text not null,
   base_commit text not null
 );
+create table if not exists seen_pulls (
+  login text not null,
+  pull text not null,
+  heads text not null,
+  updated integer not null,
+  at integer not null,
+  primary key (login, pull)
+);
 create table if not exists windows (
   model text primary key,
   window_tokens integer not null
@@ -158,6 +180,7 @@ const BUSY_TIMEOUT_MS = 5000;
 const LEASE_REFRESH_MS = 10_000;
 const LEASE_STALE_MS = 3 * LEASE_REFRESH_MS;
 const EPHEMERAL_TTL_MS = 24 * 60 * 60 * 1000;
+const SEEN_PULL_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const CHECKPOINT_EVERY = 30;
 const MCP_CONFIG_FILE = /^(?<pid>\d+)-.+\.json$/u;
 
@@ -191,6 +214,10 @@ export function sweepStaleMcpConfigs(home: string) {
 /** Holders refresh their leases; one that stopped (or whose pid now belongs to another process) is stale. */
 function held(lease: LeaseRow) {
   return Date.now() - lease.at < LEASE_STALE_MS && alive(lease.pid);
+}
+
+function pullKey({ login, owner, repo, number }: PullRequestRef): [string, string] {
+  return [login.toLowerCase(), `${owner}/${repo}#${number}`.toLowerCase()];
 }
 
 function toSeen(r: SeenRow): Seen {
@@ -241,6 +268,7 @@ export class Store {
     this.db.exec("pragma journal_mode = wal;");
     this.db.exec(SCHEMA);
     this.migrate();
+    this.db.query("delete from seen_pulls where at < ?1").run(Date.now() - SEEN_PULL_TTL_MS);
     this.heartbeat = setInterval(() => this.onHeartbeat(onLeaseLost), LEASE_REFRESH_MS);
     this.heartbeat.unref();
   }
@@ -267,7 +295,11 @@ export class Store {
       ["model", "text"],
       ["effort", "text"],
     ]);
-    this.addColumns("worktrees", [["head_commit", "text"]]);
+    this.addColumns("worktrees", [
+      ["head_commit", "text"],
+      ["pr", "text"],
+      ["fork", "text"],
+    ]);
   }
 
   private addColumns(table: "sessions" | "seen" | "worktrees", specs: [string, string][]) {
@@ -599,12 +631,23 @@ export class Store {
   }
 
   putWorktree(id: string, tree: Worktree) {
+    const { repo, path, cwd, branch, base, baseCommit, pr, fork } = tree;
     this.db
       .query(
-        `insert or replace into worktrees (id, repo, path, cwd, branch, base, base_commit)
-         values (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
+        `insert or replace into worktrees (id, repo, path, cwd, branch, base, base_commit, pr, fork)
+         values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
       )
-      .run(id, tree.repo, tree.path, tree.cwd, tree.branch, tree.base, tree.baseCommit);
+      .run(
+        id,
+        repo,
+        path,
+        cwd,
+        branch,
+        base,
+        baseCommit,
+        pr ? JSON.stringify(pr) : null,
+        fork ? JSON.stringify(fork) : null,
+      );
   }
 
   dropWorktree(id: string) {
@@ -654,6 +697,31 @@ export class Store {
   }
 
   /** The context window a model reported, for sessions of it whose listing doesn't tell. */
+  seenPull(pr: PullRequestRef): SeenPull | null {
+    const row = this.db
+      .query<{ heads: string; updated: number }, [string, string, number]>(
+        "select heads, updated from seen_pulls where login = ?1 and pull = ?2 and at >= ?3",
+      )
+      .get(...pullKey(pr), Date.now() - SEEN_PULL_TTL_MS);
+    return row && { heads: row.heads.split(" "), updated: row.updated };
+  }
+
+  /** Never replaces what was seen with something older; at the same time, both were seen. */
+  seePull(pr: PullRequestRef, { head, updated }: { head: string; updated: number }) {
+    this.db
+      .query(
+        `insert into seen_pulls (login, pull, heads, updated, at) values (?1, ?2, ?3, ?4, ?5)
+         on conflict (login, pull) do update set at = excluded.at, updated = excluded.updated,
+           heads = case
+             when excluded.updated > updated then excluded.heads
+             when instr(heads, excluded.heads) > 0 then heads
+             else heads || ' ' || excluded.heads
+           end
+         where excluded.updated >= updated`,
+      )
+      .run(...pullKey(pr), head, updated, Date.now());
+  }
+
   putWindow(model: string, windowTokens: number) {
     this.db
       .query(

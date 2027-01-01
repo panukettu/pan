@@ -9,18 +9,23 @@ import {
 } from "react";
 
 import type { SessionState } from "../src/client/client.ts";
+import type { PullRequestAlert } from "../src/types.ts";
 import { dispatch } from "./actions.ts";
 import { BootstrapReviews } from "./bootstrap.tsx";
-import { samePrompt, type DesktopApi, type PromptTarget, type Waiting } from "./bridge.ts";
+import { samePrompt, type DesktopApi, type NotificationTarget, type Waiting } from "./bridge.ts";
 import { SessionPane, type Project } from "./composer.tsx";
 import { useControls, type Controls } from "./controls.ts";
 import { title, Desk, type Workspace } from "./desk.ts";
+import { hideFiles } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import type { KeyStore } from "./keys.ts";
 import { Lake } from "./lake.tsx";
 import { ReactionContext, useReactions } from "./mascot-reactions.ts";
 import type { Mood } from "./mascot.tsx";
 import { Panels } from "./panels.tsx";
+import { PullLayout, useSlots } from "./pull-layout.ts";
+import { ActivityContext, useActivity } from "./pull-news.ts";
+import { PullBar } from "./pull-requests.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { LinkHost } from "./thread-links.ts";
 import { Thread } from "./thread.tsx";
@@ -29,6 +34,7 @@ import { Workflows } from "./workflows.tsx";
 
 interface AppProps extends Project {
   api: DesktopApi;
+  pullAlerts: (alerts: PullRequestAlert[]) => void;
   waiting: (state: Waiting | null) => void;
   remote?: string;
   keys: KeyStore;
@@ -115,15 +121,21 @@ function BarView({ desk, state, onToggle }: BarProps) {
       <button type="button" aria-label="toggle sidebar" onClick={onToggle}>
         <Icon name="sidebar" />
       </button>
-      <div className="bar-title">
-        <h1 className="trim" title={heading}>
-          {heading}
-        </h1>
-        {selected && <SessionId key={selected} desk={desk} id={selected} />}
-      </div>
-      <span className={connection} title={connection}>
-        {connection}
-      </span>
+      {state.pulls ? (
+        <PullBar desk={desk} address={state.pulls.address} />
+      ) : (
+        <div className="bar-title">
+          <h1 className="trim" title={heading}>
+            {heading}
+          </h1>
+          {selected && <SessionId key={selected} desk={desk} id={selected} />}
+        </div>
+      )}
+      {(!state.pulls || connection !== "connected") && (
+        <span className={connection} title={connection}>
+          {connection}
+        </span>
+      )}
       <Toolbar desk={desk} />
     </header>
   );
@@ -160,7 +172,7 @@ function Content({ desk, theme, controls }: ContentProps) {
           {controls.warning}
         </button>
       )}
-      <Problem desk={desk} />
+      {!desk.snapshot().review && !desk.snapshot().pulls && <Problem desk={desk} />}
     </ReactionContext>
   );
 }
@@ -199,6 +211,11 @@ function sidebarProps({ desk, controls }: Omit<ContentProps, "theme">) {
     selected,
     shelf,
     pending: state.pending,
+    pendingReviews: state.pendingReviews,
+    host: state.host,
+    openedPulls: state.openedPulls,
+    pulls: state.pulls,
+    overlay: controls.overlay,
     marked: state.marked,
     groups: state.groups,
     onSelect: controls.select,
@@ -206,36 +223,55 @@ function sidebarProps({ desk, controls }: Omit<ContentProps, "theme">) {
   };
 }
 
-export function App({ api, keys, waiting, remote = "", ...project }: AppProps) {
+export function App({ api, keys, waiting, pullAlerts, remote = "", ...project }: AppProps) {
   const { desk, state } = useDesk(api, project.initialFolder, remote);
   useWindowTitle(remote, state.pending.length);
-  const { sessions } = state;
-  const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "overload");
   const controls = useControls(desk, keys);
   useWaitingRequests(desk, waiting);
-  useNotificationClicks(desk);
+  useNotificationClicks(desk, controls);
+  const activity = useActivity(desk, controls.overlay || Boolean(controls.panel), pullAlerts);
+  return (
+    <ActivityContext value={activity}>
+      <Layout desk={desk} controls={controls} project={project} />
+    </ActivityContext>
+  );
+}
+interface LayoutProps extends Omit<ContentProps, "theme"> {
+  project: Project;
+}
+function Layout({ desk, controls, project }: LayoutProps) {
+  const state = desk.snapshot();
+  const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "overload");
   const { visible, overlay, run } = controls;
   const sidebar = sidebarProps({ desk, controls });
-  const panels = { desk, controls, sessions, theme, onTheme: setTheme };
+  const panels = { desk, controls, sessions: state.sessions, theme, onTheme: setTheme };
   const toggle = useCallback(() => run("view.toggleSidebar"), [run]);
   return (
     <LinkHost value={desk}>
-      <div className={visible ? "workspace" : "workspace wide"}>
-        <Sidebar {...sidebar} />
-        {overlay && (
-          <button className="backdrop" aria-label="close sidebar" type="button" onClick={toggle} />
-        )}
-        <main inert={overlay}>
-          <Bar desk={desk} state={state} onToggle={toggle} />
-          <Flows desk={desk} state={state} />
-          <SessionPane desk={desk} {...project}>
-            <Content desk={desk} theme={theme} controls={controls} />
-          </SessionPane>
-        </main>
-        <ToolPanels desk={desk} />
-        {controls.panel && <Panels {...panels} panel={controls.panel} />}
-        <BootstrapReviews desk={desk} />
-      </div>
+      <PullLayout value={useSlots(overlay ? toggle : undefined)}>
+        <div className={visible ? "workspace" : "workspace wide"}>
+          <Sidebar {...sidebar} />
+          {overlay && (
+            <button
+              className="backdrop"
+              aria-label="close sidebar"
+              type="button"
+              onClick={toggle}
+            />
+          )}
+          <main inert={overlay}>
+            <Bar desk={desk} state={state} onToggle={toggle} />
+            <Flows desk={desk} state={state} />
+            {(state.review || state.pulls) && <Problem desk={desk} />}
+            <SessionPane desk={desk} {...project}>
+              <Content desk={desk} theme={theme} controls={controls} />
+            </SessionPane>
+          </main>
+          <ToolPanels desk={desk} />
+          {controls.panel && <Panels {...panels} panel={controls.panel} />}
+          <BootstrapReviews desk={desk} />
+        </div>
+      </PullLayout>
     </LinkHost>
   );
 }
@@ -288,21 +324,36 @@ function useWaitingRequests(desk: Workspace, waiting: AppProps["waiting"]) {
   }, [pending, connection, waiting]);
 }
 
-function useNotificationClicks(desk: Workspace) {
-  const open = useEffectEvent((detail: PromptTarget) => {
-    const state = desk.snapshot();
-    if (state.connection === "connected" && state.pending.some((p) => samePrompt(p, detail))) {
-      dispatch("session.waiting", detail.sessionId);
+function openAlert(desk: Workspace, controls: Controls, detail: NotificationTarget) {
+  const state = desk.snapshot();
+  if (state.connection !== "connected") {
+    return;
+  }
+  if ("pr" in detail) {
+    controls.close();
+    if (controls.overlay) {
+      controls.run("view.toggleSidebar");
     }
+    hideFiles();
+    desk.openPulls(detail.pr ?? undefined, detail.login);
+    return;
+  }
+  if (state.pending.some((p) => samePrompt(p, detail))) {
+    dispatch("session.waiting", detail.sessionId);
+  }
+}
+function useNotificationClicks(desk: Workspace, controls: Controls) {
+  const open = useEffectEvent((detail: NotificationTarget) => {
+    openAlert(desk, controls, detail);
   });
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    let queued: PromptTarget;
+    let queued: NotificationTarget;
     const follow = () => open(queued);
     globalThis.addEventListener(
-      "pan-open-pending",
-      ({ detail }: CustomEvent<PromptTarget>) => {
+      "pan-open-notification",
+      ({ detail }: CustomEvent<NotificationTarget>) => {
         queued = detail;
         const dialog = document.querySelector("dialog[open]:has([data-draft])");
         if (dialog) {

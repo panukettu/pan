@@ -132,6 +132,8 @@ describe("host defaults and paths over the websocket API", () => {
         "files",
         "appMcp",
         "branchReview",
+        "review",
+        "github",
         "followups",
         "bootstrap",
         "transcriptSearch",

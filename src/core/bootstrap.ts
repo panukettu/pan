@@ -10,7 +10,13 @@ import {
 import path from "node:path";
 
 import { isJson, jsonText, type Json } from "../shared/config.ts";
-import type { BootstrapProject, BootstrapSetup, PermissionMode } from "../types.ts";
+import type {
+  BootstrapProject,
+  BootstrapSetup,
+  ForkHead,
+  PermissionMode,
+  PullRequestRef,
+} from "../types.ts";
 import { run } from "./proc.ts";
 
 const BOOTSTRAP_FILE = "bootstrap.json";
@@ -52,13 +58,21 @@ function digest(value: unknown) {
   return new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function approvalPath(home: string, repo: string) {
+function pullName({ owner, repo, number }: PullRequestRef) {
+  return `${owner}/${repo}#${number}`.toLowerCase();
+}
+
+function approvalName(repo: string, fork?: ForkHead) {
+  return digest(fork ? [repo, pullName(fork.pr)] : repo);
+}
+
+function approvalPath(home: string, repo: string, fork?: ForkHead) {
   const dir = path.join(realpathSync(home), "bootstrap");
   const relative = path.relative(repo, dir);
   if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
     throw new Error("Bootstrap approvals require a private PAN_HOME outside the project");
   }
-  const file = path.join(dir, digest(repo));
+  const file = path.join(dir, approvalName(repo, fork));
   const folder = lstatSync(dir, { throwIfNoEntry: false });
   if (folder && !folder.isDirectory()) {
     throw new Error("Unsafe bootstrap approval storage. Expected a directory without symlinks.");
@@ -88,9 +102,10 @@ export function clearSetupMarker(home: string, checkout: string) {
   }
 }
 
-function fingerprint({ repo, setup }: BootstrapProject) {
+function fingerprint({ repo, setup }: BootstrapProject, fork?: ForkHead) {
   const { dev, ino } = lstatSync(path.join(repo, ".git"), { bigint: true });
-  return digest([realpathSync(repo), String(dev), String(ino), setup]);
+  const origin = fork ? [pullName(fork.pr), fork.head] : [];
+  return digest([realpathSync(repo), String(dev), String(ino), setup, ...origin]);
 }
 
 function writePrivate(file: string, data: string) {
@@ -169,41 +184,50 @@ export class BootstrapRequiredError extends Error {
   readonly project: BootstrapProject;
   readonly key: string;
 
-  constructor(project: BootstrapProject) {
+  constructor(project: BootstrapProject, fork?: ForkHead) {
     super(
-      `Worktree setup needs approval. Run pan bootstrap in ${JSON.stringify(project.repo)} on the host, then retry.`,
+      fork
+        ? `Worktree setup for ${pullName(fork.pr)}, which comes from a fork, needs approval in an open Pan app.`
+        : `Worktree setup needs approval. Run pan bootstrap in ${JSON.stringify(project.repo)} on the host, then retry.`,
     );
     this.name = "BootstrapRequiredError";
-    this.project = project;
-    this.key = fingerprint(project);
+    this.project = { ...project, ...(fork && { fork }) };
+    this.key = fingerprint(project, fork);
   }
 
   approve(home: string) {
-    const { repo } = this.project;
-    if (fingerprint(readProject(home, repo)) !== this.key) {
+    const { repo, fork } = this.project;
+    if (fingerprint(readProject(home, repo), fork) !== this.key) {
       return false;
     }
-    const file = approvalPath(home, repo);
+    const file = approvalPath(home, repo, fork);
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     writePrivate(file, this.key);
     return true;
   }
 }
 
-/** The project's setup; unless `permissions` is full, only as last approved. */
-export function approvedBootstrap(home: string, repo: string, permissions: PermissionMode) {
+/** Where setup is configured, and for whom it runs. */
+export interface SetupHost {
+  home: string;
+  /** full runs it unapproved, but never on a fork's code */
+  permissions: PermissionMode;
+}
+
+/** The project's setup, only as last approved where that is needed. */
+export function approvedBootstrap({ home, permissions }: SetupHost, repo: string, fork?: ForkHead) {
   const project = readProject(home, realpathSync(repo));
   const { setup } = project;
   if (!setup.copy.length && !setup.commands.length) {
     return null;
   }
-  if (permissions === "full") {
+  if (permissions === "full" && !fork) {
     return setup;
   }
-  const file = approvalPath(home, project.repo);
+  const file = approvalPath(home, project.repo, fork);
   const regular = lstatSync(file, { throwIfNoEntry: false });
-  if (!regular || readFileSync(file, "utf8") !== fingerprint(project)) {
-    throw new BootstrapRequiredError(project);
+  if (!regular || readFileSync(file, "utf8") !== fingerprint(project, fork)) {
+    throw new BootstrapRequiredError(project, fork);
   }
   return setup;
 }

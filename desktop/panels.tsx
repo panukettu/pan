@@ -21,10 +21,15 @@ interface PanelProps {
 
 export function Panels(props: PanelProps) {
   const { panel, controls } = props;
+  const capabilities = props.desk.snapshot().host?.capabilities ?? [];
   if (panel === "session.switch" || panel === "palette.commands") {
     return (
       <Modal key={panel} name="quick open" close={controls.close} palette>
         <Palette
+          github={capabilities.includes("github")}
+          review={capabilities.includes("review")}
+          reviewing={Boolean(document.querySelector(".review-view"))}
+          pull={Boolean(props.desk.snapshot().pulls?.address)}
           commandsFirst={panel === "palette.commands"}
           sessions={props.sessions.filter((s) => !s.archived)}
           controls={controls}

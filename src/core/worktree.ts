@@ -13,21 +13,18 @@ import nodePath from "node:path";
 
 import { errorText } from "../shared/errors.ts";
 import { twoDigits } from "../shared/format.ts";
-import type { BootstrapSetup, PermissionMode, PruneResult, Worktree } from "../types.ts";
+import type { BootstrapSetup, PruneResult, Worktree } from "../types.ts";
 import { initializeCheckout, prepareDestination } from "./bootstrap-run.ts";
 import {
   approvedBootstrap,
   beginSetup,
   clearSetupMarker,
   incompleteCheckout,
+  type SetupHost,
 } from "./bootstrap.ts";
+import { canonicalPath, hooksWith, isInsideDir } from "./files.ts";
 import { mapConcurrent } from "./proc.ts";
-
-/** Where setup is configured, and the mode of the session it runs for: full runs it unapproved. */
-export interface SetupHost {
-  home: string;
-  permissions: PermissionMode;
-}
+import type { PullRequestStart } from "./pull-request-start.ts";
 
 /** Where and for whom a new session's worktree is made. */
 export interface WorktreeSpec extends SetupHost {
@@ -36,6 +33,10 @@ export interface WorktreeSpec extends SetupHost {
   /** names the branch, e.g. the profile id */
   label: string;
   pinned?: string;
+  /** starts on its head instead of the current commit */
+  pull?: PullRequestStart;
+  /** of the worktree that `cwd` is in */
+  fork?: Worktree["fork"];
   at: Date;
   /** branches still referenced by existing sessions (e.g. after clean release) */
   reserved?: ReadonlySet<string>;
@@ -67,7 +68,7 @@ function gitEnv() {
 }
 
 async function git(cwd: string, args: string[], timeoutMs = 0): Promise<GitRun> {
-  const proc = Bun.spawn(["git", "-C", cwd, ...args], {
+  const proc = Bun.spawn(["git", "-C", cwd, "-c", "core.fsmonitor=false", ...args], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -145,7 +146,7 @@ async function upstreamTarget(cwd: string) {
 }
 
 /** Best-effort narrow fetch of the checked-out branch's upstream; safe to run outside the worktree lock. */
-export async function fetchBase(cwd: string) {
+export async function fetchBase(cwd: string, fork: Worktree["fork"]) {
   const target = await upstreamTarget(cwd);
   if (!target) {
     return;
@@ -156,7 +157,8 @@ export async function fetchBase(cwd: string) {
     return;
   }
   fetchTimes.set(key, now);
-  await git(target.repo, ["fetch", "--quiet", target.parts[0], target.parts[1]], FETCH_TIMEOUT_MS);
+  const args = [...hooksWith(fork), "fetch", "--quiet", ...target.parts];
+  await git(target.repo, args, FETCH_TIMEOUT_MS);
 }
 
 type CheckoutBranch = "new" | "existing";
@@ -213,6 +215,21 @@ function ownsCheckout({ checkout, destination }: CheckoutAttempt, onBranch: bool
   return !current || (checkout.dev === current.dev && checkout.ino === current.ino);
 }
 
+async function commonDir(cwd: string) {
+  const run = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return run.ok ? run.out : null;
+}
+
+/**
+ * Where git changes the repository. Without a main checkout, `repo` can be a worktree Pan made with a
+ * fork's code, whose hooks git would find there but not in the repository's own folder.
+ */
+async function changing({ repo, path }: Worktree) {
+  const made = canonicalPath(nodePath.dirname(nodePath.dirname(path)));
+  const common = isInsideDir(made, canonicalPath(repo)) ? await commonDir(repo) : null;
+  return common ? ["-C", common, "--git-dir=."] : [];
+}
+
 async function removeFailedCheckout(tree: Worktree, attempt: CheckoutAttempt) {
   const { destination } = attempt;
   const state = await registrations(tree, destination);
@@ -248,7 +265,8 @@ async function rollbackCheckout({ tree, attempt }: Checkout) {
   }
   if (attempt.mode === "new") {
     const ref = `refs/heads/${tree.branch}`;
-    const removed = await git(tree.repo, ["update-ref", "-d", ref, tree.baseCommit]);
+    const args = [...(await changing(tree)), "update-ref", "-d", ref, tree.baseCommit];
+    const removed = await git(tree.repo, args);
     if (!removed.ok) {
       throw new Error(
         `Worktree branch cleanup failed for ${JSON.stringify(tree.branch)}. Inspect it before retrying.`,
@@ -273,13 +291,22 @@ export async function rollbackCheckouts(checkouts: Checkout[], cause: unknown): 
   throw new Error(`${errorText(cause)}. ${failures.join(" ")}`, { cause });
 }
 
-async function prepareCheckout(
-  tree: Worktree,
-  { home, permissions }: SetupHost,
-  mode: CheckoutBranch,
+/** The setup, when it may run on the commit `ref` names in `folder`. */
+async function approvedSetup(
+  { repo, fork }: Worktree,
+  host: SetupHost,
+  folder: string,
+  ref: string,
 ) {
+  const head = await gitOrThrow(folder, ["rev-parse", "--verify", `${ref}^{commit}`]);
+  return approvedBootstrap(host, repo, fork && { ...fork, head });
+}
+
+async function prepareCheckout(tree: Worktree, host: SetupHost, mode: CheckoutBranch) {
+  const { home } = host;
   const { repo, branch, baseCommit } = tree;
-  const setup = approvedBootstrap(home, repo, permissions);
+  const start = mode === "new" ? baseCommit : `refs/heads/${branch}`;
+  const setup = await approvedSetup(tree, host, repo, start);
   const parent = nodePath.dirname(tree.path);
   if (setup) {
     prepareDestination(home, tree);
@@ -288,19 +315,50 @@ async function prepareCheckout(
   }
   const destination = nodePath.join(realpathSync(parent), nodePath.basename(tree.path));
   if (mode === "new") {
-    await gitOrThrow(repo, ["branch", branch, baseCommit]);
+    await gitOrThrow(repo, [...(await changing(tree)), "branch", branch, baseCommit]);
   }
   return { setup, destination };
 }
 
-async function addCheckout({ tree, setup, attempt }: Checkout) {
+/** Making a folder through a link to a missing place would make that place. */
+function leadsOutside(root: string, folder: string) {
+  try {
+    return !isInsideDir(root, realpathSync.native(folder));
+  } catch {
+    return true;
+  }
+}
+
+/** A link in the repository can lead a session out of its worktree, so nothing is made before this. */
+function checkFolder({ path, cwd }: Worktree) {
+  const root = nodePath.join(canonicalPath(nodePath.dirname(path)), nodePath.basename(path));
+  let folder = path;
+  for (const name of nodePath.relative(path, cwd).split(nodePath.sep)) {
+    folder = nodePath.join(folder, name);
+    if (!lstatSync(folder, { throwIfNoEntry: false })) {
+      return;
+    }
+    if (leadsOutside(root, folder)) {
+      const link = JSON.stringify(folder);
+      throw new Error(`The session's folder is behind ${link}, which leads outside its worktree.`);
+    }
+  }
+}
+
+async function addCheckout({ tree, setup, attempt }: Checkout, host: SetupHost) {
   if (setup) {
     beginSetup(attempt.home, tree.path);
   }
-  await gitOrThrow(tree.repo, ["worktree", "add", "-q", tree.path, tree.branch]);
+  // The user's own post-checkout hook can run code it finds there, such as with npm install.
+  const flags = [...(await changing(tree)), ...hooksWith(tree.fork)];
+  await gitOrThrow(tree.repo, [...flags, "worktree", "add", "-q", tree.path, tree.branch]);
   attempt.checkout = lstatSync(attempt.destination, { bigint: true });
+  checkFolder(tree);
   if (!setup) {
     mkdirSync(tree.cwd, { recursive: true });
+  } else if (tree.fork) {
+    // The branch can move until it is checked out.
+    await approvedSetup(tree, host, tree.path, "HEAD");
   }
 }
 
@@ -314,7 +372,7 @@ async function checkout(tree: Worktree, host: SetupHost, mode: CheckoutBranch): 
   };
   const added = { tree, setup, attempt };
   try {
-    await addCheckout(added);
+    await addCheckout(added, host);
   } catch (error) {
     await rollbackCheckouts([added], error);
   }
@@ -365,6 +423,15 @@ function branchBase(base: string, pinned?: string) {
   return base.startsWith("pan/") ? base.slice("pan/".length).replaceAll("/", "-") : base;
 }
 
+/** What a new branch starts from. */
+async function startingPoint({ cwd, pinned, pull, fork }: WorktreeSpec, head: string) {
+  if (pull) {
+    const { pr, head: baseCommit } = pull;
+    return { base: `pr-${pr.number}`, baseCommit, pr, ...(pull.fork && { fork: pull.fork }) };
+  }
+  return { base: await baseName(cwd), baseCommit: pinned ?? head, ...(fork && { fork }) };
+}
+
 /**
  * A new branch `pan/<base>/<label>/<dd-mm>/<hh-mm>` off the current commit, checked out under
  * `<home>/worktrees/<repo>/`. Null outside a git repo or in one without commits: the session runs in place.
@@ -372,23 +439,19 @@ function branchBase(base: string, pinned?: string) {
 export async function createWorktree(spec: WorktreeSpec): Promise<Checkout | null> {
   const repo = await primaryRepo(spec.cwd);
   const head = await git(spec.cwd, ["rev-parse", "--verify", "HEAD"]);
-  if (!repo || !head.ok) {
+  if (!repo || !(head.ok || spec.pull)) {
     return null;
   }
-  const base = await baseName(spec.cwd);
+  const start = await startingPoint(spec, head.out);
   const branch = await freeBranch(
     repo,
-    `pan/${branchBase(base, spec.pinned)}/${spec.label}/${stamp(spec.at)}`,
+    `pan/${branchBase(start.base, spec.pinned)}/${spec.label}/${stamp(spec.at)}`,
     spec.reserved,
   );
   const path = worktreePath(spec.home, repo, branch);
   const prefix = await gitOrThrow(spec.cwd, ["rev-parse", "--show-prefix"]);
   const cwd = nodePath.join(path, prefix);
-  return checkout(
-    { repo, path, cwd, branch, base, baseCommit: spec.pinned ?? head.out },
-    spec,
-    "new",
-  );
+  return checkout({ repo, path, cwd, branch, ...start }, spec, "new");
 }
 
 /** `<home>/worktrees/<repo folder>/<branch without pan/, slashes as dashes>` */
@@ -538,7 +601,7 @@ async function committedTip(tree: Worktree) {
 async function deleteBranch(tree: Worktree, keepHead: KeepHead) {
   if ((await branchExists(tree.repo, tree.branch)) && (await branchDeletable(tree))) {
     keepHead(tree, await committedTip(tree));
-    await gitOrThrow(tree.repo, ["branch", "-D", tree.branch]);
+    await gitOrThrow(tree.repo, [...(await changing(tree)), "branch", "-D", tree.branch]);
   }
 }
 
@@ -556,7 +619,12 @@ export async function discardWorktree({ tree, attempt }: Checkout, keepHead: Kee
 /** Removes the worktree, and its branch when that has no unmerged commits beyond the base; false when Git refuses, say for a file saved just now. */
 async function removeWorktree(tree: Worktree, keepHead: KeepHead) {
   if (isOccupied(tree.path)) {
-    const removed = await git(tree.repo, ["worktree", "remove", tree.path]);
+    const removed = await git(tree.repo, [
+      ...hooksWith(tree.fork),
+      "worktree",
+      "remove",
+      tree.path,
+    ]);
     if (!removed.ok) {
       return false;
     }
@@ -574,11 +642,6 @@ async function isClean(path: string) {
 
 /** Whether a session, a restore or a shell command still works in the tree. */
 export type InUse = (tree: Worktree) => boolean;
-
-async function commonDir(cwd: string) {
-  const run = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  return run.ok ? run.out : null;
-}
 
 /** The checkout's registration; undefined when a link, another repo or another branch's checkout is at its path. */
 async function ownRegistration({ repo, path, branch }: Worktree, records: string[][]) {
@@ -637,6 +700,9 @@ async function checkoutOver(tree: Worktree, add: () => Promise<Checkout>) {
 }
 
 async function restoreCommit(tree: Worktree) {
+  if (tree.pr) {
+    return tree.baseCommit;
+  }
   const base = await git(tree.repo, ["rev-parse", "--verify", `refs/heads/${tree.base}`]);
   return base.ok ? base.out : tree.baseCommit;
 }
@@ -662,6 +728,7 @@ export async function restoreWorktree(tree: Worktree, host: SetupHost): Promise<
   if (isLeftover(tree.path)) {
     return checkoutOver(tree, async () => checkoutAgain(tree, host));
   }
+  checkFolder(tree);
   mkdirSync(tree.cwd, { recursive: true });
   return null;
 }

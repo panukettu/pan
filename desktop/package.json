@@ -8,6 +8,8 @@
     "build:stable": "bun --bun electrobun build --env=stable"
   },
   "dependencies": {
+    "@pierre/diffs": "1.7.3",
+    "@shikijs/langs": "4.8.3",
     "entities": "^9.0.0",
     "marked": "^18.4.2",
     "react": "19.3.1",
@@ -18,5 +20,8 @@
     "@types/react-dom": "^19.3.0",
     "electrobun": "2.0.8",
     "playwright-core": "1.65.0"
+  },
+  "patchedDependencies": {
+    "@pierre/diffs@1.7.3": "patches/@pierre%2Fdiffs@1.7.3.patch"
   }
 }

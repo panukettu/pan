@@ -5,6 +5,7 @@ import type { Bridge, DesktopApi } from "./bridge.ts";
 type Requests = ReturnType<typeof Electroview.defineRPC<Bridge>>["request"];
 export const readTimeout = 30_000;
 export const noDeadline = { maxRequestTime: Infinity };
+const slow = { maxRequestTime: 60_000 };
 
 function actions(request: Requests) {
   return {
@@ -55,10 +56,32 @@ function hostSettings(request: Requests) {
   } satisfies Partial<DesktopApi>;
 }
 
+function reviews(request: Requests) {
+  return {
+    review: async (input) => request.review(input, noDeadline),
+    reviewVersion: async (input) => request.reviewVersion(input, slow),
+    reviewPatch: async (input) => request.reviewPatch(input),
+    githubAccounts: async () => request.githubAccounts(undefined, slow),
+    switchGitHub: async (input) => request.switchGitHub(input, noDeadline),
+    pullRequests: async (input) => request.pullRequests(input, slow),
+    pullRequest: async (input) => request.pullRequest(input, slow),
+    pullRequestDiscussion: async (input) => request.pullRequestDiscussion(input, slow),
+    writePullRequest: async (input) => request.writePullRequest(input, noDeadline),
+    checkDetail: async (input) => request.checkDetail(input, slow),
+    pullRequestChoices: async (input) => request.pullRequestChoices(input, slow),
+    pushPlan: async (input) => request.pushPlan(input, slow),
+    pushBranch: async (input) => request.pushBranch(input, noDeadline),
+    createPullRequest: async (input) => request.createPullRequest(input, noDeadline),
+    pullRequestNews: async (input) => request.pullRequestNews(input, slow),
+    seePullRequest: async (input) => request.seePullRequest(input),
+  } satisfies Partial<DesktopApi>;
+}
+
 export function desktopRequests(request: Requests): Omit<DesktopApi, "subscribe"> {
   return {
     ...actions(request),
     ...hostSettings(request),
+    ...reviews(request),
     arena: async (input) => request.arena(input, noDeadline),
     arenas: async () => request.arenas(),
     categories: async (patch) => request.categories(patch, patch ? noDeadline : undefined),

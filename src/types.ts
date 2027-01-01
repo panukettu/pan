@@ -259,6 +259,8 @@ export interface BootstrapProject {
   repo: string;
   path: string;
   setup: BootstrapSetup;
+  /** set when the setup would run a fork's code: asked for every commit, whatever was approved before */
+  fork?: ForkHead;
 }
 
 export type BootstrapRequest =
@@ -280,8 +282,19 @@ export interface PlanEvent {
   steps: PlanStep[];
 }
 
+/** An agent asked to show a review of its session's folder. */
+export interface ReviewEvent {
+  type: "review";
+  sessionId: string;
+  source: ReviewSource;
+  /** `ReviewFile.path`s to show; empty for all */
+  files: string[];
+  notes: ReviewNote[];
+}
+
 export type PanEvent =
   | SwarmHop
+  | ReviewEvent
   | { type: "bootstrap"; id: string; project: BootstrapProject | null }
   | { type: "shell"; id: string; chunk: string }
   | { type: "session"; session: SessionInfo }
@@ -296,6 +309,8 @@ export type PanEvent =
   | { type: "group"; group: Group }
   | { type: "amphetamine"; state: AmphetamineState }
   | { type: "experimental"; values: ExperimentalConfig }
+  /** the active GitHub account changed, in Pan or outside it */
+  | { type: "github"; accounts: GitHubAccounts }
   /** the commands a running session offers now, replacing those it offered before */
   | { type: "commands"; sessionId: string; commands: SessionCommand[] }
   /** the models a running session can switch to now, replacing those it offered before */
@@ -422,6 +437,8 @@ export interface StartRequest extends Input {
   worktree?: WorktreeMode;
   /** run read-only (no edits); defaults `worktree` to `"none"` unless explicitly set */
   readOnly?: boolean;
+  /** work in new worktrees on this pull request; `cwd` has to be in a clone of its repository or its fork */
+  pr?: PullRequestHead;
 }
 
 export interface StartResult {
@@ -686,6 +703,550 @@ export interface BranchReview {
 /** One commit's patch, or one file's across the whole branch. */
 export type BranchDiffRequest = { id: string } & ({ commit: string } | { path: string });
 
+/** `login` is the github.com account every call runs as. */
+export interface RepositoryRef {
+  login: string;
+  owner: string;
+  repo: string;
+}
+
+export interface PullRequestRef extends RepositoryRef {
+  number: number;
+}
+
+export interface PullRequestHead {
+  pr: PullRequestRef;
+  /** `PullRequest.head` on screen */
+  head: string;
+}
+
+/** Code of a pull request from another repository. */
+export interface ForkHead extends PullRequestHead {
+  /** the commit checked out: the pull request's, or a later one of a session */
+  head: string;
+  /** null when the repository was deleted */
+  from: BaseBranch | null;
+}
+
+export interface GitHubAccount {
+  login: string;
+  active: boolean;
+  state: "ready" | "signedOut" | "unreachable";
+}
+
+/** The host's `gh` accounts on github.com. */
+export interface GitHubAccounts {
+  /** false when the host has no `gh` */
+  installed: boolean;
+  accounts: GitHubAccount[];
+  /** the host has GH_TOKEN or GITHUB_TOKEN: processes that inherit it ignore the active account */
+  envToken: boolean;
+}
+
+export type GitHubFailure =
+  | { kind: "signedOut"; login: string }
+  /** missing, or not visible to this account */
+  | { kind: "notFound" }
+  | { kind: "rateLimited"; until: string }
+  /** no answer, or a server error: worth another try */
+  | { kind: "unreachable"; text: string }
+  | { kind: "failed"; text: string };
+
+export type GitHubResult<T> = { kind: "ok"; value: T } | GitHubFailure;
+
+/** Open pull requests of the account, or any that match GitHub's search syntax. */
+export type PullRequestQuery = {
+  login: string;
+  /** `PullRequestList.next` */
+  after?: string;
+} & ({ list: "reviewRequested" | "assigned" | "created" } | { search: string });
+
+export type PullRequestDecision = "approved" | "changesRequested" | "reviewRequired";
+
+export interface PullRequestSummary {
+  pr: PullRequestRef;
+  title: string;
+  url: string;
+  author: string;
+  updatedAt: string;
+  state: "open" | "draft" | "merged" | "closed";
+  additions: number;
+  deletions: number;
+  decision: PullRequestDecision | null;
+  checks: "passing" | "failing" | "pending" | null;
+}
+
+/** An open pull request the account has to do with. Reading it marks nothing as read on GitHub. */
+export interface PullRequestNews extends PullRequestSummary {
+  head: string;
+  /** the account has reviewed it */
+  reviewed: boolean;
+  /** unread on GitHub, and changed since it was last seen in Pan */
+  unread: boolean;
+  /** other commits than those last seen in Pan, or else last reviewed */
+  pushed: boolean;
+}
+
+export interface KnownPullRequest {
+  item: PullRequestNews;
+  /** the head whose checks were done, and how */
+  settled: string | null;
+}
+
+/** What a client keeps of one answer of `pullRequestNews` until the next. */
+export interface NewsState {
+  login: string;
+  /** when the answer came, in milliseconds */
+  at: number;
+  items: PullRequestNews[];
+  /** by name: every pull request in the answers so far, as it was in the last that had it */
+  known: Record<string, KnownPullRequest>;
+}
+
+/** One system notification. */
+export interface PullRequestAlert {
+  login: string;
+  /** what a click opens; null for several, which opens the list */
+  pr: PullRequestRef | null;
+  text: string;
+}
+
+/** `head` and `updatedAt` are those of the `PullRequest` on screen. */
+export interface SeenPullRequest extends PullRequestHead {
+  updatedAt: string;
+}
+
+export interface PullRequestList {
+  items: PullRequestSummary[];
+  total: number;
+  next: string | null;
+}
+
+export interface CommentRef {
+  type: "description" | "conversation" | "line" | "review";
+  id: string;
+}
+
+export type Reaction =
+  | "THUMBS_UP"
+  | "THUMBS_DOWN"
+  | "LAUGH"
+  | "HOORAY"
+  | "CONFUSED"
+  | "HEART"
+  | "ROCKET"
+  | "EYES";
+
+export interface ReactionCount {
+  reaction: Reaction;
+  count: number;
+  mine: boolean;
+}
+
+/** `body` is Markdown as its author wrote it: untrusted. */
+export interface PullRequestComment {
+  ref: CommentRef;
+  author: string;
+  body: string;
+  url: string;
+  at: string;
+  edited: boolean;
+  /** in the account's own unsubmitted review */
+  pending: boolean;
+  reactions: ReactionCount[];
+  canEdit: boolean;
+  canDelete: boolean;
+  canReact: boolean;
+}
+
+export type PullRequestEvent =
+  | { kind: "comment"; comment: PullRequestComment }
+  | {
+      kind: "review";
+      comment: PullRequestComment;
+      state: "approved" | "changesRequested" | "commented" | "dismissed";
+      /** the commit reviewed, if GitHub still has it */
+      head: string | null;
+    }
+  | { kind: "commit"; commit: BranchCommit }
+  | { kind: "other"; at: string; by: string; text: string };
+
+export interface PullRequestCheck {
+  id: string;
+  name: string;
+  state: "passing" | "failing" | "pending" | "skipped";
+  required: boolean;
+  url: string | null;
+  /** the app behind it, if GitHub names one */
+  app: string | null;
+  /** the workflow run it is a job of; null when it isn't GitHub Actions, which has steps, logs and reruns */
+  run: CheckRunRef | null;
+}
+
+export interface CheckRunRef {
+  id: number;
+  attempt: number;
+  workflow: string;
+  /** the account may, and the run is done and not too old */
+  canRerun: boolean;
+}
+
+export interface CheckStep {
+  number: number;
+  name: string;
+  state: PullRequestCheck["state"];
+}
+
+/** Untrusted text: anyone who can open a pull request can write to a log. */
+export type CheckLog =
+  /** `cut` when only its end is here; a job that still runs has what it wrote so far */
+  | { kind: "text"; text: string; cut: boolean }
+  /** GitHub no longer keeps it */
+  | { kind: "expired" }
+  /** nothing written, or not GitHub Actions */
+  | { kind: "none" };
+
+export interface CheckDetailRequest {
+  pr: PullRequestRef;
+  check: string;
+}
+
+export interface CheckDetail {
+  steps: CheckStep[];
+  log: CheckLog;
+}
+
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+/** What stands between a pull request and its merge. */
+export type MergeBlocker =
+  | { kind: "draft" | "conflicts" | "behind" | "changesRequested" | "conversations" }
+  | { kind: "reviews"; required: number }
+  /** required ones that haven't passed */
+  | { kind: "checks"; names: string[] }
+  /** part of a stack, which Pan doesn't merge */
+  | { kind: "stack" }
+  /** a rule GitHub doesn't tell more about */
+  | { kind: "other" };
+
+export interface PullRequestMerging {
+  /** what the account may use, with GitHub's own texts; none with a merge queue */
+  methods: { method: MergeMethod; title: string; body: string }[];
+  preferred: MergeMethod;
+  /** empty when it can be merged now */
+  blockers: MergeBlocker[];
+  auto: { by: string; method: MergeMethod; canCancel: boolean } | null;
+  canAuto: boolean;
+  /** null when the base branch has none */
+  queue: { entry: { position: number; state: string } | null; canJoin: boolean } | null;
+}
+
+/** What the account may do. */
+export interface PullRequestRights {
+  /** title, body and base */
+  edit: boolean;
+  label: boolean;
+  /** ask for reviews */
+  reviewers: boolean;
+  /** draft and ready */
+  draft: boolean;
+  close: boolean;
+  reopen: boolean;
+  updateBranch: boolean;
+  /** to its head branch, also in a fork that lets maintainers */
+  push: boolean;
+  deleteHead: boolean;
+}
+
+export interface LinkedIssue {
+  /** `owner/repo` */
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  open: boolean;
+}
+
+export type PullRequestVerdict = "approve" | "requestChanges" | "comment";
+
+export interface PullRequest extends PullRequestSummary {
+  head: string;
+  /** `owner:branch` when it is in a fork */
+  headBranch: string;
+  baseBranch: string;
+  description: PullRequestComment;
+  /** oldest first */
+  commits: BranchCommit[];
+  issues: LinkedIssue[];
+  checkList: PullRequestCheck[];
+  labels: string[];
+  /** still asked for a review: `login`, or `org/team` */
+  reviewers: string[];
+  can: PullRequestRights;
+  merging: PullRequestMerging;
+  /** `gone` with its repository, so it can't be restored */
+  headRef: "present" | "deleted" | "gone";
+  /** the repository deletes the head branch once merged */
+  deletesHead: boolean;
+  /** `unknown` while GitHub works it out: ask again */
+  merge: "clean" | "conflicts" | "blocked" | "behind" | "unstable" | "unknown";
+  /** false when the pull request is locked for this account */
+  canComment: boolean;
+  /** what this account may submit */
+  verdicts: PullRequestVerdict[];
+  timeline: PullRequestEvent[];
+}
+
+export interface PullRequestThread {
+  id: string;
+  path: string;
+  target: "lines" | "file";
+  /** null for a file, and for lines that the diff no longer has; of a range over both sides, its last line */
+  anchor: LineAnchor | null;
+  outdated: boolean;
+  /** the code it was written on */
+  diffHunk: string;
+  resolved: boolean;
+  /** may resolve it, or reopen it when resolved */
+  canResolve: boolean;
+  canReply: boolean;
+  comments: PullRequestComment[];
+}
+
+export interface PendingReview {
+  id: string;
+  body: string;
+  comments: number;
+  /** the commit it was started on, if GitHub still has it */
+  head: string | null;
+}
+
+export type PullFile = Pick<ReviewFile, "path" | "status" | "additions" | "deletions">;
+
+export interface PullRequestDiscussion {
+  files: PullFile[];
+  head: string;
+  /** the account's pending comments included */
+  threads: PullRequestThread[];
+  pending: PendingReview | null;
+  /** by path; `changed` since it was viewed; files not viewed are left out */
+  viewed: Record<string, "viewed" | "changed">;
+}
+
+export type CommentTarget = LineAnchor | { path: string } | { thread: string };
+
+export type PullRequestAction =
+  /** `pending` adds it to the account's review, which `submit` publishes */
+  | { kind: "comment"; on: CommentTarget; body: string; pending: boolean }
+  | { kind: "conversation"; body: string }
+  | { kind: "edit"; comment: CommentRef; body: string }
+  | { kind: "delete"; comment: CommentRef }
+  | { kind: "resolve"; thread: string; resolved: boolean }
+  | { kind: "react"; comment: CommentRef; reaction: Reaction; on: boolean }
+  | { kind: "viewed"; path: string; viewed: boolean }
+  /** `review` is the `PendingReview.id` on screen, null without one */
+  | { kind: "submit"; review: string | null; verdict: PullRequestVerdict; body: string }
+  /** deletes the pending review and its comments */
+  | { kind: "discard"; review: string }
+  /** at once; `base` is the branch on screen; `title` and `body` don't matter to a rebase */
+  | { kind: "merge"; base: string; method: MergeMethod; title: string; body: string }
+  /** merges once nothing blocks it */
+  | {
+      kind: "autoMerge";
+      on: true;
+      base: string;
+      method: MergeMethod;
+      title: string;
+      body: string;
+    }
+  | { kind: "autoMerge"; on: false }
+  | { kind: "queue"; on: true; base: string }
+  | { kind: "queue"; on: false }
+  /** brings `base`, the branch on screen, in; a rebase rewrites the head branch */
+  | { kind: "updateBranch"; base: string; method: "merge" | "rebase" }
+  /** `from` is the text on screen */
+  | { kind: "change"; field: "title" | "body" | "base"; from: string; to: string }
+  | { kind: "label"; name: string; on: boolean }
+  /** a login, or `org/team` */
+  | { kind: "reviewer"; name: string; on: boolean }
+  | { kind: "draft"; draft: boolean }
+  /** false closes it without merging */
+  | { kind: "open"; open: boolean }
+  /** false deletes the head branch, true restores it at its last commit */
+  | { kind: "headBranch"; exists: boolean }
+  /** `run` and `attempt` from `PullRequestCheck.run` */
+  | { kind: "rerun"; run: number; attempt: number; jobs: "failed" | "all" };
+
+export interface PullRequestWrite {
+  pr: PullRequestRef;
+  /** the pull request's head that the view was loaded at, never the commit of a single-commit view */
+  head: string;
+  action: PullRequestAction;
+}
+
+/** Only `done` and `unknown` can have reached GitHub. A rejected promise is as good as `unknown`. */
+export type PullRequestWriteResult =
+  /** `recordedOn` is the commit GitHub filed a submitted review under, when it isn't `head` */
+  | { kind: "done"; recordedOn?: string }
+  | { kind: "accountChanged"; accounts: GitHubAccounts }
+  | { kind: "headMoved"; head: string }
+  /** the account's pending review isn't the one named: read the discussion again */
+  | { kind: "reviewChanged" }
+  /** what the change starts from isn't what the view showed: read it again */
+  | { kind: "stale" }
+  | { kind: "unknown" }
+  | GitHubFailure;
+
+/** What can be picked for a `change` of the base, a `label` or a `reviewer`. */
+export interface ChoicesQuery {
+  /** a pull request will do */
+  repo: RepositoryRef;
+  field: "base" | "label" | "reviewer";
+  search: string;
+}
+
+/** One commit on its way to one branch, as the user confirmed it. */
+export interface PushTarget extends RepositoryRef {
+  branch: string;
+  commit: string;
+  /** where the branch is on GitHub; null for a new one */
+  remote: string | null;
+  /** the `pre-push` hook that this push runs in a folder with a fork's code; without one there is none to confirm */
+  forkHook?: string;
+}
+
+export interface BaseBranch {
+  owner: string;
+  repo: string;
+  branch: string;
+}
+
+export interface PushPlanRequest {
+  sessionId: string;
+  login: string;
+}
+
+/** What pushing a session's branch would do. Reading it pushes nothing. */
+export interface PushPlan {
+  target: PushTarget;
+  /** the pull request the session works on, which the push updates */
+  pr: PullRequestRef | null;
+  /** new on GitHub, newest first */
+  commits: BranchCommit[];
+  /** `name <email>` of those commits: a push keeps them, whoever `target.login` is */
+  authors: string[];
+  /** files changed since the last commit, which stay behind */
+  uncommitted: number;
+  /** why it can't be pushed, such as missing rights; null when it can */
+  refused: string | null;
+  /** null for a session on a pull request */
+  create: PullRequestDraft | null;
+}
+
+/** To fill in a new pull request. */
+export interface PullRequestDraft {
+  /** the most likely first */
+  bases: BaseBranch[];
+  title: string;
+  body: string;
+  templates: { name: string; body: string }[];
+  /** open for this branch already */
+  existing: PullRequestRef | null;
+}
+
+export interface PushRequest {
+  sessionId: string;
+  target: PushTarget;
+}
+
+/** The branch has to be on GitHub at `target.commit`. */
+export interface CreatePullRequest extends PushRequest {
+  base: BaseBranch;
+  title: string;
+  body: string;
+  draft: boolean;
+}
+
+export type CreatePullRequestResult =
+  | { kind: "created"; pr: PullRequestRef }
+  | Exclude<PullRequestWriteResult, { kind: "done" }>;
+
+/** What a review compares. A `cwd` in a subfolder reviews the whole repository. */
+export type ReviewSource =
+  /** HEAD against the working tree: staged, unstaged and untracked */
+  | { kind: "uncommitted"; cwd: string }
+  /** where HEAD left `base` against HEAD; `base` defaults to a Pan worktree's starting commit, else the default branch */
+  | { kind: "branch"; cwd: string; base?: string }
+  /** a commit against its first parent */
+  | { kind: "commit"; cwd: string; commit: string }
+  /** the working tree when the session's latest turn started against the working tree now */
+  | { kind: "turn"; sessionId: string }
+  /** where the pull request's head left its base against that head, or one of its commits */
+  | { kind: "pr"; pr: PullRequestRef; commit?: string }
+  /** what the pull request changed since its commit `since`, without what came from the base branch */
+  | { kind: "pr"; pr: PullRequestRef; since: string };
+
+export interface LineAnchor {
+  /** a `ReviewFile.path`, on both sides of a rename */
+  path: string;
+  side: "old" | "new";
+  startLine: number;
+  line: number;
+}
+
+export interface ReviewNote extends LineAnchor {
+  text: string;
+}
+
+export interface ReviewFile {
+  /** relative to `Review.root` */
+  path: string;
+  /** renames only */
+  oldPath?: string;
+  status: "added" | "deleted" | "modified" | "renamed";
+  additions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+export interface Review {
+  /** with defaults filled in, e.g. the branch base used */
+  source: ReviewSource;
+  /** the repository's top folder; for a pull request, a copy of the host's that means nothing to clients */
+  root: string;
+  /** immutable git objects the patches are read from, without network or sign-in */
+  range: { from: string; to: string };
+  /** differs from `reviewVersion(source)` once the review is out of date */
+  version: string;
+  files: ReviewFile[];
+  /** changed files that could not be read, left out of `files` */
+  unreadable: string[];
+  /** with `since`: files compared without what the base branch changed there; also ones not in `files` */
+  mixed?: string[];
+}
+
+export interface ReviewPatchRequest extends Pick<Review, "root" | "range"> {
+  path: string;
+  oldPath?: string;
+  ignoreWhitespace?: boolean;
+}
+
+/** `patch` is empty when `ignoreWhitespace` leaves nothing. */
+export type ReviewPatch = { kind: "text"; patch: string } | { kind: "binary" } | { kind: "large" };
+
+export type ShowReviewRequest = Pick<ReviewEvent, "sessionId" | "files" | "notes"> & {
+  /** the session's uncommitted changes, else its branch, unless given */
+  source?: ReviewSource;
+};
+
+export interface ShowReviewResult {
+  files: number;
+  /** `Review.unreadable` */
+  unreadable: string[];
+  /** false when nothing changed or no desktop client is connected */
+  shown: boolean;
+}
+
 /** A working tree as `git status` reports it. */
 export interface GitInfo {
   /** the branch, or a short commit id when detached */
@@ -745,6 +1306,32 @@ export interface PanApi {
   /** the commits of a session's worktree branch, read without a checkout; null without such a branch */
   branchReview: (id: string) => Promise<BranchReview | null>;
   branchDiff: (req: BranchDiffRequest) => Promise<string>;
+  review: (source: ReviewSource) => Promise<Review>;
+  /** `Review.version` as of now, without reading file contents */
+  reviewVersion: (source: ReviewSource) => Promise<string>;
+  reviewPatch: (req: ReviewPatchRequest) => Promise<ReviewPatch>;
+  /** asks connected desktop clients to open a review of the session's folder */
+  showReview: (req: ShowReviewRequest) => Promise<ShowReviewResult>;
+  githubAccounts: () => Promise<GitHubAccounts>;
+  /** changes the active account of the host's `gh`, for terminals and agents too */
+  switchGitHub: (login: string) => Promise<GitHubAccounts>;
+  pullRequests: (query: PullRequestQuery) => Promise<GitHubResult<PullRequestList>>;
+  pullRequest: (pr: PullRequestRef) => Promise<GitHubResult<PullRequest>>;
+  pullRequestDiscussion: (pr: PullRequestRef) => Promise<GitHubResult<PullRequestDiscussion>>;
+  /** writes nothing unless `pr.login` is still the active account; never retried */
+  writePullRequest: (write: PullRequestWrite) => Promise<PullRequestWriteResult>;
+  /** `check` is `PullRequestCheck.id` */
+  checkDetail: (req: CheckDetailRequest) => Promise<GitHubResult<CheckDetail>>;
+  pullRequestChoices: (query: ChoicesQuery) => Promise<GitHubResult<string[]>>;
+  /** for the session's folder and its branch */
+  pushPlan: (req: PushPlanRequest) => Promise<GitHubResult<PushPlan>>;
+  /** never forced; `stale` when `target` is no longer what `pushPlan` says */
+  pushBranch: (req: PushRequest) => Promise<PullRequestWriteResult>;
+  createPullRequest: (req: CreatePullRequest) => Promise<CreatePullRequestResult>;
+  /** the 50 updated last; asks GitHub at most once a minute, however many clients call */
+  pullRequestNews: (login: string) => Promise<GitHubResult<PullRequestNews[]>>;
+  /** kept on the host for every client; an older one than the last changes nothing */
+  seePullRequest: (seen: SeenPullRequest) => Promise<void>;
   gitStatus: (cwd: string) => Promise<GitInfo | null>;
   shell: (req: ShellRequest) => Promise<ShellResult>;
   cancelShell: (id: string) => Promise<boolean>;
@@ -938,6 +1525,8 @@ export type EndpointResolver = (signal?: AbortSignal) => Promise<Endpoint>;
 export interface ConnectOptions {
   /** Defaults to all events. */
   events?: EventFilter;
+  /** Tells the host this client can show reviews. */
+  client?: "desktop";
   /** Runs on each new socket before it accepts application calls. */
   verify?: (api: PanApi) => Promise<void>;
 }
@@ -1286,6 +1875,10 @@ export interface Worktree {
   branch: string;
   base: string;
   baseCommit: string;
+  /** the one it was started on */
+  pr?: PullRequestRef;
+  /** whose code it started from, also when started inside another session's worktree */
+  fork?: Omit<ForkHead, "head">;
 }
 
 export interface PruneResult {

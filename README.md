@@ -186,6 +186,7 @@ Open **A/B** or run `/arena` again to return. Compare the replies and diffs, the
 | `send_to_sessions` / `wait_sessions`                          | steer and await workers                                            |
 | `configure_session` / `interrupt_session` / `release_session` | adjust, stop, release (archives; a message restores)               |
 | `ask_agents` / `handoff`                                      | quick opinion / transfer task                                      |
+| `show_review`                                                 | open local changes in desktop's review view                        |
 | `classify`                                                    | Jev typed questions → answers + probabilities (`TYPESAFE_API_KEY`) |
 | `web_search` / `web_reader`                                   | via `exa` / `zai-*`, `web.provider` primary, auto fallback         |
 | `<server>__<tool>`                                            | relayed from configured `mcpServers`                               |

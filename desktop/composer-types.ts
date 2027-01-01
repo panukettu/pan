@@ -2,6 +2,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 
 import type {
   GitInfo,
+  ReviewNote,
   PermissionMode,
   QueuedMessage,
   SessionCommand,
@@ -10,6 +11,7 @@ import type {
   StartRequest,
 } from "../src/client/client.ts";
 import type { SavedDraft } from "../src/shared/drafts.ts";
+import type { PullRequestAction, PullRequestThread, LineAnchor } from "../src/types.ts";
 import type { Workspace } from "./desk.ts";
 
 /** What the host shell gives the composer: git status, the start folder and a native folder picker. */
@@ -17,6 +19,17 @@ export interface Project {
   branch: (cwd: string) => Promise<GitInfo | null>;
   initialFolder: string;
   folder: (path: string) => Promise<string>;
+}
+
+export type ReviewEntry =
+  | (LineAnchor & { id: string; thread: PullRequestThread })
+  | ReviewDraft
+  | (ReviewNote & { id: string });
+
+export interface ReviewDraft extends ReviewNote {
+  id: string;
+  quote: string;
+  input?: string;
 }
 
 export type Edit = (change: (entry: SavedDraft) => SavedDraft, key?: string) => void;
@@ -145,4 +158,16 @@ export interface Composer {
   sending: boolean;
   setSending: (sending: boolean) => void;
   refs: Refs;
+}
+
+export type PullText =
+  | Extract<PullRequestAction, { kind: "comment" | "edit" | "conversation" }>
+  | Omit<Extract<PullRequestAction, { kind: "submit" }>, "review">;
+export interface PullDraft {
+  id: string;
+  head: string;
+  base?: string;
+  label: string;
+  action: PullText;
+  suggestion?: string;
 }

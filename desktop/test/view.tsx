@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import { connect } from "../../src/client/client.ts";
 import { App } from "../app.tsx";
-import { openPending } from "../bridge.ts";
+import { openNotification } from "../bridge.ts";
 import type { KeyStore } from "../keys.ts";
 import { Notifications } from "../notifications.ts";
 import { fakeProviders, providerWorld, type ProviderWorld } from "./fake-providers.ts";
@@ -42,7 +42,7 @@ const notifications = new Notifications(
     showNotification: (options) => String(window.dock.notifications.push(options) - 1),
     open: (target) => {
       window.dock.activations += 1;
-      openPending(target);
+      openNotification(target);
     },
   },
   remote,
@@ -57,10 +57,14 @@ const keys: KeyStore = {
   },
 };
 
-const client = await connect({
-  url: new URLSearchParams(location.search).get("url")!,
-  token: "desktop-test",
-});
+const client = await connect(
+  {
+    url: new URLSearchParams(location.search).get("url")!,
+    token: "desktop-test",
+  },
+  { client: "desktop" },
+);
+window.addEventListener("test-disconnect", () => client.disconnect?.("host stopped"));
 window.updates = updateWorld();
 const updater = fakeUpdater(window.updates);
 window.providers = providerWorld({ supported: !location.search.includes("legacy-host") });
@@ -101,7 +105,15 @@ createRoot(document.querySelector("#root")!).render(
         return (await fetch("/categories", opts)).json();
       },
       hostLatency: async () => client.latencyMs(),
-      hostInfo: async () => providers.hostInfo(await client.hostInfo()),
+      hostInfo: async () => {
+        const host = providers.hostInfo(await client.hostInfo());
+        if (location.search.includes("legacy-host")) {
+          host.capabilities = host.capabilities.filter(
+            (name) => name !== "review" && name !== "github",
+          );
+        }
+        return host;
+      },
       providerStatus: providers.status,
       updateProvider: providers.update,
       connect: connectProfiles,
@@ -118,6 +130,7 @@ createRoot(document.querySelector("#root")!).render(
       appIcon: async (icon) => icon ?? "primary",
     }}
     waiting={notifications.sync}
+    pullAlerts={notifications.pulls}
     remote={remote}
     keys={keys}
     branch={branch}

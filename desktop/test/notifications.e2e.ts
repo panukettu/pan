@@ -122,9 +122,10 @@ test("alerts dismiss choosers but wait for an edited workflow before switching s
       .locator("button[aria-current=true]")
       .click({ button: "right" });
     await page.getByRole("menuitem", { name: "rename" }).click();
-    await dialog.waitFor();
+    const rename = page.getByLabel("rename session");
+    await rename.waitFor();
     await page.evaluate(() => window.dock.click(0));
-    await dialog.waitFor({ state: "hidden" });
+    await rename.waitFor({ state: "hidden" });
   });
 }, 15000);
 

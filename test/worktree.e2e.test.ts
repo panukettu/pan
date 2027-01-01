@@ -1,9 +1,25 @@
 import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+} from "node:fs";
 import path from "node:path";
 
+import { workingDiff } from "../src/core/branch-review.ts";
 import { Pan } from "../src/core/pan.ts";
-import { createWorktree, restoreWorktree, worktreeNotices } from "../src/core/worktree.ts";
+import {
+  createWorktree,
+  discardWorktree,
+  restoreWorktree,
+  rollbackCheckouts,
+  worktreeNotices,
+} from "../src/core/worktree.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
 
 const home = tempHome();
@@ -585,7 +601,7 @@ test("a competing branch created just after the availability check survives a fa
   await Bun.write(
     wrapper,
     `#!/bin/sh
-if [ "$3" = show-ref ]; then
+if [ "$5" = show-ref ]; then
   "${real}" -C "$2" branch "${branch}" HEAD || exit 2
   exit 1
 fi
@@ -644,3 +660,74 @@ for (const operation of ["create", "restore"]) {
     expect(git(repo, "worktree", "list").split("\n")).toHaveLength(1);
   });
 }
+
+test("a session's folder is inside its worktree, also through a link in the repository", async () => {
+  const { repo, spec, dir } = checkoutFixture();
+  const outside = tempHome();
+  const web = path.join(repo, "apps", "web");
+  const link = (target: string) => {
+    rmSync(path.join(repo, "apps"), { recursive: true, force: true });
+    symlinkSync(target, path.join(repo, "apps"));
+    git(repo, "add", "apps");
+    commitIn(repo);
+    rmSync(path.join(repo, "apps"));
+    mkdirSync(web, { recursive: true });
+  };
+  link(path.join(outside, "missing"));
+  for (const cwd of [web, `${path.join(repo, "apps")}/`]) {
+    await expect(createWorktree({ ...spec, cwd })).rejects.toThrow("outside its worktree");
+  }
+  link(outside);
+  await expect(createWorktree({ ...spec, cwd: web })).rejects.toThrow("outside its worktree");
+  expect(existsSync(dir)).toBe(false);
+  await Bun.write(path.join(repo, "sub", "kept"), "");
+  git(repo, "add", "sub");
+  link("sub");
+  const inside = await createWorktree({ ...spec, cwd: web });
+  expect(existsSync(path.join(dir, "sub", "web"))).toBe(true);
+
+  const { tree } = inside!;
+  const apps = { ...tree, cwd: `${path.join(dir, "apps")}/` };
+  for (const target of [outside, path.join(outside, "missing")]) {
+    rmSync(path.join(dir, "apps"));
+    symlinkSync(target, path.join(dir, "apps"));
+    for (const again of [tree, apps]) {
+      await expect(restoreWorktree(again, spec)).rejects.toThrow("outside its worktree");
+    }
+  }
+  renameSync(dir, `${dir}-moved`);
+  symlinkSync(outside, dir);
+  await expect(restoreWorktree({ ...tree, cwd: dir }, spec)).rejects.toThrow(
+    "outside its worktree",
+  );
+  expect(readdirSync(outside)).toEqual([]);
+});
+
+test("in a bare clone, a session started from a fork's worktree runs none of the fork's hooks", async () => {
+  const { repo, spec } = checkoutFixture();
+  const log = path.join(spec.home, "ran");
+  for (const name of ["reference-transaction", "post-index-change", "post-checkout"]) {
+    const hook = path.join(repo, ".githooks", name);
+    await Bun.write(hook, `#!/bin/sh\necho ${name} >> '${log}'\n`);
+    chmodSync(hook, 0o755);
+  }
+  git(repo, "add", ".githooks");
+  commitIn(repo);
+  const [bare, mine] = [path.join(spec.home, "app.git"), path.join(spec.home, "mine")];
+  git(spec.home, "clone", "-q", "--bare", repo, bare);
+  git(bare, "worktree", "add", "-q", mine, "main");
+  const pr = { login: "ada", owner: "acme", repo: "app", number: 1 };
+  const fork = { pr, from: null };
+  const theirs = await createWorktree({ ...spec, cwd: mine, fork });
+  const { tree } = theirs!;
+  git(bare, "config", "core.hooksPath", ".githooks");
+
+  utimesSync(path.join(tree.path, ".githooks/post-checkout"), 1, 1);
+  await workingDiff(tree);
+  const next = { ...spec, cwd: tree.cwd, label: "next", fork };
+  const [kept, failed] = [await createWorktree(next), await createWorktree(next)];
+  await discardWorktree(kept!, () => {});
+  await expect(rollbackCheckouts([failed!], new Error("no"))).rejects.toThrow("no");
+  expect(git(bare, "branch", "--list", "pan/*next*")).toBe("");
+  expect(existsSync(log)).toBe(false);
+});

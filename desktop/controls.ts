@@ -12,7 +12,7 @@ import { flushSync } from "react-dom";
 import { errorText } from "../src/shared/errors.ts";
 import { dispatch, useAction } from "./actions.ts";
 import type { SelectionOptions, Workspace } from "./desk.ts";
-import { focusComposer, hideFiles } from "./focus.ts";
+import { focusComposer, hideFiles, reviewInFront } from "./focus.ts";
 import {
   defaultText,
   isCommand,
@@ -113,7 +113,7 @@ function besideThread(target: EventTarget | null) {
   return (
     target instanceof Element &&
     target.matches("body, .entry textarea, .thread-scroll, .thread-scroll *") &&
-    document.querySelector(".thread-scroll:not([hidden])") !== null
+    Boolean(document.querySelector<HTMLElement>(".thread-scroll:not([hidden])")?.offsetHeight)
   );
 }
 
@@ -155,16 +155,90 @@ function runKey(run: Run, id: Command, repeat: boolean) {
   }
 }
 
+function editingField(event: KeyboardEvent) {
+  const [target] = event.composedPath();
+  return (
+    target instanceof Element && target.matches("input,textarea,select,[contenteditable=true]")
+  );
+}
+
+function reviewScrollTarget(event: KeyboardEvent) {
+  const { target } = event;
+  if (
+    !(target instanceof Element) ||
+    editingField(event) ||
+    !reviewInFront() ||
+    event.defaultPrevented
+  ) {
+    return null;
+  }
+  if (target !== document.body && !target.closest(".review-code, .review-controls, .bar")) {
+    return null;
+  }
+  return document.querySelector<HTMLElement>(".review-code");
+}
+
+function scrollReview(event: KeyboardEvent, id?: Command) {
+  const code = scrolls(id) && reviewScrollTarget(event);
+  if (!code) {
+    return false;
+  }
+  event.preventDefault();
+  if (id === "thread.first" || id === "thread.latest") {
+    code.scrollTop = id === "thread.first" ? 0 : code.scrollHeight;
+  } else {
+    code.scrollTop += (id === "thread.pageUp" ? -1 : 1) * code.clientHeight * 0.9;
+  }
+  return true;
+}
+
+function reviewCapability(id: Command) {
+  return id === "view.pulls" ? "github" : "review";
+}
+function reviewSurface(desk: Workspace, id: Command) {
+  return (
+    (id === "review.tree" && desk.snapshot().pulls?.address) ||
+    document.querySelector(".review-view")
+  );
+}
+
+function reviewKey(desk: Workspace, event: KeyboardEvent, id?: Command) {
+  const { host } = desk.snapshot();
+  if (id === "view.pulls" || id === "view.review") {
+    return host?.capabilities.includes(reviewCapability(id));
+  }
+  if (id && id.startsWith("review.")) {
+    return reviewSurface(desk, id) && !(event.altKey && editingField(event));
+  }
+  return true;
+}
+
+function activeCommand(
+  desk: Workspace,
+  event: KeyboardEvent,
+  bindings: ReturnType<typeof parseBindings>,
+) {
+  let id = shortcut(event, bindings);
+  if (!reviewKey(desk, event, id)) {
+    return undefined;
+  }
+  const review = document.querySelector(".review-view");
+  if (id === "thread.find" && review && !document.querySelector(".session-column:focus-within")) {
+    id = "review.find";
+  }
+  return id;
+}
+
 function useKeys(
+  desk: Workspace,
   run: Run,
   bindings: ReturnType<typeof parseBindings>,
   overlay: boolean,
   hide: () => void,
 ) {
-  useMouseNavigation(run);
   const press = useEffectEvent((event: KeyboardEvent) => {
-    const id = shortcut(event, bindings);
-    if (ignoreKey(event, id)) {
+    const id = activeCommand(desk, event, bindings);
+    if (scrollReview(event, id) || ignoreKey(event, id)) {
       return;
     }
     if (overlay && hideOverlay(event, hide)) {
@@ -248,16 +322,31 @@ function useSelection(
   return focus;
 }
 
-export function useControls(desk: Workspace, keys: KeyStore) {
+function useSidebarWidth(desk: Workspace) {
   const compact = useSyncExternalStore(watchWidth, () => narrow.matches);
-  const [visible, setVisible] = useState(() => !narrow.matches);
+  const [wide, setWide] = useState(true);
+  const [drawer, setDrawer] = useState(false);
+  const { pulls, review } = desk.snapshot();
+  const panel = pulls ?? review;
+  const [last, setLast] = useState({ panel, compact });
+  if (last.panel !== panel || last.compact !== compact) {
+    setLast({ panel, compact });
+    setDrawer(!panel && !last.compact && wide);
+  }
+  if (compact) {
+    return { visible: drawer, setVisible: setDrawer, overlay: drawer };
+  }
+  return { visible: wide, setVisible: setWide, overlay: false };
+}
+
+export function useControls(desk: Workspace, keys: KeyStore) {
+  const { visible, setVisible, overlay } = useSidebarWidth(desk);
   const [panel, setPanel] = useState<Panel | null>(null);
   const shortcuts = useFile(keys);
   const select = useCallback(
     (id: string, repeat?: boolean) => void desk.select(id, { repeat }),
     [desk],
   );
-  const overlay = compact && visible;
   const focus = useSelection(desk, panel, setPanel, setVisible);
   const run = useRun({ desk, focus, overlay, setPanel, setVisible });
   const showSidebar = useCallback(() => {
@@ -265,9 +354,10 @@ export function useControls(desk: Workspace, keys: KeyStore) {
       hideFiles();
     }
     flushSync(() => setVisible(true));
-  }, []);
+  }, [setVisible]);
   usePanelActions(desk, setPanel, setVisible);
-  useKeys(run, shortcuts.bindings, overlay, focus);
+  useMouseNavigation(run);
+  useKeys(desk, run, shortcuts.bindings, overlay, focus);
   return {
     visible,
     showSidebar,
@@ -287,6 +377,7 @@ interface Actions {
   setPanel: React.Dispatch<React.SetStateAction<Panel | null>>;
   setVisible: React.Dispatch<React.SetStateAction<boolean>>;
 }
+
 function isPanel(id: Command): id is Panel {
   return [
     "settings.open",

@@ -10,6 +10,7 @@ import { errorText } from "../src/shared/errors.ts";
 import { useAction } from "./actions.ts";
 import type { Workspace } from "./desk.ts";
 import { Branch, BranchHeading, type BranchTarget } from "./files-branch.tsx";
+import { hideFiles } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { source } from "./workflow-runs.ts";
 
@@ -236,6 +237,7 @@ function Breadcrumb({ folder, enter, cwd }: BrowserProps) {
 }
 
 interface TreeProps extends DirectoryProps {
+  checkedOut: boolean;
   tab: Tab;
   changes?: FileChange[] | null;
   review?: BranchReview | null;
@@ -287,6 +289,25 @@ function listed(target: Target, { tab, changes, review }: TreeProps) {
   return changes?.some((change) => change.kind === target.kind && change.path === target.path);
 }
 
+function OpenReview({ desk, cwd, checkedOut, tab, selected }: TreeProps) {
+  if (tab === "files" || !checkedOut || !desk.snapshot().host?.capabilities.includes("review")) {
+    return null;
+  }
+  const open = () => {
+    hideFiles();
+    if (selected?.kind === "commit") {
+      desk.openReview({ kind: "commit", cwd, commit: selected.path });
+    } else {
+      desk.openReview({ kind: tab === "branch" ? "branch" : "uncommitted", cwd });
+    }
+  };
+  return (
+    <button type="button" className="open-review" onClick={open}>
+      open in review
+    </button>
+  );
+}
+
 function Tree(props: TreeProps) {
   const { select, error } = props;
   const selected = props.selected && listed(props.selected, props) ? props.selected : null;
@@ -294,6 +315,7 @@ function Tree(props: TreeProps) {
     <div className="file-body">
       <div className="file-tree">
         <Heading {...props} />
+        <OpenReview {...props} selected={selected} />
         <div className="file-list">
           {error && <p>{error}</p>}
           <List {...props} />
@@ -440,6 +462,7 @@ function BrowserPanel(root: Root) {
           {...browsing}
           tab={shown}
           error={reads.errors[shown]}
+          checkedOut={reads.checkedOut}
           reviewError={reads.errors.branch}
           changes={reads.changes}
           review={reads.review}

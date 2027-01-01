@@ -39,7 +39,7 @@ class AhpData {
   socket!: AhpSocket;
 }
 
-type PanData = StreamData & { kind: "pan"; lifetime: AbortController };
+type PanData = StreamData & { kind: "pan"; lifetime: AbortController; desktop: boolean };
 type SocketData = PanData | AhpData;
 type Socket = ServerWebSocket<SocketData>;
 type Upgrader = Bun.Server<SocketData>;
@@ -148,6 +148,7 @@ function upgrade(request: Request, server: Upgrader, url: URL) {
   const data: PanData = {
     kind: "pan",
     lifetime: new AbortController(),
+    desktop: url.searchParams.get("client") === "desktop",
     filter: filterOf(url.searchParams.get("events")),
     resume: resumeOf(url),
     heartbeat: undefined,
@@ -224,6 +225,9 @@ function isPan(ws: Socket): ws is ServerWebSocket<PanData> {
 
 function openSocket(host: Host, ws: Socket) {
   if (isPan(ws)) {
+    if (ws.data.desktop) {
+      host.pan.desktops.add(ws);
+    }
     join(host.stream, ws, host.heartbeatMs);
   } else if (ws.data.kind === "ahp") {
     ws.data.socket = ws;
@@ -244,6 +248,7 @@ function receive(host: Host, ws: Socket, raw: string | Buffer) {
 function closeSocket(host: Host, ws: Socket) {
   if (isPan(ws)) {
     ws.data.lifetime.abort();
+    host.pan.desktops.delete(ws);
     leave(host.stream, ws);
   } else if (ws.data.kind === "ahp") {
     host.ahp?.close(ws.data.socket);

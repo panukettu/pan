@@ -1,0 +1,33 @@
+diff --git a/dist/components/CodeView.js b/dist/components/CodeView.js
+index 8d99e21..eb4b377 100644
+--- a/dist/components/CodeView.js
++++ b/dist/components/CodeView.js
+@@ -422 +422 @@ var CodeView = class CodeView {
+-		this.root.addEventListener("keydown", this.search.handleKeyDown, true);
++		this.root.addEventListener("keydown", this.search.handleKeyDown);
+@@ -528 +528 @@ var CodeView = class CodeView {
+-		this.root?.removeEventListener("keydown", this.search.handleKeyDown, true);
++		this.root?.removeEventListener("keydown", this.search.handleKeyDown);
+@@ -999 +999 @@ var CodeView = class CodeView {
+-	instanceChanged(instance, layoutDirty) {
++	instanceChanged(instance, layoutDirty, reason) {
+@@ -1004 +1004 @@ var CodeView = class CodeView {
+-		this.search.rescanItem(item.item.id);
++		if (layoutDirty || reason !== "highlight") this.search.rescanItem(item.item.id);
+diff --git a/dist/components/FileDiff.js b/dist/components/FileDiff.js
+index a19bdcf..887ffbd 100644
+--- a/dist/components/FileDiff.js
++++ b/dist/components/FileDiff.js
+@@ -154 +154 @@ var FileDiff = class {
+-		this.rerender();
++		this.rerender("highlight");
+diff --git a/dist/components/VirtualizedFileDiff.js b/dist/components/VirtualizedFileDiff.js
+index 1a91d2d..1550fa8 100644
+--- a/dist/components/VirtualizedFileDiff.js
++++ b/dist/components/VirtualizedFileDiff.js
+@@ -610 +610 @@ var VirtualizedFileDiff = class extends FileDiff {
+-	rerender() {
++	rerender(reason) {
+@@ -617 +617 @@ var VirtualizedFileDiff = class extends FileDiff {
+-		this.virtualizer.instanceChanged(this, !areDiffTargetsEqual(this.getRenderedDiff(), nextRenderDiff));
++		this.virtualizer.instanceChanged(this, !areDiffTargetsEqual(this.getRenderedDiff(), nextRenderDiff), reason);

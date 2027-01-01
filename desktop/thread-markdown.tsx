@@ -5,7 +5,7 @@ import { createContext, Fragment, memo, useContext, type ReactNode } from "react
 import { sessionRefFromUrl, splitSessionRefs } from "../src/shared/format.ts";
 import { highlight } from "../src/shared/highlight.ts";
 import { Clipboard } from "./thread-clipboard.ts";
-import { useLink, useSessionLink } from "./thread-links.ts";
+import { GitHubText, useLink, useSessionLink } from "./thread-links.ts";
 
 const InLink = createContext(false);
 
@@ -158,6 +158,21 @@ function linkify(text: string): ReactNode {
   );
 }
 
+function ImageLink({ href, text }: Pick<Tokens.Image, "href" | "text">) {
+  const label = decodeHTMLStrict(text || href);
+  const external = useContext(GitHubText);
+  const nested = useContext(InLink);
+  const { title, click } = useLink(decodeHTMLStrict(href));
+  if (!external || nested || !click) {
+    return label;
+  }
+  return (
+    <button type="button" className="link" title={title} onClick={click}>
+      image · {label}
+    </button>
+  );
+}
+
 function linkToken(token: Tokens.Link): ReactNode {
   const target = sessionRefFromUrl(token.autolink ? token.href : decodeHTMLStrict(token.href));
   return target ? <SessionLink target={target}>{token.text}</SessionLink> : <Link {...token} />;
@@ -192,9 +207,25 @@ function inline(token: MarkedToken): ReactNode {
   }
 }
 
+function imageAttributes(raw: string) {
+  const src = /\ssrc\s*=\s*["'](?<value>[^"']+)["']/iu.exec(raw)?.groups?.["value"];
+  const alt = /\salt\s*=\s*["'](?<value>[^"']*)["']/iu.exec(raw)?.groups?.["value"];
+  return { src, alt };
+}
+function RawTag({ raw, block: standalone }: Pick<Tokens.HTML, "raw" | "block">) {
+  const github = useContext(GitHubText);
+  if (github && /^<img\s[^<>]*>\s*$/iu.test(raw)) {
+    const { src, alt } = imageAttributes(raw);
+    if (src) {
+      return <ImageLink href={src} text={alt ?? ""} />;
+    }
+  }
+  return standalone ? <p data-find>{raw.trimEnd()}</p> : raw;
+}
+
 function renderText(token: Tokens.Text | Tokens.HTML | Tokens.Tag): ReactNode {
   if (token.type === "html") {
-    return token.block ? <p data-find>{token.raw.trimEnd()}</p> : token.raw;
+    return <RawTag raw={token.raw} block={token.block} />;
   }
   if (token.tokens) {
     return <span data-find>{parts(token.tokens)}</span>;
@@ -209,7 +240,7 @@ function literal(token: MarkedToken): ReactNode {
       return renderText(token);
     }
     case "image": {
-      return decodeHTMLStrict(token.text || token.href);
+      return <ImageLink {...token} />;
     }
     case "escape": {
       return token.text;

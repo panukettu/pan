@@ -4,6 +4,7 @@ import {
   useContext,
   useLayoutEffect,
   useRef,
+  useState,
   type ReactNode,
   type RefObject,
   type SyntheticEvent,
@@ -11,9 +12,12 @@ import {
 
 import type { Group, SessionInfo } from "../src/client/client.ts";
 import { ago, shortcutLabel, tildify } from "../src/shared/format.ts";
-import { title } from "./desk.ts";
+import { pullKey, type OpenPull, title } from "./desk.ts";
 import { focusCategory } from "./focus.ts";
+import { pullName } from "./github.ts";
 import { Icon, Mark } from "./icons.tsx";
+import { PullDots, PullStatus } from "./pull-dots.tsx";
+import { usePullLayout } from "./pull-layout.ts";
 import type { MenuItem } from "./sidebar-dialogs.tsx";
 import {
   categoryNames,
@@ -26,6 +30,10 @@ import {
 } from "./sidebar-model.ts";
 import {
   archive,
+  openPull,
+  matchesPull,
+  modified,
+  moveListFocus,
   askCategory,
   rename,
   startRename,
@@ -246,21 +254,84 @@ function foldTone(descendants: SessionInfo[], waiting: Set<string>) {
   return (["waiting", "running"] as const).find((kind) => busy.includes(kind)) ?? "";
 }
 
-function Fold({ ctx, row, live }: RowProps) {
-  const { session, descendants, open } = row;
-  const n = descendants.length;
-  const tone = foldTone(descendants, ctx.derived.waiting);
+interface FoldProps {
+  open: boolean;
+  count: number;
+  noun: string;
+  tone?: string;
+  login?: string;
+  toggle: () => void;
+}
+
+function FoldButton({ open, count, noun, tone = "", login, toggle }: FoldProps) {
+  const action = `${open ? "hide" : "show"} ${count} ${noun}${count === 1 ? "" : "s"}`;
+  const label = login ? `${action} · ${login}` : action;
   return (
     <button
       type="button"
-      className={`fold ${open ? "" : tone}`}
+      className={open ? "fold" : `fold ${tone}`}
       aria-expanded={open}
-      aria-label={`${open ? "hide" : "show"} ${n} sub-session${n === 1 ? "" : "s"}`}
-      onClick={() => live().toggle(session.id)}
+      aria-label={label}
+      title={label}
+      onClick={toggle}
     >
-      {open ? "−" : `+${n}`}
+      <Icon name="down" size={14} />
+      {!open && count}
     </button>
   );
+}
+
+function Fold({ ctx, row, live }: RowProps) {
+  const { session, descendants, open } = row;
+  return (
+    <FoldButton
+      open={open}
+      count={descendants.length}
+      noun="sub-session"
+      tone={foldTone(descendants, ctx.derived.waiting)}
+      toggle={() => live().toggle(session.id)}
+    />
+  );
+}
+
+function hasReview(ctx: Ctx, row: TreeRow) {
+  const pending = ctx.snap.pendingReviews;
+  return (
+    pending.has(row.session.id) || (!row.open && row.descendants.some((d) => pending.has(d.id)))
+  );
+}
+
+function reviewHidden(ctx: Ctx) {
+  const pending = ctx.snap.pendingReviews;
+  if (!pending.size) {
+    return false;
+  }
+  if (ctx.view === "pulls") {
+    return true;
+  }
+  const { list, order } = ctx.derived;
+  if (ctx.view === "groups") {
+    return !order.some((id) => pending.has(id));
+  }
+  return (
+    !list.rows.some((row) => hasReview(ctx, row)) &&
+    !list.categories.some((block) => block.rows.some((row) => hasReview(ctx, row)))
+  );
+}
+
+export function ReviewDot({ ctx }: CtxProps) {
+  if (!reviewHidden(ctx)) {
+    return null;
+  }
+  return (
+    <span className="pull-dots">
+      <span title="review waiting" />
+    </span>
+  );
+}
+
+function ReviewBadge() {
+  return <b className="review-badge">review</b>;
 }
 
 function Subtitle({ ctx, row }: CtxProps & { row: TreeRow }) {
@@ -269,6 +340,7 @@ function Subtitle({ ctx, row }: CtxProps & { row: TreeRow }) {
   const category = !folders && ctx.shelf.categories[session.id];
   return (
     <small className="trim">
+      {hasReview(ctx, row) && <ReviewBadge />}
       {category && (
         <span className="filed" data-tint={tint(ctx.shelf, category)}>
           {category} ·{" "}
@@ -392,6 +464,7 @@ function rendered({ ctx, row, indent = 0 }: ItemProps) {
     descendants.length,
     foldTone(descendants, waiting),
     waiting.has(session.id),
+    hasReview(ctx, row),
     ctx.snap.marked.includes(session.id),
     ctx.snap.selected === session.id,
     editingSession(ctx, session.id),
@@ -466,6 +539,7 @@ function CategoryHeader({ ctx, block }: CategoryProps) {
           {caret(marked, open)}
         </span>
         <span className="trim">{block.name}</span>
+        {!open && block.rows.some((row) => hasReview(ctx, row)) && <ReviewBadge />}
         <small>{n}</small>
       </button>
       {ctx.editing && "category" in ctx.editing && ctx.editing.category === block.name && (
@@ -534,11 +608,16 @@ function GroupBlock({ ctx, group }: CtxProps & { group: Group }) {
   );
 }
 
-function empty({ view, filter }: Ctx) {
-  if (filter.trim()) {
+function empty({ view, filter, pullQuery }: Ctx) {
+  if ((view === "pulls" ? pullQuery : filter).trim()) {
     return "no matches";
   }
-  return { sessions: "no sessions", groups: "no groups yet", archived: "nothing archived" }[view];
+  return {
+    pulls: "no opened pull requests",
+    sessions: "no sessions",
+    groups: "no groups yet",
+    archived: "nothing archived",
+  }[view];
 }
 
 function Tree({ ctx }: CtxProps) {
@@ -562,21 +641,11 @@ function Tree({ ctx }: CtxProps) {
 
 /** Arrows move focus; →/← open and close sub-sessions or a category; space marks. */
 function listKeys(ctx: Ctx, event: React.KeyboardEvent<HTMLButtonElement>) {
-  const current = event.currentTarget;
-  const rows = [
-    ...(current.closest("nav")?.querySelectorAll<HTMLButtonElement>(".row, .folder") ?? []),
-  ];
-  const at = rows.indexOf(current);
-  if (event.altKey || event.metaKey || event.ctrlKey) {
+  if (modified(event)) {
     return;
   }
-  const move = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
-  if (move !== undefined) {
-    event.preventDefault();
-    rows[Math.max(0, Math.min(rows.length - 1, move))]?.focus();
-    return;
-  }
-  rowKey(ctx, event, current);
+  moveListFocus(event);
+  rowKey(ctx, event, event.currentTarget);
 }
 
 function rowKey(ctx: Ctx, event: React.KeyboardEvent, current: HTMLButtonElement) {
@@ -603,7 +672,137 @@ function LiveCtx({ ctx, children }: CtxProps & { children: ReactNode }) {
   return <Live value={live}>{children}</Live>;
 }
 
+interface PullRowProps extends CtxProps {
+  item: OpenPull;
+  current: boolean;
+  login?: string;
+}
+
+function usePullRow({ ctx, item: { pr }, current }: PullRowProps) {
+  const { pulls } = ctx.snap;
+  const [collapsed, setCollapsed] = useState<typeof pulls>();
+  const { setTree, count } = usePullLayout();
+  const open = current && collapsed !== pulls;
+  const row = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (current) {
+      row.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [current, pulls, pr]);
+  const expand = () => {
+    if (!current) {
+      openPull(ctx, pr, pr.login);
+    } else {
+      setCollapsed(undefined);
+    }
+  };
+  const fold = () => (open ? setCollapsed(pulls) : expand());
+  const key = (event: React.KeyboardEvent) => {
+    if (modified(event)) {
+      return;
+    }
+    moveListFocus(event);
+    if (event.key === "ArrowRight" && !open) {
+      expand();
+    } else if (event.key === "ArrowLeft" && open) {
+      fold();
+    } else {
+      return;
+    }
+    event.preventDefault();
+  };
+  return { row, open, key, expand, fold, setTree, count, foldable: current && count > 0 };
+}
+
+function RemovePull({ ctx, item: { pr }, login }: PullRowProps) {
+  const label = login ? `${pullName(pr)} · ${login}` : pullName(pr);
+  const remove = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const section = event.currentTarget.closest("section");
+    const next = section?.nextElementSibling ?? section?.previousElementSibling;
+    const target =
+      next?.querySelector<HTMLButtonElement>(".row") ??
+      document.querySelector<HTMLInputElement>("aside .search input");
+    ctx.desk.removePull(pr);
+    target?.focus();
+  };
+  return (
+    <button
+      type="button"
+      className="remove-pull"
+      title="remove from opened pull requests"
+      aria-label={`remove ${label}`}
+      onClick={remove}
+    >
+      <Icon name="close" size={14} />
+    </button>
+  );
+}
+
+function PullRow(props: PullRowProps) {
+  const { ctx, item, current } = props;
+  const { pr, title, state, checks } = item;
+  const { row, open, key, expand, fold, setTree, count, foldable } = usePullRow(props);
+  return (
+    <section>
+      <div className="item opened-pull">
+        <button
+          ref={row}
+          type="button"
+          className="row"
+          aria-current={current}
+          aria-expanded={foldable ? open : undefined}
+          title={`${title} · ${pullName(pr)} · ${pr.login}`}
+          onClick={current && ctx.overlay ? ctx.hideSidebar : expand}
+          onKeyDown={key}
+        >
+          <PullStatus value={state} />
+          <span className="name trim">
+            <bdi>{title}</bdi>
+          </span>
+          <PullStatus value={checks} />
+          <small className="trim">
+            {props.login && <bdi>{props.login} · </bdi>}
+            <bdi>{pullName(pr)}</bdi> <PullDots pr={pr} />
+          </small>
+        </button>
+        {foldable && (
+          <FoldButton open={open} count={count} noun="file" login={props.login} toggle={fold} />
+        )}
+        <RemovePull {...props} />
+      </div>
+      {open && <div className="pull-tree" tabIndex={-1} ref={setTree} />}
+    </section>
+  );
+}
+
+function OpenedPulls({ ctx }: CtxProps) {
+  const { openedPulls } = ctx.snap;
+  const byName = Map.groupBy(openedPulls, (item) => pullName(item.pr).toLowerCase());
+  const rows = openedPulls.filter((item) => matchesPull(item, ctx.pullQuery));
+  return (
+    <nav aria-label="opened pull requests">
+      {rows.map((item) => (
+        <PullRow
+          ctx={ctx}
+          key={pullKey(item.pr)}
+          current={ctx.currentPull === pullKey(item.pr)}
+          login={
+            (byName.get(pullName(item.pr).toLowerCase())?.length ?? 0) > 1
+              ? item.pr.login
+              : undefined
+          }
+          item={item}
+        />
+      ))}
+      {!rows.length && <h2>{empty(ctx)}</h2>}
+    </nav>
+  );
+}
+
 export function List({ ctx }: CtxProps) {
+  if (ctx.view === "pulls") {
+    return <OpenedPulls ctx={ctx} />;
+  }
   const { view, derived } = ctx;
   const nothing = view === "groups" ? !derived.groups.length : !derived.list.shown;
   return (

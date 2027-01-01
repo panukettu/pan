@@ -10,6 +10,10 @@ import { commands, labels, type Command } from "./keys.ts";
 
 interface PaletteProps {
   commandsFirst: boolean;
+  github: boolean;
+  review: boolean;
+  reviewing: boolean;
+  pull: boolean;
   sessions: SessionInfo[];
   controls: Controls;
 }
@@ -24,10 +28,20 @@ interface Choice {
 const answers = new Set<Command>(["prompt.accept", "prompt.deny"]);
 
 /** Answers go only to the request `seen` before the palette covered it. */
-function choices({ controls, sessions }: PaletteProps, mode: boolean, seen: string): Choice[] {
+function choices(
+  { controls, sessions, github, review, reviewing, pull }: PaletteProps,
+  mode: boolean,
+  seen: string,
+): Choice[] {
   if (mode) {
     return commands
       .filter((id) => id !== "palette.commands")
+      .filter((id) => id !== "view.pulls" || github)
+      .filter((id) => id !== "view.review" || review)
+      .filter(
+        (id) =>
+          !id.startsWith("review.") || (review && reviewing) || (pull && id === "review.tree"),
+      )
       .map((id) => ({
         id,
         name: labels[id],

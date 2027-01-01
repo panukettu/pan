@@ -11,7 +11,7 @@ import {
   sessionMatches,
 } from "../src/shared/filter.ts";
 
-export type ListView = "sessions" | "groups" | "archived";
+export type ListView = "sessions" | "groups" | "archived" | "pulls";
 
 export const tints = [
   "slate",

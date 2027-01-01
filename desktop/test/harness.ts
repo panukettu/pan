@@ -51,8 +51,8 @@ export async function pressMacOpt(
 export async function serveView(keys: ReturnType<typeof keyStore>, home = tempHome()) {
   const categories = await categoryStore(home);
   const assets = Object.fromEntries(
-    Object.keys(config.build.copy).map((file) => [
-      file === "index.html" ? "/" : "/" + file,
+    Object.entries(config.build.copy).map(([file, dest]) => [
+      file === "index.html" ? "/" : dest.replace("views/desk/", "/"),
       new Response(Bun.file(import.meta.dir + "/../" + file)),
     ]),
   );
@@ -60,6 +60,7 @@ export async function serveView(keys: ReturnType<typeof keyStore>, home = tempHo
     entrypoints: [import.meta.dir + "/view.tsx"],
     target: "browser",
     define: config.build.views.desk.define,
+    external: config.build.views.desk.external,
   });
   if (!bundle.success) throw new AggregateError(bundle.logs);
   return Bun.serve({

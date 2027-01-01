@@ -6,17 +6,21 @@ import {
   useLayoutEffect,
   useMemo,
   useState,
+  useRef,
 } from "react";
 
 import { shortcutLabel } from "../src/shared/format.ts";
 import { useAction } from "./actions.ts";
 import type { Run } from "./controls.ts";
-import type { Workspace } from "./desk.ts";
+import { pullKey, type Workspace } from "./desk.ts";
 import { isCategoryFocused } from "./focus.ts";
-import { Icon } from "./icons.tsx";
+import { pullAddress } from "./github.ts";
+import { IconButton, Icon } from "./icons.tsx";
 import type { Bindings } from "./keys.ts";
+import { PullDots } from "./pull-dots.tsx";
+import { usePullActivity } from "./pull-news.ts";
 import { Ask, Menu, Toast, type AskSpec, type MenuSpec } from "./sidebar-dialogs.tsx";
-import { List, Marks } from "./sidebar-list.tsx";
+import { List, Marks, ReviewDot } from "./sidebar-list.tsx";
 import {
   ancestors,
   filtered,
@@ -26,9 +30,18 @@ import {
   type ListView,
   type Shelf,
 } from "./sidebar-model.ts";
-import { actions, folderKey, type Ctx, type Derived, type Snap } from "./sidebar-ops.ts";
+import {
+  actions,
+  openPull,
+  matchesPull,
+  folderKey,
+  type Ctx,
+  type Derived,
+  type Snap,
+} from "./sidebar-ops.ts";
 
 interface SidebarProps extends Snap, Pick<Ctx, "onSelect" | "showSidebar"> {
+  overlay: boolean;
   run: Run;
   bindings: Bindings;
   desk: Workspace;
@@ -65,6 +78,7 @@ function useOpen() {
 function useUi(saved: string) {
   const [view, setView] = useState<ListView>("sessions");
   const [query, setQuery] = useState(saved);
+  const [pullQuery, setPullQuery] = useState("");
   const [editing, setEditing] = useState<Ctx["editing"]>(null);
   const [ask, setAsk] = useState<AskSpec | null>(null);
   const [menu, setMenu] = useState<MenuSpec | null>(null);
@@ -76,6 +90,8 @@ function useUi(saved: string) {
     view,
     setView,
     query,
+    pullQuery,
+    setPullQuery,
     filter: query.trim() || saved,
     setFilter: setQuery,
     editing,
@@ -127,36 +143,83 @@ function derive(spec: DeriveSpec): Derived {
   return { list, sections, groups, rows, order, waiting, byId };
 }
 
+function useCurrentPull({ pulls }: Snap) {
+  const { accounts } = usePullActivity();
+  const login = pulls?.alertLogin ?? accounts.active?.login;
+  return pulls?.address && login ? pullKey({ ...pulls.address, login }) : undefined;
+}
+
+function followPull(ctx: Ctx) {
+  ctx.setView("pulls");
+  if (!ctx.currentPull || !ctx.pullQuery) {
+    return;
+  }
+  const item = ctx.snap.openedPulls.find((row) => pullKey(row.pr) === ctx.currentPull);
+  if (!item || !matchesPull(item, ctx.pullQuery)) {
+    ctx.setPullQuery("");
+  }
+}
+
+function followSession(ctx: Ctx, selected: string, view: ListView) {
+  if (view !== ctx.view) {
+    ctx.setView(view);
+  }
+  const session = ctx.derived.byId.get(selected);
+  if (!session) {
+    return undefined;
+  }
+  if (session.archived !== (view === "archived")) {
+    ctx.setView(session.archived ? "archived" : "sessions");
+  }
+  const up = ancestors(ctx.snap.sessions, selected);
+  const name = ctx.shelf.categories[up.at(-1) ?? selected];
+  ctx.reveal(name ? [...up, folderKey(name)] : up);
+  const frame = requestAnimationFrame(() => {
+    if (!isCategoryFocused()) {
+      document
+        .querySelector(`aside .row[data-id="${CSS.escape(selected)}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  });
+  return () => cancelAnimationFrame(frame);
+}
 /** On a new selection: show its view, open its ancestors and category, and scroll to it. */
 function useFollow(ctx: Ctx) {
-  const follow = useEffectEvent((selected: string) => {
-    const session = ctx.derived.byId.get(selected);
-    if (!session) {
+  const previous = useRef<ListView>("sessions");
+  const { selected, pulls } = ctx.snap;
+  const last = useRef(selected);
+  useLayoutEffect(() => {
+    if (ctx.view !== "pulls") {
+      previous.current = ctx.view;
+    }
+  }, [ctx.view]);
+  const reselect = useEffectEvent((id: string) => {
+    if (id !== selected || ctx.view !== "pulls" || ctx.desk.snapshot().pulls) {
+      return;
+    }
+    followSession(ctx, id, previous.current);
+  });
+  useLayoutEffect(() => ctx.desk.onSelect(reselect), [ctx.desk]);
+  const follow = useEffectEvent(() => {
+    const changed = last.current !== selected;
+    last.current = selected;
+    if (pulls) {
+      followPull(ctx);
       return undefined;
     }
-    if (session.archived !== (ctx.view === "archived")) {
-      ctx.setView(session.archived ? "archived" : "sessions");
+    if (changed) {
+      return followSession(ctx, selected, previous.current);
     }
-    const up = ancestors(ctx.snap.sessions, selected);
-    const name = ctx.shelf.categories[up.at(-1) ?? selected];
-    ctx.reveal(name ? [...up, folderKey(name)] : up);
-    const frame = requestAnimationFrame(() => {
-      if (!isCategoryFocused()) {
-        document
-          .querySelector(`aside .row[data-id="${CSS.escape(selected)}"]`)
-          ?.scrollIntoView({ block: "nearest" });
-      }
-    });
-    return () => cancelAnimationFrame(frame);
+    ctx.setView(previous.current);
+    return undefined;
   });
-  const { selected } = ctx.snap;
-  useEffect(() => follow(selected), [selected]);
+  useLayoutEffect(() => follow(), [selected, pulls]);
 }
 
 function useArchiveMarks({ desk, derived, snap, view }: Ctx) {
   useLayoutEffect(() => {
     const marked = snap.marked.filter(
-      (id) => derived.byId.get(id)?.archived === (view === "archived"),
+      (id) => view !== "pulls" && derived.byId.get(id)?.archived === (view === "archived"),
     );
     if (marked.length !== snap.marked.length) {
       desk.mark(marked);
@@ -177,6 +240,9 @@ function useSidebar(snap: SidebarProps): Ctx {
   );
   const ctx: Ctx = {
     ...ui,
+    currentPull: useCurrentPull(snap),
+    overlay: snap.overlay,
+    hideSidebar: () => snap.run("view.toggleSidebar"),
     filter,
     desk,
     snap,
@@ -267,16 +333,32 @@ function DefaultChip({ ctx }: CtxProps) {
 }
 
 function Filter({ ctx }: CtxProps) {
+  const pulls = ctx.view === "pulls";
+  const submit = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!pulls || event.key !== "Enter" || event.nativeEvent.isComposing) {
+      return;
+    }
+    const address = pullAddress(ctx.pullQuery.trim());
+    if (address) {
+      event.preventDefault();
+      ctx.setPullQuery("");
+      openPull(ctx, address);
+    }
+  };
   return (
-    <label className="search" title='filter · profile · 2d · "phrase" · 10 newest'>
+    <label
+      className="search"
+      title={pulls ? "filter or open PR by URL" : 'filter · profile · 2d · "phrase" · 10 newest'}
+    >
       <Icon name="search" size={16} />
       <input
-        aria-label="search sessions"
+        aria-label={pulls ? "search pull requests" : "search sessions"}
         type="search"
-        placeholder="filter sessions"
+        placeholder={pulls ? "filter PRs" : "filter sessions"}
         spellCheck={false}
-        value={ctx.query}
-        onChange={(event) => ctx.setFilter(event.target.value)}
+        value={pulls ? ctx.pullQuery : ctx.query}
+        onKeyDown={submit}
+        onChange={(event) => (pulls ? ctx.setPullQuery : ctx.setFilter)(event.target.value)}
       />
     </label>
   );
@@ -307,6 +389,13 @@ function Shown({ ctx }: CtxProps) {
 type ViewProps = CtxProps & Pick<SidebarProps, "run">;
 
 function ViewTools({ ctx, run }: ViewProps) {
+  if (ctx.view === "pulls") {
+    return (
+      <div className="view-tools">
+        <IconButton icon="search" label="find pull requests" onClick={() => openPull(ctx)} />
+      </div>
+    );
+  }
   const { categorized } = ctx.shelf;
   return (
     <div className="view-tools">
@@ -332,6 +421,27 @@ function ViewTools({ ctx, run }: ViewProps) {
   );
 }
 
+function PullTab({ ctx }: CtxProps) {
+  if (!ctx.snap.host?.capabilities.includes("github")) {
+    return null;
+  }
+  return (
+    <IconButton
+      icon="pulls"
+      label="opened pull requests"
+      aria-pressed={ctx.view === "pulls"}
+      onClick={() => {
+        ctx.setView("pulls");
+        if (!ctx.snap.openedPulls.length && !ctx.snap.pulls?.address) {
+          openPull(ctx);
+        }
+      }}
+    >
+      <PullDots />
+    </IconButton>
+  );
+}
+
 function Views({ ctx, run }: ViewProps) {
   return (
     <div className="views">
@@ -340,12 +450,22 @@ function Views({ ctx, run }: ViewProps) {
           key={view}
           type="button"
           aria-pressed={ctx.view === view}
-          title={counts(ctx, view)}
+          aria-label={view}
+          title={counts(ctx, view) || view}
           onClick={() => ctx.setView(view)}
         >
-          {view}
+          {view === "archived" ? (
+            <>
+              <Icon name="archive" size={15} />
+              <span>archived</span>
+            </>
+          ) : (
+            view
+          )}
+          {view === "sessions" && <ReviewDot ctx={ctx} />}
         </button>
       ))}
+      <PullTab ctx={ctx} />
       <ViewTools ctx={ctx} run={run} />
     </div>
   );
@@ -387,14 +507,17 @@ function Overlays({ ctx }: CtxProps) {
 
 function SidebarPanel(props: SidebarProps) {
   const ctx = useSidebar(props);
+  if (ctx.view === "pulls" && !props.host?.capabilities.includes("github")) {
+    ctx.setView("sessions");
+  }
   const { run, bindings } = props;
   return (
     <aside>
       <Launch run={run} bindings={bindings} />
       <Views ctx={ctx} run={run} />
       <List ctx={ctx} />
-      <Marks ctx={ctx} />
-      {ctx.filter && (
+      {ctx.view !== "pulls" && <Marks ctx={ctx} />}
+      {ctx.view !== "pulls" && ctx.filter && (
         <div className="filter">
           <Shown ctx={ctx} />
           <DefaultChip ctx={ctx} />

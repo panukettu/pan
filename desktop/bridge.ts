@@ -2,6 +2,7 @@ import type { RPCSchema } from "electrobun";
 
 import type { PanApi, PanClient, PanEvent, PendingPrompt } from "../src/client/client.ts";
 import type { Categories, CategoryPatch } from "../src/shared/categories.ts";
+import type { PullRequestAlert } from "../src/types.ts";
 import type { Command, KeyFile, SaveKeys } from "./keys.ts";
 import type { UpdateSnapshot, UpdateTarget } from "./updater.ts";
 
@@ -35,10 +36,15 @@ interface Native {
   applyUpdate: (target: UpdateTarget) => Promise<UpdateSnapshot>;
   appIcon: (icon?: AppIcon) => Promise<AppIcon>;
 }
-type Actions = Omit<PanApi, "wait" | "terminal" | "mcpTools" | "mcpCall" | "previewPrune"> & Native;
+type Actions = Omit<
+  PanApi,
+  "wait" | "terminal" | "mcpTools" | "mcpCall" | "previewPrune" | "showReview"
+> &
+  Native;
 export type DesktopApi = Actions & Pick<PanClient, "subscribe">;
 
 export type PromptTarget = Pick<PendingPrompt, "id" | "sessionId" | "at">;
+export type NotificationTarget = PromptTarget | PullRequestAlert;
 export interface Waiting {
   prompts: PromptTarget[];
   notify: boolean;
@@ -50,12 +56,12 @@ export function samePrompt(a: PromptTarget, b: PromptTarget) {
 
 declare global {
   interface WindowEventMap {
-    "pan-open-pending": CustomEvent<PromptTarget>;
+    "pan-open-notification": CustomEvent<NotificationTarget>;
   }
 }
 
-export function openPending(detail: PromptTarget) {
-  globalThis.dispatchEvent(new CustomEvent("pan-open-pending", { detail }));
+export function openNotification(detail: NotificationTarget) {
+  globalThis.dispatchEvent(new CustomEvent("pan-open-notification", { detail }));
 }
 
 type Requests = {
@@ -69,7 +75,7 @@ type Requests = {
 
 export interface Bridge {
   bun: RPCSchema<{
-    messages: { title: string; waiting: Waiting | null };
+    messages: { title: string; pullAlerts: PullRequestAlert[]; waiting: Waiting | null };
     requests: Requests & {
       readKeys: { params: undefined; response: KeyFile };
       saveKeys: { params: SaveKeys; response: KeyFile };
@@ -78,7 +84,7 @@ export interface Bridge {
     };
   }>;
   webview: RPCSchema<{
-    messages: { event: PanEvent; command: Command; openPending: PromptTarget };
+    messages: { event: PanEvent; command: Command; openNotification: NotificationTarget };
   }>;
 }
 

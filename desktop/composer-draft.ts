@@ -48,8 +48,40 @@ function loadDrafts(key: string): Store["drafts"] {
   }
 }
 
-function persist(key: string, drafts: Store["drafts"]) {
+function storageKey(remote: string) {
+  return remote ? `pan.drafts.remote:${remote}` : "pan.drafts.local";
+}
+
+function restoreDrafts(key: string, previous: string | null) {
+  if (previous === null) {
+    localStorage.removeItem(key);
+  } else {
+    localStorage.setItem(key, previous);
+  }
+}
+
+export function appendReview(store: Store, desk: Workspace, text: string, clear: () => void) {
+  const { remote, selected } = desk.snapshot();
+  const current = store.drafts[selected] ?? EMPTY_DRAFT;
+  const entry = { ...current, text: [current.text, text].filter(Boolean).join("\n\n") };
+  const drafts = editDraft(store.drafts, selected, entry);
+  const key = storageKey(remote);
+  const previous = localStorage.getItem(key);
+  persist(key, pack({ ...store, drafts }), selected);
+  try {
+    clear();
+  } catch (error) {
+    restoreDrafts(key, previous);
+    throw error;
+  }
+  store.edit(selected, () => entry);
+}
+
+function persist(key: string, drafts: Store["drafts"], required?: string) {
   const saved = savedDrafts(drafts);
+  if (required !== undefined && !Object.hasOwn(saved, required)) {
+    throw new Error("review exceeds draft limit");
+  }
   if (Object.keys(saved).length) {
     localStorage.setItem(key, JSON.stringify(saved));
   } else {
@@ -59,7 +91,7 @@ function persist(key: string, drafts: Store["drafts"]) {
 
 export function useStore(desk: Workspace): Store {
   const { remote } = desk.snapshot();
-  const storage = remote ? `pan.drafts.remote:${remote}` : "pan.drafts.local";
+  const storage = storageKey(remote);
   const [state, setState] = useState<Drafts>(() => unpack(loadDrafts(storage)));
   const { drafts, sending, kept } = state;
   useEffect(() => {

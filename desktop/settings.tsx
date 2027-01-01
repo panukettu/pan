@@ -12,6 +12,7 @@ import { Host } from "./host.tsx";
 import { defaultText, type KeyFile } from "./keys.ts";
 import { Mcp } from "./mcp.tsx";
 import { Providers } from "./providers.tsx";
+import { usePullActivity } from "./pull-news.ts";
 
 interface SettingsProps {
   desk: Workspace;
@@ -143,6 +144,7 @@ function MidTurn({ desk }: Pick<SettingsProps, "desk">) {
 
 function Appearance({ theme, onTheme, desk }: SettingsProps) {
   const { prefs, update } = useAppearance();
+  const { notify, setNotify } = usePullActivity();
   return (
     <section className="preferences appearance">
       <ThemeChoice theme={theme} onTheme={onTheme} />
@@ -162,6 +164,12 @@ function Appearance({ theme, onTheme, desk }: SettingsProps) {
           />
         </label>
       ))}
+      {desk.snapshot().host?.capabilities.includes("github") && (
+        <label>
+          notify about pull requests
+          <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+        </label>
+      )}
     </section>
   );
 }
@@ -169,8 +177,8 @@ function Appearance({ theme, onTheme, desk }: SettingsProps) {
 const toggles = [
   ["clock", "prompt clock"],
   ["motion", "animations"],
-  ["notify", "notify when waiting"],
   ["assistantBorder", "provider border on replies"],
+  ["notify", "notify when waiting"],
 ] as const;
 
 function Experimental({ desk }: Pick<SettingsProps, "desk">) {

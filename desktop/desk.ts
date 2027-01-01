@@ -2,6 +2,9 @@ import type {
   AgentOutput,
   Delivery,
   PanEvent,
+  PullRequestRef,
+  ReviewEvent,
+  ReviewSource,
   Group,
   PendingPrompt,
   HostInfo,
@@ -21,7 +24,10 @@ import { deliveryOptions } from "../src/shared/followups.ts";
 import { agentOutputMode, DELIVERIES } from "../src/shared/modes.ts";
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
 import { experimentalConfig, experimentalSettings } from "../src/shared/settings.ts";
+import { parseJson, wire } from "../src/shared/wire.ts";
+import type { PullRequest, PullRequestDiscussion } from "../src/types.ts";
 import type { DesktopApi } from "./bridge.ts";
+import { editingPullRequest } from "./focus.ts";
 import { ProviderUpdates } from "./provider-updates.ts";
 import { readShelf, writeShelf, type Shelf } from "./sidebar-model.ts";
 import { Transcripts, update, projectTasks } from "./transcripts.ts";
@@ -56,7 +62,60 @@ export interface Opened {
   seq: number;
 }
 
+export type ReviewTarget = Pick<ReviewEvent, "source" | "files" | "notes"> & {
+  id: string;
+  focus?: "review source" | "branch commit" | "commit id" | "base";
+};
+
+export type PullAddress = Omit<PullRequestRef, "login">;
+
+export type OpenPull = Pick<PullRequest, "pr" | "title" | "state" | "checks">;
+export type PullTab =
+  | "conversation"
+  | "commits"
+  | "checks"
+  | "files changed"
+  | "merge"
+  | "manage"
+  | "work";
+export interface PullPlace {
+  pull?: PullRequest;
+  discussion?: PullRequestDiscussion;
+  tab?: PullTab;
+  request?: ReviewTarget;
+  commit?: string;
+  filtered?: boolean;
+  start?: string;
+  since?: string;
+  conversation?: number;
+  diff?: number;
+}
+
+/** GitHub ignores letter case in logins and repository names. */
+export function addressKey(pr: PullAddress) {
+  return `${pr.owner}/${pr.repo}#${pr.number}`.toLowerCase();
+}
+export function pullKey(pr: PullRequestRef) {
+  return `${pr.login.toLowerCase()}/${addressKey(pr)}`;
+}
+function openedPulls(remote: string) {
+  const saved = wire<OpenPull[]>(parseJson(localStorage.getItem(`github.opened.${remote}`) ?? ""));
+  return Array.isArray(saved) ? saved : [];
+}
+
+function reviewPanel(review: ReviewTarget | null): Pick<State, "pulls" | "review"> {
+  if (review?.source.kind === "pr") {
+    const { pr } = review.source;
+    return { pulls: { address: pr, request: review, alertLogin: pr.login }, review: null };
+  }
+  return { review, pulls: null };
+}
+
 interface State {
+  openedPulls: OpenPull[];
+  pulls: { address?: PullAddress; request?: ReviewTarget; alertLogin?: string } | null;
+  review: ReviewTarget | null;
+  pendingReviews: Map<string, ReviewTarget>;
   shelf: Shelf;
   latencyMs: number | null;
   refreshMs: number;
@@ -151,6 +210,10 @@ function experimentalAfter({ host, hostSettings }: State, experimental: HostInfo
 function initialState(cwd: string, remote: string, refreshMs: number): State {
   return {
     latencyMs: null,
+    openedPulls: openedPulls(remote),
+    pulls: null,
+    review: null,
+    pendingReviews: new Map(),
     shelf: readShelf(remote),
     sessions: [],
     host: null,
@@ -187,7 +250,7 @@ export class Desk {
   private readonly transcripts = new Transcripts();
   private epoch = 0;
 
-  private selectionHandler?: SelectionHandler;
+  private readonly selectionHandlers = new Set<SelectionHandler>();
   private launchHandler?: (id: string) => void;
   private trail: string[] = [];
   private forward: string[] = [];
@@ -237,7 +300,83 @@ export class Desk {
   }
 
   mark = (marked: string[]) => this.patch({ marked });
-  setCwd = (cwd: string) => this.patch({ cwd });
+  setCwd = (cwd: string) =>
+    this.patch({ cwd, review: this.state.selected ? this.state.review : null });
+
+  readonly places = new Map<string, PullPlace>();
+  private lastPull?: PullRequestRef;
+  resumePulls = () => this.openPulls(this.lastPull, this.lastPull?.login);
+
+  private savePulls(items: OpenPull[]) {
+    this.patch({ openedPulls: items });
+    try {
+      localStorage.setItem(`github.opened.${this.state.remote}`, JSON.stringify(items));
+    } catch (error) {
+      this.report(error);
+    }
+  }
+
+  rememberPull({ pr, title, state, checks }: PullRequest, opened: boolean) {
+    const key = pullKey(pr);
+    const list = this.state.openedPulls;
+    const index = list.findIndex((item) => pullKey(item.pr) === key);
+    const item = { pr, title, state, checks };
+    if (opened) {
+      this.lastPull = pr;
+      this.savePulls(index === -1 ? [item, ...list] : list.with(index, item));
+    } else if (index !== -1 && JSON.stringify(list[index]) !== JSON.stringify(item)) {
+      this.savePulls(list.with(index, item));
+    }
+  }
+
+  removePull(pr: PullRequestRef) {
+    const key = pullKey(pr);
+    if (this.lastPull && pullKey(this.lastPull) === key) {
+      this.lastPull = undefined;
+    }
+    this.places.delete(key);
+    this.savePulls(this.state.openedPulls.filter((row) => pullKey(row.pr) !== key));
+  }
+
+  openPulls = (address?: PullAddress, alertLogin?: string) => {
+    if (this.state.host?.capabilities.includes("github")) {
+      if (!address) {
+        this.lastPull = undefined;
+      }
+      this.patch({ pulls: { address, alertLogin }, review: null });
+    }
+  };
+
+  openReview = (source: ReviewSource, focus?: ReviewTarget["focus"]) => {
+    if (this.state.host?.capabilities.includes("review")) {
+      this.patch({
+        pulls: null,
+        review: { id: crypto.randomUUID(), source, files: [], notes: [], focus },
+      });
+    }
+  };
+
+  closeReview = () => this.patch({ review: null, pulls: null });
+
+  private showReview(sessionId: string, review = this.state.pendingReviews.get(sessionId)) {
+    const pendingReviews = new Map(this.state.pendingReviews);
+    pendingReviews.delete(sessionId);
+    return { ...reviewPanel(review ?? null), pendingReviews };
+  }
+
+  private requestReview(event: ReviewEvent) {
+    if (this.state.sessions.some((s) => s.id === event.sessionId && s.archived)) {
+      return;
+    }
+    const review = { ...event, id: crypto.randomUUID() };
+    if (this.state.selected === event.sessionId && !editingPullRequest()) {
+      this.patch(this.showReview(event.sessionId, review));
+    } else {
+      this.patch({
+        pendingReviews: new Map(this.state.pendingReviews).set(event.sessionId, review),
+      });
+    }
+  }
 
   setPermissions = (launchPermissions: PermissionMode) => this.patch({ launchPermissions });
 
@@ -322,8 +461,19 @@ export class Desk {
     this.notify();
   };
 
+  private pruneReviews(sessions?: State["sessions"]) {
+    if (sessions && this.state.pendingReviews.size) {
+      const active = new Set(sessions.filter((s) => !s.archived).map((s) => s.id));
+      const pendingReviews = new Map(
+        [...this.state.pendingReviews].filter(([id]) => active.has(id)),
+      );
+      this.state = { ...this.state, pendingReviews };
+    }
+  }
+
   private patch(changes: Partial<State>, mode: PatchMode = "now") {
     this.state = { ...this.state, ...changes };
+    this.pruneReviews(changes.sessions);
     if (changes.pending) {
       this.forgetAnswers();
     }
@@ -502,6 +652,13 @@ export class Desk {
   };
 
   select = async (selected: string, options?: SelectionOptions) => {
+    if (
+      selected === this.state.selected &&
+      (this.state.pulls || this.state.pendingReviews.has(selected)) &&
+      !options?.automatic
+    ) {
+      this.patch(this.showReview(selected));
+    }
     if (this.state.selected !== selected) {
       this.remember(this.trail, selected);
       this.forward = [];
@@ -527,9 +684,9 @@ export class Desk {
   };
 
   onSelect(handler: SelectionHandler) {
-    this.selectionHandler = handler;
+    this.selectionHandlers.add(handler);
     return () => {
-      this.selectionHandler = undefined;
+      this.selectionHandlers.delete(handler);
     };
   }
 
@@ -542,7 +699,9 @@ export class Desk {
   }
 
   private async visit(selected: string, options: SelectionOptions = {}) {
-    this.selectionHandler?.(selected, options);
+    for (const handler of this.selectionHandlers) {
+      handler(selected, options);
+    }
     await this.load(selected, options.repeat);
   }
 
@@ -553,6 +712,7 @@ export class Desk {
     if (this.state.selected !== selected) {
       const { found } = this.state;
       this.patch({
+        ...this.showReview(selected),
         selected,
         detail,
         error: "",
@@ -591,7 +751,7 @@ export class Desk {
       if (this.state.detail) {
         this.report(error);
       } else {
-        this.patch({ selected: "", detail: null, error: errorText(error) });
+        this.patch({ selected: "", detail: null, review: null, error: errorText(error) });
       }
     }
   }
@@ -633,9 +793,16 @@ export class Desk {
     }
   }
   receive = (event: PanEvent) => {
+    if (event.type === "review") {
+      return this.requestReview(event);
+    }
     if (event.type === "connection") {
       return this.connection(event);
     }
+    this.receiveTranscript(event);
+  };
+
+  private receiveTranscript(event: PanEvent) {
     const { detail } = this.state;
     const next = detail && update(detail, event);
     this.transcripts.receive(event, next);
@@ -646,7 +813,7 @@ export class Desk {
     if (next !== detail || Object.keys(patch).length) {
       this.patch({ ...patch, detail: next }, event.type === "delta" ? "throttle" : "microtask");
     }
-  };
+  }
   private async start(request: StartRequest) {
     const { selection } = this;
     const {
@@ -657,7 +824,7 @@ export class Desk {
       if (this.state.marked.length) {
         this.mark([]);
       }
-      if (!this.state.selected) {
+      if (!this.state.selected && !request.pr) {
         this.launchHandler?.(first.id);
       }
       await this.select(first.id, { automatic: true });

@@ -3,7 +3,7 @@ import type { Subprocess } from "bun";
 import { wsUrl, connect, PermanentConnectError } from "../client/client.ts";
 import { verifyHost } from "../client/protocol.ts";
 import { parseFrame } from "../shared/methods.ts";
-import type { Endpoint, PanClient } from "../types.ts";
+import type { ConnectOptions, Endpoint, PanClient } from "../types.ts";
 
 export interface RemoteOps {
   ssh: string;
@@ -267,6 +267,7 @@ function dialFailure(alias: string, error: unknown) {
 export async function connectRemote(
   alias: string,
   ops: Partial<RemoteOps> = {},
+  options: Pick<ConnectOptions, "client"> = {},
 ): Promise<PanClient> {
   const shutdown = new AbortController();
   const remote = targetFor(alias, ops, shutdown.signal);
@@ -277,7 +278,7 @@ export async function connectRemote(
         const target = { ...remote, signal: stop };
         return forward(target, await discover(target));
       },
-      { verify: async (api) => verifyHost(api, alias) },
+      { ...options, verify: async (api) => verifyHost(api, alias) },
     );
     client.subscribe((event) => {
       if (event.type === "connection" && event.state === "closed") {

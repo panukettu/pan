@@ -8,6 +8,7 @@ import { hideFiles } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { labels, type Command } from "./keys.ts";
 import { SwarmMap } from "./swarm.tsx";
+import { source } from "./workflow-runs.ts";
 
 interface Props {
   desk: Workspace;
@@ -67,8 +68,35 @@ function terminalKind(id: Command) {
   return id === "session.rex" ? "rex" : "terminal";
 }
 
+function toggleReview(desk: Workspace) {
+  const { review, cwd, host } = desk.snapshot();
+  if (!host?.capabilities.includes("review")) {
+    return;
+  }
+  hideFiles();
+  if (review) {
+    desk.closeReview();
+  } else {
+    desk.openReview({ kind: "uncommitted", cwd: source(desk)?.cwd ?? cwd });
+  }
+}
+
+function toggleTools(desk: Workspace, id: Command) {
+  if (id === "view.pulls") {
+    hideFiles();
+    if (desk.snapshot().pulls) {
+      desk.closeReview();
+    } else {
+      desk.resumePulls();
+    }
+  }
+  if (id === "view.review") {
+    toggleReview(desk);
+  }
+}
 function useToolbar(desk: Workspace) {
   useAction((id, args) => {
+    toggleTools(desk, id);
     if (id === "session.waiting") {
       jump(desk, args);
     }
@@ -171,6 +199,17 @@ function Tools({ desk }: Props) {
       >
         <Icon name="flows" />
       </button>
+      {desk.snapshot().host?.capabilities.includes("review") && (
+        <button
+          type="button"
+          aria-label="review"
+          title="review"
+          aria-pressed={Boolean(desk.snapshot().review)}
+          onClick={() => dispatch("view.review")}
+        >
+          <Icon name="review" size={20} />
+        </button>
+      )}
       {desk.snapshot().host?.capabilities.includes("files") && (
         <button type="button" aria-label="files" title="files and changes" popoverTarget="files">
           <Icon name="folder" size={20} />

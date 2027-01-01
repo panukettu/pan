@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "rea
 import type { BootstrapProject } from "../src/client/client.ts";
 import { errorText } from "../src/shared/errors.ts";
 import type { Workspace } from "./desk.ts";
+import { pullName } from "./github.ts";
 
 interface Props {
   desk: Workspace;
@@ -54,6 +55,30 @@ function useReviewDialog(desk: Workspace, id: string) {
   return { ref, busy, answer };
 }
 
+function Fork({ fork }: Pick<BootstrapProject, "fork">) {
+  if (!fork) {
+    return null;
+  }
+  const { pr, head, from } = fork;
+  return (
+    <p>
+      Setup runs a stranger’s code, including agent instructions and settings.{" "}
+      <bdi>{pullName(pr)}</bdi> ·{" "}
+      {from ? (
+        <>
+          <bdi>
+            {from.owner}/{from.repo}
+          </bdi>{" "}
+          · <bdi>{from.branch}</bdi>
+        </>
+      ) : (
+        "deleted fork"
+      )}{" "}
+      · <code title={head}>{head.slice(0, 10)}</code>
+    </p>
+  );
+}
+
 function ReviewDialog({ desk, id, project }: Props & Review) {
   const { ref, busy, answer } = useReviewDialog(desk, id);
   return (
@@ -68,11 +93,14 @@ function ReviewDialog({ desk, id, project }: Props & Review) {
       }}
     >
       <header>Worktree setup</header>
+      <Fork fork={project.fork} />
       <Location project={project} remote={desk.snapshot().remote} />
       <pre>{JSON.stringify(project.setup, null, 2)}</pre>
       <p>
-        Agents can read copied files. Commands run as your user in this and future checkouts,
-        including when project scripts change.
+        Agents can read copied files. Commands run as your user.{" "}
+        {project.fork
+          ? "Every new commit needs approval in every permission mode."
+          : "Approval covers future checkouts, including when project scripts change."}
       </p>
       <footer>
         <button type="button" disabled={busy} onClick={() => void answer("cancel")}>

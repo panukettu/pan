@@ -15,6 +15,10 @@ import type {
   PanApi,
   PeerApi,
   Peers,
+  ReviewNote,
+  ReviewSource,
+  ShowReviewResult,
+  SessionInfo,
   SessionSettings,
   StartAgent,
   WaitEntry,
@@ -477,6 +481,140 @@ async function webReader(ctx: ToolContext, args: Record<string, unknown>) {
   return result.text;
 }
 
+const REVIEW_KINDS = ["uncommitted", "branch", "commit", "turn", "pr"] as const;
+const SIDES = ["old", "new"] as const;
+
+interface ReviewArgs {
+  base: string;
+  commit: string;
+  /** a pull request's address */
+  pr: string;
+  kind: (typeof REVIEW_KINDS)[number] | undefined;
+}
+
+function textArg(args: Record<string, unknown>, name: string) {
+  return optionalString(args[name] ?? undefined, name).trim();
+}
+
+function reviewArgs(args: Record<string, unknown>): ReviewArgs {
+  const [base, commit, pr] = [textArg(args, "base"), textArg(args, "commit"), textArg(args, "pr")];
+  const named = [pr && "pr", commit && "commit", base && "branch"].find(Boolean);
+  const kind = enumOf(args["source"] ?? named, REVIEW_KINDS, "source");
+  if ((kind === "pr") !== Boolean(pr)) {
+    throw new Error("source pr and the pull request's address in pr go together");
+  }
+  return { base, commit, pr, kind };
+}
+
+const PULL_REQUEST =
+  /^https:\/\/github\.com\/(?<owner>[^/]+)\/(?<repo>[^/]+)\/pull\/(?<number>\d+)(?:[/?#].*)?$/u;
+
+/** As the account that is active on the host, which the user sees in the desktop app. */
+async function pullRequestSource({ api }: ToolContext, { pr, commit }: ReviewArgs) {
+  const { owner, repo, number } = PULL_REQUEST.exec(pr)?.groups ?? {};
+  if (!owner || !repo) {
+    throw new Error("pr must be an address like https://github.com/owner/repo/pull/1");
+  }
+  const { accounts } = await api.githubAccounts();
+  const login = accounts.find(({ active }) => active)?.login;
+  if (!login) {
+    throw new Error("the host has no GitHub account: run gh auth login there");
+  }
+  const ref = { login, owner, repo, number: Number(number) };
+  return { kind: "pr" as const, pr: ref, ...(commit && { commit }) };
+}
+
+async function reviewSourceOf(
+  ctx: ToolContext,
+  { id, cwd }: SessionInfo,
+  args: ReviewArgs,
+): Promise<ReviewSource | undefined> {
+  const { base, commit, kind } = args;
+  switch (kind) {
+    case "commit": {
+      if (!commit) {
+        throw new Error("commit is required with source commit");
+      }
+      return { kind, cwd, commit };
+    }
+    case "branch": {
+      return { kind, cwd, ...(base ? { base } : {}) };
+    }
+    case "turn": {
+      return { kind, sessionId: id };
+    }
+    case "pr": {
+      return pullRequestSource(ctx, args);
+    }
+    default: {
+      return kind && { kind, cwd };
+    }
+  }
+}
+
+function optionalList(value: unknown, name: string): unknown[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`${name} must be an array`);
+  }
+  return value;
+}
+
+function reviewNote(value: unknown): ReviewNote {
+  if (typeof value !== "object" || value === null) {
+    throw new Error("each note must be an object {path, side, line, text}");
+  }
+  const note = wire<Record<string, unknown>>(value);
+  const side = enumOf(note["side"], SIDES, "side");
+  const line = optionalInt(note["line"], "line", 1);
+  if (!side || line === undefined) {
+    throw new Error("each note needs a side and a line");
+  }
+  const path = requiredString(note["path"], "path");
+  return { path, side, startLine: line, line, text: requiredString(note["text"], "text") };
+}
+
+function filesText(count: number) {
+  return `${count} file${count === 1 ? "" : "s"}`;
+}
+
+async function emptyTurnText(ctx: ToolContext, cwd: string) {
+  const { files } = await ctx.api.review({ kind: "uncommitted", cwd });
+  const others = `There are uncommitted changes in ${filesText(files.length)}: leave out \`source\` to show them.`;
+  return `This turn changed nothing.${files.length > 0 ? ` ${others}` : ""}`;
+}
+
+function shownText({ files, unreadable, shown }: ShowReviewResult) {
+  const missing = unreadable.join(", ");
+  if (files === 0) {
+    return missing
+      ? `Nothing to show: changes could not be read: ${missing}.`
+      : "No changes to show.";
+  }
+  const count = filesText(files);
+  const reply = shown
+    ? `Opened ${count}.`
+    : `Not opened: no Pan desktop client is connected (${count} to show).`;
+  return missing ? `${reply} Not included, could not be read: ${missing}.` : reply;
+}
+
+async function showReview(ctx: ToolContext, args: Record<string, unknown>) {
+  const { session } = await ctx.api.detail(ctx.self);
+  const source = await reviewSourceOf(ctx, session, reviewArgs(args));
+  const files = optionalList(args["files"], "files").map((file) => requiredString(file, "files"));
+  const notes = optionalList(args["notes"], "notes").map(reviewNote);
+  const result = await ctx.api.showReview({
+    sessionId: session.id,
+    files,
+    notes,
+    ...(source ? { source } : {}),
+  });
+  const nothing = result.files === 0 && result.unreadable.length === 0;
+  return nothing && source?.kind === "turn" ? emptyTurnText(ctx, session.cwd) : shownText(result);
+}
+
 /** TypeSafe's text: a string, or structured parts. */
 const TEXT_ANY = [{ type: "string" }, { type: "object" }, { type: "array", items: {} }];
 const TEXT_PROP = { anyOf: [...TEXT_ANY, { type: "null" }] };
@@ -685,6 +823,65 @@ export const TOOLS: ToolDef[] = [
       required: ["session_id"],
     },
     run: releaseSession,
+  },
+  {
+    name: "show_review",
+    description:
+      "Show the user code changes in Pan desktop's review view, as a diff they can read and comment on: local ones, or a pull request on GitHub. Use it when the user asks to see, open or review changes there, e.g. \"show me changes in the review view\". It only displays: nothing is posted to GitHub, and the user decides what becomes of your notes. Defaults to the uncommitted changes in your working folder's repository, or your branch when everything is committed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: {
+          type: "string",
+          enum: [...REVIEW_KINDS],
+          description:
+            "Leave out unless the user asks about this turn or names a source. uncommitted: staged, unstaged and untracked changes; branch: your branch's commits since it left `base`; commit: the one in `commit`; turn: what changed since the message you are answering; pr: the pull request in `pr`.",
+        },
+        base: {
+          type: "string",
+          description:
+            "For branch: the ref to compare with. Defaults to your Pan worktree's starting commit, else the repository's default branch.",
+        },
+        commit: {
+          type: "string",
+          description:
+            "For commit: its id or another ref. For pr: the full id of one of its commits, to show only that.",
+        },
+        pr: {
+          type: "string",
+          description: "For pr: its address, https://github.com/owner/repo/pull/1.",
+        },
+        files: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Show only these changed files, by path from the repository's top folder (default all).",
+        },
+        notes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              path: { type: "string", description: "Path from the repository's top folder." },
+              side: {
+                type: "string",
+                enum: [...SIDES],
+                description: "old: `line` counts in the file before the change; new: after it.",
+              },
+              line: {
+                type: "integer",
+                minimum: 1,
+                description: "A line the diff shows on that side, by its number in the file.",
+              },
+              text: { type: "string" },
+            },
+            required: ["path", "side", "line", "text"],
+          },
+          description: "Comments to show the user at lines of the diff, in the files shown.",
+        },
+      },
+    },
+    run: showReview,
   },
   {
     name: "classify",

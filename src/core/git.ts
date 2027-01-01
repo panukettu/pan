@@ -5,6 +5,7 @@ import type { GitInfo } from "../types.ts";
 import { raceTimeout } from "./proc.ts";
 
 const TIMEOUT_MS = 5000;
+const STATUS = ["--no-optional-locks", "-c", "core.fsmonitor=false", "status"];
 
 async function readStatus(reader: ReadableStreamDefaultReader<Uint8Array>) {
   const decoder = new TextDecoder();
@@ -21,16 +22,13 @@ async function readStatus(reader: ReadableStreamDefaultReader<Uint8Array>) {
 export async function statusOutput(cwd: string, format: "--short" | "--porcelain=v2") {
   const deadline = performance.now() + TIMEOUT_MS;
   try {
-    const proc = Bun.spawn(
-      ["git", "-C", cwd, "--no-optional-locks", "status", format, "--branch"],
-      {
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        timeout: TIMEOUT_MS,
-        killSignal: "SIGKILL",
-      },
-    );
+    const proc = Bun.spawn(["git", "-C", cwd, ...STATUS, format, "--branch"], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    });
     const reader = proc.stdout.getReader();
     try {
       const [text, code] = await raceTimeout(

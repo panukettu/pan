@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import nodePath from "node:path";
@@ -34,6 +34,7 @@ import type {
   AskResult,
   CommandRequest,
   Config,
+  CreatePullRequest,
   ConfigureRequest,
   CurateEntry,
   CurateRequest,
@@ -76,17 +77,26 @@ import type {
   PermissionMode,
   Profile,
   ProviderId,
+  PullRequestWrite,
   ProviderStatus,
+  PullRequestHead,
+  PushPlanRequest,
+  PushRequest,
   BootstrapRequest,
+  PreviewRequest,
   PruneResult,
   QueueUpdate,
   ResolveDirRequest,
+  ReviewPatchRequest,
+  ReviewSource,
   SendRequest,
+  SeenPullRequest,
   SessionDetail,
   SessionInfo,
   SessionQuery,
   SessionSettings,
   ShellRequest,
+  ShowReviewRequest,
   StartRequest,
   StartResult,
   SwarmHop,
@@ -117,9 +127,17 @@ import {
   scrubbedPrefixes,
   withHostSettings,
 } from "./config.ts";
-import { fileChanges, listFiles, listFolder, previewFile } from "./files.ts";
+import {
+  canonicalPath,
+  fileChanges,
+  isInsideDir,
+  listFiles,
+  listFolder,
+  previewFile,
+} from "./files.ts";
 import { withNotices } from "./followups.ts";
 import { gitStatus } from "./git.ts";
+import { AccountBoard, resultOf } from "./github.ts";
 import {
   type AgyImageTarget,
   IMG_TIMEOUT_MS,
@@ -167,7 +185,24 @@ import {
   withFiles,
 } from "./prompts.ts";
 import { PROVIDER_CLIS, providerVersion, updateOnHost } from "./provider-updates.ts";
+import { PullRequestCache, pullRequestVersion } from "./pull-request-cache.ts";
+import { checkDetail } from "./pull-request-checks.ts";
+import { pullRequestChoices } from "./pull-request-choices.ts";
+import { NewsBoard } from "./pull-request-news.ts";
+import { startOn } from "./pull-request-start.ts";
+import { PullRequestWriter } from "./pull-request-writes.ts";
+import { pullRequest, pullRequestDiscussion, pullRequests } from "./pull-requests.ts";
+import { planPush } from "./push-plan.ts";
+import type { Workspace } from "./push-target.ts";
+import { Pusher } from "./push.ts";
 import { ReplyStyle } from "./reply-style.ts";
+import {
+  checkReviewed,
+  loadReview,
+  loadReviewVersion,
+  reviewPatch,
+  type ReviewHost,
+} from "./review.ts";
 import { searchTranscripts } from "./search.ts";
 import { Shell } from "./shell.ts";
 import { type Seen, type SessionMeta, Store, sweepStaleMcpConfigs } from "./store.ts";
@@ -465,7 +500,17 @@ function inputOf({ text, images }: Input): Input {
   return { text, ...(images ? { images } : {}) };
 }
 
-type WorktreeSource = Pick<WorktreeSpec, "cwd" | "permissions" | "pinned">;
+interface WorktreeSource extends Pick<WorktreeSpec, "cwd" | "permissions" | "pinned"> {
+  /** starts the worktrees on it, whatever `cwd` has checked out */
+  pull?: PullRequestHead | undefined;
+}
+
+/** Someone else's branch never runs in the user's own folder. */
+function checkPullStart({ pr, worktree, appMcp }: StartRequest) {
+  if (pr && (worktree === "none" || appMcp)) {
+    throw new Error("a session on a pull request needs a worktree");
+  }
+}
 
 /** A `WorktreeSpec` for every profile of one `start`: each new branch joins `reserved`. */
 interface WorktreeBatch extends Omit<WorktreeSpec, "label" | "reserved"> {
@@ -838,21 +883,6 @@ function realFolder(path: string) {
   }
 }
 
-/** The path without symlinks, as far as it still exists. */
-function canonicalPath(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return nodePath.join(canonicalPath(nodePath.dirname(path)), nodePath.basename(path));
-  }
-}
-
-/** Both paths canonical. */
-function isInsideDir(root: string, target: string) {
-  const prefix = root.endsWith(nodePath.sep) ? root : `${root}${nodePath.sep}`;
-  return target === root || target.startsWith(prefix);
-}
-
 /** One restore of a worktree path, shared by every session opening in it until the last is adopted. */
 interface Restore {
   users: number;
@@ -924,10 +954,17 @@ export class Pan implements PanClient, PeerParents {
   private readonly turnConsults = new Map<string, Set<AbortController>>();
   /** per calling session id: in-flight `wait_sessions` calls (woken by `send`, suppress push dupes) */
   private readonly activeWaits = new Map<string, Set<ActiveWait>>();
+  /** sockets of connected clients that can show a review */
+  readonly desktops = new Set<object>();
   private readonly reviews = new BootstrapReviews();
   /** by worktree path */
   private readonly restoring = new Map<string, Restore>();
   private readonly notifier: WorkerNotifier;
+  private readonly pullRequestCache: PullRequestCache;
+  private readonly github = new AccountBoard((event) => this.emit(event));
+  private readonly pullRequestWriter = new PullRequestWriter(this.github);
+  private readonly pusher = new Pusher(this.github);
+  private readonly newsBoard = new NewsBoard(() => this.store);
   private readonly peerWork: PeerWork[] = [];
   private readonly listeners = new Set<Listener>();
   private readonly shells = new Map<string, ActiveShell>();
@@ -944,12 +981,14 @@ export class Pan implements PanClient, PeerParents {
   private readonly nativeLoads = new Map<ProviderId, NativeLoad>();
   private disposed = false;
 
+  // oxlint-disable-next-line max-statements -- one for each part of the core
   constructor(options: PanOptions) {
     this.config = options.config;
     this.store = openStore(options.config.home, (id) => this.onLeaseLost(id));
     this.drivers = driversOf(options);
     this.board = new UsageBoard(options.config.profiles, this.drivers);
     this.modelCatalog = new ModelCatalog(options.config.home);
+    this.pullRequestCache = new PullRequestCache(options.config.home);
     this.awake = new Amphetamine(
       (state) => this.emit({ type: "amphetamine", state }),
       options.amphetamine,
@@ -1189,6 +1228,7 @@ export class Pan implements PanClient, PeerParents {
     owner?: AppOwner,
   ): Promise<StartResult> {
     this.refuseDisposed();
+    checkPullStart(request);
     const req = { ...request, agents: expandAgents(request.agents) };
     if (req.appMcp !== undefined || req.systemPrompt !== undefined) {
       return this.trackOpen(this.startApp(req, new AppBinding(req, owner)));
@@ -1234,8 +1274,8 @@ export class Pan implements PanClient, PeerParents {
     slots: WorkerSlots | undefined,
     onOpening?: OnOpening,
   ) {
-    const worktreeMode =
-      req.worktree ?? (req.readOnly ? "none" : (slots?.worktree ?? this.config.worktree));
+    const usual = req.readOnly ? "none" : (slots?.worktree ?? this.config.worktree);
+    const worktreeMode = req.pr ? "worktree" : (req.worktree ?? usual);
     const group = profiles.length > 1 ? newGroup(req) : null;
     const { lives, errors } = await this.withSource(req.cwd, async (source) =>
       this.openAll(
@@ -2417,9 +2457,12 @@ export class Pan implements PanClient, PeerParents {
   readonly listFiles = listFiles;
   readonly listFolder = listFolder;
   readonly fileChanges = fileChanges;
-  readonly previewFile = previewFile;
   readonly gitStatus = gitStatus;
   readonly resolveDir = resolveDir;
+
+  async previewFile(req: PreviewRequest) {
+    return previewFile(req, this.forkAt(req.cwd));
+  }
 
   /** Keeps a deleted branch reviewable by the sessions that worked on it. */
   private readonly keepHead: KeepHead = (tree, head) => {
@@ -2439,6 +2482,119 @@ export class Pan implements PanClient, PeerParents {
       throw new Error(`no worktree: ${req.id}`);
     }
     return branchDiff({ tree, kept: this.store.worktreeHead(resolved) }, req);
+  }
+
+  private readonly reviewHost: ReviewHost = {
+    worktrees: () => this.store.allWorktrees(),
+    turn: async (sessionId) => {
+      const live = this.liveOf(sessionId);
+      if (!live) {
+        throw new Error(`no snapshot of a turn in session ${sessionId}: it is not running`);
+      }
+      return { cwd: live.info.cwd, start: await live.turnStart };
+    },
+    pullRequest: async (source) => this.pullRequestCache.compare(source),
+    pullRequestVersion,
+  };
+
+  async reviewPatch(request: ReviewPatchRequest) {
+    await this.pullRequestCache.checkPatch(request);
+    return reviewPatch(request);
+  }
+
+  async review(source: ReviewSource) {
+    return loadReview(source, this.reviewHost);
+  }
+
+  async reviewVersion(source: ReviewSource) {
+    return loadReviewVersion(source, this.reviewHost);
+  }
+
+  /** Uncommitted changes, else the branch's; what couldn't be read is named either way. */
+  private async defaultReview(cwd: string) {
+    const uncommitted = await this.review({ kind: "uncommitted", cwd });
+    const { files, unreadable } = uncommitted;
+    if (files.length > 0) {
+      return uncommitted;
+    }
+    try {
+      return { ...(await this.review({ kind: "branch", cwd })), unreadable };
+    } catch (error) {
+      if (unreadable.length > 0) {
+        return uncommitted;
+      }
+      throw error;
+    }
+  }
+
+  async showReview({ sessionId, source, files, notes }: ShowReviewRequest) {
+    const { id, cwd } = this.requireLive(sessionId).info;
+    const review = await (source ? this.review(source) : this.defaultReview(cwd));
+    const paths = [...new Set(files)];
+    if (review.files.length === 0) {
+      return { files: 0, unreadable: review.unreadable, shown: false };
+    }
+    await checkReviewed(review, paths, notes);
+    const shown = this.desktops.size > 0;
+    if (shown) {
+      this.emit({ type: "review", sessionId: id, source: review.source, files: paths, notes });
+    }
+    return { files: paths.length || review.files.length, unreadable: review.unreadable, shown };
+  }
+
+  async githubAccounts() {
+    return this.github.accounts();
+  }
+
+  async switchGitHub(login: string) {
+    return this.github.switchTo(login);
+  }
+
+  readonly pullRequests = pullRequests;
+  readonly pullRequest = pullRequest;
+  readonly pullRequestDiscussion = pullRequestDiscussion;
+
+  async writePullRequest(write: PullRequestWrite) {
+    return this.pullRequestWriter.write(write);
+  }
+
+  readonly checkDetail = checkDetail;
+  readonly pullRequestChoices = pullRequestChoices;
+
+  async pushPlan({ sessionId, login }: PushPlanRequest) {
+    const workspace = this.workspace(sessionId);
+    return resultOf(async () => planPush(login, workspace));
+  }
+
+  async pushBranch({ sessionId, target }: PushRequest) {
+    return this.pusher.push(target, this.workspace(sessionId));
+  }
+
+  async createPullRequest(request: CreatePullRequest) {
+    return this.pusher.create(request);
+  }
+
+  async pullRequestNews(login: string) {
+    return this.newsBoard.news(login);
+  }
+
+  async seePullRequest(seen: SeenPullRequest) {
+    this.newsBoard.see(seen);
+  }
+
+  private cwdOf(id: string) {
+    const session = this.live.get(id)?.info ?? this.store.meta(id);
+    return session?.cwd;
+  }
+
+  private workspace(sessionId: string): Workspace {
+    const id = this.resolveId(sessionId);
+    const tree = this.store.worktree(id) ?? null;
+    const cwd = this.cwdOf(id) ?? tree?.cwd ?? "";
+    if (!existsSync(cwd)) {
+      throw new Error("the session's folder no longer exists");
+    }
+    return { cwd, tree, isFork: Boolean(this.forkAt(cwd)) };
   }
 
   async shell(req: ShellRequest) {
@@ -2476,6 +2632,8 @@ export class Pan implements PanClient, PeerParents {
         "files",
         "appMcp",
         "branchReview",
+        "review",
+        "github",
         "followups",
         "bootstrap",
         "transcriptSearch",
@@ -2583,7 +2741,12 @@ export class Pan implements PanClient, PeerParents {
     this.shutdown.abort(new Error("pan is shutting down"));
     await Promise.all([this.stopShells(), Promise.allSettled(this.updatingProviders.values())]);
     this.notifier.dispose();
-    await Promise.allSettled([this.awake.disable(), this.web.dispose(), this.relays.dispose()]);
+    await Promise.allSettled([
+      this.awake.disable(),
+      this.web.dispose(),
+      this.relays.dispose(),
+      this.pullRequestCache.pruned,
+    ]);
     await Promise.allSettled([...this.live.values()].map(async (l) => this.releaseLive(l)));
     await Promise.allSettled([...this.pendingOpens, ...this.opening.values()]);
     await Promise.allSettled(Object.values(this.drivers).map(async (d) => d.dispose()));
@@ -2876,7 +3039,7 @@ export class Pan implements PanClient, PeerParents {
     };
     const readOnly = Boolean(req.readOnly);
     const trees = await this.openWorktrees(
-      { cwd: source, permissions: readOnly ? "ask" : spec.permissions },
+      { cwd: source, permissions: readOnly ? "ask" : spec.permissions, pull: req.pr },
       profiles,
       worktreeMode,
       slots,
@@ -2928,16 +3091,32 @@ export class Pan implements PanClient, PeerParents {
     return updated;
   }
 
+  /** Whose code the session's worktree around `cwd` holds, if that is a fork's. */
+  private forkAt(cwd: string) {
+    const folder = canonicalPath(cwd);
+    const around = this.store
+      .allWorktrees()
+      .find(({ path, fork }) => fork && isInsideDir(canonicalPath(path), folder));
+    return around?.fork;
+  }
+
   /** One worktree per new session in `worktree` mode. */
   private async newWorktrees(source: WorktreeSource, profiles: Profile[], mode: WorktreeMode) {
     if (mode !== "worktree") {
       return [];
     }
-    await fetchBase(source.cwd);
+    const { pull: on, ...from } = source;
+    const fork = this.forkAt(source.cwd);
+    const pull = on && (await startOn(on, { cwd: source.cwd, fork }));
+    if (!pull) {
+      await fetchBase(source.cwd, fork);
+    }
     return this.checkOut(async () =>
       createWorktrees(
         {
-          ...source,
+          ...from,
+          ...(pull && { pull }),
+          ...(fork && { fork }),
           home: this.config.home,
           at: new Date(),
           reserved: this.store.worktreeBranches(),

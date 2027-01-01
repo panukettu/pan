@@ -1,7 +1,8 @@
 import type { CurateEntry, CurateRequest, Group, SessionInfo } from "../src/client/client.ts";
 import { dispatch } from "./actions.ts";
-import type { Workspace } from "./desk.ts";
-import { focusCategory, focusedCategory } from "./focus.ts";
+import type { OpenPull, PullAddress, Workspace } from "./desk.ts";
+import { focusCategory, focusedCategory, hideFiles } from "./focus.ts";
+import { pullName } from "./github.ts";
 import type { Bindings, Command } from "./keys.ts";
 import type { AskSpec, MenuSpec } from "./sidebar-dialogs.tsx";
 import {
@@ -25,7 +26,16 @@ import {
 
 export type Snap = Pick<
   ReturnType<Workspace["snapshot"]>,
-  "sessions" | "selected" | "pending" | "groups" | "marked" | "shelf"
+  | "sessions"
+  | "selected"
+  | "pending"
+  | "pendingReviews"
+  | "openedPulls"
+  | "pulls"
+  | "host"
+  | "groups"
+  | "marked"
+  | "shelf"
 >;
 
 export interface Derived {
@@ -47,6 +57,9 @@ export interface Ctx {
   update: (change: (shelf: Shelf) => Shelf) => void;
   view: ListView;
   setView: (view: ListView | ((view: ListView) => ListView)) => void;
+  pullQuery: string;
+  currentPull?: string;
+  setPullQuery: (value: string) => void;
   query: string;
   filter: string;
   setFilter: (filter: string) => void;
@@ -65,10 +78,49 @@ export interface Ctx {
   handleAskClose: () => void;
   handleMenuClose: () => void;
   handleNoticeDone: () => void;
+  overlay: boolean;
+  hideSidebar: () => void;
   onSelect: (id: string, repeat?: boolean) => void;
   showSidebar: () => void;
   bindings: Bindings;
   now: number;
+}
+
+export function matchesPull({ pr, title }: OpenPull, query: string) {
+  return `${title} ${pullName(pr)} ${pr.login}`.toLowerCase().includes(query.trim().toLowerCase());
+}
+
+export function modified(event: Pick<KeyboardEvent, "altKey" | "metaKey" | "ctrlKey">) {
+  return event.altKey || event.metaKey || event.ctrlKey;
+}
+export function moveListFocus(event: React.KeyboardEvent) {
+  if (
+    !(event.target instanceof HTMLElement) ||
+    !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
+  ) {
+    return;
+  }
+  const list = event.target.closest("aside > nav");
+  if (!list) {
+    return;
+  }
+  const rows = [
+    ...list.querySelectorAll<HTMLElement>(".row, .folder, .review-tree :is(summary, button)"),
+  ].filter((row) => row.getClientRects().length);
+  const at = rows.indexOf(event.target);
+  const move = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+  if (move !== undefined && at !== -1) {
+    event.preventDefault();
+    rows[Math.max(0, Math.min(rows.length - 1, move))]?.focus();
+  }
+}
+
+export function openPull(ctx: Ctx, address?: PullAddress, login?: string) {
+  hideFiles();
+  if (ctx.overlay) {
+    ctx.hideSidebar();
+  }
+  ctx.desk.openPulls(address, login);
 }
 
 export const folderKey = (name: string) => `category:${name}`;
@@ -359,11 +411,12 @@ function focusFilter(ctx: Ctx) {
       input.select();
       return;
     }
+    const pulls = ctx.view === "pulls";
     ctx.setAsk({
-      title: "filter sessions",
-      value: ctx.query,
-      placeholder: 'codex 2d "phrase" 10',
-      submit: ctx.setFilter,
+      title: pulls ? "filter PRs" : "filter sessions",
+      value: pulls ? ctx.pullQuery : ctx.query,
+      placeholder: pulls ? "" : 'codex 2d "phrase" 10',
+      submit: pulls ? ctx.setPullQuery : ctx.setFilter,
     });
   });
 }
@@ -430,7 +483,19 @@ function adjacentRow(ctx: Ctx, selected: string, delta: number) {
   return stay && next === rows[at] ? undefined : next;
 }
 
+function stepPull(delta: number) {
+  const rows = [...document.querySelectorAll<HTMLButtonElement>(".opened-pull .row")];
+  const at = rows.findIndex((row) => row.ariaCurrent === "true");
+  const next = rows[nextIndex(at, delta, rows.length)];
+  if (next && next !== rows[at]) {
+    next.click();
+  }
+}
+
 function step(ctx: Ctx, delta: number, repeat: boolean) {
+  if (ctx.view === "pulls") {
+    return stepPull(delta);
+  }
   const { selected } = ctx.desk.snapshot();
   const next = adjacentRow(ctx, selected, delta);
   if (!next) {
@@ -504,18 +569,33 @@ async function prune(ctx: Ctx) {
   }
 }
 
+function togglePullTree(ctx: Ctx) {
+  if (!ctx.snap.pulls?.address) {
+    return;
+  }
+  const button = document.querySelector<HTMLButtonElement>(
+    ".opened-pull:has([aria-current=true]) .fold",
+  );
+  if (button && button.getClientRects().length) {
+    button.click();
+  } else {
+    ctx.setView("pulls");
+    ctx.showSidebar();
+  }
+}
+
 export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => void>> {
   return {
     "host.prune": () => void prune(ctx),
     "session.next": (args) => step(ctx, 1, args === "repeat"),
     "session.previous": (args) => step(ctx, -1, args === "repeat"),
-    "session.mark": () => markFocused(ctx),
+    "session.mark": () => ctx.view !== "pulls" && markFocused(ctx),
     "session.toggleChildren": () => toggleChildren(ctx),
     "session.waiting": () => {
       ctx.setMenu(null);
       ctx.setAsk(null);
     },
-    "session.archive": () => void archive(ctx, targetsOf(ctx)),
+    "session.archive": () => ctx.view !== "pulls" && void archive(ctx, targetsOf(ctx)),
     "session.rename": (args) => renameAction(ctx, args),
     "session.color": (args) => colorAction(ctx, args),
     "session.category": (args) => categoryAction(ctx, args),
@@ -524,6 +604,7 @@ export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => vo
         ctx,
         args?.trim() ? { filter: args.trim() } : { filter: "", ids: targetsOf(ctx) },
       ),
+    "review.tree": () => togglePullTree(ctx),
     "view.filter": (args) => filterAction(ctx, args),
     "view.groups": () => ctx.setView(swap("groups")),
     "view.archive": () => ctx.setView(swap("archived")),

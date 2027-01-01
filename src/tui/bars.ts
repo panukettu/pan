@@ -3,8 +3,15 @@ import { StyledText, type TextChunk, bold } from "@opentui/core";
 import { cells, clipCells, wrapCells } from "../native/cells.ts";
 import { queuedLabel } from "../shared/followups.ts";
 import { PROVIDER_COLOR, modelName } from "../shared/format.ts";
+import { shortCommit } from "../shared/git.ts";
 import { parseMarkdown } from "../shared/markdown.ts";
-import type { BootstrapProject, Followups, PendingPrompt, QueuedMessage } from "../types.ts";
+import type {
+  BootstrapProject,
+  Followups,
+  ForkHead,
+  PendingPrompt,
+  QueuedMessage,
+} from "../types.ts";
 import type { Command } from "./keybindings.ts";
 import { wrappedMarkdownRows } from "./md.ts";
 import { canSteer, inTurn, pickedMessage, shownQueue } from "./queue.ts";
@@ -208,9 +215,15 @@ function printable(text: string) {
   );
 }
 
+function forkText({ pr, head, from }: ForkHead) {
+  const branch = from ? `, branch ${from.branch} of ${from.owner}/${from.repo}` : "";
+  return `runs code from a fork: ${pr.owner}/${pr.repo}#${pr.number} at ${shortCommit(head)}${branch}`;
+}
+
 /** Everything approving allows, a line each. */
-export function setupText({ repo, path, setup }: BootstrapProject) {
+export function setupText({ repo, path, setup, fork }: BootstrapProject) {
   const lines = [
+    ...(fork ? [forkText(fork)] : []),
     repo,
     `from ${path}`,
     ...setup.copy.map((file) => `copy ${file}`),

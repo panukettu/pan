@@ -11,7 +11,7 @@ import {
 import { verifyHost } from "../src/client/protocol.ts";
 
 export async function connectLocal(endpoint: EndpointResolver) {
-  return connect(endpoint, { verify: verifyHost });
+  return connect(endpoint, { client: "desktop", verify: verifyHost });
 }
 
 const QUIT_TIMEOUT = 2000;
@@ -20,7 +20,7 @@ export class DesktopConnection {
   private readonly dial: () => Promise<PanClient>;
   private readonly notify: Listener;
   private client?: PanClient;
-  private opening?: Promise<PanClient>;
+  private opening: Promise<PanClient> | undefined;
   private reconnecting = false;
   private state: "running" | "draining" | "closed" = "running";
   private readonly pending = new Set<Promise<unknown>>();

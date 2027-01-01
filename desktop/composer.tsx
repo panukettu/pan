@@ -1,4 +1,12 @@
-import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import {
   attachmentRanges,
@@ -8,7 +16,7 @@ import {
   syncAttachments,
 } from "../src/shared/drafts.ts";
 import { useAction } from "./actions.ts";
-import { useStore } from "./composer-draft.ts";
+import { appendReview, useStore } from "./composer-draft.ts";
 import { Attachments, Glyph, HistorySearch, Review, Suggestions } from "./composer-extras.tsx";
 import { FollowupTray, KeptDrafts } from "./composer-followups.tsx";
 import { useGit } from "./composer-git.ts";
@@ -45,6 +53,9 @@ import type {
 import type { Workspace } from "./desk.ts";
 import { focusComposer } from "./focus.ts";
 import { Icon } from "./icons.tsx";
+import { PullRequests } from "./pull-requests.tsx";
+import { ReviewWorkers } from "./review-diff.tsx";
+import { ReviewView } from "./review.tsx";
 
 export type { Project } from "./composer-types.ts";
 
@@ -495,6 +506,28 @@ function Header({ c }: { c: Composer }) {
   );
 }
 
+function useReviewReturn(desk: Workspace) {
+  const { selected, review, pulls } = desk.snapshot();
+  const previous = useRef({ review: review ?? pulls, selected });
+  useLayoutEffect(() => {
+    if (previous.current.review && !review && !pulls && previous.current.selected === selected) {
+      focusComposer({ force: true, selected });
+    }
+    previous.current = { review: review ?? pulls, selected };
+  }, [review, pulls, selected]);
+}
+
+function reviewPanel(desk: Workspace, append: (text: string, clear: () => void) => void) {
+  const { review, pulls, host } = desk.snapshot();
+  if (pulls && host?.capabilities.includes("github")) {
+    return <PullRequests desk={desk} address={pulls.address} append={append} />;
+  }
+  if (review && host?.capabilities.includes("review")) {
+    return <ReviewView key={review.id} target={review} desk={desk} append={append} />;
+  }
+  return null;
+}
+
 /** The thread with its composer: launch choices or the session's settings above, the prompt below. */
 export function SessionPane({ desk, children, ...project }: PaneProps) {
   const store = useStore(desk);
@@ -502,12 +535,17 @@ export function SessionPane({ desk, children, ...project }: PaneProps) {
   useAction((id) => action(c, id));
   const { selected, detail } = desk.snapshot();
   const loading = Boolean(selected && !detail);
+  const append = (text: string, clear: () => void) => appendReview(store, desk, text, clear);
+  useReviewReturn(desk);
   return (
-    <>
-      {!loading && <Header c={c} />}
-      <div className={selected ? "thread" : "home"}>{children}</div>
-      {!loading && <Tray c={c} />}
-      <Prompt c={c} loading={loading} />
-    </>
+    <div className="session-area">
+      <ReviewWorkers>{reviewPanel(desk, append)}</ReviewWorkers>
+      <div className="session-column">
+        {!loading && <Header c={c} />}
+        <div className={selected ? "thread" : "home"}>{children}</div>
+        {!loading && <Tray c={c} />}
+        <Prompt c={c} loading={loading} />
+      </div>
+    </div>
   );
 }

@@ -1,9 +1,10 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileOptions } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import type { FileChange, FolderRequest, PreviewRequest } from "../types.ts";
+import type { FileChange, FolderRequest, PreviewRequest, Worktree } from "../types.ts";
 
 const execute = promisify(execFile);
 const LIMIT = 256 * 1024;
@@ -24,6 +25,21 @@ async function resolve({ cwd, path: name }: FolderRequest) {
   return target;
 }
 
+/** The path without symlinks, as far as it still exists. */
+export function canonicalPath(folder: string): string {
+  try {
+    return realpathSync.native(folder);
+  } catch {
+    return path.join(canonicalPath(path.dirname(folder)), path.basename(folder));
+  }
+}
+
+/** Both paths canonical. */
+export function isInsideDir(root: string, target: string) {
+  const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+  return target === root || target.startsWith(prefix);
+}
+
 export async function listFolder(req: FolderRequest) {
   const entries = await readdir(await resolve(req), { withFileTypes: true });
   return entries
@@ -32,10 +48,34 @@ export async function listFolder(req: FolderRequest) {
     .toSorted((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
 }
 
-export async function git(cwd: string, args: string[], maxBuffer = LIMIT) {
-  const flags = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false"];
-  const { stdout } = await execute("git", [...flags, ...args], { cwd, timeout: 10_000, maxBuffer });
+export interface GitOptions extends Pick<
+  ExecFileOptions,
+  "env" | "maxBuffer" | "signal" | "timeout"
+> {
+  /** settings for this command, as `key=value` */
+  config?: string[];
+}
+
+export async function git(
+  cwd: string,
+  args: string[],
+  { config = [], ...options }: GitOptions = {},
+) {
+  const settings = ["core.fsmonitor=false", ...config].flatMap((setting) => ["-c", setting]);
+  const flags = ["--no-optional-locks", "--literal-pathspecs", ...settings];
+  const { stdout } = await execute("git", [...flags, ...args], {
+    timeout: 10_000,
+    maxBuffer: LIMIT,
+    ...options,
+    encoding: "utf8",
+    cwd,
+  });
   return stdout;
+}
+
+/** Git looks for a relative `core.hooksPath` in the folder it works in: with a fork's code, those are the fork's. */
+export function hooksWith(fork: Worktree["fork"]) {
+  return fork ? ["-c", "core.hooksPath=/dev/null"] : [];
 }
 
 const MAX_PATHS = 2000;
@@ -166,7 +206,7 @@ export async function fileChanges(cwd: string) {
   const status = await git(
     cwd,
     ["status", "--porcelain=v1", "-z", "--no-renames", "-uall", "--", "."],
-    2 * 1024 * 1024,
+    { maxBuffer: 2 * 1024 * 1024 },
   );
   return status.split("\0").flatMap((entry) => changes(entry, prefix.slice(0, -1)));
 }
@@ -203,11 +243,13 @@ function previewText(bytes: Uint8Array, kind: PreviewRequest["kind"]) {
     : text;
 }
 
-export async function previewFile(req: PreviewRequest) {
+export async function previewFile(req: PreviewRequest, fork?: Worktree["fork"]) {
   if (req.kind === "file" || req.kind === "untracked") {
     return readFile(req);
   }
+  // Even with `--no-optional-locks`, `git diff` can write the index, which sets off a hook.
   const args = [
+    ...hooksWith(fork),
     "diff",
     "--relative",
     "--no-ext-diff",
