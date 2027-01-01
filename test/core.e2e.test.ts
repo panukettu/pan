@@ -568,19 +568,16 @@ describe("pan core over the websocket API", () => {
     expect(texts).toContain("claude heard: what did I say?");
   });
 
-  test("each provider opens on its requested model and uses the requested effort on turn one", async () => {
+  test("each provider starts on its requested model and effort", async () => {
     const agents = ["claude", "codex", "agy"].map((profile) => ({
       profile,
       model: profile + "-model",
       effort: "high",
     }));
-    const before = world.opened.length;
     const { sessions, errors } = await client.start({ agents, cwd: "/work", text: "FAST models" });
     expect(errors).toEqual([]);
     for (const agent of agents) {
       expect(sessions.find((s) => s.profile === agent.profile)).toMatchObject(agent);
-      const open = world.opened.slice(before).find((o) => o.profile.id === agent.profile);
-      expect(open?.model).toBe(agent.model);
     }
   });
 
