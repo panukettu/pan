@@ -3,7 +3,7 @@ set -euo pipefail
 
 tag="${1:?expected a release tag}"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-core|-desktop)?$ ]] || exit 1
-[[ "$(bun -p 'require("./src/shared/version.ts").VERSION')" == "$(plutil -extract version raw -o - package.json)" ]]
+[[ "$(bun -p 'require("./src/shared/version.ts").VERSION')" == "$(plutil -extract version raw -o - package.json)" ]] || exit 1
 manifest=stable-macos-arm64-update.json
 archive=stable-macos-arm64-pan.app.tar.zst
 core_source="$(plutil -extract core raw -o - versions.json)"
@@ -43,6 +43,6 @@ desktop_pid=$!
 fail=0
 wait "$core_pid" || fail=1
 wait "$desktop_pid" || fail=1
-(( fail == 0 ))
+(( fail == 0 )) || exit 1
 gzip -dc dist/pan-darwin-arm64.gz > dist/pan-darwin-arm64
 chmod +x dist/pan-darwin-arm64

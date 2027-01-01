@@ -1,149 +1,66 @@
-import type { NotificationOptions } from "electrobun/main";
 import { createRoot } from "react-dom/client";
 
 import { connect } from "../../src/client/client.ts";
+import { wire } from "../../src/shared/wire.ts";
 import { App } from "../app.tsx";
-import { openNotification, type OpenTarget } from "../bridge.ts";
-import type { KeyStore } from "../keys.ts";
-import { Notifications } from "../notifications.ts";
-import { fakeProviders, providerWorld, type ProviderWorld } from "./fake-providers.ts";
-import { fakeUpdater, updateWorld, type UpdateWorld } from "./fake-updater.ts";
+import type { Attachment, DesktopApi } from "../bridge.ts";
+import { defaultText } from "../keys.ts";
+import { createUpdater, type NativeUpdater } from "../updater.ts";
 
-interface Dock {
-  badge: string;
-  notifications: NotificationOptions[];
-  activations: number;
-  click: (index: number) => void;
+const updates: string[] = [];
+function log(step: string) {
+  updates.push(step);
+  document.body.dataset["updates"] = String(updates);
 }
 
-declare global {
-  interface Window {
-    dock: Dock;
-    openedLinks: string[];
-    openedTargets: OpenTarget[];
-    updates: UpdateWorld;
-    providers: ProviderWorld;
-  }
-}
-
-window.openedLinks = [];
-window.openedTargets = [];
-const remote = new URLSearchParams(location.search).get("remote") ?? "";
-window.dock = {
-  badge: "",
-  notifications: [],
-  activations: 0,
-  click: (index) => notifications.click(String(index)),
-};
-const notifications = new Notifications(
-  {
-    setBadge: (label) => {
-      window.dock.badge = label;
-      return true;
-    },
-    showNotification: (options) => String(window.dock.notifications.push(options) - 1),
-    open: (target) => {
-      window.dock.activations += 1;
-      openNotification(target);
-    },
-  },
-  remote,
-);
-
-const keys: KeyStore = {
-  read: async () => (await fetch("/keys")).json(),
-  save: async (request) => {
-    const response = await fetch("/keys", { method: "POST", body: JSON.stringify(request) });
-    if (!response.ok) throw new Error(await response.text());
-    return response.json();
-  },
+const release = { version: "0.2.0", updateAvailable: true, updateReady: false };
+const native = {
+  getLocalInfo: async () => ({ channel: "stable", updateAuthority: "direct" }),
+  checkForUpdate: async () => release,
+  updateInfo: () => release,
+  downloadUpdate: async () => log("download"),
+  applyUpdate: async () => log("apply"),
 };
 
-const client = await connect(
-  {
-    url: new URLSearchParams(location.search).get("url")!,
-    token: "desktop-test",
-  },
-  { client: "desktop" },
-);
-window.addEventListener("test-disconnect", () => client.disconnect?.("host stopped"));
-window.updates = updateWorld();
-const updater = fakeUpdater(window.updates);
-window.providers = providerWorld({ supported: !location.search.includes("legacy-host") });
-const providers = fakeProviders(window.providers);
-
-async function connectProfiles() {
-  const failures = new URLSearchParams(location.search).get("offline");
-  const failed = Number(sessionStorage.getItem("testedOffline"));
-  if (failures !== null && failed < (Number(failures) || 1)) {
-    sessionStorage.setItem("testedOffline", String(failed + 1));
-    throw new Error("run pan serve");
-  }
-  return client.profiles();
+/** The first core update fails; the second installs the release. */
+async function run([, command]: string[]) {
+  if (command === "update") log("core");
+  const code = command === "update" && updates.length === 1 ? 1 : 0;
+  const stdout = updates.length > 1 ? "pan 0.2.0" : "pan 0.1.0";
+  return { code, stdout, stderr: "core download failed" };
 }
 
-async function branch(cwd: string) {
-  if (cwd === "/studio") {
-    return { branch: "feature/mint", dirty: false, ahead: 0, behind: 0, upstream: false };
-  }
-  if (cwd.includes("/worktrees/")) {
-    return {
-      branch: "pan/main/codex/12-12/02-23",
-      dirty: true,
-      ahead: 3,
-      behind: 1,
-      upstream: true,
-    };
-  }
-  return null;
-}
+const updater = createUpdater({
+  native: wire<NativeUpdater>(native),
+  run,
+  fetch: async () => Response.json({ core: "v0.2.0", desktop: "v0.2.0" }),
+  manifestUrl: "",
+  hostVersion: async () => "0.1.0",
+  desktopVersion: "0.1.0",
+  bin: "",
+});
+const url = new URLSearchParams(location.search).get("url")!;
+const client = await connect({ url, token: "desktop-test" }, { client: "desktop" });
+const keys = { path: "", text: defaultText };
+const ignore = async () => {};
 
 createRoot(document.querySelector("#root")!).render(
   <App
-    api={{
+    api={wire<DesktopApi>({
       ...client,
-      categories: async (patch) => {
-        const opts = patch ? { method: "POST", body: JSON.stringify(patch) } : {};
-        return (await fetch("/categories", opts)).json();
-      },
+      connect: client.profiles,
+      categories: async () => ({ categories: {}, categoryColors: {} }),
       hostLatency: async () => client.latencyMs(),
-      hostInfo: async () => {
-        const host = providers.hostInfo(await client.hostInfo());
-        if (location.search.includes("legacy-host")) {
-          host.capabilities = host.capabilities.filter(
-            (name) => name !== "review" && name !== "github",
-          );
-        }
-        return host;
-      },
-      providerStatus: providers.status,
-      updateProvider: providers.update,
-      connect: connectProfiles,
-      saveAttachment: async ({ name }) => "/tmp/" + name,
-      copyText: async (text) => navigator.clipboard.writeText(text),
-      reveal: async () => {},
-      openTarget: async (target) => {
-        window.openedTargets.push(target);
-      },
-      openLink: async (url) => {
-        if (location.search.includes("no-browser")) throw new Error("could not open link");
-        window.openedLinks.push(url);
-      },
+      saveAttachment: async ({ name }: Attachment) => "/tmp/" + name,
       checkUpdates: updater.check,
       applyUpdate: updater.apply,
-      appIcon: async (icon) => icon ?? "primary",
-    }}
-    waiting={notifications.sync}
-    pullAlerts={notifications.pulls}
-    remote={remote}
-    keys={keys}
-    branch={branch}
-    folder={async () => {
-      await new Promise((resolve) =>
-        globalThis.addEventListener("folder-picked", resolve, { once: true }),
-      );
-      return "/garden";
-    }}
+      appIcon: async () => "primary",
+    })}
+    waiting={ignore}
+    pullAlerts={ignore}
+    keys={{ read: async () => keys, save: async () => keys }}
+    branch={async () => null}
+    folder={async (path) => path}
     initialFolder="/studio"
   />,
 );
