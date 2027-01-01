@@ -285,6 +285,13 @@ describe("/settings steps", () => {
     expect(steppedSetting(panel(20, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
   });
 
+  test("a long model name leaves the selection visible in a narrow panel", () => {
+    const models = { claude: [model("long-model-name-for-a-small-terminal", [])] };
+    const rows = plain(settingsText(panel(0, models), 24)).split("\n");
+    expect(rows.some((row) => row.startsWith("› c"))).toBe(true);
+    for (const row of rows) expect(cells(row)).toBeLessThanOrEqual(24);
+  });
+
   test("a narrow panel cuts labels before values", () => {
     const rows = plain(settingsText(panel(0, {}), 50)).split("\n");
     expect(rows.find((row) => row.includes("release and delete clean"))).toMatch(/… +false/u);

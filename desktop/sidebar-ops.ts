@@ -101,17 +101,17 @@ export function modified(event: Pick<KeyboardEvent, "altKey" | "metaKey" | "ctrl
 const finder = ".pull-list:not([hidden])";
 const sidebar = "aside > nav";
 
-function listRows(list: Element) {
+function listRows(list: Element, folders: ".folder" | "[data-category]") {
   const rows = [
     ...list.querySelectorAll<HTMLElement>(
-      ".row, .folder, .pull-row, .review-tree :is(summary, button)",
+      `.row, ${folders}, .pull-row, .review-tree :is(summary, button)`,
     ),
   ];
   return rows.filter((row) => !row.closest(".review-tree") || row.checkVisibility());
 }
 
 function moveListFocus(event: React.KeyboardEvent<HTMLElement>, list: Element) {
-  const rows = listRows(list);
+  const rows = listRows(list, ".folder");
   const at = rows.indexOf(event.currentTarget);
   const index = {
     ArrowDown: nextIndex(at, 1, rows.length),
@@ -558,7 +558,7 @@ function sidebarAnchor(ctx: Ctx, rows: HTMLElement[]) {
 }
 
 function adjacentRow(ctx: Ctx, list: Element, delta: number) {
-  const rows = listRows(list);
+  const rows = listRows(list, "[data-category]");
   const active = document.activeElement;
   const focus = active instanceof HTMLElement ? rows.indexOf(active) : -1;
   const at = focus === -1 && list.matches(sidebar) ? sidebarAnchor(ctx, rows) : focus;
@@ -659,19 +659,23 @@ function togglePullTree(ctx: Ctx) {
   );
   if (focused) {
     toggleBranch(focused, ctx);
-    return;
+  } else if (ctx.currentPull) {
+    toggleCurrentPull(ctx, `pull:${ctx.currentPull}`);
   }
-  if (!ctx.currentPull) {
-    return;
-  }
+}
+
+function toggleCurrentPull(ctx: Ctx, key: string) {
   const row = document.querySelector<HTMLElement>(".opened-pull .row[aria-current=true]");
   if (!row?.checkVisibility()) {
     ctx.setView("pulls");
     ctx.showSidebar();
-  } else if (document.querySelector(".pull-tree:focus-within")) {
+    ctx.toggle(key, true);
+    return;
+  }
+  if (document.querySelector(".pull-tree:focus-within")) {
     row.focus();
   }
-  ctx.toggle(`pull:${ctx.currentPull}`);
+  ctx.toggle(key);
 }
 
 type Actions = Partial<Record<Command, (args?: string) => void>>;

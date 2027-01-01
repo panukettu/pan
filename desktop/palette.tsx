@@ -11,6 +11,7 @@ import { commands, labels, type Command } from "./keys.ts";
 interface PaletteProps {
   commandsFirst: boolean;
   github: boolean;
+  files: boolean;
   review: boolean;
   reviewing: boolean;
   pull: boolean;
@@ -29,7 +30,7 @@ const answers = new Set<Command>(["prompt.accept", "prompt.deny"]);
 
 /** Answers go only to the request `seen` before the palette covered it. */
 function choices(
-  { controls, sessions, github, review, reviewing, pull }: PaletteProps,
+  { controls, sessions, github, files, review, reviewing, pull }: PaletteProps,
   mode: boolean,
   seen: string,
 ): Choice[] {
@@ -38,6 +39,7 @@ function choices(
       .filter((id) => id !== "palette.commands")
       .filter((id) => id !== "view.pulls" || github)
       .filter((id) => id !== "view.review" || review)
+      .filter((id) => id !== "view.files" || files)
       .filter(
         (id) =>
           !id.startsWith("review.") || (review && reviewing) || (pull && id === "review.tree"),

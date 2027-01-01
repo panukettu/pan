@@ -141,6 +141,13 @@ function splitArgs(value: string) {
 
 type Resolve = (name: string) => string | null;
 
+interface Launch {
+  args: string[];
+  foreground?: boolean;
+}
+
+const STARTUP_MS = 150;
+
 function expandTemplate(tokens: string[], cwd: string, argv: string[]) {
   const hasCwd = tokens.some((token) => token.includes("{cwd}"));
   const cmd = hasCwd ? argv.map(quote).join(" ") : shellCommand(cwd, argv);
@@ -152,29 +159,30 @@ function expandTemplate(tokens: string[], cwd: string, argv: string[]) {
   });
 }
 
-function customTerminal(tokens: string[], cwd: string, argv: string[], resolve: Resolve) {
-  const template = tokens.some((token) => /\{(?:cwd|cmd|args)\}/u.test(token));
+function resolveBinary(token: string, resolve: Resolve, name = token) {
+  return token.includes("/") ? token : (resolve(name) ?? name);
+}
+
+function terminalCli(bin: string, args: string[]): Launch {
+  const quick =
+    bin === "/usr/bin/open" ||
+    bin === "/usr/bin/osascript" ||
+    path.basename(bin).toLowerCase() === "rex";
+  return { args: [bin, ...args], foreground: !quick };
+}
+
+function customTerminal(tokens: string[], cwd: string, argv: string[], resolve: Resolve): Launch {
+  const template = tokens.some((token) => token === "{args}" || /\{(?:cwd|cmd)\}/u.test(token));
   const [bin, ...args] = template ? expandTemplate(tokens, cwd, argv) : tokens;
   if (!bin) {
     throw new Error("invalid terminal command");
   }
   if (!template && !args.length && /\.app$/iu.test(bin)) {
     const script = 'cd -- "$1" && shift && exec "$@"';
-    return [
-      "/usr/bin/open",
-      "-na",
-      bin,
-      "--args",
-      "-e",
-      "/bin/sh",
-      "-c",
-      script,
-      "sh",
-      cwd,
-      ...argv,
-    ];
+    const shell = ["/bin/sh", "-c", script, "sh", cwd, ...argv];
+    return { args: ["/usr/bin/open", "-na", bin, "--args", "-e", ...shell] };
   }
-  return [resolve(bin) ?? bin, ...args, ...(template ? [] : argv)];
+  return terminalCli(resolveBinary(bin, resolve), template ? args : [...args, ...argv]);
 }
 
 function presetFlags(name: string, cwd: string) {
@@ -203,14 +211,37 @@ const scripts = new Map([
   ["iterm2", iTermScript],
 ]);
 
-function presetName(tokens: [string, ...string[]]) {
-  if (tokens.length !== 1) {
-    return "";
-  }
-  return path
-    .basename(tokens[0])
+function presetCommand(token: string, cwd: string, argv: string[], resolve: Resolve) {
+  const name = path
+    .basename(token)
     .toLowerCase()
     .replace(/\.app$/u, "");
+  const script = scripts.get(name);
+  if (script) {
+    return { args: ["/usr/bin/osascript", "-e", script, "--", shellCommand(cwd, argv)] };
+  }
+  const bundle = /\.app$/iu.test(token);
+  if (name === "ghostty" && (bundle || !token.includes("/"))) {
+    return {
+      args: [
+        "/usr/bin/open",
+        "-na",
+        bundle ? token : "Ghostty.app",
+        "--args",
+        `--working-directory=${cwd}`,
+        "-e",
+        ...argv,
+      ],
+    };
+  }
+  const flags = presetFlags(name, cwd);
+  if (!flags) {
+    return null;
+  }
+  const bin = bundle
+    ? path.join(token, "Contents/MacOS", name)
+    : resolveBinary(token, resolve, name);
+  return terminalCli(bin, [...flags, ...argv]);
 }
 
 export function terminalCommand(
@@ -218,23 +249,10 @@ export function terminalCommand(
   cwd: string,
   argv: string[],
   resolve: Resolve,
-): string[] {
+): Launch {
   const tokens = splitArgs(spec.trim() || "Terminal");
-  const name = presetName(tokens);
-  const script = scripts.get(name);
-  if (script) {
-    return ["/usr/bin/osascript", "-e", script, "--", shellCommand(cwd, argv)];
-  }
-  if (name === "ghostty") {
-    const app =
-      path.isAbsolute(tokens[0]) && /\.app$/iu.test(tokens[0]) ? tokens[0] : "Ghostty.app";
-    return ["/usr/bin/open", "-na", app, "--args", `--working-directory=${cwd}`, "-e", ...argv];
-  }
-  const flags = presetFlags(name, cwd);
-  if (flags) {
-    return [resolve(name) ?? name, ...flags, ...argv];
-  }
-  return customTerminal(tokens, cwd, argv, resolve);
+  const preset = tokens.length === 1 && presetCommand(tokens[0], cwd, argv, resolve);
+  return preset || customTerminal(tokens, cwd, argv, resolve);
 }
 
 function guiEditor(cwd: string, resolve: Resolve) {
@@ -257,17 +275,17 @@ export function editorCommand(
   env: Record<string, string | undefined>,
   resolve: Resolve,
   terminalSpec = "",
-) {
+): Launch {
   const editor = env["VISUAL"]?.trim() || env["EDITOR"]?.trim();
   if (!editor) {
-    return guiEditor(cwd, resolve);
+    return { args: guiEditor(cwd, resolve) };
   }
   const [bin, ...args] = splitArgs(editor);
-  const argv = [resolve(bin) ?? bin, ...args, cwd];
+  const argv = [resolveBinary(bin, resolve), ...args, cwd];
   if (usesTerminal(bin, args)) {
     return terminalCommand(terminalSpec, cwd, argv, resolve);
   }
-  return argv;
+  return { args: argv };
 }
 
 function command(target: OpenTarget, home: string) {
@@ -300,20 +318,32 @@ export async function openSource(href: string, home: string) {
   }
   const code = executable(home, "code") ?? "code";
   const args = file === location ? [code, file] : [code, "--goto", location];
-  await launch(args, "could not open VS Code");
+  await launch({ args }, "could not open VS Code");
 }
 
-async function launch(args: string[], message: string, cwd?: string) {
-  let child;
+function spawn({ args, foreground = false }: Launch, message: string, cwd?: string) {
   try {
-    child = Bun.spawn(args, {
+    return Bun.spawn(args, {
       cwd: cwd || undefined,
       stdin: "ignore",
       stdout: "ignore",
-      stderr: "pipe",
+      detached: foreground,
+      stderr: foreground ? "ignore" : "pipe",
     });
   } catch (error) {
     throw new Error(message, { cause: error });
+  }
+}
+
+async function launch(plan: Launch, message: string, cwd?: string) {
+  const child = spawn(plan, message, cwd);
+  if (plan.foreground) {
+    child.unref();
+    const code = await Promise.race([child.exited, Bun.sleep(STARTUP_MS)]);
+    if (code) {
+      throw new Error(`${message} · exited with code ${code}`);
+    }
+    return;
   }
   const errors = await new Response(child.stderr).text();
   if ((await child.exited) !== 0) {

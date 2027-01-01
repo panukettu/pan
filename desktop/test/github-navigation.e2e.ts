@@ -181,3 +181,35 @@ test("back and forward retrace sessions, the PR finder and PR details after clos
     await second.waitFor();
   });
 }, 20000);
+
+test("Back merges finder and account opens of one PR but keeps different accounts", async () => {
+  await withGitHub(async (page) => {
+    await detail(page);
+    for (const login of ["ada", "ADA", "bob"]) {
+      await page.evaluate((login) => {
+        const detail = { login, pr: { owner: "acme", repo: "app", number: 1 } };
+        window.dispatchEvent(new CustomEvent("pan-open-notification", { detail }));
+      }, login);
+    }
+    await page.getByText(/belongs to bob/).waitFor();
+    await page.keyboard.press("Meta+[");
+    await button(page, "conversation").waitFor();
+    await page.keyboard.press("Meta+[");
+    await page.getByLabel("search or open pull request").waitFor();
+  });
+}, 15000);
+
+test("Back returns to the session that requested a PR review", async () => {
+  await withGitHub(async (page, github, pan) => {
+    await seed(github);
+    const sessionId = await session(pan, github.root + "/source");
+    await page.locator("aside .row").click();
+    const selected = button(page, "copy session ID " + sessionId);
+    await selected.waitFor();
+    const pr = { login: "ada", owner: "acme", repo: "app", number: 1 };
+    await pan.showReview({ sessionId, source: { kind: "pr", pr }, files: [], notes: [] });
+    await page.locator('.review-heading[title="entry.ts"]').waitFor();
+    await page.keyboard.press("Meta+[");
+    await selected.waitFor();
+  });
+}, 15000);

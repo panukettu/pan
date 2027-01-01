@@ -53,14 +53,16 @@ export function Panels(props: PanelProps) {
 
 function QuickOpen(props: PanelProps) {
   const { panel, controls } = props;
-  const capabilities = props.desk.snapshot().host?.capabilities ?? [];
+  const { host, pulls } = props.desk.snapshot();
+  const capabilities = host?.capabilities ?? [];
   return (
     <Modal key={panel} name="quick open" close={controls.close} palette>
       <Palette
         github={capabilities.includes("github")}
         review={capabilities.includes("review")}
         reviewing={Boolean(document.querySelector(".review-view"))}
-        pull={Boolean(props.desk.snapshot().pulls?.address)}
+        files={!pulls && capabilities.includes("files")}
+        pull={Boolean(pulls?.address)}
         commandsFirst={panel === "palette.commands"}
         sessions={props.sessions.filter((s) => !s.archived)}
         controls={controls}

@@ -23,6 +23,7 @@ import { errorText } from "../src/shared/errors.ts";
 import { deliveryOptions } from "../src/shared/followups.ts";
 import { agentOutputMode, DELIVERIES } from "../src/shared/modes.ts";
 import { panchestratorWith } from "../src/shared/panchestrator.ts";
+import { isLogin } from "../src/shared/pull-request-news.ts";
 import { experimentalConfig, experimentalSettings } from "../src/shared/settings.ts";
 import { parseJson, wire } from "../src/shared/wire.ts";
 import type { PullRequest, PullRequestDiscussion } from "../src/types.ts";
@@ -40,19 +41,6 @@ export interface SelectionOptions {
 }
 
 type SelectionHandler = (selected: string, options: SelectionOptions) => void;
-
-function pruneHistory(stack: string[], ids: Set<string>, selected: string) {
-  const kept: string[] = [];
-  for (const id of stack) {
-    if (ids.has(id) && kept.at(-1) !== id) {
-      kept.push(id);
-    }
-  }
-  if (kept.at(-1) === selected) {
-    kept.pop();
-  }
-  return kept;
-}
 
 /** A search hit its session's transcript opens at; each opening has its own `seq`. */
 export interface Opened {
@@ -255,20 +243,33 @@ function destination(selected: string, pulls: State["pulls"]): Visit {
   if (!pulls) {
     return { kind: "session", id: selected };
   }
-  const login = pulls.alertLogin?.toLowerCase() ?? "";
-  const address = pulls.address ? addressKey(pulls.address) : "";
-  return { kind: "pulls", id: `pull:${login}/${address}`, pulls };
+  return { kind: "pulls", id: pulls.address ? addressKey(pulls.address) : "", pulls };
+}
+
+function sameVisit(a: Visit | undefined, b: Visit) {
+  if (a?.id !== b.id) {
+    return false;
+  }
+  if (a.kind === "session" || b.kind === "session") {
+    return a.kind === b.kind;
+  }
+  const left = a.pulls.alertLogin;
+  const right = b.pulls.alertLogin;
+  return !left || !right || isLogin(left, right);
 }
 
 function pruneVisits(stack: Visit[], ids: Set<string>, current: Visit) {
-  const valid = stack.filter((visit) => visit.kind === "pulls" || ids.has(visit.id));
-  const visits = new Map(valid.map((visit) => [visit.id, visit]));
-  const keys = pruneHistory(
-    valid.map((visit) => visit.id),
-    new Set(visits.keys()),
-    current.id,
-  );
-  return keys.flatMap((key) => visits.get(key) ?? []);
+  const kept: Visit[] = [];
+  for (const visit of stack) {
+    const valid = visit.kind === "pulls" || ids.has(visit.id);
+    if (valid && !sameVisit(kept.at(-1), visit)) {
+      kept.push(visit);
+    }
+  }
+  if (sameVisit(kept.at(-1), current)) {
+    kept.pop();
+  }
+  return kept;
 }
 
 export class Desk {
@@ -409,7 +410,11 @@ export class Desk {
     }
     const review = { ...event, id: crypto.randomUUID() };
     if (this.state.selected === event.sessionId && !editingPullRequest()) {
-      this.patch(this.showReview(event.sessionId, review));
+      const next = this.showReview(event.sessionId, review);
+      if (next.pulls) {
+        this.record(this.state.selected, next.pulls);
+      }
+      this.patch(next);
     } else {
       this.patch({
         pendingReviews: new Map(this.state.pendingReviews).set(event.sessionId, review),
@@ -673,13 +678,13 @@ export class Desk {
 
   private remember(stack: Visit[], next: Visit) {
     const current = destination(this.state.selected, this.state.pulls);
-    if (current.id === next.id) {
+    if (sameVisit(current, next)) {
       return false;
     }
-    if (stack.at(-1)?.id !== current.id && this.canVisit(current)) {
+    if (!sameVisit(stack.at(-1), current) && this.canVisit(current)) {
       stack.push(current);
     }
-    if (stack.at(-1)?.id === next.id) {
+    if (sameVisit(stack.at(-1), next)) {
       stack.pop();
     }
     return true;

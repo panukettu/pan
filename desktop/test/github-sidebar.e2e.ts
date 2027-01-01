@@ -383,3 +383,20 @@ test("PR views protect the background session from session commands", async () =
     expect(curate).not.toHaveBeenCalled();
   });
 }, 15000);
+
+test("option minus reveals the open PR tree from a hidden sidebar or the sessions tab", async () => {
+  await withGitHub(async (page, github) => {
+    await seed(github);
+    await detail(page);
+    const file = button(page, "modified entry.ts");
+    await file.waitFor();
+    await page.keyboard.press("Meta+b");
+    await file.waitFor({ state: "hidden" });
+    await page.keyboard.press("Alt+Minus");
+    await file.waitFor();
+    await button(page, "sessions").click();
+    await file.waitFor({ state: "hidden" });
+    await page.keyboard.press("Alt+Minus");
+    await file.waitFor();
+  });
+}, 15000);

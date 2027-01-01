@@ -166,7 +166,7 @@ The files panel stays open while you write and refreshes after each turn. `Esc` 
 
 `Cmd+[` / `Cmd+]`, `Hyper+A` / `Hyper+D` and mouse buttons 4 / 5 also navigate session and pull request history. `Hyper` = `Ctrl+Opt+Cmd+Shift`.
 
-In `~/.pan/desktop/keybindings.json`, set a command to a shortcut string, an array of shortcuts or `""` to disable it. Omitted commands keep their [defaults](desktop/default-keybindings.json). If the file contains `session.rex`, remove that entry so the desktop can load your shortcuts. Move any shortcut you want to keep to `session.terminal`.
+In `~/.pan/desktop/keybindings.json`, set a command to a shortcut string, an array of shortcuts or `""` to disable it. Omitted commands keep their [defaults](desktop/default-keybindings.json). Remove the obsolete desktop keys `flow.open`, `host.settings` and `session.rex` so the desktop can load your shortcuts. You can move any shortcut from `session.rex` to `session.terminal`.
 
 **Settings → Experimental** and the TUI’s **Experimental** tab share the same three switches for Blind Agent Arena, mascot reactions and the swarm map. All start off. Remote host settings are read-only.
 

@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import type { Page } from "playwright-core";
 
 import { list, withGitHub } from "./github-fixture.ts";
-import { withDesk } from "./harness.ts";
+import { delayTranscript, withDesk } from "./harness.ts";
 import { button, repository, session } from "./review-fixture.ts";
 
 const host = ["usage", "open settings"];
@@ -76,6 +76,12 @@ async function expectPullTools(page: Page) {
   const toolbar = page.locator(".desk-tools");
   expect(await toolbar.getByRole("button", { name: /^(review|files|arena)$/ }).count()).toBe(0);
   expect(await actions(page)).toEqual(host);
+  await page.keyboard.press("Control+x");
+  expect(await page.getByRole("region", { name: "working folder" }).isVisible()).toBe(false);
+  await page.keyboard.press("Meta+Shift+p");
+  await page.getByRole("combobox", { name: "commands" }).waitFor();
+  expect(await page.getByRole("option", { name: /files and git changes/ }).count()).toBe(0);
+  await page.keyboard.press("Escape");
 }
 
 test("pulls list and detail never target the session underneath", async () => {
@@ -109,6 +115,26 @@ test("remote sessions keep session actions without local launchers", async () =>
     expect(names).toContain("rename session");
     for (const local of [editor, "open in native cli"]) {
       expect(names).not.toContain(local);
+    }
+  });
+}, 15000);
+
+test("session actions target the selected folder while its transcript loads", async () => {
+  await withDesk(async (page, pan) => {
+    const cwd = "/studio/project";
+    await session(pan, cwd);
+    const release = delayTranscript(pan);
+    try {
+      await page.getByRole("navigation").getByText("title codex").click();
+      await page.getByRole("heading", { name: "loading…" }).waitFor();
+      await button(page, "more actions").click();
+      expect(await button(page, "open in native cli").isVisible()).toBe(true);
+      await button(page, editor).click();
+      expect(await page.evaluate(() => window.openedTargets)).toMatchObject([
+        { kind: "editor", cwd },
+      ]);
+    } finally {
+      release();
     }
   });
 }, 15000);

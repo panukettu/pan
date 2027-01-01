@@ -4,7 +4,7 @@ import type { Page } from "playwright-core";
 
 import type { Pan } from "../../src/core/pan.ts";
 import { tuiPersistence } from "../../src/tui/persist.ts";
-import { withDesk } from "./harness.ts";
+import { delayTranscript, withDesk } from "./harness.ts";
 
 async function seed(pan: Pan) {
   const {
@@ -551,19 +551,6 @@ test("refresh sits beside categories and reloads the list with polling off", asy
   });
 }, 15000);
 
-function delayTranscript(pan: Pan) {
-  const detail = pan.detail.bind(pan);
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  pan.detail = async (id) => {
-    await gate;
-    return detail(id);
-  };
-  return release;
-}
-
 test("typing in the sidebar filter continues when a slow transcript arrives", async () => {
   await withDesk(async (page, pan) => {
     await seed(pan);
@@ -925,5 +912,35 @@ test("left arrow returns from a sub-session to its parent without selecting it",
     expect(await parent.getAttribute("aria-current")).toBe("false");
     await page.keyboard.press("ArrowLeft");
     expect(await parent.getAttribute("aria-expanded")).toBe("false");
+  });
+}, 15000);
+
+test("option j and k cross group headers with the sidebar hidden", async () => {
+  await withDesk(async (page, pan) => {
+    for (const title of ["first", "second"]) {
+      await pan.start({
+        agents: [{ profile: "codex" }, { profile: "agy" }],
+        cwd: "/studio",
+        text: "FAST pair",
+        title,
+      });
+    }
+    await page.getByRole("button", { name: "groups", exact: true }).click();
+    const groups = list(page).locator(".group");
+    const before = groups.first().locator(".row").last();
+    const after = groups.nth(1).locator(".row").first();
+    const previous = await before.getAttribute("data-id");
+    const next = await after.getAttribute("data-id");
+    await before.press("ArrowDown");
+    expect(await groups.nth(1).locator(".folder:focus").count()).toBe(1);
+    await before.click();
+    await page.getByLabel("copy session ID " + previous).waitFor();
+    await page.keyboard.press("Meta+b");
+    await list(page).waitFor({ state: "hidden" });
+    await page.keyboard.press("Alt+j");
+    await page.getByLabel("copy session ID " + next).waitFor();
+    await page.keyboard.press("Alt+k");
+    await page.getByLabel("copy session ID " + previous).waitFor();
+    expect(await list(page).isVisible()).toBe(false);
   });
 }, 15000);

@@ -128,3 +128,16 @@ export async function withDesk(
     await pan.dispose();
   }
 }
+
+export function delayTranscript(pan: Pan) {
+  const detail = pan.detail.bind(pan);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  pan.detail = async (id) => {
+    await gate;
+    return detail(id);
+  };
+  return release;
+}

@@ -520,7 +520,8 @@ export function Files({ desk }: Props) {
   const panel = useRef<HTMLElement>(null);
   const folder = workingFolder(desk);
   useAction((id) => {
-    if (id === "view.files" && desk.snapshot().host?.capabilities.includes("files")) {
+    const { host, pulls } = desk.snapshot();
+    if (id === "view.files" && !pulls && host?.capabilities.includes("files")) {
       panel.current?.togglePopover();
     }
   });

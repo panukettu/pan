@@ -166,7 +166,8 @@ function valueCells(panel: SettingsPanel) {
 /** Cells for the widest label, fewer when the values need the room. */
 function labelCells(panel: SettingsPanel, width: number) {
   const widest = Math.max(...rowsFor(panel).map((r) => cells(settingName(r))));
-  return Math.min(widest + CURSOR.length + INDENT.length, width - valueCells(panel));
+  const available = Math.max(CURSOR.length + 4, width - valueCells(panel));
+  return Math.min(widest + CURSOR.length + INDENT.length, available);
 }
 
 /** `text` padded with spaces to `width` cells. */

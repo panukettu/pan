@@ -54,16 +54,17 @@ async function toggleAwake(desk: Workspace, args?: string) {
 }
 
 function context(desk: Workspace) {
-  const { pulls, review, detail, cwd } = desk.snapshot();
+  const { pulls, review, cwd } = desk.snapshot();
   if (pulls) {
     return { screen: pulls.address ? "pulls-detail" : "pulls-list", folder: "" } as const;
   }
+  const session = activeSession(desk);
   if (review) {
-    const folder = "cwd" in review.source ? review.source.cwd : activeSession(desk)?.cwd || cwd;
+    const folder = "cwd" in review.source ? review.source.cwd : session?.cwd || cwd;
     return { screen: "review", folder } as const;
   }
-  if (detail) {
-    return { screen: "session", folder: detail.session.cwd, session: detail.session } as const;
+  if (session) {
+    return { screen: "session", folder: session.cwd, session } as const;
   }
   return { screen: "home", folder: cwd } as const;
 }
