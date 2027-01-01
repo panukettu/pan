@@ -17,7 +17,6 @@ export const SHARED_COMMAND_LABELS = {
   "session.release": "release session",
   "session.stop": "interrupt session",
   "session.terminal": "open in native cli",
-  "session.rex": "open in rex",
   "view.filter": "filter sessions",
   "view.groups": "session groups",
   "view.categories": "categories",

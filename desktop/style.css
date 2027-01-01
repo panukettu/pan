@@ -1284,13 +1284,17 @@ dialog[open] {
   align-items: center;
   gap: 8px;
 }
-.preferences select {
+.preferences select,
+.preferences input[type="text"] {
   color: var(--ink);
   padding: 6px;
   border-radius: 5px;
   background: var(--hover);
 }
-.preferences input {
+.preferences input[type="text"] {
+  width: 65%;
+}
+.preferences input[type="checkbox"] {
   appearance: none;
   width: 34px;
   height: 20px;
@@ -1299,7 +1303,7 @@ dialog[open] {
   padding: 4px;
   cursor: pointer;
 }
-.preferences input::before {
+.preferences input[type="checkbox"]::before {
   content: "";
   display: block;
   width: 12px;

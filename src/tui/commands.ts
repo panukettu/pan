@@ -95,6 +95,7 @@ const labels: Record<Command, string> = {
   "session.markGroup": "mark session's group",
   "session.clearMarks": "clear marks",
   "session.refresh": "refresh sessions, usage and git",
+  "session.rex": "open in rex",
   "session.write": "write to selection, marks or group",
   "view.archived": "archived sessions",
   "view.usage": "cycle usage views",

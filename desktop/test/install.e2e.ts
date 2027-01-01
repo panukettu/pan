@@ -235,7 +235,7 @@ test("Rex opens the default CLI against the custom Pan home with a minimal PATH"
   await Bun.write(pan, '#!/bin/sh\nprintf "%s\\n" "$PAN_HOME" "$@" > "$HOME/call"\n');
   await Bun.$`chmod +x ${rex} ${pan}`;
   const run =
-    'import { openTarget } from "./desktop/native.ts"; await openTarget({kind:"rex",cwd:process.cwd(),id:"example"}, process.env.PAN_HOME)';
+    'import { openTarget } from "./desktop/native.ts"; await openTarget({kind:"terminal",terminal:"rex",cwd:process.cwd(),id:"example"}, process.env.PAN_HOME)';
   await Bun.$`${process.execPath} -e ${run}`
     .cwd(root)
     .env({
@@ -302,14 +302,15 @@ test("the packaged TUI starts the daemon and quitting leaves it running", async 
   });
   const info = Bun.file(path.join(env.PAN_HOME, "daemon.json"));
   try {
+    const empty = "no sessions — /new claude,codex,agy PROMPT";
     const until = Date.now() + 6000;
     while (
-      (!output.includes("no sessions yet") || !(await info.exists())) &&
+      (!output.includes(empty) || !(await info.exists())) &&
       Date.now() < until &&
       child.exitCode === null
     )
       await Bun.sleep(25);
-    expect(output).toContain("no sessions yet");
+    expect(output).toContain(empty);
     const address = await info.text();
     child.terminal?.write("q");
     await child.exited;

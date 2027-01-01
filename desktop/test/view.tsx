@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import { connect } from "../../src/client/client.ts";
 import { App } from "../app.tsx";
-import { openNotification } from "../bridge.ts";
+import { openNotification, type OpenTarget } from "../bridge.ts";
 import type { KeyStore } from "../keys.ts";
 import { Notifications } from "../notifications.ts";
 import { fakeProviders, providerWorld, type ProviderWorld } from "./fake-providers.ts";
@@ -20,12 +20,14 @@ declare global {
   interface Window {
     dock: Dock;
     openedLinks: string[];
+    openedTargets: OpenTarget[];
     updates: UpdateWorld;
     providers: ProviderWorld;
   }
 }
 
 window.openedLinks = [];
+window.openedTargets = [];
 const remote = new URLSearchParams(location.search).get("remote") ?? "";
 window.dock = {
   badge: "",
@@ -120,7 +122,9 @@ createRoot(document.querySelector("#root")!).render(
       saveAttachment: async ({ name }) => "/tmp/" + name,
       copyText: async (text) => navigator.clipboard.writeText(text),
       reveal: async () => {},
-      openTarget: async () => {},
+      openTarget: async (target) => {
+        window.openedTargets.push(target);
+      },
       openLink: async (url) => {
         if (location.search.includes("no-browser")) throw new Error("could not open link");
         window.openedLinks.push(url);

@@ -12,7 +12,8 @@ export interface Attachment {
   data: string;
 }
 export interface OpenTarget {
-  kind: "editor" | "terminal" | "rex";
+  kind: "editor" | "terminal";
+  terminal?: string;
   id: string;
   cwd: string;
 }

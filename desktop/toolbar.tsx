@@ -9,6 +9,7 @@ import { hideFiles } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { labels, type Command } from "./keys.ts";
 import { SwarmMap } from "./swarm.tsx";
+import { configuredTerminal } from "./terminal.ts";
 
 interface Props {
   desk: Workspace;
@@ -33,7 +34,6 @@ async function operate(desk: Workspace, id: Command, args?: string) {
     case "session.stopAll": {
       return desk.api.interrupt(selected, { cascade: true });
     }
-    case "session.rex":
     case "session.editor":
     case "session.terminal": {
       return open(desk, id);
@@ -69,19 +69,20 @@ function context(desk: Workspace) {
 }
 
 async function open(desk: Workspace, id: Command) {
-  const { selected, remote } = desk.snapshot();
+  const { selected, remote, cwd } = desk.snapshot();
   const { folder } = context(desk);
+  const terminal = configuredTerminal();
   if (id === "session.editor") {
     if (remote || !folder) {
       throw new Error("no local folder to open");
     }
-    return desk.api.openTarget({ kind: "editor", id: "", cwd: folder });
+    return desk.api.openTarget({ kind: "editor", id: "", cwd: folder, terminal });
   }
-  const kind = id === "session.rex" ? "rex" : "terminal";
   return desk.api.openTarget({
-    kind,
+    kind: "terminal",
+    terminal,
     id: selected,
-    cwd: activeSession(desk)?.cwd ?? desk.snapshot().cwd,
+    cwd: activeSession(desk)?.cwd ?? cwd,
   });
 }
 
@@ -121,7 +122,7 @@ function useToolbar(desk: Workspace) {
       desk.navigate(id === "session.back");
     }
     if (
-      ["session.stopAll", "session.release", "session.rex", "session.terminal"].includes(id) &&
+      ["session.stopAll", "session.release", "session.terminal"].includes(id) &&
       !context(desk).session
     ) {
       desk.report("select a session");
@@ -169,7 +170,7 @@ function options(desk: Workspace) {
     tools.push(["session.editor", "folder"]);
   }
   if (session && !remote && !session.transcriptOnly) {
-    tools.push(["session.terminal", "commands"], ["session.rex", "sidebar"]);
+    tools.push(["session.terminal", "commands"]);
   }
   return [session ? sessionActions(session) : [], tools, host].filter((items) => items.length);
 }

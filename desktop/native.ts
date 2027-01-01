@@ -57,14 +57,21 @@ function quote(arg: string) {
   return `'${arg.replaceAll("'", String.raw`'\''`)}'`;
 }
 
-const script = `on run args
+const terminalScript = `on run args
 tell application "Terminal"
 activate
 do script (item 1 of args)
 end tell
 end run`;
 
-function executable(name: string, home: string) {
+const iTermScript = `on run args
+tell application "iTerm"
+activate
+create window with default profile command (item 1 of args)
+end tell
+end run`;
+
+function executable(home: string, name: string) {
   const directories = [
     process.env["PATH"],
     path.join(home, "bin"),
@@ -74,6 +81,9 @@ function executable(name: string, home: string) {
     "/opt/homebrew/bin",
     "/usr/local/bin",
     "/Applications/Visual Studio Code.app/Contents/Resources/app/bin",
+    "/Applications/kitty.app/Contents/MacOS",
+    "/Applications/WezTerm.app/Contents/MacOS",
+    "/Applications/Alacritty.app/Contents/MacOS",
     path.join(
       homedir(),
       "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS",
@@ -82,9 +92,8 @@ function executable(name: string, home: string) {
   return Bun.which(name, { PATH: directories.filter(Boolean).join(":") });
 }
 
-function terminal(cwd: string, argv: string[]) {
-  const line = `cd -- ${quote(cwd)} && ${argv.map(quote).join(" ")}`;
-  return ["/usr/bin/osascript", "-e", script, "--", line];
+function shellCommand(cwd: string, argv: string[]) {
+  return `cd -- ${quote(cwd)} && ${argv.map(quote).join(" ")}`;
 }
 
 const terminalEditors = new Set([
@@ -100,7 +109,7 @@ const terminalEditors = new Set([
   "kak",
 ]);
 
-function editorPart(token: string) {
+function unquote(token: string) {
   if (token.startsWith("'")) {
     return token.slice(1, -1);
   }
@@ -110,24 +119,123 @@ function editorPart(token: string) {
   return token.startsWith("\\") ? token.slice(1) : token;
 }
 
-function editorArgs(value: string) {
+function splitArgs(value: string) {
   const part = /\s+|'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s"'\\]+/uy;
-  const args = [""];
+  const args: [string, ...string[]] = [""];
   while (part.lastIndex < value.length) {
     const token = part.exec(value)?.[0];
     if (!token) {
-      throw new Error("invalid editor command");
+      throw new Error("invalid command");
     }
     if (token.trim()) {
-      args[args.length - 1] += editorPart(token);
+      args[args.length - 1] += unquote(token);
     } else {
       args.push("");
     }
+  }
+  if (!args[0]) {
+    throw new Error("invalid command");
   }
   return args;
 }
 
 type Resolve = (name: string) => string | null;
+
+function expandTemplate(tokens: string[], cwd: string, argv: string[]) {
+  const hasCwd = tokens.some((token) => token.includes("{cwd}"));
+  const cmd = hasCwd ? argv.map(quote).join(" ") : shellCommand(cwd, argv);
+  return tokens.flatMap((token) => {
+    if (token === "{args}") {
+      return argv;
+    }
+    return token.replaceAll(/\{(?:cwd|cmd)\}/gu, (key) => (key === "{cwd}" ? cwd : cmd));
+  });
+}
+
+function customTerminal(tokens: string[], cwd: string, argv: string[], resolve: Resolve) {
+  const template = tokens.some((token) => /\{(?:cwd|cmd|args)\}/u.test(token));
+  const [bin, ...args] = template ? expandTemplate(tokens, cwd, argv) : tokens;
+  if (!bin) {
+    throw new Error("invalid terminal command");
+  }
+  if (!template && !args.length && /\.app$/iu.test(bin)) {
+    const script = 'cd -- "$1" && shift && exec "$@"';
+    return [
+      "/usr/bin/open",
+      "-na",
+      bin,
+      "--args",
+      "-e",
+      "/bin/sh",
+      "-c",
+      script,
+      "sh",
+      cwd,
+      ...argv,
+    ];
+  }
+  return [resolve(bin) ?? bin, ...args, ...(template ? [] : argv)];
+}
+
+function presetFlags(name: string, cwd: string) {
+  switch (name) {
+    case "rex": {
+      return ["new", "--cwd", cwd, "--"];
+    }
+    case "kitty": {
+      return ["--directory", cwd, "--"];
+    }
+    case "wezterm": {
+      return ["start", "--cwd", cwd, "--"];
+    }
+    case "alacritty": {
+      return ["--working-directory", cwd, "-e"];
+    }
+    default: {
+      return null;
+    }
+  }
+}
+
+const scripts = new Map([
+  ["terminal", terminalScript],
+  ["iterm", iTermScript],
+  ["iterm2", iTermScript],
+]);
+
+function presetName(tokens: [string, ...string[]]) {
+  if (tokens.length !== 1) {
+    return "";
+  }
+  return path
+    .basename(tokens[0])
+    .toLowerCase()
+    .replace(/\.app$/u, "");
+}
+
+export function terminalCommand(
+  spec: string,
+  cwd: string,
+  argv: string[],
+  resolve: Resolve,
+): string[] {
+  const tokens = splitArgs(spec.trim() || "Terminal");
+  const name = presetName(tokens);
+  const script = scripts.get(name);
+  if (script) {
+    return ["/usr/bin/osascript", "-e", script, "--", shellCommand(cwd, argv)];
+  }
+  if (name === "ghostty") {
+    const app =
+      path.isAbsolute(tokens[0]) && /\.app$/iu.test(tokens[0]) ? tokens[0] : "Ghostty.app";
+    return ["/usr/bin/open", "-na", app, "--args", `--working-directory=${cwd}`, "-e", ...argv];
+  }
+  const flags = presetFlags(name, cwd);
+  if (flags) {
+    return [resolve(name) ?? name, ...flags, ...argv];
+  }
+  return customTerminal(tokens, cwd, argv, resolve);
+}
 
 function guiEditor(cwd: string, resolve: Resolve) {
   for (const name of ["code", "cursor", "zed", "codium"]) {
@@ -148,41 +256,37 @@ export function editorCommand(
   cwd: string,
   env: Record<string, string | undefined>,
   resolve: Resolve,
+  terminalSpec = "",
 ) {
   const editor = env["VISUAL"]?.trim() || env["EDITOR"]?.trim();
   if (!editor) {
     return guiEditor(cwd, resolve);
   }
-  const [bin, ...args] = editorArgs(editor);
-  if (!bin) {
-    throw new Error("invalid editor command");
-  }
+  const [bin, ...args] = splitArgs(editor);
   const argv = [resolve(bin) ?? bin, ...args, cwd];
   if (usesTerminal(bin, args)) {
-    return terminal(cwd, argv);
+    return terminalCommand(terminalSpec, cwd, argv, resolve);
   }
   return argv;
 }
 
 function command(target: OpenTarget, home: string) {
-  const { kind, cwd, id } = target;
+  const { kind, cwd, id, terminal = "" } = target;
+  const resolve = executable.bind(null, home);
   if (kind === "editor") {
-    return editorCommand(cwd, process.env, (name) => executable(name, home));
+    return editorCommand(cwd, process.env, resolve, terminal);
   }
-  const pan = executable("pan", home) ?? "pan";
+  const pan = resolve("pan") ?? "pan";
   const env = [`PAN_HOME=${home}`];
   if (process.env["PAN_PORT"]) {
     env.push(`PAN_PORT=${process.env["PAN_PORT"]}`);
   }
   const open = ["/usr/bin/env", ...env, pan, "open", id];
-  if (kind === "rex") {
-    return [executable("rex", home) ?? "rex", "new", "--cwd", cwd, "--", ...open];
-  }
-  return terminal(cwd, open);
+  return terminalCommand(terminal, cwd, open, resolve);
 }
 
 export async function openTarget(target: OpenTarget, home: string) {
-  await launch(command(target, home), `could not open ${target.kind}`);
+  await launch(command(target, home), `could not open ${target.kind}`, target.cwd);
 }
 
 export async function openSource(href: string, home: string) {
@@ -194,15 +298,16 @@ export async function openSource(href: string, home: string) {
   if (!(await Bun.file(file).exists())) {
     throw new Error(`file not found · ${file}`);
   }
-  const code = executable("code", home) ?? "code";
+  const code = executable(home, "code") ?? "code";
   const args = file === location ? [code, file] : [code, "--goto", location];
   await launch(args, "could not open VS Code");
 }
 
-async function launch(args: string[], message: string) {
+async function launch(args: string[], message: string, cwd?: string) {
   let child;
   try {
     child = Bun.spawn(args, {
+      cwd: cwd || undefined,
       stdin: "ignore",
       stdout: "ignore",
       stderr: "pipe",

@@ -18,6 +18,7 @@ import { defaultText, type KeyFile } from "./keys.ts";
 import { Mcp } from "./mcp.tsx";
 import { Providers } from "./providers.tsx";
 import { usePullActivity } from "./pull-news.ts";
+import { configuredTerminal, setTerminal, terminals } from "./terminal.ts";
 
 interface SettingsProps {
   desk: Workspace;
@@ -145,6 +146,27 @@ function MidTurn({ desk }: Pick<SettingsProps, "desk">) {
   );
 }
 
+function TerminalChoice() {
+  return (
+    <label>
+      terminal
+      <input
+        type="text"
+        list="terminals"
+        placeholder="Terminal"
+        spellCheck={false}
+        defaultValue={configuredTerminal()}
+        onChange={(event) => setTerminal(event.target.value)}
+      />
+      <datalist id="terminals">
+        {terminals.map((name) => (
+          <option key={name} value={name} aria-label={name} />
+        ))}
+      </datalist>
+    </label>
+  );
+}
+
 function Appearance({ theme, onTheme, desk }: SettingsProps) {
   const { prefs, update } = useAppearance();
   const { notify, setNotify } = usePullActivity();
@@ -154,6 +176,7 @@ function Appearance({ theme, onTheme, desk }: SettingsProps) {
       <Typography />
       <Layout />
       <AppIconChoice api={desk.api} />
+      <TerminalChoice />
       <Refresh desk={desk} />
       <OutputMode desk={desk} />
       <MidTurn desk={desk} />

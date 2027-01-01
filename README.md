@@ -154,6 +154,10 @@ Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITO
 | `Opt+C` in the timeline         | copy the full selected step                         |
 | `Cmd+,`                         | settings, host, providers, keys                     |
 
+**Settings → Appearance → terminal** controls **open in native cli** and terminal editors such as Vim. Choose Terminal (the default), Rex, Ghostty, iTerm, Kitty, WezTerm or Alacritty. Choosing Rex here replaces the separate desktop **open in rex** action. The TUI keeps its `O` shortcut.
+
+You can also enter a macOS `.app` path (quote paths containing spaces), a command with flags, or a template such as `my-term --cwd {cwd} -- {args}`. Pan appends the command arguments to a plain launcher. In a template, `{cwd}` supplies the folder and a standalone `{args}` inserts the individual arguments. Use `{cmd}` for a single shell-quoted command, which includes `cd` when the template omits `{cwd}`.
+
 From the composer or the transcript, `Fn+↑` and `Fn+↓` scroll a page, `Fn+←` jumps to the start and `Fn+→` follows new output. In the timeline, `Fn+←` and `Fn+→` select the first and last steps, and `Fn+↑` and `Fn+↓` page through an expanded step.
 
 The files panel stays open while you write and refreshes after each turn. `Esc` closes it.
@@ -162,7 +166,7 @@ The files panel stays open while you write and refreshes after each turn. `Esc` 
 
 `Cmd+[` / `Cmd+]`, `Hyper+A` / `Hyper+D` and mouse buttons 4 / 5 also navigate session and pull request history. `Hyper` = `Ctrl+Opt+Cmd+Shift`.
 
-In `~/.pan/desktop/keybindings.json`, set a command to a shortcut string, an array of shortcuts or `""` to disable it. Omitted commands keep their [defaults](desktop/default-keybindings.json).
+In `~/.pan/desktop/keybindings.json`, set a command to a shortcut string, an array of shortcuts or `""` to disable it. Omitted commands keep their [defaults](desktop/default-keybindings.json). If the file contains `session.rex`, remove that entry so the desktop can load your shortcuts. Move any shortcut you want to keep to `session.terminal`.
 
 **Settings → Experimental** and the TUI’s **Experimental** tab share the same three switches for Blind Agent Arena, mascot reactions and the swarm map. All start off. Remote host settings are read-only.
 

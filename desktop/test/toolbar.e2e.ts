@@ -26,14 +26,15 @@ test("home, session and review offer tools for the visible folder", async () => 
     await session(pan, await repository());
     await page.getByRole("navigation").getByText("title codex").click();
     await page.getByRole("heading", { name: "title codex" }).waitFor();
-    expect(await actions(page)).toEqual(
+    const names = await actions(page);
+    expect(names).not.toContain("open in rex");
+    expect(names).toEqual(
       expect.arrayContaining([
         "rename session",
         "move to category",
         "archive or restore",
         editor,
         "open in native cli",
-        "open in rex",
         ...host,
       ]),
     );
@@ -42,6 +43,32 @@ test("home, session and review offer tools for the visible folder", async () => 
     expect(await button(page, "arena").count()).toBe(0);
     expect(await button(page, "files").isVisible()).toBe(true);
     expect(await actions(page)).toEqual([editor, ...host]);
+  });
+}, 15000);
+
+test("Appearance remembers the terminal for both session and editor launches", async () => {
+  await withDesk(async (page, pan) => {
+    const cwd = "/studio/project";
+    const id = await session(pan, cwd);
+    const terminal = 'my-term --profile "Pan Dev" --cwd {cwd} -- {args}';
+    await page.keyboard.press("Meta+,");
+    const field = page.getByLabel("terminal", { exact: true });
+    expect(await field.getAttribute("placeholder")).toBe("Terminal");
+    await field.fill(terminal);
+    await page.reload();
+    await page.getByRole("navigation").getByText("title codex").click();
+    await page.getByRole("heading", { name: "title codex" }).waitFor();
+    await page.keyboard.press("Meta+,");
+    expect(await field.inputValue()).toBe(terminal);
+    await page.keyboard.press("Escape");
+    for (const action of ["open in native cli", editor]) {
+      await button(page, "more actions").click();
+      await button(page, action).click();
+    }
+    expect(await page.evaluate(() => window.openedTargets)).toEqual([
+      { kind: "terminal", id, cwd, terminal },
+      { kind: "editor", id: "", cwd, terminal },
+    ]);
   });
 }, 15000);
 
@@ -80,7 +107,7 @@ test("remote sessions keep session actions without local launchers", async () =>
     await page.getByRole("heading", { name: "title codex" }).waitFor();
     const names = await actions(page);
     expect(names).toContain("rename session");
-    for (const local of [editor, "open in native cli", "open in rex"]) {
+    for (const local of [editor, "open in native cli"]) {
       expect(names).not.toContain(local);
     }
   });
