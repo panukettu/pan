@@ -138,6 +138,7 @@ import { keyName } from "./keys.ts";
 import {
   barRows,
   BORDER,
+  COMPOSER_GAP,
   COMPOSER_ROWS,
   draftRows,
   filesLayout,
@@ -346,7 +347,6 @@ interface Widgets {
   search: ReturnType<typeof searchPane>;
   info: TextRenderable;
   composerRow: BoxRenderable;
-  foot: BoxRenderable;
   composerBox: BoxRenderable;
   glyph: TextRenderable;
   composer: TextareaRenderable;
@@ -604,6 +604,7 @@ function composerBoxPane(ctx: RenderContext) {
     border: ["left", "right", "bottom"],
     bottomTitleAlignment: "right",
     height: COMPOSER_ROWS - TOP_BORDER,
+    flexGrow: 1,
     flexShrink: 0,
     flexDirection: "row",
   });
@@ -621,6 +622,7 @@ function oneLine(ctx: RenderContext, id: string) {
 function footPane(ctx: RenderContext) {
   const foot = new BoxRenderable(ctx, {
     id: "foot",
+    alignSelf: "stretch",
     flexGrow: 1,
     flexShrink: 1,
     minWidth: 0,
@@ -628,6 +630,7 @@ function footPane(ctx: RenderContext) {
   });
   const composerRow = new BoxRenderable(ctx, {
     id: "composer-row",
+    marginTop: COMPOSER_GAP,
     flexDirection: "row",
     alignItems: "flex-end",
     flexShrink: 0,
@@ -693,6 +696,7 @@ function frameBox(ctx: RenderContext, spec: FrameSpec, pan: PanLocation) {
     ...PANEL,
     id: "composer-box",
     border: ["left", "right"],
+    flexGrow: 1,
     flexShrink: 0,
     flexDirection: "row",
     alignItems: "flex-end",
@@ -792,8 +796,8 @@ function composerArea(
 }
 
 function composerWidgets(input: ReturnType<typeof composerPane | typeof framedPane>) {
-  const { composerRow, foot, box, glyph, composer, info, frame, slot } = input;
-  return { composerRow, foot, composerBox: box, glyph, composer, info, frame, slot };
+  const { composerRow, box, glyph, composer, info, frame, slot } = input;
+  return { composerRow, composerBox: box, glyph, composer, info, frame, slot };
 }
 
 interface MentionCycle {
@@ -4215,11 +4219,8 @@ export class TuiApp {
       return;
     }
     const pad = spacing(height);
-    const padBottom = side.rows > 0 && lines === 1 ? 1 : 0;
-    this.w.foot.paddingTop = side.rows > 0 ? 0 : pad;
     this.w.composerBox.paddingTop = pad;
-    this.w.composerBox.paddingBottom = padBottom;
-    this.w.composerBox.height = BORDER - TOP_BORDER + pad + padBottom + lines;
+    this.w.composerBox.height = BORDER - TOP_BORDER + pad + lines;
   }
 
   /** Panels and transcript search also depend on the height of the pane. */

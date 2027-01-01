@@ -23,9 +23,9 @@ function tone(hex: Hex) {
 
 /** The TUI's palette (Tokyo Night, for a dark terminal): every color the TUI paints comes from here. */
 export const TONE = {
-  /** text on a filled background */
+  /** user message background and text on bright fills */
   night: tone("#1a1b26"),
-  /** tinted blocks: a user message */
+  /** tinted panels and drafts */
   surface: tone("#24283b"),
   /** the selected row */
   select: tone("#2e3452"),

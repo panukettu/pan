@@ -1018,6 +1018,18 @@ textarea::placeholder {
   overflow-anchor: none;
   padding-bottom: 10px;
 }
+.thread-history .user,
+.pull-post {
+  padding: 12px 16px;
+}
+.thread-history .user,
+.thread-steps > div:has(.step-label.you),
+.pull-post {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--side);
+}
 .messages {
   font-size: var(--transcript-size);
   font-weight: var(--transcript-weight);

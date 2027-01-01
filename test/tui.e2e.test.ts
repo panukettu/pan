@@ -49,6 +49,35 @@ async function openTui(host: ReturnType<typeof startHost>) {
   return { keys: t.mockInput, sees, done, [Symbol.dispose]: close };
 }
 
+test("a full transcript leaves one blank row above the composer with the mascot inside or beside it", async () => {
+  await using host = startHost();
+  host.pan.config.panLocation = "right";
+  await host.start("codex", "FAST " + "output\n".repeat(40));
+  for (const style of ["docked-chips", "classic"] as const) {
+    host.pan.config.composerStyle = style;
+    using tui = await openTui(host);
+    const frame = await tui.sees("output", "idle");
+    expect(frame).toMatch(/output[^\n]*\n *\n╭─/u);
+  }
+}, 15_000);
+
+test("user messages keep their side borders in the transcript and collapsed and open timeline", async () => {
+  await using host = startHost();
+  await host.start("codex", "FAST plan\ncheck 東京");
+  using tui = await openTui(host);
+  const transcript = await tui.sees("codex heard: FAST plan");
+  expect(transcript).toMatch(/│ FAST plan .*│/u);
+  expect(transcript).toMatch(/│ check 東京 +│/u);
+  tui.keys.pressKey("t");
+  const timeline = await tui.sees("Timeline", "you");
+  expect(timeline).toMatch(/│[^│\n]*you +FAST plan +│/u);
+  tui.keys.pressKey("k");
+  tui.keys.pressEnter();
+  const open = await tui.sees("check 東京");
+  expect(open).toMatch(/│▾ .*you +FAST plan +│/u);
+  expect(open).toMatch(/│ +check 東京 +│/u);
+}, 15_000);
+
 test("send, approve, switch sessions and quit: output streams in, drafts stay with their session", async () => {
   await using host = startHost();
   await host.start("codex", "FAST first");

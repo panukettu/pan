@@ -13,6 +13,12 @@ const repository = {
 const owner = { login: "bob" };
 const pageInfo = { hasNextPage: false };
 const file = { path: "entry.ts", changeType: "MODIFIED", viewerViewedState: "UNVIEWED" };
+const commit = { oid: head, messageHeadline: "Publish the editor" };
+const ready = {
+  __typename: "ReadyForReviewEvent",
+  actor: owner,
+  createdAt: "2026-12-31T10:00:00Z",
+};
 const pullRequest = {
   id: "PR7",
   number: 7,
@@ -20,6 +26,11 @@ const pullRequest = {
   title: "Improve the editor",
   url: "https://github.com/acme/app/pull/7",
   body: "",
+  createdAt: "2026-12-31T09:00:00Z",
+  additions: 1,
+  deletions: 1,
+  commits: { nodes: [{ commit }], pageInfo },
+  timelineItems: { nodes: [{ __typename: "PullRequestCommit", commit }, ready], pageInfo },
   updatedAt: "2026-12-31T10:00:00Z",
   state: existsSync(merged) ? "MERGED" : "OPEN",
   repository,

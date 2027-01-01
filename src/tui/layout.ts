@@ -110,6 +110,7 @@ export function fitUsage(layout: Layout, top: number, rows: number): Layout {
 
 const PANE_MIN = 5;
 const PANE_SHARE = 0.42;
+export const COMPOSER_GAP = 1;
 /** the composer box with one text row */
 export const COMPOSER_ROWS = 3;
 /** text rows a multi-line draft may grow the composer to */
@@ -117,10 +118,9 @@ const COMPOSER_LINES = 4;
 export const STATUS_ROWS = 1;
 /** transcript rows kept */
 const LOG_MIN = 3;
-/** terminals at least this tall get an empty row above the composer and one under its top border */
 const SPACED_FROM = 20;
 
-/** Rows of each of the composer's two spacer rows on a terminal `rows` tall: 1, or 0 on a short one. */
+/** Padding inside the classic composer, under its top border. */
 export function spacing(rows: number) {
   return rows >= SPACED_FROM ? 1 : 0;
 }
@@ -136,20 +136,15 @@ export interface FootShape {
   status: number;
 }
 
-/**
- * Classic: the info line, the box's bottom border and the spacing. Beside a mascot the spacer above goes, and a
- * one-row draft gets a spacer under it instead.
- */
 export function classicShape(rows: number, sideRows: number): FootShape {
-  const pad = spacing(rows);
-  const fixed = COMPOSER_ROWS - 1 + (sideRows > 0 ? pad : 2 * pad);
-  const floor = sideRows > 0 ? Math.max(sideRows, COMPOSER_ROWS + 2 * pad) : 0;
-  return { fixed, input: 1, floor, status: STATUS_ROWS };
+  const fixed = COMPOSER_ROWS - 1 + spacing(rows);
+  return { fixed, input: 1, floor: sideRows, status: STATUS_ROWS };
 }
 
 /** The footer's rows with a draft `lines` rows long. */
 function foot(shape: FootShape, lines = 1) {
-  return Math.max(shape.fixed + Math.max(lines, shape.input), shape.floor) + shape.status;
+  const height = Math.max(shape.fixed + Math.max(lines, shape.input), shape.floor);
+  return COMPOSER_GAP + height + shape.status;
 }
 
 /** Rows under the top pane besides the prompt bar. */

@@ -180,7 +180,7 @@ function optionRows(state: TuiState, prompt: PendingPrompt, width: number): Row[
   return wrap(entries, width - INDENT.length).map((row) => [chunk(INDENT), ...row]);
 }
 
-/** The row across `width` cells on the user messages' tint; chunks with a background of their own keep it. */
+/** Fill the row while preserving each chunk's own background. */
 function tinted(row: Row, width: number): Row {
   const pad = chunk(" ".repeat(Math.max(0, width - widthOf(row))));
   return over([...row, pad], TONE.surface);

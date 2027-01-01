@@ -8,6 +8,44 @@ function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
 }
 
+async function checkSections(page: Page) {
+  const view = page.getByRole("region", { name: "pull requests" });
+  const width = await view.evaluate((el) => el.clientWidth);
+  for (const name of ["conversation", "commits", "checks", "files changed"]) {
+    const box = await button(page, name).boundingBox();
+    expect(box?.width).toBeCloseTo(width / 4, 0);
+  }
+}
+
+test("PR sections span the view and Review sits beside the account except on single commits", async () => {
+  await withGitHub(async (page, github) => {
+    await list(page);
+    await button(page, "Improve the editor").click();
+    await page.getByText("marked this ready for review").waitFor();
+    await checkSections(page);
+    const account = button(page, "GitHub account · ada");
+    const comment = await button(page, "new conversation comment").boundingBox();
+    const initial = await account.boundingBox();
+    expect(initial!.y).toBeGreaterThan(comment!.y);
+    const review = button(page, "submit review");
+    const action = await review.boundingBox();
+    expect(action!.y).toBe(initial!.y);
+    expect(action!.x).toBeGreaterThan(initial!.x);
+    await button(page, "commits").click();
+    await page.getByRole("button", { name: /Publish the editor/ }).click();
+    await button(page, "all changes").waitFor();
+    expect(await review.isVisible()).toBe(false);
+    await page.setViewportSize({ width: 510, height: 768 });
+    await checkSections(page);
+    const branch = page.getByTitle(`fix → main · ${github.head}`);
+    expect(await branch.innerText()).toContain(github.head.slice(0, 8));
+    expect((await branch.boundingBox())!.y).toBeGreaterThan(comment!.y);
+    expect((await account.boundingBox())!.y).toBe(initial!.y);
+    await account.click();
+    await button(page, "switch to bob").waitFor();
+  });
+}, 20000);
+
 async function comment(page: Page) {
   await button(page, "files changed").click();
   await page

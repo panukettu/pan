@@ -15,10 +15,7 @@
   display: flex;
   align-items: flex-start;
   gap: 9px;
-  margin: 1.4em -8px 0.9em;
-  padding: 0.65em 8px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 5%, var(--base));
+  margin: 1.4em 0 0.9em;
 }
 :root.assistant-border .thread-history article.assistant {
   border-left: 2px solid color-mix(in srgb, var(--provider) 65%, transparent);
@@ -449,6 +446,14 @@ article:hover > .thread-author .thread-copy,
 .thread-steps > div > button {
   min-height: var(--step-height);
   white-space: nowrap;
+}
+.thread-steps > div > button:has(.step-label.you) {
+  min-height: calc(var(--step-height) - 2px);
+  padding: 3px 5px;
+}
+.thread-steps > div > button[aria-expanded="true"]:has(.step-label.you) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 .thread-steps > div > button[aria-current="true"] {
   background: var(--tint);

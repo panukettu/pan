@@ -36,7 +36,7 @@ import type {
 import { arenaText } from "./arena.ts";
 import { type Row, widthOf } from "./bars.ts";
 import { bufferCells, chrome, keepCopy, softBreak } from "./copy.ts";
-import type { Columns, Layout } from "./layout.ts";
+import { BORDER, type Columns, type Layout } from "./layout.ts";
 import { type WrappedRow, markdownWrappedRows, userWrappedRows } from "./md.ts";
 import type { Span } from "./search.ts";
 import { providersText } from "./settings-providers.ts";
@@ -541,23 +541,22 @@ function replyChunks(text: string, view: TranscriptView) {
   return [...replyHead.chunks, ...markdownChunks(parseMarkdown(tail), view)];
 }
 
-/** the bar, a space either side of the text */
-const USER_CHROME = 3;
+/** Side borders and a space on each side of the message. */
+const USER_CHROME = BORDER + 2;
 
-/** One row of a user message: the bar, the text on the block's tint, `tail` (the time, or its room) at the right. */
+export function userLine(row: Row, selected = false): Row {
+  const edge = chrome(TONE.faint.fg("│"));
+  return over([edge, ...row, edge], selected ? TONE.select : TONE.night);
+}
+
 function userRow(row: WrappedRow, width: number, tail: string): TextChunk[] {
   const pad = " ".repeat(Math.max(0, width - widthOf(row.chunks)) + 1);
   const body = row.chunks.map((c) => (c.fg ? c : TONE.cream.fg(c)));
   const nl = row.wrap === undefined ? chunk(NL) : softBreak(row.wrap);
-  return [
-    chrome(TONE.accent.fg(CURSOR)),
-    ...over([chrome(chunk(" ")), ...body, chrome(chunk(pad))], TONE.surface),
-    chrome(TONE.surface.bg(TONE.subtle.fg(tail))),
-    nl,
-  ];
+  const line = [chrome(chunk(" ")), ...body, chrome(chunk(pad)), chrome(TONE.subtle.fg(tail))];
+  return [...userLine(line), nl];
 }
 
-/** Each user message opens a turn: a tinted block across the transcript, its time (when known) at the right. */
 function userChunks(item: TextItem, view: TranscriptView): TextChunk[] {
   const time = timestamp(item.at, view);
   const room = Math.max(1, view.width - USER_CHROME - cells(time));

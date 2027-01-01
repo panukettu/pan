@@ -7,9 +7,10 @@ import { parseMarkdown } from "../shared/markdown.ts";
 import { containsId, steps, stepText, type Step, type ToolsGroup } from "../shared/timeline.ts";
 import type { Item } from "../types.ts";
 import { type Row, widthOf } from "./bars.ts";
+import { BORDER } from "./layout.ts";
 import { TAB, wrappedMarkdownRows } from "./md.ts";
 import { chunk, clipRow, over, segmentChunk, TONE } from "./theme.ts";
-import { windowStart } from "./view.ts";
+import { userLine, windowStart } from "./view.ts";
 
 function label(item: Item, width: number) {
   if (item.kind === "tool") {
@@ -64,15 +65,20 @@ function preview(step: Step, width: number): Row {
   return step.kind === "tools" ? toolsPreview(step, width) : itemPreview(step, width);
 }
 
+function padded(row: Row, width: number): Row {
+  return [...row, chunk(" ".repeat(Math.max(0, width - widthOf(row))))];
+}
+
 function summary(step: Step, width: number, selected: boolean, expanded: boolean) {
   const marker = expanded ? "▾ " : "› ";
-  const lead = TONE.accent.fg(selected ? marker : "  ");
-  const row = clipRow([lead, ...preview(step, width)], width);
-  if (!selected) {
-    return row;
+  const user = step.kind === "user";
+  const lead = TONE.accent.fg((user ? "" : " ") + (selected ? marker : "  "));
+  const inner = user ? width - BORDER : width;
+  const row = clipRow([lead, ...preview(step, width)], inner);
+  if (user) {
+    return userLine(padded(row, inner), selected);
   }
-  const padding = Math.max(0, width - widthOf(row));
-  return over([...row, chunk(" ".repeat(padding))], TONE.select);
+  return selected ? over(padded(row, width), TONE.select) : row;
 }
 
 function detail(item: Item, width: number): Row[] {
@@ -214,7 +220,12 @@ export class TimelinePanel {
     const body = this.body.lines;
     const page = Math.max(0, this.room - 1);
     this.offset = Math.max(0, Math.min(this.offset, body.length - page));
-    return body.slice(this.offset, this.offset + page).map((row) => [chunk("    "), ...row]);
+    return body.slice(this.offset, this.offset + page).map((row) => {
+      if (item.kind === "user") {
+        return userLine(padded([chunk("  "), ...row], width - BORDER));
+      }
+      return [chunk("    "), ...row];
+    });
   }
 
   private title(shown: number) {

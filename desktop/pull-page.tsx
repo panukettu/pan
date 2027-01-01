@@ -58,8 +58,9 @@ interface CommitProps {
 function Commit({ commit, open }: CommitProps) {
   return (
     <button className="pull-commit" type="button" onClick={() => open(commit.id)}>
-      <code>{commit.id.slice(0, 8)}</code>
+      <Icon name="commit" size={16} />
       <bdi>{commit.subject}</bdi>
+      <code>{commit.id.slice(0, 8)}</code>
     </button>
   );
 }
@@ -97,9 +98,15 @@ function Activity({ event, open }: EventProps) {
     }
     case "other": {
       return (
-        <p>
-          <bdi>{event.by}</bdi> · <EventText text={event.text} /> · {commentTime(event.at)}
-        </p>
+        <div className="pull-event">
+          <span>
+            <strong>
+              <bdi>{event.by}</bdi>
+            </strong>{" "}
+            <EventText text={event.text} />
+          </span>
+          <time dateTime={event.at}>{commentTime(event.at)}</time>
+        </div>
       );
     }
     default: {
@@ -113,7 +120,7 @@ function Conversation({ pull, open }: ContentProps) {
     <div className="pull-reading">
       <Post comment={pull.description} />
       {pull.issues.map((issue) => (
-        <div key={issue.url}>
+        <div className="pull-event" key={issue.url}>
           <External url={issue.url}>
             <bdi>
               {issue.repo}#{issue.number}
@@ -225,24 +232,40 @@ function usePage({ desk, pull }: Props) {
   const moves = navigation({ since, setRange, setTab });
   const from = start ?? since.selected?.head;
   const target = useTarget(desk, commit, filtered, from);
-  return { place, tab, setTab, ...moves, commit, filtered, since, from, target };
+  return {
+    place,
+    tab,
+    setTab,
+    ...moves,
+    commit,
+    filtered,
+    since,
+    from,
+    target,
+    reviewing: !(tab === "files changed" && commit),
+  };
 }
 type Page = ReturnType<typeof usePage>;
 interface PageProps extends Page, Props {
   tools: HTMLDivElement | null;
   setTools: React.Ref<HTMLDivElement>;
 }
-function Branches({ pull }: Pick<Props, "pull">) {
-  const { author, headBranch, baseBranch, head } = pull;
+function Footer({ pull, reviewing }: Pick<PageProps, "pull" | "reviewing">) {
+  const { headBranch, baseBranch, head } = pull;
   return (
-    <small className="pull-branches" title={`${author} · ${headBranch} → ${baseBranch} · ${head}`}>
-      <bdi className="trim">{author}</bdi>
-      <Icon name="branch" size={14} />
-      <bdi className="trim">{headBranch}</bdi>
-      <Icon name="forward" size={14} />
-      <bdi className="trim">{baseBranch}</bdi>
-      <code>{head.slice(0, 8)}</code>
-    </small>
+    <footer className="pull-footer">
+      <small className="pull-branches" title={`${headBranch} → ${baseBranch} · ${head}`}>
+        <Icon name="branch" size={14} />
+        <bdi className="trim">{headBranch}</bdi>
+        <Icon name="forward" size={14} />
+        <bdi className="trim">{baseBranch}</bdi>
+        <code>{head.slice(0, 8)}</code>
+      </small>
+      <div className="pull-options">
+        <AccountSwitch />
+        {reviewing && <ReviewButton />}
+      </div>
+    </footer>
   );
 }
 function Refresh({ refresh }: Pick<Props, "refresh">) {
@@ -260,15 +283,11 @@ function Refresh({ refresh }: Pick<Props, "refresh">) {
     </IconButton>
   );
 }
-function Summary({ pull, refresh, tab, setTab, commit }: PageProps) {
+function Options({ pull, refresh, tab, setTab, reviewing }: PageProps) {
   return (
-    <div className="pull-summary">
-      <AccountSwitch />
-      <bdi className="pull-repo trim" title={pullName(pull.pr)}>
-        {pullName(pull.pr)}
-      </bdi>
-      <Branches pull={pull} />
+    <div className="pull-options">
       <PullStatus value={pull.decision} />
+      {reviewing && <DraftsMenu />}
       <Refresh refresh={refresh} />
       <IconButton
         icon="edit"
@@ -290,7 +309,6 @@ function Summary({ pull, refresh, tab, setTab, commit }: PageProps) {
         aria-pressed={tab === "merge"}
         onClick={() => setTab("merge")}
       />
-      {!(tab === "files changed" && commit) && <ReviewButton />}
     </div>
   );
 }
@@ -313,30 +331,48 @@ function sections(pull: PullRequest) {
   ] as const;
 }
 function Header(props: PageProps) {
-  const { pull, tab, setTab, commit } = props;
+  const { pull, tab } = props;
   return (
     <>
-      <Summary {...props} />
-      <div className="pull-tabs pull-sections">
-        {sections(pull).map(([name, icon, count]) => (
-          <IconButton
-            icon={icon}
-            className={name === "checks" ? (pull.checks ?? undefined) : undefined}
-            title={name === "checks" && pull.checks ? `checks · ${pull.checks}` : name}
-            label={name}
-            key={name}
-            aria-pressed={tab === name}
-            onClick={() => setTab(name)}
-          >
-            <span className="tab-label">{name === "files changed" ? "files" : name}</span>
-            {count}
-          </IconButton>
-        ))}
-        {tab === "files changed" && <Comparison {...props} />}
-        {!(tab === "files changed" && commit) && <DraftsMenu />}
-        {tab === "files changed" && <div className="pull-tools" ref={props.setTools} />}
+      <div className="pull-summary">
+        <div className="pull-info">
+          <bdi className="pull-repo trim" title={pullName(pull.pr)}>
+            {pullName(pull.pr)}
+          </bdi>
+          <span className="pull-by trim" title={pull.author}>
+            by <bdi>{pull.author}</bdi>
+          </span>
+        </div>
+        <Options {...props} />
       </div>
+      <Sections {...props} />
+      {tab === "files changed" && (
+        <div className="pull-comparison">
+          <Comparison {...props} />
+          <div className="pull-tools" ref={props.setTools} />
+        </div>
+      )}
     </>
+  );
+}
+function Sections({ pull, tab, setTab }: PageProps) {
+  return (
+    <div className="pull-tabs pull-sections">
+      {sections(pull).map(([name, icon, count]) => (
+        <IconButton
+          icon={icon}
+          className={name === "checks" ? (pull.checks ?? undefined) : undefined}
+          title={name === "checks" && pull.checks ? `checks · ${pull.checks}` : name}
+          label={name}
+          key={name}
+          aria-pressed={tab === name}
+          onClick={() => setTab(name)}
+        >
+          <span className="tab-label trim">{name === "files changed" ? "files" : name}</span>
+          {typeof count === "number" ? <span className="pull-count">{count}</span> : count}
+        </IconButton>
+      ))}
+    </div>
   );
 }
 function useTarget(
@@ -455,7 +491,7 @@ function Content(props: PageProps) {
       {tab === "merge" && <Merge />}
       {tab === "checks" && <Checks append={props.append} />}
       {tab === "commits" && (
-        <div className="pull-reading">
+        <div className="pull-reading pull-commits">
           {pull.commits.map((commit) => (
             <Commit key={commit.id} commit={commit} open={open} />
           ))}
@@ -476,9 +512,10 @@ export function PullPage(props: Props) {
       >
         <Header {...props} {...page} />
         <Feedback />
-        {!(page.tab === "files changed" && page.commit) && <DraftBar />}
+        {page.reviewing && <DraftBar />}
         {page.tab !== "files changed" && <ChangedFiles {...page} desk={props.desk} />}
         <Content {...props} {...page} />
+        <Footer pull={props.pull} reviewing={page.reviewing} />
       </SinceContext>
     </GitHubText>
   );
