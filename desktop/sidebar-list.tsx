@@ -4,7 +4,6 @@ import {
   useContext,
   useLayoutEffect,
   useRef,
-  useState,
   type ReactNode,
   type RefObject,
   type SyntheticEvent,
@@ -21,6 +20,7 @@ import { usePullLayout } from "./pull-layout.ts";
 import type { MenuItem } from "./sidebar-dialogs.tsx";
 import {
   categoryNames,
+  folderKey,
   isRoot,
   percent,
   tint,
@@ -32,8 +32,7 @@ import {
   archive,
   openPull,
   matchesPull,
-  modified,
-  moveListFocus,
+  listKeys,
   askCategory,
   rename,
   startRename,
@@ -41,7 +40,6 @@ import {
   copyId,
   curate,
   file,
-  folderKey,
   message,
   setTint,
   targetsOf,
@@ -306,7 +304,7 @@ function reviewHidden(ctx: Ctx) {
   if (!pending.size) {
     return false;
   }
-  if (ctx.view === "pulls") {
+  if (ctx.spec.source === "pulls") {
     return true;
   }
   const { list, order } = ctx.derived;
@@ -351,6 +349,16 @@ function Subtitle({ ctx, row }: CtxProps & { row: TreeRow }) {
   );
 }
 
+function treeAttributes({ session, depth, descendants, open }: TreeRow) {
+  const parent = depth ? session.parentId : undefined;
+  const branch = descendants.length > 0;
+  return {
+    "data-parent": parent,
+    "data-fold": branch ? session.id : undefined,
+    "aria-expanded": branch ? open : undefined,
+  };
+}
+
 function Row({ ctx, row, live }: RowProps) {
   const { session } = row;
   const { id, provider, updatedAt } = session;
@@ -362,13 +370,13 @@ function Row({ ctx, row, live }: RowProps) {
       type="button"
       className={working ? "row working" : "row"}
       data-id={id}
+      {...treeAttributes(row)}
       data-provider={provider}
-      aria-expanded={row.descendants.length ? row.open : undefined}
       data-marked={marked || undefined}
       aria-current={ctx.snap.selected === id}
       title={tooltip(session)}
       onClick={() => live().onSelect(id)}
-      onKeyDown={(event) => listKeys(live(), event)}
+      onKeyDown={(event) => listKeys(event, live())}
       onContextMenu={(event) => openMenu(live(), event, title(session), sessionItems(live(), row))}
     >
       {marked ? (
@@ -515,24 +523,24 @@ interface CategoryProps extends CtxProps {
 
 function CategoryHeader({ ctx, block }: CategoryProps) {
   const key = folderKey(block.name);
-  const open = ctx.open.has(key);
+  const open = ctx.open(key);
   const n = block.members.length;
   const marked = block.members.every((s) => ctx.snap.marked.includes(s.id));
   const items = () => categoryItems(ctx, block);
-  const color = tint(ctx.shelf, block.name);
   return (
     <div className="item">
       <button
         type="button"
         className="folder"
         data-category={block.name}
-        data-tint={color}
+        data-fold={key}
+        data-tint={tint(ctx.shelf, block.name)}
         aria-expanded={open}
         aria-label={categoryLabel(block.name, n, marked)}
         onMouseDown={clearFocus}
         onBlur={clearFocus}
         onClick={(event) => toggleFolder(ctx, key, event.currentTarget)}
-        onKeyDown={(event) => listKeys(ctx, event)}
+        onKeyDown={(event) => listKeys(event, ctx)}
         onContextMenu={(event) => openMenu(ctx, event, block.name, items())}
       >
         <span className="glyph" aria-hidden="true">
@@ -554,7 +562,7 @@ function Category({ ctx, block }: CategoryProps) {
   return (
     <section className="category" data-tint={tint(ctx.shelf, block.name)}>
       <CategoryHeader ctx={ctx} block={block} />
-      {ctx.open.has(folderKey(block.name)) &&
+      {ctx.open(folderKey(block.name)) &&
         block.rows.map((row) => <Item key={row.session.id} ctx={ctx} row={row} indent={1} />)}
     </section>
   );
@@ -592,7 +600,7 @@ function GroupBlock({ ctx, group }: CtxProps & { group: Group }) {
           title="click marks the group · double-click messages it"
           onClick={() => toggleMarks(ctx, ids)}
           onDoubleClick={() => message(ctx, ids)}
-          onKeyDown={(event) => listKeys(ctx, event)}
+          onKeyDown={listKeys}
         >
           <span className="glyph" aria-hidden="true">
             {marked ? "✓" : "◇"}
@@ -608,20 +616,23 @@ function GroupBlock({ ctx, group }: CtxProps & { group: Group }) {
   );
 }
 
-function empty({ view, filter, pullQuery }: Ctx) {
-  if ((view === "pulls" ? pullQuery : filter).trim()) {
-    return "no matches";
+function Empty({ ctx }: CtxProps) {
+  return <h2>{ctx.filter ? "no matches" : ctx.spec.empty}</h2>;
+}
+
+function Groups({ ctx }: CtxProps) {
+  const { groups } = ctx.derived;
+  if (!groups.length) {
+    return <Empty ctx={ctx} />;
   }
-  return {
-    pulls: "no opened pull requests",
-    sessions: "no sessions",
-    groups: "no groups yet",
-    archived: "nothing archived",
-  }[view];
+  return groups.map((group) => <GroupBlock key={group.id} ctx={ctx} group={group} />);
 }
 
 function Tree({ ctx }: CtxProps) {
   const { list, sections } = ctx.derived;
+  if (!list.shown) {
+    return <Empty ctx={ctx} />;
+  }
   return (
     <>
       {list.categories.map((block) => (
@@ -637,31 +648,6 @@ function Tree({ ctx }: CtxProps) {
       ))}
     </>
   );
-}
-
-/** Arrows move focus; →/← open and close sub-sessions or a category; space marks. */
-function listKeys(ctx: Ctx, event: React.KeyboardEvent<HTMLButtonElement>) {
-  if (modified(event)) {
-    return;
-  }
-  moveListFocus(event);
-  rowKey(ctx, event, event.currentTarget);
-}
-
-function rowKey(ctx: Ctx, event: React.KeyboardEvent, current: HTMLButtonElement) {
-  const { id, category } = current.dataset;
-  const key = id ?? (category === undefined ? "" : folderKey(category));
-  if (event.key === " " && id) {
-    event.preventDefault();
-    toggleMarks(ctx, [id]);
-  } else if (
-    ["ArrowRight", "ArrowLeft"].includes(event.key) &&
-    key &&
-    current.hasAttribute("aria-expanded")
-  ) {
-    event.preventDefault();
-    ctx.toggle(key, event.key === "ArrowRight");
-  }
 }
 
 function LiveCtx({ ctx, children }: CtxProps & { children: ReactNode }) {
@@ -680,38 +666,26 @@ interface PullRowProps extends CtxProps {
 
 function usePullRow({ ctx, item: { pr }, current }: PullRowProps) {
   const { pulls } = ctx.snap;
-  const [collapsed, setCollapsed] = useState<typeof pulls>();
   const { setTree, count } = usePullLayout();
-  const open = current && collapsed !== pulls;
+  const key = `pull:${pullKey(pr)}`;
+  const open = current && ctx.open(key);
   const row = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (current) {
       row.current?.scrollIntoView({ block: "nearest" });
     }
   }, [current, pulls, pr]);
-  const expand = () => {
-    if (!current) {
-      openPull(ctx, pr, pr.login);
-    } else {
-      setCollapsed(undefined);
-    }
-  };
-  const fold = () => (open ? setCollapsed(pulls) : expand());
-  const key = (event: React.KeyboardEvent) => {
-    if (modified(event)) {
-      return;
-    }
-    moveListFocus(event);
-    if (event.key === "ArrowRight" && !open) {
-      expand();
-    } else if (event.key === "ArrowLeft" && open) {
-      fold();
-    } else {
-      return;
-    }
-    event.preventDefault();
-  };
-  return { row, open, key, expand, fold, setTree, count, foldable: current && count > 0 };
+  return { row, open, key, setTree, count, foldable: current && count > 0 };
+}
+
+function selectPull({ ctx, item, current }: PullRowProps, key: string) {
+  if (!current) {
+    openPull(ctx, item.pr, item.pr.login);
+  } else if (ctx.overlay) {
+    ctx.hideSidebar();
+  } else {
+    ctx.toggle(key, true);
+  }
 }
 
 function RemovePull({ ctx, item: { pr }, login }: PullRowProps) {
@@ -738,10 +712,27 @@ function RemovePull({ ctx, item: { pr }, login }: PullRowProps) {
   );
 }
 
+function PullLabel({ item, login }: PullRowProps) {
+  const { pr, title, state, checks } = item;
+  return (
+    <>
+      <PullStatus value={state} />
+      <span className="name trim">
+        <bdi>{title}</bdi>
+      </span>
+      <PullStatus value={checks} />
+      <small className="trim">
+        {login && <bdi>{login} · </bdi>}
+        <bdi>{pullName(pr)}</bdi> <PullDots pr={pr} />
+      </small>
+    </>
+  );
+}
+
 function PullRow(props: PullRowProps) {
   const { ctx, item, current } = props;
-  const { pr, title, state, checks } = item;
-  const { row, open, key, expand, fold, setTree, count, foldable } = usePullRow(props);
+  const { pr, title } = item;
+  const { row, open, key, setTree, count, foldable } = usePullRow(props);
   return (
     <section>
       <div className="item opened-pull">
@@ -749,24 +740,23 @@ function PullRow(props: PullRowProps) {
           ref={row}
           type="button"
           className="row"
+          data-fold={key}
           aria-current={current}
           aria-expanded={foldable ? open : undefined}
           title={`${title} · ${pullName(pr)} · ${pr.login}`}
-          onClick={current && ctx.overlay ? ctx.hideSidebar : expand}
-          onKeyDown={key}
+          onClick={() => selectPull(props, key)}
+          onKeyDown={(event) => listKeys(event, ctx)}
         >
-          <PullStatus value={state} />
-          <span className="name trim">
-            <bdi>{title}</bdi>
-          </span>
-          <PullStatus value={checks} />
-          <small className="trim">
-            {props.login && <bdi>{props.login} · </bdi>}
-            <bdi>{pullName(pr)}</bdi> <PullDots pr={pr} />
-          </small>
+          <PullLabel {...props} />
         </button>
         {foldable && (
-          <FoldButton open={open} count={count} noun="file" login={props.login} toggle={fold} />
+          <FoldButton
+            open={open}
+            count={count}
+            noun="file"
+            login={props.login}
+            toggle={() => ctx.toggle(key)}
+          />
         )}
         <RemovePull {...props} />
       </div>
@@ -778,9 +768,9 @@ function PullRow(props: PullRowProps) {
 function OpenedPulls({ ctx }: CtxProps) {
   const { openedPulls } = ctx.snap;
   const byName = Map.groupBy(openedPulls, (item) => pullName(item.pr).toLowerCase());
-  const rows = openedPulls.filter((item) => matchesPull(item, ctx.pullQuery));
+  const rows = openedPulls.filter((item) => matchesPull(item, ctx.filter));
   return (
-    <nav aria-label="opened pull requests">
+    <>
       {rows.map((item) => (
         <PullRow
           ctx={ctx}
@@ -794,27 +784,20 @@ function OpenedPulls({ ctx }: CtxProps) {
           item={item}
         />
       ))}
-      {!rows.length && <h2>{empty(ctx)}</h2>}
-    </nav>
+      {!rows.length && <Empty ctx={ctx} />}
+    </>
   );
 }
 
+const layouts = { tree: Tree, groups: Groups, pulls: OpenedPulls };
+
 export function List({ ctx }: CtxProps) {
-  if (ctx.view === "pulls") {
-    return <OpenedPulls ctx={ctx} />;
-  }
-  const { view, derived } = ctx;
-  const nothing = view === "groups" ? !derived.groups.length : !derived.list.shown;
+  const Contents = layouts[ctx.spec.layout];
   return (
-    <nav aria-label="sessions">
+    <nav aria-label={ctx.spec.label}>
       <LiveCtx ctx={ctx}>
-        {view === "groups" ? (
-          derived.groups.map((group) => <GroupBlock key={group.id} ctx={ctx} group={group} />)
-        ) : (
-          <Tree ctx={ctx} />
-        )}
+        <Contents ctx={ctx} />
       </LiveCtx>
-      {nothing && <h2>{empty(ctx)}</h2>}
     </nav>
   );
 }

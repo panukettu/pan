@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 
 import type { OrchestrateRequest } from "../../src/types.ts";
 import { tempHome } from "../../test/fake-driver.ts";
@@ -12,10 +12,16 @@ async function enter(page: Page, command: string) {
   await input.press("Enter");
 }
 
+async function command(page: Page, name: string) {
+  await page.keyboard.press("Meta+Shift+p");
+  await page.getByRole("combobox", { name: "commands" }).fill(">" + name);
+  await page.getByRole("option", { name }).first().click();
+}
+
 test("ask several agents, discard one reply, keep another and open a default answer", async () => {
   await withDesk(async (page, pan) => {
     await enter(page, "/ask claude,codex **mint**");
-    const results = page.getByRole("region", { name: "workflow results" });
+    const results = page.getByRole("region", { name: "command results" });
     await results.getByText("claude heard:", { exact: false }).waitFor();
     await results.getByText("codex heard:", { exact: false }).waitFor();
     expect(await pan.sessions()).toHaveLength(0);
@@ -65,15 +71,14 @@ test("consult delivers replies to the source, then handoff selects the sibling",
   });
 }, 15000);
 
-test("launch a coordinator from workflows and inspect mixed image results", async () => {
+test("launch a coordinator from the sidebar and inspect mixed image results", async () => {
   await withDesk(async (page, pan) => {
     pan.img = async ({ prompt }) => [
       { model: "fake", path: `/studio/${prompt}.png`, error: null },
       { model: "other", path: null, error: "out of credits" },
     ];
-    await page.getByRole("button", { name: "workflows", exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "panchestrator" }).click();
+    await page.getByRole("button", { name: "panchestrate", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "panchestrator" });
     await dialog.getByLabel("max agents").fill("2");
     await dialog.getByLabel("permissions").selectOption("auto");
     await dialog.getByRole("textbox", { name: "task" }).fill("plan the orchard");
@@ -94,12 +99,26 @@ test("launch a coordinator from workflows and inspect mixed image results", asyn
     await page.keyboard.press("Alt+Minus");
     await sidebar.getByText("title codex").waitFor();
     await enter(page, "/img apples");
-    const results = page.getByRole("region", { name: "workflow results" });
+    const results = page.getByRole("region", { name: "command results" });
     await results.getByText("/studio/apples.png").waitFor();
     await results.getByText(/out of credits/).waitFor();
     expect(await results.getByRole("button", { name: "reveal" }).isVisible()).toBe(true);
   });
 }, 15000);
+
+async function setAgentCount(dialog: Locator) {
+  const count = dialog.getByLabel("max agents");
+  const more = dialog.getByRole("button", { name: "+", exact: true });
+  const fewer = dialog.getByRole("button", { name: "-", exact: true });
+  await more.click();
+  expect(await count.inputValue()).toBe("5");
+  await fewer.click();
+  expect(await count.inputValue()).toBe("4");
+  await count.fill("1");
+  await fewer.click();
+  expect(await count.inputValue()).toBe("1");
+  await more.click();
+}
 
 test("panchestrator picks its coordinator, allowed profiles and agent count", async () => {
   await withDesk(async (page, pan) => {
@@ -109,9 +128,8 @@ test("panchestrator picks its coordinator, allowed profiles and agent count", as
       requests.push(request);
       return orchestrate(request, onOpening);
     };
-    await page.getByRole("button", { name: "workflows", exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "panchestrator" }).click();
+    await command(page, "panchestrator");
+    const dialog = page.getByRole("dialog", { name: "panchestrator" });
     const coordinator = dialog.getByRole("group", { name: "panchestrator" });
     const allowed = dialog.getByRole("group", { name: "allowed profiles" });
     expect(await coordinator.getByLabel("claude").isChecked()).toBe(true);
@@ -120,17 +138,7 @@ test("panchestrator picks its coordinator, allowed profiles and agent count", as
     }
     await coordinator.getByLabel("codex").check();
     await allowed.getByLabel("agy").uncheck();
-    const count = dialog.getByLabel("max agents");
-    const more = dialog.getByRole("button", { name: "+", exact: true });
-    const fewer = dialog.getByRole("button", { name: "-", exact: true });
-    await more.click();
-    expect(await count.inputValue()).toBe("5");
-    await fewer.click();
-    expect(await count.inputValue()).toBe("4");
-    await count.fill("1");
-    await fewer.click();
-    expect(await count.inputValue()).toBe("1");
-    await more.click();
+    await setAgentCount(dialog);
     await dialog.getByLabel("permissions").selectOption("auto");
     for (const id of ["claude", "codex", "work"]) {
       await allowed.getByLabel(id).uncheck();
@@ -154,9 +162,8 @@ test("panchestrator pre-checks the configured allowed profiles", async () => {
     pan.config.panchestrator.allowedProfiles = ["codex", "work"];
     await page.reload();
     await page.getByText("connected", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "workflows", exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "panchestrator" }).click();
+    await page.keyboard.press("Alt+p");
+    const dialog = page.getByRole("dialog", { name: "panchestrator" });
     const allowed = dialog.getByRole("group", { name: "allowed profiles" });
     const checked = await Promise.all(
       ["claude", "codex", "agy", "work"].map(async (id) => allowed.getByLabel(id).isChecked()),
@@ -172,7 +179,7 @@ test("shell streams from the selected folder, cancels and shows failed output", 
     await page.getByRole("navigation").getByText("title claude").click();
     await page.getByText("claude heard: FAST").first().waitFor();
     await enter(page, "!pwd; sleep 8");
-    const results = page.getByRole("region", { name: "workflow results" });
+    const results = page.getByRole("region", { name: "command results" });
     await results.locator("pre").filter({ hasText: cwd }).waitFor();
     await page.keyboard.press("Meta+f");
     const search = page.getByRole("searchbox", { name: "find in transcript" });
@@ -209,7 +216,7 @@ test("a late handoff can be opened without replacing a newer selection", async (
       return handoff(request);
     };
     await enter(page, "/handoff claude");
-    const results = page.getByRole("region", { name: "workflow results" });
+    const results = page.getByRole("region", { name: "command results" });
     await results.getByText("running…").waitFor();
     await page.keyboard.press("Meta+n");
     await results.getByText("open", { exact: true }).waitFor();
@@ -223,25 +230,25 @@ test("opening a kept answer from the archived view reveals it in the session lis
   await withDesk(async (page) => {
     await page.getByRole("button", { name: "archived", exact: true }).click();
     await enter(page, "/ask codex mint");
-    const results = page.getByRole("region", { name: "workflow results" });
+    const results = page.getByRole("region", { name: "command results" });
     await results.getByText("open", { exact: true }).click();
     await page.getByText("codex heard: mint", { exact: true }).waitFor();
     await page.locator('aside .row[aria-current="true"]').waitFor();
   });
 }, 15000);
 
-test("keyboard chooser preserves the draft and keeps a failed discard available", async () => {
+test("command palette preserves the draft and keeps a failed discard available", async () => {
   await withDesk(async (page, pan) => {
     const input = page.getByRole("textbox", { name: "message", exact: true });
     await input.fill("a draft");
-    await page.keyboard.press("Meta+k");
-    const dialog = page.getByRole("dialog");
-    expect(await dialog.getByRole("button", { name: "handoff" }).isDisabled()).toBe(true);
-    await dialog.getByRole("button", { name: "ask agents" }).click();
+    await command(page, "handoff");
+    await page.getByText("select a session first").waitFor();
+    await command(page, "ask agents");
+    const dialog = page.getByRole("dialog", { name: "ask agents" });
     await dialog.getByLabel("claude").check();
     await dialog.getByLabel("question").fill("**mint**");
     await dialog.getByLabel("question").press("Enter");
-    const results = page.getByRole("region", { name: "workflow results" });
+    const results = page.getByRole("region", { name: "command results" });
     await results.getByText("claude heard:", { exact: false }).waitFor();
     const discard = pan.discard.bind(pan);
     pan.discard = async () => {
@@ -256,7 +263,7 @@ test("keyboard chooser preserves the draft and keeps a failed discard available"
   });
 }, 15000);
 
-test("workflow replies use the transcript line height and weight", async () => {
+test("command replies use the transcript line height and weight", async () => {
   await withDesk(async (page) => {
     await page.keyboard.press("Meta+,");
     await page.getByLabel("transcript font size").selectOption("20");
@@ -265,7 +272,7 @@ test("workflow replies use the transcript line height and weight", async () => {
     await page.keyboard.press("Escape");
     await enter(page, "/ask spring");
     const reply = page
-      .getByRole("region", { name: "workflow results" })
+      .getByRole("region", { name: "command results" })
       .getByText("codex heard: spring");
     expect(
       await reply.evaluate((node) => {
@@ -289,9 +296,8 @@ test("orchestrator handoff dialog offers worker transfer mode and passes workers
       return handoff(request);
     };
 
-    await page.getByRole("button", { name: "workflows", exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "handoff" }).click();
+    await command(page, "handoff");
+    const dialog = page.getByRole("dialog", { name: "handoff" });
     const workers = dialog.getByLabel("workers");
     expect(await workers.inputValue()).toBe("same-profile");
     await workers.selectOption("all");

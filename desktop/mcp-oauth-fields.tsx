@@ -9,7 +9,7 @@ interface FieldsProps {
 }
 
 const FIELDS = [
-  { key: "clientId", label: "client id", placeholder: "from the provider's console" },
+  { key: "clientId", label: "client id", placeholder: "my-client-id" },
   {
     key: "clientSecret",
     label: "client secret variable (optional)",
@@ -33,8 +33,7 @@ const FIELDS = [
 function RedirectNote({ port }: { port: string }) {
   return (
     <p className="mcp-note">
-      redirect to allow at the provider:{" "}
-      <code>{`http://127.0.0.1${port && `:${port}`}/callback`}</code>
+      redirect url: <code>{`http://127.0.0.1${port && `:${port}`}/callback`}</code>
       {!port && " on any port"}
     </p>
   );
@@ -50,7 +49,7 @@ export function OAuthFields({ draft, busy, onChange }: FieldsProps) {
           disabled={busy}
           onChange={(event) => onChange({ ...draft, enabled: event.target.checked })}
         />
-        OAuth sign-in (hosted servers such as Gmail)
+        OAuth sign-in
       </label>
       {draft.enabled && <RedirectNote port={draft.redirectPort.trim()} />}
       {draft.enabled &&

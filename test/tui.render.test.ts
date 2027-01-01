@@ -4210,7 +4210,7 @@ test("/settings Experimental saves a toggle and applies it to the running host",
   keys.pressKey("/");
   await keys.typeText("settings");
   keys.pressEnter();
-  const general = await r.until((f) => f.includes("› composerStyle"), "general settings");
+  const general = await r.until((f) => f.includes("› composer style"), "general settings");
   expect(general).toContain("Experimental");
   keys.pressTab();
   keys.pressTab();
@@ -4235,7 +4235,10 @@ test("/settings changes the composer's style live, the host's worktree mode, and
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
-  await r.until((f) => f.includes("› composerStyle") && f.includes("worktreeCleanup"), "the panel");
+  await r.until(
+    (f) => f.includes("› composer style") && f.includes("worktrees on release"),
+    "the panel",
+  );
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ docked ›") && f.includes("├"), "the docked composer");
   for (let i = 0; i < 6; i++) r.t.mockInput.pressArrow("down");
@@ -4244,7 +4247,7 @@ test("/settings changes the composer's style live, the host's worktree mode, and
   expect(r.pan.config.worktree).toBe("worktree");
   expect(r.patches).toEqual([{ composerStyle: "docked" }, { worktree: "worktree" }]);
   r.t.mockInput.pressEscape();
-  await r.until((f) => !f.includes("worktreeCleanup"), "the panel closed");
+  await r.until((f) => !f.includes("worktrees on release"), "the panel closed");
   r.t.mockInput.pressEnter();
   await r.t.mockInput.typeText("after");
   await r.until((f) => f.includes("› after"), "the new composer takes typing");
@@ -4255,17 +4258,17 @@ test("/settings keeps global chords from taking focus; esc closes it and typing 
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
-  await r.until((f) => f.includes("› composerStyle"), "the panel");
+  await r.until((f) => f.includes("› composer style"), "the panel");
   r.t.mockInput.pressKey("f", { ctrl: true });
   r.t.mockInput.pressKey("p", { meta: true });
   r.t.mockInput.pressKey("x", { ctrl: true });
   r.t.mockInput.pressKey("F2");
   r.t.mockInput.pressArrow("down");
-  const panel = await r.until((f) => f.includes("› panLocation"), "arrows still move the panel");
+  const panel = await r.until((f) => f.includes("› mascot side"), "arrows still move the panel");
   expect(panel).not.toContain("◈ panchestrator");
   expect(panel).not.toContain("/filter");
   r.t.mockInput.pressEscape();
-  await r.until((f) => !f.includes("panLocation"), "the panel closed");
+  await r.until((f) => !f.includes("mascot side"), "the panel closed");
   r.t.mockInput.pressEnter();
   await r.t.mockInput.typeText("after");
   await r.until((f) => f.includes("› after"), "the composer takes typing");
@@ -4284,7 +4287,7 @@ test("/settings assistantBorder takes the bar off replies and saves the choice",
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
-  await r.until((f) => f.includes("› composerStyle"), "the panel");
+  await r.until((f) => f.includes("› composer style"), "the panel");
   await pickSetting(r, 3, "false");
   expect(r.patches).toEqual([{ assistantBorder: false }]);
   r.t.mockInput.pressEscape();
@@ -4299,7 +4302,7 @@ test("/settings rows for the host's defaults take effect in the running host and
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
-  await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
+  await r.until((f) => f.includes("panchestrator worker worktrees"), "the panel");
   await pickSetting(r, 2, "0");
   await pickSetting(r, 7, "auto");
   await pickSetting(r, 1, "agy");
@@ -4337,7 +4340,7 @@ test("/settings rows for the host's defaults take effect in the running host and
     { categorizationLevel: 2 },
   ]);
   r.t.mockInput.pressEscape();
-  await r.until((f) => !f.includes("panchestrator.worktree"), "the panel closed");
+  await r.until((f) => !f.includes("panchestrator worker worktrees"), "the panel closed");
   r.t.mockInput.pressKey("p", { meta: true });
   await r.until((f) => f.includes(" panchestrator ") && f.includes("max 5"), "the launch's max");
 });
@@ -4348,7 +4351,7 @@ test("/settings max agents steps by one in both directions and stops at one", as
   input.pressKey("/");
   await input.typeText("settings");
   input.pressEnter();
-  await r.until((f) => f.includes("panchestrator.maxAgents"), "the panel");
+  await r.until((f) => f.includes("panchestrator max agents"), "the panel");
   await pickSetting(r, 21, "5");
   await pickSetting(r, 0, "6");
   for (const count of [5, 4, 3, 2, 1]) {
@@ -4356,7 +4359,7 @@ test("/settings max agents steps by one in both directions and stops at one", as
     await r.until((f) => f.includes(`‹ ${count} ›`), `max ${count}`);
   }
   input.pressArrow("left");
-  expect(await r.frame()).toMatch(/› panchestrator\.maxAgents +‹ 1 ›/u);
+  expect(await r.frame()).toMatch(/› panchestrator max agents +‹ 1 ›/u);
   expect(r.patches).toHaveLength(7);
 });
 
@@ -4365,21 +4368,21 @@ test("/settings in a small terminal: tabs stay above the selected row while scro
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
-  const top = await r.until((f) => f.includes("› composerStyle"), "general settings");
+  const top = await r.until((f) => f.includes("› composer style"), "general settings");
   expect(top).toMatch(/Settings +\[General\] +MCP +Providers/u);
   expect(statusRow(top)).toContain("tab switch");
   expect(top).not.toContain("enter write");
   for (let i = 0; i < 22; i++) r.t.mockInput.pressArrow("down");
   const last = await r.until(
-    (f) => /› panchestrator\.worktree +‹ worktree ›/u.test(f),
+    (f) => /› panchestrator worker worktrees +‹ worktree ›/u.test(f),
     "the last row",
   );
   expect(last).toMatch(/\[General\] +MCP +Providers/u);
-  expect(last.indexOf("[General]")).toBeLessThan(last.indexOf("› panchestrator.worktree"));
+  expect(last.indexOf("[General]")).toBeLessThan(last.indexOf("› panchestrator worker worktrees"));
   r.t.mockInput.pressArrow("right");
   await r.until((f) => f.includes("‹ none ›"), "the last row changed in view");
   for (let i = 0; i < 22; i++) r.t.mockInput.pressArrow("up");
-  const first = await r.until((f) => /› composerStyle +‹/u.test(f), "the first row");
+  const first = await r.until((f) => /› composer style +‹/u.test(f), "the first row");
   expect(first).toContain("[General]");
   const patchCount = r.patches.length;
   r.t.mockInput.pressKey("l", { meta: true });
@@ -4410,22 +4413,22 @@ test("/settings applies handyman choices to the next enhancement and drops incom
   await r.until((f) => f.includes("[General]"), "the panel");
   for (let i = 0; i < 4; i++) r.t.mockInput.pressArrow("up");
   r.t.mockInput.pressArrow("right");
-  await r.until((f) => /handyman\.profile +‹ codex ›/u.test(f), "the handyman profile");
+  await r.until((f) => /handyman profile +‹ codex ›/u.test(f), "the handyman profile");
   r.t.mockInput.pressArrow("down");
   r.t.mockInput.pressArrow("right");
-  await r.until((f) => /handyman\.model +‹ fake-opus ›/u.test(f), "the handyman model");
+  await r.until((f) => /handyman model +‹ fake-opus ›/u.test(f), "the handyman model");
   r.t.mockInput.pressArrow("down");
   r.t.mockInput.pressArrow("right");
-  await r.until((f) => /handyman\.effort +‹ low ›/u.test(f), "the handyman effort");
+  await r.until((f) => /handyman effort +‹ low ›/u.test(f), "the handyman effort");
   expect(await r.pan.enhance({ draft: "FAST rewrite", cwd: "/work" })).toContain("codex heard");
   expect(r.world.opened.at(-1)?.model).toBe("fake-opus");
   r.t.mockInput.pressArrow("up");
   r.t.mockInput.pressArrow("right");
   const frame = await r.until(
-    (f) => /handyman\.model +‹ fake-haiku ›/u.test(f),
+    (f) => /handyman model +‹ fake-haiku ›/u.test(f),
     "a model without effort",
   );
-  expect(frame).toMatch(/handyman\.effort +default/u);
+  expect(frame).toMatch(/handyman effort +default/u);
   expect(r.patches).toEqual([
     { "handyman.profile": "codex", "handyman.model": null, "handyman.effort": null },
     { "handyman.model": "fake-opus" },
@@ -4445,17 +4448,17 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
   r.t.mockInput.pressKey("/");
   await r.t.mockInput.typeText("settings");
   r.t.mockInput.pressEnter();
-  await r.until((f) => f.includes("panchestrator.effort"), "the panel");
+  await r.until((f) => f.includes("panchestrator effort"), "the panel");
   await step(18, "right", "fake-opus");
   await step(1, "right", "low");
   r.t.mockInput.pressArrow("up");
   const haiku = await step(0, "right", "fake-haiku");
-  expect(haiku).toMatch(/panchestrator\.effort +default/u);
+  expect(haiku).toMatch(/panchestrator effort +default/u);
   expect(r.pan.config.panchestrator).toMatchObject({ profile: "claude", model: "fake-haiku" });
   expect(r.pan.config.panchestrator.effort).toBeUndefined();
   r.t.mockInput.pressArrow("up");
   const codex = await step(0, "right", "codex");
-  expect(codex).toMatch(/panchestrator\.model +default/u);
+  expect(codex).toMatch(/panchestrator model +default/u);
   expect(r.pan.config.panchestrator).toEqual({
     profile: "codex",
     maxAgents: 4,
@@ -4468,7 +4471,7 @@ test("/settings picks the panchestrator's profile, then a model and effort from 
     { "panchestrator.profile": "codex", "panchestrator.model": null, "panchestrator.effort": null },
   ]);
   r.t.mockInput.pressEscape();
-  await r.until((f) => !f.includes("panchestrator.effort"), "the panel closed");
+  await r.until((f) => !f.includes("panchestrator effort"), "the panel closed");
   r.t.mockInput.pressKey("p", { meta: true });
   await r.until(
     (f) => f.includes(" panchestrator ") && f.includes("codex"),
@@ -4569,7 +4572,7 @@ test("/settings mcp cycles through unsupported Providers and still edits servers
   r.t.mockInput.pressKey("u");
   r.t.mockInput.pressTab();
   r.t.mockInput.pressTab();
-  await r.until((f) => f.includes("composerStyle"), "switched to general tab");
+  await r.until((f) => f.includes("composer style"), "switched to general tab");
   expect(requests).toEqual([]);
   r.t.mockInput.pressTab();
   await r.until((f) => f.includes("[MCP]"), "switched back to mcp tab");
@@ -5295,16 +5298,16 @@ test("/settings makes Enter steer the running turn and saves the choice", async 
   keys.pressTab();
   await keys.typeText("PERMIT");
   keys.pressEnter();
-  await r.until((f) => f.includes("enter queues a follow-up"), "queues by default");
+  await r.until((f) => f.includes("enter queue · /steer"), "queues by default");
   await keys.typeText("/settings");
   keys.pressEnter();
-  await r.until((f) => f.includes("› composerStyle"), "the panel");
+  await r.until((f) => f.includes("› composer style"), "the panel");
   await pickSetting(r, 5, "steer");
   expect(r.patches).toEqual([{ midTurn: "steer" }]);
   keys.pressEscape();
   await r.until((f) => !f.includes("[General]"), "the panel closed");
   keys.pressTab();
-  await r.until((f) => f.includes("enter steers this turn"), "the steer hint");
+  await r.until((f) => f.includes("enter steer · /queue"), "the steer hint");
   await keys.typeText("turn left");
   keys.pressEnter();
   await r.until(() => r.world.sent.length === 2, "delivered while approval is pending");
@@ -5414,7 +5417,7 @@ describe("worktree setup", () => {
     r.t.mockInput.pressKey("k");
     await r.until((f) => f.includes("⚠ run Bash"), "the prompt");
     reviews.show("one");
-    const both = await r.until((f) => f.includes("worktree setup waits"), "the hint");
+    const both = await r.until((f) => f.includes("worktree setup needs approval"), "the hint");
     expect(both).toContain("⚠ run Bash");
     r.t.mockInput.pressKey("y", ctrl);
     await r.until((f) => f.includes("/repo/one"), "the review after the prompt");

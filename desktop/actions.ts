@@ -36,9 +36,9 @@ const commands = new Map<string, Command>([
   ["settings", "settings.open"],
   ["keybindings", "settings.keybindings"],
   ["files", "view.files"],
-  ["version", "host.settings"],
+  ["version", "settings.open"],
   ["editor", "session.editor"],
-  ["help", "palette.commands"],
+  ["help", "help.open"],
   ["prune", "host.prune"],
   ["amphetamine", "host.awake"],
   ["release", "session.release"],
@@ -150,7 +150,7 @@ export async function runSlash(desk: Workspace, request: StartRequest): Promise<
   if (!id) {
     return null;
   }
-  dispatch(id, args);
+  dispatch(id, name === "version" ? "host" : args);
   return true;
 }
 

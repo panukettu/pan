@@ -23,8 +23,9 @@ export interface HostPanel {
 
 interface HostSetting<K extends keyof HostSettings> {
   key: K;
+  label: string;
   choices: (panel: HostPanel) => readonly HostSettings[K][];
-  about: string;
+  about?: string;
 }
 
 export type HostRow = { [K in keyof GeneralSettings]: HostSetting<K> }[keyof GeneralSettings];
@@ -55,19 +56,38 @@ export const EXPERIMENTAL_ROWS = [
   {
     key: "experimental.arena",
     label: "Blind Agent Arena",
-    about: "/arena compares answers from several profiles without revealing names",
+    about: "/arena: compare anonymous answers",
   },
   {
     key: "experimental.mascotReactions",
     label: "Mascot reactions",
-    about: "pan reacts to test, build and merge results and long streaks",
+    about: "test, build, merge and streak reactions",
   },
   {
     key: "experimental.swarmMap",
     label: "Swarm map",
-    about: "live graph of a panchestrator and its workers",
+    about: "/swarm: live worker graph",
   },
 ] as const;
+
+/** Client settings the desktop and the TUI both offer. */
+export const CLIENT_LABELS = {
+  listRefreshMs: "session refresh",
+  assistantBorder: "provider border on replies",
+  agentOutput: "agent output mode",
+  midTurn: "message during a turn",
+} as const;
+
+interface NamedSetting {
+  key: keyof Settings;
+  label: string;
+}
+
+/** The label outside its section: a role's settings say whose they are. */
+export function settingName({ key, label }: NamedSetting) {
+  const [section] = key.split(".");
+  return section === "panchestrator" || section === "handyman" ? `${section} ${label}` : label;
+}
 
 const DEFAULT = "default";
 const LEVEL_NAMES = ["fewer", "projects", "topics"];
@@ -119,26 +139,24 @@ function modelRows(role: Role): HostRow[] {
   return [
     {
       key: profile,
+      label: "profile",
       choices: ({ profiles }: HostPanel) => profiles,
-      about:
-        role === "handyman"
-          ? "the profile for curate, enhance and handoff summaries"
-          : "the default panchestrator profile",
+      ...(role === "handyman" ? { about: "curate, enhance, handoff summaries" } : {}),
     },
     {
       key: model,
+      label: "model",
       choices: (panel: HostPanel) =>
         named(
           profileModels(panel, role).map((m) => m.name),
           panel.values[model],
         ),
-      about: "the model from the profile's last-seen models",
     },
     {
       key: effort,
+      label: "effort",
       choices: (panel: HostPanel) =>
         named(modelEfforts(panel, role, panel.values[model]), panel.values[effort]),
-      about: "the effort, among those the model takes",
     },
   ];
 }
@@ -147,68 +165,76 @@ function modelRows(role: Role): HostRow[] {
 export const HOST_ROWS: HostRow[] = [
   {
     key: "worktree",
+    label: "new worktrees",
     choices: () => WORKTREE_MODES,
-    about: "new sessions run in the folder (none) or each in a worktree",
+    about: "one per session",
   },
   {
     key: "worktreeCleanup.release",
+    label: "delete clean worktrees on release",
     choices: () => [false, true],
-    about: "releasing a session deletes its worktree when clean",
   },
   {
     key: "worktreeCleanup.archive",
+    label: "release and delete clean worktrees on archive",
     choices: () => [false, true],
-    about: "archiving a session releases it and deletes its worktree when clean",
   },
-  { key: "permissions", choices: () => PERMISSION_MODES, about: "the mode new sessions start in" },
-  { key: "askProfile", choices: ({ profiles }) => profiles, about: "/ask's profile unless named" },
+  { key: "permissions", label: "default permissions", choices: () => PERMISSION_MODES },
+  { key: "askProfile", label: "ask profile", choices: ({ profiles }) => profiles },
   {
     key: "handoffChars",
+    label: "handoff characters",
     choices: ({ values }) => counts(TRANSCRIPT_CHARS, values.handoffChars),
-    about: "the transcript a handoff carries, in characters",
+    about: "transcript limit",
   },
   {
     key: "consultChars",
+    label: "consult characters",
     choices: ({ values }) => counts(TRANSCRIPT_CHARS, values.consultChars),
-    about: "the transcript a consult carries, in characters",
+    about: "transcript limit",
   },
   {
     key: "compactAt",
+    label: "auto-compact at",
     choices: ({ values }) => [null, ...counts(COMPACT_PERCENTS, values.compactAt ?? 10)],
-    about: "compact a session when a turn ends with its context this full",
+    about: "context used, at turn end",
   },
-  { key: "img.provider", choices: () => IMG_PROVIDERS, about: "what /img generates with" },
+  { key: "img.provider", label: "image provider", choices: () => IMG_PROVIDERS },
   {
     key: "img.aspectRatio",
+    label: "image aspect ratio",
     choices: ({ values }) => named([...IMG_ASPECT_RATIOS], values["img.aspectRatio"]),
-    about: "default aspect ratio for /img",
   },
   {
     key: "web.provider",
+    label: "web search provider",
     choices: () => WEB_PROVIDERS,
-    about: "primary provider for web_search and web_reader",
+    about: "web_search and web_reader",
   },
   ...modelRows("panchestrator"),
   {
     key: "panchestrator.permissions",
+    label: "permissions",
     choices: () => [null, ...PERMISSION_MODES],
-    about: "permissions for panchestrator runs (default inherits permissions)",
+    about: "default: inherit",
   },
   {
     key: "panchestrator.maxAgents",
+    label: "max agents",
     choices: ({ values }) => counts(MAX_AGENTS, values["panchestrator.maxAgents"]),
-    about: "the workers a panchestrator may run",
   },
   {
     key: "panchestrator.worktree",
+    label: "worker worktrees",
     choices: () => WORKTREE_MODES,
-    about: "a panchestrator's workers share the folder, or each get a worktree",
+    about: "none: shared folder",
   },
   ...modelRows("handyman"),
   {
     key: "categorizationLevel",
+    label: "categorization level",
     choices: () => CATEGORIZATION_LEVELS,
-    about: "how curate groups sessions",
+    about: "curate",
   },
 ];
 

@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { userInfo } from "node:os";
 
+import { SHARED_COMMAND_LABELS } from "../shared/commands.ts";
 import { prepareSend } from "../shared/drafts.ts";
 import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { filterChange } from "../shared/filter.ts";
@@ -87,66 +88,36 @@ type Handler = (client: PanClient, state: TuiState, arg: string) => Promise<Comm
 const TEXT_OPTION = "text";
 
 const labels: Record<Command, string> = {
+  ...SHARED_COMMAND_LABELS,
   "session.next": "next session or group",
   "session.previous": "previous session or group",
-  "session.back": "back through session history",
-  "session.forward": "forward through session history",
-  "session.rename": "rename session or category (enter saves, esc cancels)",
-  "session.mark": "mark or unmark a session, category or group for a shared message",
-  "session.markGroup": "mark the selected session's group",
+  "session.mark": "mark session, category or group",
+  "session.markGroup": "mark session's group",
   "session.clearMarks": "clear marks",
-  "session.toggleChildren": "expand or collapse a category or sub-agents",
-  "session.archive": "archive or restore marked or selected sessions",
-  "session.curate": "rename and categorize the selection with handyman",
-  "session.waiting": "jump to the next session waiting for an answer",
-  "session.stop": "interrupt the turn",
-  "session.release": "release pan's process",
-  "session.terminal": "open in its own CLI",
-  "session.rex": "open in a Rex pane beside pan",
-  "session.refresh": "refresh list, usage and git state",
-  "session.search":
-    "search every session's messages (↑↓ pick, enter open at the message, esc cancel)",
-  "session.write": "write to the selection, marked sessions or highlighted group",
-  "view.focusPrompt": "focus the composer without changing recipients",
-  "view.filter": "filter the list",
-  "view.groups": "groups view (esc returns to sessions)",
-  "view.categories": "group sessions by category",
-  "view.archived": "archived view (esc returns to sessions)",
-  "view.usage": "cycle usage panel, summary and hidden",
-  "view.files": "toggle files and Git changes",
-  "thread.timeline": "toggle timeline",
-  "thread.find": "find in transcript (enter or ↑ older, ↓ newer, esc close)",
-  "thread.expand": "expand or collapse every tool call and thought",
-  "thread.copy": "copy the latest assistant reply as Markdown",
-  "thread.pageUp": "scroll transcript up",
-  "thread.pageDown": "scroll transcript down",
-  "thread.first": "scroll to start of transcript",
-  "thread.latest": "scroll to latest output",
-  "prompt.command": "start a command",
-  "prompt.permissions": "cycle permissions (ask, auto, full)",
-  "prompt.history": "search sent lines (↑ older, ↓ newer, enter edit, esc cancel)",
-  "prompt.queue": "manage queued messages (enter edit, s steer, x remove)",
-  "prompt.selectAll": "select the whole draft",
-  "prompt.copy": "copy selected text again (drag copies on release)",
-  "prompt.enhance": "enhance the draft with handyman",
-  "prompt.attach": "attach clipboard image (delete a token to remove its attachment)",
-  "prompt.chestrator": "toggle panchestrator launch mode",
-  "prompt.accept": "allow, keep the enhanced draft or dismiss the answer or shell output",
-  "prompt.deny": "deny or undo draft enhancement",
-  "prompt.continue": "keep the /ask session or expand shell output",
-  "prompt.open": "keep and open the /ask session",
-  "settings.open": "open settings",
-  "settings.keybindings": "edit local shortcuts",
-  "help.open": "toggle help",
-  "app.quit": "quit (sessions keep running in the host)",
+  "session.refresh": "refresh sessions, usage and git",
+  "session.write": "write to selection, marks or group",
+  "view.archived": "archived sessions",
+  "view.usage": "cycle usage views",
+  "prompt.command": "start command",
+  "prompt.permissions": "cycle permissions",
+  "prompt.queue": "queued messages",
+  "prompt.selectAll": "select draft",
+  "prompt.copy": "copy selection",
+  "prompt.attach": "attach clipboard image",
+  "prompt.chestrator": "toggle panchestrator",
+  "prompt.accept": "allow, keep draft or dismiss",
+  "prompt.deny": "deny or undo enhancement",
+  "prompt.continue": "keep /ask session or expand output",
+  "prompt.open": "open /ask session",
+  "app.quit": "quit (sessions keep running)",
   "timeline.previous": "previous step",
   "timeline.next": "next step",
   "timeline.first": "first step",
   "timeline.last": "latest step",
   "timeline.pageUp": "previous page",
   "timeline.pageDown": "next page",
-  "timeline.toggle": "expand or collapse a step",
-  "timeline.copy": "copy the selected step",
+  "timeline.toggle": "expand or collapse step",
+  "timeline.copy": "copy step",
   "timeline.tools": "show or hide tool calls",
   "timeline.close": "close timeline",
 };
@@ -167,33 +138,33 @@ function help({ bindings, experimental }: TuiState) {
   return [
     `pan · keys and commands (esc${toggle ? ` or ${toggle}` : ""} closes this)`,
     ...bindings.issues.map((issue) => `keybindings.json · ${issue}`),
-    "List (⌃, ⌥, ⇧tab and function keys also work in the composer)",
+    "List (⌃, ⌥, ⇧tab and F keys also in composer)",
     shortcutHelp(bindings, false),
-    helpRow("⌃c", "quit or close the active input panel"),
-    "Timeline (esc closes, modified session keys also work here)",
+    helpRow("⌃c", "quit or close input panel"),
+    "Timeline (esc closes, modified session keys work)",
     shortcutHelp(bindings, true),
     "Files",
-    helpRow("tab", "switch between files and Git changes"),
-    helpRow(`↑ ↓  j k  ${pageKeys}`, "move or scroll the preview"),
-    helpRow("enter  →", "enter a folder or preview a file or change"),
-    helpRow("←  backspace", "back to the list or parent folder"),
-    helpRow("r  o", "refresh or open the selection in the local editor"),
-    helpRow("esc", "leave preview or close the panel"),
+    helpRow("tab", "switch files and git changes"),
+    helpRow(`↑ ↓  j k  ${pageKeys}`, "move or scroll preview"),
+    helpRow("enter  →", "open folder or preview"),
+    helpRow("←  backspace", "list or parent folder"),
+    helpRow("r  o", "refresh, open in editor"),
+    helpRow("esc", "leave preview or close"),
     "Composer",
-    helpRow("enter  ⌥enter", "send to selection or marks, insert a new line"),
-    helpRow("esc  ←  tab", "back to the list (← and tab in an empty composer)"),
-    helpRow("↑ ↓", "recall sent lines on the first or last line"),
-    helpRow("@  tab", "mention a file in the composer folder (tab completes and cycles)"),
+    helpRow("enter  ⌥enter", "send, new line"),
+    helpRow("esc  ←  tab", "list (← and tab when empty)"),
+    helpRow("↑ ↓", "prompt history from first or last line"),
+    helpRow("@  tab", "mention file, complete or cycle"),
     helpRow("/  //  tab", "commands, session commands only, complete"),
-    helpRow("!command", "run a shell command on the host (esc cancels)"),
-    helpRow("/1 /2 …", "pick a prompt option"),
+    helpRow("!command", "run on host (esc cancels)"),
+    helpRow("/1 /2 …", "pick prompt option"),
     "Panchestrator",
     helpRow("enter  esc", "launch or cancel"),
-    helpRow("⌥←→  hyper+←→", "choose the coordinator profile"),
-    helpRow("⌥↑↓  hyper+↑↓", "raise or lower max agents by one"),
-    helpRow("⌥1…9", "toggle a worker profile by position (when sent as meta)"),
-    helpRow("tab", "pick workers with ←→ or h/l, space toggles, a allows all"),
-    helpRow("tab  enter  esc", "return from the worker list to the draft"),
+    helpRow("⌥←→  hyper+←→", "coordinator profile"),
+    helpRow("⌥↑↓  hyper+↑↓", "max agents"),
+    helpRow("⌥1…9", "toggle worker profile (if sent as meta)"),
+    helpRow("tab", "workers: ←→ or h/l move, space toggle, a all"),
+    helpRow("tab  enter  esc", "workers: back to draft"),
     "Commands",
     commandHelp(experimental),
   ].join("\n");
@@ -299,7 +270,7 @@ const consultCmd: Handler = async (client, state, arg) => {
     deliver: true,
   });
   return {
-    notice: `${results.filter((r) => r.ok).length}/${results.length} peers answered; sent to the session`,
+    notice: `${results.filter((r) => r.ok).length}/${results.length} peers answered · sent`,
   };
 };
 
@@ -658,10 +629,10 @@ function amphetamineResult(next: AmphetamineState, username: string): CommandRes
     return { notice: "amphetamine off" };
   }
   if (next.lidClosed) {
-    return { notice: "amphetamine on (lid-closed sleep blocked)" };
+    return { notice: "amphetamine on · lid-closed" };
   }
   return {
-    notice: "amphetamine on (idle only · esc closes setup)",
+    notice: "amphetamine on · idle only · esc closes setup",
     output: { text: amphetamineSetup(username) },
   };
 }
@@ -817,7 +788,7 @@ export function failureNotice(error: unknown, text = ACTION_FAILURE) {
 function sendTargets(state: TuiState) {
   const ids = targets(state);
   if (ids.length === 0) {
-    throw new Error("no session selected — use /new to start one");
+    throw new Error("no session selected — /new starts one");
   }
   if (!state.followupsEnabled && state.prompts.some((p) => ids.includes(p.sessionId))) {
     throw new Error("answer the pending prompt first");

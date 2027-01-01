@@ -13,6 +13,56 @@ import {
 
 export type ListView = "sessions" | "groups" | "archived" | "pulls";
 
+export interface ViewSpec {
+  layout: "tree" | "groups" | "pulls";
+  label: string;
+  empty: string;
+  source: "sessions" | "pulls";
+  search: {
+    label: string;
+    title: string;
+    placeholder: string;
+    example: string;
+  };
+}
+
+const sessionView = {
+  label: "sessions",
+  source: "sessions",
+  search: {
+    label: "search sessions",
+    title: 'filter · profile · 2d · "phrase" · 10 newest',
+    placeholder: "filter sessions",
+    example: 'codex 2d "phrase" 10',
+  },
+} as const;
+
+export const views: Record<ListView, ViewSpec> = {
+  sessions: { ...sessionView, layout: "tree", empty: "no sessions" },
+  groups: { ...sessionView, layout: "groups", empty: "no groups yet" },
+  archived: { ...sessionView, layout: "tree", empty: "nothing archived" },
+  pulls: {
+    layout: "pulls",
+    label: "opened pull requests",
+    empty: "no opened pull requests",
+    source: "pulls",
+    search: {
+      label: "search pull requests",
+      title: "filter or open PR by URL",
+      placeholder: "filter PRs",
+      example: "",
+    },
+  },
+};
+
+export type IsOpen = (key: string) => boolean;
+
+export function isOpen(folds: Map<string, boolean>, key: string) {
+  return folds.get(key) ?? key.startsWith("pull:");
+}
+
+export const folderKey = (name: string) => `category:${name}`;
+
 export const tints = [
   "slate",
   "none",
@@ -101,13 +151,13 @@ export function filtered(sessions: SessionInfo[], view: ListView, filter: string
 function walk(
   session: SessionInfo,
   children: Map<string, SessionInfo[]>,
-  open: Set<string>,
+  open: IsOpen,
   depth: number,
   seen: Set<string>,
 ): TreeRow[] {
   seen.add(session.id);
   const descendants = descendantsOf(session.id, children);
-  const self = { session, depth, descendants, open: open.has(session.id) };
+  const self = { session, depth, descendants, open: open(session.id) };
   if (!self.open) {
     return [self];
   }
@@ -115,7 +165,7 @@ function walk(
   return [self, ...under.flatMap((c) => walk(c, children, open, depth + 1, seen))];
 }
 
-export function tree(sessions: SessionInfo[], open: Set<string>, roots = rootsOf(sessions)) {
+export function tree(sessions: SessionInfo[], open: IsOpen, roots = rootsOf(sessions)) {
   const children = Map.groupBy(sessions, (s) => s.parentId ?? "");
   const seen = new Set<string>();
   return roots.flatMap((s) => walk(s, children, open, 0, seen));
@@ -126,7 +176,7 @@ interface ListSpec {
   view: ListView;
   filter: string;
   shelf: Shelf;
-  open: Set<string>;
+  open: IsOpen;
   now: number;
 }
 

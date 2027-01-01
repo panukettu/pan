@@ -280,9 +280,7 @@ function reviewBlock(state: TuiState, width: number, rows: number, most: number)
 
 function waitingReviewRows(state: TuiState, width: number): Row[] {
   const waits = state.reviews.length > 0 && !activeReview(state);
-  return waits
-    ? [[TONE.orange.fg(bold(clipCells("⚑ worktree setup waits for approval", width)))]]
-    : [];
+  return waits ? [[TONE.orange.fg(bold(clipCells("⚑ worktree setup needs approval", width)))]] : [];
 }
 
 interface AnswerRowsCache {
@@ -702,15 +700,15 @@ export function promptBar(state: TuiState, room: BarRoom) {
 }
 
 const STEER_HINTS = {
-  queue: "enter queues a follow-up · /steer TEXT",
-  steer: "enter steers this turn · /queue TEXT",
+  queue: "enter queue · /steer TEXT",
+  steer: "enter steer · /queue TEXT",
 };
 
 function followupHint(state: TuiState, id: string) {
   if (!inTurn(state, id)) {
     return "";
   }
-  return canSteer(state, id) ? STEER_HINTS[state.midTurn] : "enter queues a follow-up";
+  return canSteer(state, id) ? STEER_HINTS[state.midTurn] : "enter queue";
 }
 
 export function composerPlaceholder(state: TuiState, width: number) {
@@ -725,7 +723,7 @@ export function composerPlaceholder(state: TuiState, width: number) {
   if (state.focus === "orchestrate" || state.selected || state.marked.size > 0) {
     return "";
   }
-  return clipCells("/new claude,codex,agy PROMPT starts sessions here — /help", width);
+  return clipCells("/new claude,codex,agy PROMPT · /help", width);
 }
 
 export function terminalTitle(state: TuiState) {

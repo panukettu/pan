@@ -1,10 +1,9 @@
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 
 import type { ReviewSource } from "../src/types.ts";
-import type { Workspace } from "./desk.ts";
+import { activeSession, type Workspace } from "./desk.ts";
 import { IconButton } from "./icons.tsx";
 import { useCommits } from "./review-data.ts";
-import { source } from "./workflow-runs.ts";
 
 interface SourceProps {
   desk: Workspace;
@@ -52,7 +51,7 @@ function RefField({ value, label, submit }: RefProps) {
 
 function usePicker({ desk, current }: SourceProps) {
   const { selected } = desk.snapshot();
-  const cwd = source(desk)?.cwd ?? desk.snapshot().cwd;
+  const cwd = activeSession(desk)?.cwd ?? desk.snapshot().cwd;
   const { commits, problem } = useCommits(desk, selected);
   const [manual, setManual] = useState(false);
   const chosen = manual ? "commit" : current.kind;

@@ -93,6 +93,12 @@ function results(options: Choice[], query: string) {
     .map(({ option }) => option);
 }
 
+const caret = (
+  <span className="caret" aria-hidden="true">
+    ❯
+  </span>
+);
+
 interface ListProps {
   options: Choice[];
   selected: number;
@@ -123,7 +129,7 @@ function List({ options, selected, setIndex }: ListProps) {
           }}
           onClick={action}
         >
-          {profile ? <Mark provider={profile.provider} /> : <span className="caret">❯</span>}
+          {profile ? <Mark provider={profile.provider} /> : caret}
           <span className="trim">{name}</span>
           {profile ? <small className="trim">{extra}</small> : <kbd>{extra}</kbd>}
         </button>

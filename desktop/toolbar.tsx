@@ -1,14 +1,14 @@
 import { useRef } from "react";
 
+import type { SessionInfo } from "../src/client/client.ts";
 import { dispatch, useAction } from "./actions.ts";
 import { Arena } from "./arena.tsx";
-import type { Workspace } from "./desk.ts";
+import { activeSession, type Workspace } from "./desk.ts";
 import { Files } from "./files.tsx";
 import { hideFiles } from "./focus.ts";
 import { Icon } from "./icons.tsx";
 import { labels, type Command } from "./keys.ts";
 import { SwarmMap } from "./swarm.tsx";
-import { source } from "./workflow-runs.ts";
 
 interface Props {
   desk: Workspace;
@@ -53,19 +53,36 @@ async function toggleAwake(desk: Workspace, args?: string) {
   await desk.api.amphetamine(args ? args === "on" : !desk.snapshot().awake.active);
 }
 
-async function open(desk: Workspace, id: Command) {
-  const { detail, cwd, selected } = desk.snapshot();
-  return desk.api.openTarget({
-    kind: terminalKind(id),
-    id: selected,
-    cwd: detail?.session.cwd ?? cwd,
-  });
-}
-function terminalKind(id: Command) {
-  if (id === "session.editor") {
-    return "editor";
+function context(desk: Workspace) {
+  const { pulls, review, detail, cwd } = desk.snapshot();
+  if (pulls) {
+    return { screen: pulls.address ? "pulls-detail" : "pulls-list", folder: "" } as const;
   }
-  return id === "session.rex" ? "rex" : "terminal";
+  if (review) {
+    const folder = "cwd" in review.source ? review.source.cwd : activeSession(desk)?.cwd || cwd;
+    return { screen: "review", folder } as const;
+  }
+  if (detail) {
+    return { screen: "session", folder: detail.session.cwd, session: detail.session } as const;
+  }
+  return { screen: "home", folder: cwd } as const;
+}
+
+async function open(desk: Workspace, id: Command) {
+  const { selected, remote } = desk.snapshot();
+  const { folder } = context(desk);
+  if (id === "session.editor") {
+    if (remote || !folder) {
+      throw new Error("no local folder to open");
+    }
+    return desk.api.openTarget({ kind: "editor", id: "", cwd: folder });
+  }
+  const kind = id === "session.rex" ? "rex" : "terminal";
+  return desk.api.openTarget({
+    kind,
+    id: selected,
+    cwd: activeSession(desk)?.cwd ?? desk.snapshot().cwd,
+  });
 }
 
 function toggleReview(desk: Workspace) {
@@ -77,7 +94,7 @@ function toggleReview(desk: Workspace) {
   if (review) {
     desk.closeReview();
   } else {
-    desk.openReview({ kind: "uncommitted", cwd: source(desk)?.cwd ?? cwd });
+    desk.openReview({ kind: "uncommitted", cwd: activeSession(desk)?.cwd ?? cwd });
   }
 }
 
@@ -105,7 +122,7 @@ function useToolbar(desk: Workspace) {
     }
     if (
       ["session.stopAll", "session.release", "session.rex", "session.terminal"].includes(id) &&
-      !desk.snapshot().selected
+      !context(desk).session
     ) {
       desk.report("select a session");
       return;
@@ -126,30 +143,35 @@ type Item = [Command, React.ComponentProps<typeof Icon>["name"]];
 
 const host: Item[] = [
   ["view.usage", "usage"],
-  ["host.settings", "settings"],
+  ["settings.open", "settings"],
 ];
 
-function options(desk: Workspace) {
-  const { detail, remote } = desk.snapshot();
-  const tools: Item[] = remote ? [] : [["session.editor", "folder"]];
-  const session: Item[] = [];
-  if (detail) {
-    session.push(
-      ["session.rename", "edit"],
-      ["session.category", "categories"],
-      ["session.archive", "archive"],
-    );
-    if (!remote && !detail.session.transcriptOnly) {
-      tools.push(["session.terminal", "commands"], ["session.rex", "sidebar"]);
-    }
-    if (detail.session.orchestrator) {
-      session.push(["session.stopAll", "stop"]);
-    }
-    if (detail.session.attached) {
-      session.push(["session.release", "close"]);
-    }
+function sessionActions(session: SessionInfo) {
+  const items: Item[] = [
+    ["session.rename", "edit"],
+    ["session.category", "categories"],
+    ["session.archive", "archive"],
+  ];
+  if (session.orchestrator) {
+    items.push(["session.stopAll", "stop"]);
   }
-  return [session, tools, host].filter((items) => items.length);
+  if (session.attached) {
+    items.push(["session.release", "close"]);
+  }
+  return items;
+}
+
+function options(desk: Workspace) {
+  const { remote } = desk.snapshot();
+  const { session, folder } = context(desk);
+  const tools: Item[] = [];
+  if (!remote && folder) {
+    tools.push(["session.editor", "folder"]);
+  }
+  if (session && !remote && !session.transcriptOnly) {
+    tools.push(["session.terminal", "commands"], ["session.rex", "sidebar"]);
+  }
+  return [session ? sessionActions(session) : [], tools, host].filter((items) => items.length);
 }
 
 export function ToolPanels({ desk }: Props) {
@@ -188,37 +210,31 @@ export function ToolPanels({ desk }: Props) {
 }
 
 function Tools({ desk }: Props) {
+  const { host, hostSettings } = desk.snapshot();
+  const { screen } = context(desk);
+  if (!host || ["pulls-list", "pulls-detail"].includes(screen)) {
+    return null;
+  }
   return (
-    <div className="tool-strip">
-      {desk.snapshot().hostSettings?.["experimental.arena"] && <Arena desk={desk} />}
-      <button
-        type="button"
-        aria-label="workflows"
-        title="workflows"
-        onClick={() => dispatch("flow.open")}
-      >
-        <Icon name="flows" />
-      </button>
-      {desk.snapshot().host?.capabilities.includes("review") && (
+    <>
+      {screen !== "review" && hostSettings?.["experimental.arena"] && <Arena desk={desk} />}
+      {host.capabilities.includes("review") && (
         <button
           type="button"
           aria-label="review"
           title="review"
-          aria-pressed={Boolean(desk.snapshot().review)}
+          aria-pressed={screen === "review"}
           onClick={() => dispatch("view.review")}
         >
           <Icon name="review" size={20} />
         </button>
       )}
-      {desk.snapshot().host?.capabilities.includes("files") && (
+      {host.capabilities.includes("files") && (
         <button type="button" aria-label="files" title="files and changes" popoverTarget="files">
           <Icon name="folder" size={20} />
         </button>
       )}
-      <button type="button" aria-label="more actions" title="more actions" popoverTarget="actions">
-        <Icon name="more" />
-      </button>
-    </div>
+    </>
   );
 }
 
@@ -233,7 +249,7 @@ export function Toolbar({ desk }: Props) {
         </small>
       )}
       {awake.active && (
-        <button type="button" title="keep awake" onClick={() => dispatch("host.settings")}>
+        <button type="button" title="keep awake" onClick={() => dispatch("settings.open", "host")}>
           ⚡
         </button>
       )}
@@ -242,7 +258,17 @@ export function Toolbar({ desk }: Props) {
           {pending.length} waiting
         </button>
       )}
-      <Tools desk={desk} />
+      <div className="tool-strip">
+        <Tools desk={desk} />
+        <button
+          type="button"
+          aria-label="more actions"
+          title="more actions"
+          popoverTarget="actions"
+        >
+          <Icon name="more" />
+        </button>
+      </div>
     </div>
   );
 }

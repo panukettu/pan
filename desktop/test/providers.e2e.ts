@@ -119,6 +119,24 @@ test("providers lists each CLI's version and each profile's models within the se
   });
 }, 15000);
 
+async function startClaudeUpdateTwice(page: Page) {
+  await page.getByRole("button", { name: "providers", exact: true }).focus();
+  const stops = [
+    "experimental",
+    "keybindings",
+    "filter models",
+    "refresh",
+    "update codex on local",
+    "update claude on local",
+  ];
+  for (const stop of stops) {
+    await page.keyboard.press("Tab");
+    expect(await focused(page)).toBe(stop);
+  }
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+}
+
 test("update runs once per press and reports only the version change it observed", async () => {
   await withDesk(async (page) => {
     const panel = await openProviders(page);
@@ -126,21 +144,7 @@ test("update runs once per press and reports only the version change it observed
     const update = claude.getByRole("button", { name: "update claude on local" });
     await update.waitFor();
     await holdCalls(page);
-    await page.getByRole("button", { name: "providers", exact: true }).focus();
-    const stops = [
-      "Experimental",
-      "keybindings",
-      "filter models",
-      "refresh",
-      "update codex on local",
-      "update claude on local",
-    ];
-    for (const stop of stops) {
-      await page.keyboard.press("Tab");
-      expect(await focused(page)).toBe(stop);
-    }
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Enter");
+    await startClaudeUpdateTwice(page);
     await claude.getByText("updating…").waitFor();
     await update.evaluate((button: HTMLButtonElement) => button.click());
     expect(await update.isDisabled()).toBe(true);
@@ -156,7 +160,6 @@ test("update runs once per press and reports only the version change it observed
     await claude.getByRole("status").getByText("2.1.0 → 2.2.0").waitFor();
     await claude.getByText("2.2.0", { exact: true }).waitFor();
     expect(await calls(page)).toEqual(["status", "update claude"]);
-
     await page.evaluate(() => {
       window.providers.fail = "codex update failed (exit 1)";
     });

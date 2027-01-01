@@ -97,10 +97,9 @@ function ReviewDialog({ desk, id, project }: Props & Review) {
       <Location project={project} remote={desk.snapshot().remote} />
       <pre>{JSON.stringify(project.setup, null, 2)}</pre>
       <p>
-        Agents can read copied files. Commands run as your user.{" "}
-        {project.fork
-          ? "Every new commit needs approval in every permission mode."
-          : "Approval covers future checkouts, including when project scripts change."}
+        Agents can read copied files.
+        {!project.fork &&
+          " Approval covers future checkouts, including when project scripts change."}
       </p>
       <footer>
         <button type="button" disabled={busy} onClick={() => void answer("cancel")}>
@@ -161,10 +160,6 @@ function SetupEditor({ desk, project }: EditorProps) {
   return (
     <div className="editor setup-editor">
       <Location project={project} remote={desk.snapshot().remote} />
-      <p>
-        List files relative to the project root and commands as argument arrays. Saving requires
-        separate approval before setup runs.
-      </p>
       <code>{'{"copy":[".env.local"],"commands":[["bun","install"]]}'}</code>
       <textarea
         aria-label="Project setup JSON"

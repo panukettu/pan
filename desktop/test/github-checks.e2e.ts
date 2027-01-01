@@ -78,7 +78,7 @@ test("workflow reruns bind to a run attempt and only rerunning all needs confirm
     await button(page, "rerun all").click();
     const dialog = page.getByRole("dialog");
     expect(await dialog.innerText()).toContain("Build");
-    expect(await dialog.innerText()).toContain("may deploy again");
+    expect(await dialog.innerText()).toContain("May deploy again");
     await page.keyboard.press("Enter");
     expect((await github.state()).runs![0]!.attempt).toBe(2);
     expect(await button(page, "rerun failed as ada").innerText()).toContain("rerun failed as ada");

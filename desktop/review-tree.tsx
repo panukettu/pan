@@ -6,7 +6,7 @@ import { Icon } from "./icons.tsx";
 import { usePullLayout } from "./pull-layout.ts";
 import { fileLabel } from "./review-data.ts";
 import { Counts } from "./review-diff.tsx";
-import { modified, moveListFocus } from "./sidebar-ops.ts";
+import { listKeys } from "./sidebar-ops.ts";
 
 type Tree = Map<string, Tree | PullFile>;
 function compact(name: string, tree: Tree): [string, Tree] {
@@ -65,7 +65,7 @@ function FileButton({ file, current, jump }: FileProps) {
       title={name}
       aria-label={`${file.status} ${name}`}
       aria-current={current}
-      onKeyDown={treeKeys}
+      onKeyDown={listKeys}
       onClick={() => jump(file.path)}
     >
       <b data-status={file.status}>{file.status.charAt(0).toUpperCase()}</b>
@@ -84,7 +84,7 @@ function Group({ node, active, jump }: GroupProps) {
           const [folder, child] = compact(key, file);
           return (
             <details open key={key}>
-              <summary onKeyDown={treeKeys} title={folder}>
+              <summary onKeyDown={listKeys} title={folder}>
                 <Icon name="down" size={14} />
                 <bdi className="trim">
                   {folder.split(/(?<=\/)/).map((part, index) => (
@@ -121,32 +121,6 @@ export function ReviewTree({ files, sidebar, ...navigation }: ReviewTreeProps) {
       <Group node={root} {...navigation} />
     </nav>
   );
-}
-
-function focusParent(target: HTMLElement) {
-  const folder = target.closest("details");
-  const parent = target.matches("summary") ? folder?.parentElement?.closest("details") : folder;
-  const row = target.closest("section")?.querySelector<HTMLButtonElement>(".row");
-  (parent?.querySelector("summary") ?? row)?.focus();
-}
-
-function treeKeys(event: React.KeyboardEvent<HTMLElement>) {
-  const { currentTarget: target, key } = event;
-  if (modified(event) || !event.currentTarget.closest("aside")) {
-    return;
-  }
-  moveListFocus(event);
-  if (!["ArrowLeft", "ArrowRight"].includes(key)) {
-    return;
-  }
-  const folder = target.closest("details");
-  const expand = key === "ArrowRight";
-  if (folder && target.matches("summary") && folder.open !== expand) {
-    folder.open = expand;
-  } else if (!expand) {
-    focusParent(target);
-  }
-  event.preventDefault();
 }
 
 function revealFile(tree: HTMLElement | null) {

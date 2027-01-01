@@ -59,7 +59,7 @@ test("an OAuth server is added and edited without storing a literal secret", asy
     const field = (label: string) => dialog.getByLabel(label, { exact: true });
     await field("name").fill("mail");
     await field("url").fill("https://mail.example.com/mcp");
-    await field("OAuth sign-in (hosted servers such as Gmail)").check();
+    await field("OAuth sign-in").check();
     await field("client id").fill("desktop-id");
     await field("client secret variable (optional)").fill("literal-secret");
     await field("authorization url").fill(

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 
 import { detail, seed, withGitHub } from "./github-fixture.ts";
 import { button, session } from "./review-fixture.ts";
@@ -284,5 +284,102 @@ test("a GitHub account refresh leaves the session search in place", async () => 
     expect(await button(page, "sessions").getAttribute("aria-pressed")).toBe("true");
     await page.keyboard.type("ex");
     expect(await filter.inputValue()).toBe("codex");
+  });
+}, 15000);
+
+test("option minus and the review tree command share the PR fold across sidebar tabs", async () => {
+  await withGitHub(async (page, github) => {
+    await seed(github, 2);
+    await detail(page);
+    const tree = page.locator("aside .review-tree");
+    await tree.waitFor();
+    await page.keyboard.press("Alt+Minus");
+    await button(page, "show 2 files").waitFor();
+    await button(page, "sessions").click();
+    await button(page, "opened pull requests").click();
+    expect(await tree.isVisible()).toBe(false);
+    await page.evaluate(() =>
+      window.dispatchEvent(new CustomEvent("pan-command", { detail: "review.tree" })),
+    );
+    await tree.waitFor();
+    const folder = tree.locator("summary");
+    await folder.press("Alt+Minus");
+    expect(await tree.locator("button:visible").count()).toBe(1);
+    await page.keyboard.press("ArrowRight");
+    expect(await tree.locator("button:visible").count()).toBe(2);
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    expect(await page.locator("aside .opened-pull .row:focus").count()).toBe(1);
+  });
+}, 15000);
+
+test("option j and k traverse PR files and folders before moving to the next PR", async () => {
+  await withGitHub(async (page, github) => {
+    await seed(github, 2);
+    await button(page, "opened pull requests").click();
+    await button(page, "assigned").click();
+    await button(page, "Fix scrolling").click();
+    await button(page, "conversation").waitFor();
+    await button(page, "back to pull requests").click();
+    await button(page, "review requested").click();
+    await button(page, "Improve the editor").click();
+    await button(page, "modified entry.ts").waitFor();
+    await page.keyboard.press("Alt+j");
+    await page.locator('aside .review-tree button[title="entry.ts"]:focus').waitFor();
+    await page.locator('.review-heading[title="entry.ts"]').waitFor();
+    await page.keyboard.press("Alt+j");
+    await page.locator("aside summary:focus").waitFor();
+    await page.keyboard.press("Alt+j");
+    await page.locator('aside .review-tree button[title="src/editor/file001.ts"]:focus').waitFor();
+    await page.keyboard.press("Alt+k");
+    await page.locator("aside summary:focus").waitFor();
+    await page.keyboard.press("Alt+Minus");
+    expect(await page.locator("aside summary:focus").count()).toBe(1);
+    expect(await page.locator("aside details[open]").count()).toBe(0);
+    await page.keyboard.press("Alt+j");
+    await page.getByRole("heading", { name: "Fix scrolling" }).waitFor();
+    await page.keyboard.press("Alt+k");
+    await button(page, "hide 2 files").waitFor();
+    await page.keyboard.press("Alt+Minus");
+    await page.keyboard.press("Alt+j");
+    await page.getByRole("heading", { name: "Fix scrolling" }).waitFor();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowRight");
+    await button(page, "hide 2 files").waitFor();
+  });
+}, 20000);
+
+test("PR views protect the background session from session commands", async () => {
+  await withGitHub(async (page, github, pan) => {
+    await session(pan, github.root);
+    await page.locator("aside .row").click();
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("/category studio");
+    await input.press("Enter");
+    const folder = page.locator('aside [data-category="studio"]');
+    const color = await folder.getAttribute("data-tint");
+    const curate = spyOn(pan, "curate");
+    await detail(page);
+    await button(page, "sessions").click();
+    for (const command of [
+      "session.color",
+      "session.category",
+      "session.curate",
+      "session.rename",
+    ]) {
+      await page.evaluate(
+        (detail) => window.dispatchEvent(new CustomEvent("pan-command", { detail })),
+        command,
+      );
+      expect(await page.locator("dialog[open], aside .rename").count(), command).toBe(0);
+    }
+    expect(await folder.getAttribute("data-tint")).toBe(color);
+    await button(page, "close pull requests").click();
+    await button(page, "opened pull requests").click();
+    await page.keyboard.press("Alt+0");
+    await page.keyboard.press("F2");
+    expect(await page.locator("aside .rename").count()).toBe(0);
+    expect(await button(page, "opened pull requests").getAttribute("aria-pressed")).toBe("true");
+    expect(curate).not.toHaveBeenCalled();
   });
 }, 15000);

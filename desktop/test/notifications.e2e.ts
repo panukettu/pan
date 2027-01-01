@@ -93,7 +93,7 @@ test("remote alerts reveal no prompt content and open only their own live reques
   });
 }, 15000);
 
-test("alerts dismiss choosers but wait for an edited workflow before switching sessions", async () => {
+test("alerts dismiss the palette but wait for an edited command before switching sessions", async () => {
   await withDesk(async (page, pan) => {
     await enableNotifications(page);
     await page.evaluate(() => {
@@ -101,15 +101,14 @@ test("alerts dismiss choosers but wait for an edited workflow before switching s
     });
     await pan.start({ agents: [{ profile: "claude" }], cwd: "/studio", text: "PERMIT mint" });
     await badge(page, "1");
-    await page.keyboard.press("Meta+k");
+    await page.keyboard.press("Meta+Shift+p");
     const dialog = page.getByRole("dialog");
     await dialog.waitFor();
     await page.evaluate(() => window.dock.click(0));
     await dialog.waitFor({ state: "hidden", timeout: 1000 });
     await page.locator(".messages").getByText("PERMIT mint").waitFor();
     await page.keyboard.press("Meta+n");
-    await page.keyboard.press("Meta+k");
-    await dialog.getByRole("button", { name: "panchestrator" }).click();
+    await page.keyboard.press("Alt+p");
     const draft = dialog.getByRole("textbox", { name: "task" });
     await draft.fill("unfinished");
     await page.evaluate(() => window.dock.click(0));

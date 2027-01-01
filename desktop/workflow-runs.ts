@@ -10,7 +10,7 @@ import type {
 } from "../src/client/client.ts";
 import { errorText } from "../src/shared/errors.ts";
 import { parseHandoffArgs } from "../src/shared/slash.ts";
-import type { Workspace } from "./desk.ts";
+import { activeSession, type Workspace } from "./desk.ts";
 
 export const flows = ["ask", "consult", "handoff", "chestrator", "img", "shell"] as const;
 export type Flow = (typeof flows)[number];
@@ -52,14 +52,9 @@ export function needsSource(flow: Flow) {
   return flow === "consult" || flow === "handoff";
 }
 
-export function source(desk: Workspace) {
-  const { selected, detail, sessions } = desk.snapshot();
-  return detail?.session ?? sessions.find((session) => session.id === selected);
-}
-
 export function folder(desk: Workspace, flow: Flow) {
   const { cwd } = desk.snapshot();
-  return flow === "shell" || needsSource(flow) ? source(desk)?.cwd || cwd : cwd;
+  return flow === "shell" || needsSource(flow) ? activeSession(desk)?.cwd || cwd : cwd;
 }
 
 function targets(desk: Workspace, flow: Flow, arg: string) {
@@ -86,12 +81,12 @@ function command(raw: string) {
   const prefix = raw.startsWith("!") ? "!" : (raw.split(/\s/u, 1)[0] ?? "");
   const flow = prefix === "!" ? "shell" : flows.find((name) => prefix === `/${name}`);
   if (!flow) {
-    throw new Error("unknown workflow");
+    throw new Error("unknown command");
   }
   return { flow, arg: raw.slice(prefix.length).trim() };
 }
 
-function parseWorkflow(desk: Workspace, request: StartRequest): Launch {
+function parseCommand(desk: Workspace, request: StartRequest): Launch {
   const { flow, arg } = command(request.text.trim());
   const { host } = desk.snapshot();
   const permissions = flow === "chestrator" ? host?.panchestrator.permissions : undefined;
@@ -130,7 +125,7 @@ function validateImages(flow: Flow, remote: string) {
 }
 
 function validateSource(desk: Workspace, { flow, profiles }: Launch) {
-  const session = source(desk);
+  const session = activeSession(desk);
   if (!session) {
     throw new Error("select a session first");
   }
@@ -163,7 +158,7 @@ function stillSelected(desk: Workspace, before: ReturnType<Workspace["snapshot"]
   return connection === "connected" && selected === before.selected && marked === before.marked;
 }
 
-export class WorkflowRuns {
+export class CommandRuns {
   private runs: Run[] = [];
   private readonly desk: Workspace;
   private readonly publish: (runs: Run[]) => void;
@@ -261,7 +256,7 @@ export class WorkflowRuns {
         return await this.runShell(run);
       }
       default: {
-        throw new Error("unknown workflow");
+        throw new Error("unknown command");
       }
     }
   }
@@ -387,9 +382,9 @@ export class WorkflowRuns {
   };
 }
 
-const active = new WeakMap<Workspace, WorkflowRuns>();
+const active = new WeakMap<Workspace, CommandRuns>();
 
-export function install(desk: Workspace, log: WorkflowRuns) {
+export function install(desk: Workspace, log: CommandRuns) {
   active.set(desk, log);
   globalThis.addEventListener("keydown", log.escape);
   globalThis.addEventListener("pagehide", log.cleanup);
@@ -401,7 +396,7 @@ export function install(desk: Workspace, log: WorkflowRuns) {
   };
 }
 
-export async function runWorkflow(
+export async function runCommand(
   desk: Workspace,
   request: StartRequest,
   restore: () => void,
@@ -411,7 +406,7 @@ export async function runWorkflow(
     return false;
   }
   try {
-    const launch = parseWorkflow(desk, request);
+    const launch = parseCommand(desk, request);
     log.start(launch, launch.flow === "shell" || launch.flow === "handoff" ? restore : undefined);
     return true;
   } catch (error) {

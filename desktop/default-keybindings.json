@@ -11,8 +11,8 @@
   "palette.commands": "Cmd+Shift+P",
   "session.next": "Opt+J",
   "session.previous": "Opt+K",
-  "session.back": "Cmd+[",
-  "session.forward": "Cmd+]",
+  "session.back": ["Cmd+[", "Opt+H"],
+  "session.forward": ["Cmd+]", "Opt+L"],
   "session.mark": "Opt+Space",
   "session.toggleChildren": "Opt+-",
   "session.archive": "Opt+D",
@@ -63,7 +63,6 @@
   "thread.latest": "End",
   "prompt.accept": "Ctrl+Y",
   "prompt.deny": "Ctrl+N",
-  "flow.open": "Cmd+K",
   "flow.ask": "",
   "flow.consult": "",
   "flow.handoff": "",
@@ -72,5 +71,5 @@
   "flow.shell": "Cmd+Shift+J",
   "host.awake": "",
   "host.prune": "",
-  "host.settings": ""
+  "help.open": ""
 }

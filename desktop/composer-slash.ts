@@ -16,23 +16,23 @@ import { runSlash } from "./actions.ts";
 import { openArena } from "./arena-command.ts";
 import type { Offer, Outcome, Route, Suggestion } from "./composer-types.ts";
 import type { Workspace } from "./desk.ts";
-import { runWorkflow } from "./workflows.tsx";
+import { flows, runCommand } from "./workflow-runs.ts";
 
 export const SUGGESTIONS_ID = "composer-suggestions";
 
 /** pan's composer commands as the desktop offers them: what each takes and does. */
 export const COMMANDS = {
   ...SLASH_COMMANDS,
-  settings: { usage: "", about: "appearance, keys and host settings" },
+  settings: { usage: "", about: "open settings" },
   archive: { usage: "", about: "archive or restore sessions and descendants" },
   usage: { usage: "", about: "show provider usage" },
-  help: { usage: "", about: "search commands and shortcuts" },
+  help: { usage: "", about: "keyboard shortcuts and commands" },
   release: { usage: "", about: "release the selected session" },
 } as const;
 
 type Name = keyof typeof COMMANDS;
 const NAMES = Object.keys(COMMANDS).filter((name): name is Name => Object.hasOwn(COMMANDS, name));
-const WORKFLOWS = new Set(["ask", "consult", "handoff", "img", "chestrator"]);
+const LAUNCH_COMMANDS = new Set<string>(flows.filter((name) => name !== "shell"));
 
 const PROFILE =
   /^\/(?<name>new|ask|consult|handoff|allow) +(?<list>(?:[\w.@/-]+,)*)(?<arg>[\w.-]*)$/u;
@@ -328,7 +328,7 @@ async function own(route: Route, head: string, rest: string): Promise<Outcome | 
 function toggleSwarm(desk: Workspace, rest: string) {
   const map = document.getElementById("swarm");
   if (!map) {
-    throw new Error("Swarm map is off in settings · Experimental");
+    throw new Error("Swarm map is off in settings · experimental");
   }
   if (!desk.snapshot().selected) {
     throw new Error("Select a session first");
@@ -367,11 +367,10 @@ async function fallback(state: Route, head: string, rest: string): Promise<Outco
   return sessionCommand(state.desk, head, rest, false);
 }
 
-/** Runs a `!shell` line or a slash command: pan's own, a workflow, the app's, else the session's. */
 export async function route(state: Route): Promise<Outcome> {
   const { head, rest } = split(state.request.text);
-  if (state.request.text.trimStart().startsWith("!") || WORKFLOWS.has(head)) {
-    return { done: await runWorkflow(state.desk, state.request, state.restore) };
+  if (state.request.text.trimStart().startsWith("!") || LAUNCH_COMMANDS.has(head)) {
+    return { done: await runCommand(state.desk, state.request, state.restore) };
   }
   if (head.startsWith("/")) {
     return sessionCommand(state.desk, head.slice(1), rest, true);

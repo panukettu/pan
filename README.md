@@ -135,21 +135,24 @@ Use `/keybindings` to open `~/.pan/tui/keybindings.json` in `$VISUAL` or `$EDITO
 
 `pan --desktop` installs and launches `~/Applications/pan.app` (checksum-verified, not notarized). Best with [Erisevka Term](https://github.com/panukettu/erisevka-monospace) installed. For a proportional font, install [Erisevka Sans](https://github.com/panukettu/erisevka-sans) and choose it per area in **Settings → Appearance**; code stays in Erisevka Term.
 
-| shortcut                        | action                               |
-| ------------------------------- | ------------------------------------ |
-| `Cmd+P` / `Cmd+Shift+P`         | switch sessions / search actions     |
-| `Cmd+N` / `Cmd+B` / `Cmd+R`     | new session, toggle sidebar, refresh |
-| `Cmd+K` / `Opt+P`               | workflows / panchestrator            |
-| `Cmd+Shift+J` / `Cmd+.`         | shell command / interrupt session    |
-| `Ctrl+G` / `Ctrl+Y` / `Ctrl+N`  | next waiting request, accept, deny   |
-| `Opt+J` / `Opt+K` / `Opt+-`     | next / prev session, fold category   |
-| `Opt+Space` / `Opt+D` / `Opt+0` | mark, archive or restore, curate     |
-| `F2` / `/rename`                | rename session or category in place  |
-| `Cmd+F` / `Opt+T` / `Cmd+E`     | find, timeline, expand steps         |
-| `Opt+Cmd+F` / `/search`         | search all sessions' messages        |
-| `Cmd+Shift+C`                   | copy last reply                      |
-| `Opt+C` in the timeline         | copy the full selected step          |
-| `Cmd+,`                         | settings, host, providers, keys      |
+| shortcut                        | action                                              |
+| ------------------------------- | --------------------------------------------------- |
+| `Cmd+P` / `Cmd+Shift+P`         | switch sessions / Command Palette                   |
+| `Cmd+N` / `Cmd+B` / `Cmd+R`     | new session, toggle sidebar, refresh                |
+| `/help`                         | show shortcuts and slash commands                   |
+| `Opt+P`                         | panchestrator                                       |
+| `Cmd+Shift+J` / `Cmd+.`         | shell command / interrupt session                   |
+| `Ctrl+G` / `Ctrl+Y` / `Ctrl+N`  | next waiting request, accept, deny                  |
+| `Opt+J` / `Opt+K`               | next / previous sidebar or PR finder row            |
+| `Opt+-`                         | fold or unfold a category, sub-sessions or PR files |
+| `Opt+H` / `Opt+L`               | back / forward across sessions and pull requests    |
+| `Opt+Space` / `Opt+D` / `Opt+0` | mark, archive or restore, curate                    |
+| `F2` / `/rename`                | rename session or category in place                 |
+| `Cmd+F` / `Opt+T` / `Cmd+E`     | find, timeline, expand steps                        |
+| `Opt+Cmd+F` / `/search`         | search all sessions' messages                       |
+| `Cmd+Shift+C`                   | copy last reply                                     |
+| `Opt+C` in the timeline         | copy the full selected step                         |
+| `Cmd+,`                         | settings, host, providers, keys                     |
 
 From the composer or the transcript, `Fn+↑` and `Fn+↓` scroll a page, `Fn+←` jumps to the start and `Fn+→` follows new output. In the timeline, `Fn+←` and `Fn+→` select the first and last steps, and `Fn+↑` and `Fn+↓` page through an expanded step.
 
@@ -157,9 +160,9 @@ The files panel stays open while you write and refreshes after each turn. `Esc` 
 
 `Ctrl+Y`, `Ctrl+N`, `/1` and the palette answer a request only when all of it is in view. Otherwise use the buttons.
 
-`Cmd+[` / `Cmd+]`, `Hyper+A` / `Hyper+D` and mouse buttons 4 / 5 go back / forward. `Hyper` = `Ctrl+Opt+Cmd+Shift`.
+`Cmd+[` / `Cmd+]`, `Hyper+A` / `Hyper+D` and mouse buttons 4 / 5 also navigate session and pull request history. `Hyper` = `Ctrl+Opt+Cmd+Shift`.
 
-Remap in `~/.pan/desktop/keybindings.json` ([defaults](desktop/default-keybindings.json)).
+In `~/.pan/desktop/keybindings.json`, set a command to a shortcut string, an array of shortcuts or `""` to disable it. Omitted commands keep their [defaults](desktop/default-keybindings.json).
 
 **Settings → Experimental** and the TUI’s **Experimental** tab share the same three switches for Blind Agent Arena, mascot reactions and the swarm map. All start off. Remote host settings are read-only.
 

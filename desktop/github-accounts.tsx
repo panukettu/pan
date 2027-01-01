@@ -27,8 +27,8 @@ export function AccountSwitch() {
     <>
       <Login name={name} />
       <div popover="auto" id="pull-accounts" className="tool-panel" onToggle={positionMenu}>
-        <p>Switches gh for terminals and agents on this host.</p>
-        {accounts.envToken && <p>Processes inheriting GH_TOKEN or GITHUB_TOKEN keep using it.</p>}
+        <p>Switches gh on this host.</p>
+        {accounts.envToken && <p>GH_TOKEN or GITHUB_TOKEN overrides the switch.</p>}
         {accounts.accounts.map((a) => (
           <button
             type="button"

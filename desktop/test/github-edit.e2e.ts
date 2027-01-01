@@ -56,9 +56,7 @@ test("pick a base, label and team, toggle draft, close, delete, restore and reop
       await button(page, "delete branch").evaluate((b) => getComputedStyle(b).backgroundColor),
     ).toBe("rgba(0, 0, 0, 0)");
     await button(page, "delete branch").click();
-    expect(await page.getByRole("dialog").innerText()).toContain(
-      "only while its repository exists",
-    );
+    expect(await page.getByRole("dialog").innerText()).toContain("feat/one");
     await button(page, "confirm delete branch").click();
     await button(page, "restore branch as ada").click();
     await button(page, "delete branch").waitFor();
@@ -84,7 +82,7 @@ test("update by rebase requires a new confirmation after switching accounts", as
     expect(await page.getByRole("dialog").count()).toBe(0);
     await button(page, "update by rebase").click();
     expect(await page.getByRole("dialog").innerText()).toContain("as bob");
-    expect(await page.getByRole("dialog").innerText()).toContain("rewrites the head branch");
+    expect(await page.getByRole("dialog").innerText()).toContain("Rewrites the head branch");
     expect((await github.state()).pulls[0]!.head).toBe("a".repeat(40));
   });
 }, 15000);

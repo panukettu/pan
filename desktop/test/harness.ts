@@ -9,6 +9,8 @@ import { keyStore } from "../keyfile.ts";
 
 const macOptionKeys = {
   KeyC: "ç",
+  KeyH: "˙",
+  KeyL: "¬",
   KeyJ: "∆",
   KeyK: "˚",
   KeyD: "∂",

@@ -20,19 +20,24 @@ import {
   parseBindings,
   shortcut,
   type Command,
+  type Keymap,
   type KeyStore,
   type KeyFile,
 } from "./keys.ts";
 
 export type Panel =
   | "view.usage"
-  | "host.settings"
+  | "help.open"
   | "settings.open"
   | "settings.keybindings"
   | "settings.theme"
   | "session.switch"
   | "session.search"
   | "palette.commands";
+interface OpenPanel {
+  id: Panel;
+  args?: string;
+}
 export type Run = (command: Command, args?: string) => void;
 const scrollCommands = new Set<Command>([
   "thread.pageUp",
@@ -54,12 +59,12 @@ function watchWidth(notify: () => void) {
 
 function useFile(keys: KeyStore) {
   const [file, setFile] = useState<KeyFile>({ path: "", text: defaultText });
-  const [bindings, setBindings] = useState(() => parseBindings(defaultText));
+  const [keymap, setKeymap] = useState(() => parseBindings(defaultText));
   const [warning, setWarning] = useState("");
   const generation = useRef(0);
   const apply = useCallback((result: KeyFile) => {
     setFile(result);
-    setBindings(parseBindings(result.text));
+    setKeymap(parseBindings(result.text));
     setWarning("");
   }, []);
   useEffect(() => {
@@ -86,7 +91,7 @@ function useFile(keys: KeyStore) {
     generation.current += 1;
     apply(result);
   };
-  return { file, bindings, save, warning };
+  return { file, keymap, save, warning };
 }
 
 function blockedByDialog(id?: Command) {
@@ -213,12 +218,8 @@ function reviewKey(desk: Workspace, event: KeyboardEvent, id?: Command) {
   return true;
 }
 
-function activeCommand(
-  desk: Workspace,
-  event: KeyboardEvent,
-  bindings: ReturnType<typeof parseBindings>,
-) {
-  let id = shortcut(event, bindings);
+function activeCommand(desk: Workspace, event: KeyboardEvent, keymap: Keymap) {
+  let id = shortcut(event, keymap);
   if (!reviewKey(desk, event, id)) {
     return undefined;
   }
@@ -229,15 +230,9 @@ function activeCommand(
   return id;
 }
 
-function useKeys(
-  desk: Workspace,
-  run: Run,
-  bindings: ReturnType<typeof parseBindings>,
-  overlay: boolean,
-  hide: () => void,
-) {
+function useKeys(desk: Workspace, run: Run, keymap: Keymap, overlay: boolean, hide: () => void) {
   const press = useEffectEvent((event: KeyboardEvent) => {
-    const id = activeCommand(desk, event, bindings);
+    const id = activeCommand(desk, event, keymap);
     if (scrollReview(event, id) || ignoreKey(event, id)) {
       return;
     }
@@ -292,7 +287,7 @@ function useMouseNavigation(run: Run) {
 
 function useSelection(
   desk: Workspace,
-  panel: Panel | null,
+  panel: OpenPanel | null,
   setPanel: Actions["setPanel"],
   setVisible: Actions["setVisible"],
 ) {
@@ -341,8 +336,8 @@ function useSidebarWidth(desk: Workspace) {
 
 export function useControls(desk: Workspace, keys: KeyStore) {
   const { visible, setVisible, overlay } = useSidebarWidth(desk);
-  const [panel, setPanel] = useState<Panel | null>(null);
-  const shortcuts = useFile(keys);
+  const [panel, setPanel] = useState<OpenPanel | null>(null);
+  const { keymap, ...keyFile } = useFile(keys);
   const select = useCallback(
     (id: string, repeat?: boolean) => void desk.select(id, { repeat }),
     [desk],
@@ -357,7 +352,7 @@ export function useControls(desk: Workspace, keys: KeyStore) {
   }, [setVisible]);
   usePanelActions(desk, setPanel, setVisible);
   useMouseNavigation(run);
-  useKeys(desk, run, shortcuts.bindings, overlay, focus);
+  useKeys(desk, run, keymap, overlay, focus);
   return {
     visible,
     showSidebar,
@@ -366,7 +361,9 @@ export function useControls(desk: Workspace, keys: KeyStore) {
     panel,
     run,
     close: () => setPanel(null),
-    ...shortcuts,
+    bindings: keymap.primary,
+    shortcuts: keymap.shortcuts,
+    ...keyFile,
   };
 }
 
@@ -374,7 +371,7 @@ interface Actions {
   desk: Workspace;
   focus: () => void;
   overlay: boolean;
-  setPanel: React.Dispatch<React.SetStateAction<Panel | null>>;
+  setPanel: React.Dispatch<React.SetStateAction<OpenPanel | null>>;
   setVisible: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
@@ -387,7 +384,7 @@ function isPanel(id: Command): id is Panel {
     "session.search",
     "palette.commands",
     "view.usage",
-    "host.settings",
+    "help.open",
   ].includes(id);
 }
 
@@ -439,9 +436,9 @@ function usePanelActions(
   setPanel: PanelActions["setPanel"],
   setVisible: PanelActions["setVisible"],
 ) {
-  useAction((id) => {
+  useAction((id, args) => {
     if (isPanel(id) && canOpen(desk, id)) {
-      setPanel((current) => (id === "view.usage" && current === id ? null : id));
+      setPanel((current) => (id === "view.usage" && current?.id === id ? null : { id, args }));
     }
     if (["view.filter", "view.categories", "view.groups", "view.archive"].includes(id)) {
       if (narrow.matches) {
@@ -449,10 +446,7 @@ function usePanelActions(
       }
       setVisible(true);
     }
-    if (
-      narrow.matches &&
-      ["thread.find", "thread.timeline", "flow.open", "flow.chestrator"].includes(id)
-    ) {
+    if (narrow.matches && ["thread.find", "thread.timeline", "flow.chestrator"].includes(id)) {
       setVisible(false);
     }
   });

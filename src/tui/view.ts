@@ -353,7 +353,7 @@ function noSessions(state: TuiState) {
   if (state.filter && state.sessions.some((s) => !s.ephemeral && !s.archived)) {
     return `no sessions match "${state.filter}"`;
   }
-  return "no sessions yet — type /new claude,codex,agy <prompt>";
+  return "no sessions — /new claude,codex,agy PROMPT";
 }
 
 /** The visible slice of the session list, keeping the selection in view. */
@@ -403,7 +403,7 @@ export function groupList(state: TuiState, layout: Layout, height: number) {
   const groups = visibleGroups(state);
   if (groups.length === 0) {
     return new StyledText([
-      TONE.subtle.fg(clipCells("no groups — /new with several profiles makes one", layout.list)),
+      TONE.subtle.fg(clipCells("no groups — /new P1,P2 PROMPT", layout.list)),
     ]);
   }
   const cursor = cursorGroup(state);
@@ -1086,9 +1086,7 @@ function sessionTranscript(state: TuiState, width: number) {
   const id = state.selected ?? "";
   const timeline = state.timelines.get(id);
   if (!timeline) {
-    return new StyledText([
-      TONE.subtle.fg("↑ ↓ pick a session — → or enter writes to it, ? shows every key"),
-    ]);
+    return new StyledText([TONE.subtle.fg("↑ ↓ pick a session · → enter write · ? help")]);
   }
   if (!timeline.loaded) {
     return new StyledText([TONE.subtle.fg("loading…")]);

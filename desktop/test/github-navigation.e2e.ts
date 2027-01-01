@@ -2,7 +2,8 @@ import { test, expect, spyOn } from "bun:test";
 
 import { git, pull } from "../../test/fake-github.ts";
 import { detail, files, seed, togglePulls, withGitHub } from "./github-fixture.ts";
-import { button } from "./review-fixture.ts";
+import { pressMacOpt } from "./harness.ts";
+import { button, session } from "./review-fixture.ts";
 
 test("focus rereads the list after sign-in and retry resumes a failed page", async () => {
   await withGitHub(async (page, github, pan) => {
@@ -135,3 +136,48 @@ test("tree, patch and next file follow the same path order", async () => {
     }
   });
 }, 15000);
+
+test("back and forward retrace sessions, the PR finder and PR details after closing", async () => {
+  await withGitHub(async (page, github, pan) => {
+    const id = await session(pan, github.root);
+    await page.locator("aside .row").click();
+    const selected = button(page, "copy session ID " + id);
+    await selected.waitFor();
+    const removed = await session(pan, github.root, "claude");
+    const stale = page.locator(`aside .row[data-id="${removed}"]`);
+    await stale.click();
+    await detail(page);
+    const search = page.getByLabel("search pull requests");
+    await search.fill("https://github.com/acme/app/pull/2");
+    await search.press("Enter");
+    const second = page.getByRole("heading", { name: "Fix scrolling" });
+    const first = page.getByRole("heading", { name: "Improve the editor" });
+    const finder = page.getByLabel("search or open pull request");
+    await second.waitFor();
+    await button(page, "close pull requests").click();
+    await button(page, "copy session ID " + removed).waitFor();
+    await page.locator(`aside .row[data-id="${id}"]`).click();
+    await selected.waitFor();
+    const remaining = (await pan.sessions()).filter((item) => item.id !== removed);
+    spyOn(pan, "sessions").mockResolvedValue(remaining);
+    await button(page, "refresh sessions").click();
+    await stale.waitFor({ state: "detached" });
+    for (const target of [second, first, finder, selected]) {
+      await pressMacOpt(page, "KeyH");
+      await target.waitFor();
+    }
+    for (const target of [finder, first, second]) {
+      await pressMacOpt(page, "KeyL");
+      await target.waitFor();
+    }
+    await page.keyboard.press("Meta+]");
+    await selected.waitFor();
+    await page.keyboard.press("Meta+[");
+    await second.waitFor();
+    await button(page, "sessions").click();
+    await page.locator("aside .row").click();
+    await selected.waitFor();
+    await page.keyboard.press("Meta+[");
+    await second.waitFor();
+  });
+}, 20000);

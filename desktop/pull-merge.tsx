@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import type { MergeBlocker, PullRequestMerging, PullRequestAction } from "../src/types.ts";
-import { actionTitle, restoreLimit } from "./github.ts";
+import { actionTitle } from "./github.ts";
 import { PullConfirm } from "./pull-confirm.tsx";
 import { usePullField } from "./pull-fields.ts";
 import { usePR } from "./pull-session.ts";
@@ -161,11 +161,10 @@ function MergeAction({ method, title, body, remove, auto, clear }: ActionProps) 
       confirm={() => void send()}
     >
       <strong>{method}</strong>
-      {auto && <p>GitHub will merge later without asking again.</p>}
       {method !== "rebase" && <Message title={title} body={body} />}
       {(remove || pull.deletesHead) && (
         <p>
-          delete branch after merge · <bdi>{pull.headBranch}</bdi>. {restoreLimit}
+          delete branch after merge · <bdi>{pull.headBranch}</bdi>
         </p>
       )}
     </PullConfirm>

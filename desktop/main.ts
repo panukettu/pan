@@ -271,6 +271,7 @@ ApplicationMenu.setApplicationMenu([
     submenu: [
       { label: "settings…", action: "settings.open" },
       { label: "keybindings…", action: "settings.keybindings" },
+      { label: "help", action: "help.open" },
       { type: "separator" },
       { label: "hide pan", role: "hide", accelerator: "Cmd+H" },
       { label: "hide others", role: "hideOthers", accelerator: "Alt+Cmd+H" },
@@ -293,7 +294,6 @@ ApplicationMenu.setApplicationMenu([
     label: "session",
     submenu: [
       { label: "new session", action: "session.new" },
-      { label: "workflows…", action: "flow.open" },
       { label: "next request", action: "session.waiting" },
       { label: "toggle category or sub-sessions", action: "session.toggleChildren" },
       { type: "separator" },
@@ -314,7 +314,6 @@ ApplicationMenu.setApplicationMenu([
       { label: "switch session…", action: "session.switch" },
       { label: "search transcripts…", action: "session.search" },
       { label: "usage…", action: "view.usage" },
-      { label: "host settings…", action: "host.settings" },
       { label: "toggle sidebar", action: "view.toggleSidebar" },
       { label: "choose theme…", action: "settings.theme" },
     ],

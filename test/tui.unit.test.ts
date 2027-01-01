@@ -42,7 +42,7 @@ import {
   TURN_CONFUSED_MS,
 } from "../src/tui/mascot.ts";
 import { mcpEditTemplate, parseMcpEdit } from "../src/tui/settings-mcp.ts";
-import { type SettingsPanel, steppedSetting } from "../src/tui/settings.ts";
+import { type SettingsPanel, settingsText, steppedSetting } from "../src/tui/settings.ts";
 import { choiceMatches, completeSlash } from "../src/tui/slash.ts";
 import {
   applyCurated,
@@ -283,6 +283,12 @@ describe("/settings steps", () => {
     expect(steppedSetting(panel(15, {}), 1)).toEqual({ "img.aspectRatio": "1:1" });
     expect(steppedSetting(panel(16, {}), 1)).toEqual({ "web.provider": "zai" });
     expect(steppedSetting(panel(20, {}), 1)).toEqual({ "panchestrator.permissions": "ask" });
+  });
+
+  test("a narrow panel cuts labels before values", () => {
+    const rows = plain(settingsText(panel(0, {}), 50)).split("\n");
+    expect(rows.find((row) => row.includes("release and delete clean"))).toMatch(/… +false/u);
+    for (const row of rows) expect(cells(row)).toBeLessThanOrEqual(50);
   });
 
   test("max agents continues beyond the preset list without wrapping or skipping values", () => {

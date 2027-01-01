@@ -29,8 +29,7 @@ test("merge confirmation names the exact method, text, branch and account and re
       "body",
       "feat/one",
       "main",
-      "delete branch",
-      "only while its repository exists",
+      "delete branch after merge · feat/one",
     ])
       expect(await dialog.innerText()).toContain(s);
     expect(write).not.toHaveBeenCalled();
@@ -77,7 +76,7 @@ test("blockers explain checks and reviews, auto-merge is reversible and stacks s
     await page.getByText("test", { exact: true }).waitFor();
     expect(await button(page, "merge now").isEnabled()).toBe(false);
     await button(page, "enable auto-merge").click();
-    expect(await page.getByRole("dialog").innerText()).toContain("without asking again");
+    expect(await page.getByRole("dialog").innerText()).toContain("commit title");
     await button(page, "confirm enable auto-merge").click();
     await button(page, "disable auto-merge as ada").click();
     await button(page, "enable auto-merge").waitFor();

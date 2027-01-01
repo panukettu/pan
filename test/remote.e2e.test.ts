@@ -391,13 +391,13 @@ test("keep settings apart: layout goes to the laptop, host defaults come from th
   tui.t.mockInput.pressKey("/");
   await tui.t.mockInput.typeText("settings");
   tui.t.mockInput.pressEnter();
-  const panel = await tui.until((f) => f.includes("panchestrator.worktree"), "the panel");
+  const panel = await tui.until((f) => f.includes("panchestrator worker worktrees"), "the panel");
   expect(panel).toContain(`read-only on ${ALIAS}`);
-  expect(panel).toMatch(/worktree +none/u);
-  expect(panel).toMatch(/worktreeCleanup\.release +true/u);
+  expect(panel).toMatch(/new worktrees +none/u);
+  expect(panel).toMatch(/delete clean worktrees on release +true/u);
   expect(panel).toMatch(/permissions +ask/u);
-  expect(panel).toMatch(/panchestrator\.maxAgents +7/u);
-  expect(panel).toMatch(/panchestrator\.worktree +none/u);
+  expect(panel).toMatch(/panchestrator max agents +7/u);
+  expect(panel).toMatch(/panchestrator worker worktrees +none/u);
   for (let i = 0; i < 6; i++) tui.t.mockInput.pressArrow("down");
   tui.t.mockInput.pressArrow("right");
   await tui.until((f) => f.includes(`host setting is read-only on ${ALIAS}`), "read-only");

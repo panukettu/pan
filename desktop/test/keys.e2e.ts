@@ -55,6 +55,10 @@ test("Mac Option J/K navigate, Finnish command brackets retrace history and dead
     await second.waitFor();
     await pressMacOpt(page, "KeyK");
     await first.waitFor();
+    await page.keyboard.press("Alt+h");
+    await second.waitFor();
+    await page.keyboard.press("Alt+l");
+    await first.waitFor();
     await pressMacOpt(page, "Digit8", { metaKey: true, key: "[" });
     await second.waitFor();
     await pressMacOpt(page, "Digit9", { metaKey: true, key: "]" });
@@ -123,5 +127,48 @@ test("explicit Hyper+A binding wins over the back fallback", async () => {
     await editor.waitFor({ state: "hidden" });
     await page.keyboard.press("Control+Alt+Meta+Shift+a");
     await page.getByRole("dialog", { name: "usage" }).waitFor();
+  });
+}, 15000);
+
+test("secondary bindings are validated, displayed in help and usable", async () => {
+  await withDesk(async (page) => {
+    await page.keyboard.press("Meta+,");
+    await page.getByRole("button", { name: "keybindings", exact: true }).click();
+    const editor = page.getByRole("textbox", { name: "keybindings.json" });
+    await editor.fill('{"help.open":["F1","Alt+H"]}');
+    await editor.press("Meta+s");
+    await page.getByText(/conflicts with session.back/).waitFor();
+    await editor.fill('{"help.open":["F1","Cmd+W"]}');
+    await editor.press("Meta+s");
+    await page.getByText(/is reserved/).waitFor();
+    await editor.fill('{"help.open":["F1"," Alt+H "],"session.back":"Cmd+["}');
+    await editor.press("Meta+s");
+    await editor.waitFor({ state: "hidden" });
+    await page.keyboard.press("Alt+h");
+    const help = page.getByRole("dialog", { name: "help" });
+    await help.getByText("⌥h", { exact: true }).waitFor();
+    await help.getByText("f1", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("F1");
+    await help.waitFor();
+  });
+}, 15000);
+
+test("help is a shortcut and command reference available from the composer and palette", async () => {
+  await withDesk(async (page) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("/help");
+    await input.press("Enter");
+    const help = page.getByRole("dialog", { name: "help" });
+    await help.getByText("/ask", { exact: true }).waitFor();
+    await help.getByText("⌘⇧p", { exact: true }).waitFor();
+    expect(await help.getByRole("combobox").count()).toBe(0);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Meta+Shift+p");
+    await page.getByRole("option", { name: "help", exact: true }).click();
+    await help.waitFor();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Alt+Meta+t");
+    await page.getByRole("dialog", { name: "theme" }).waitFor();
   });
 }, 15000);

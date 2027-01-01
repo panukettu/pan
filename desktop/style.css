@@ -1578,6 +1578,39 @@ dialog header {
   justify-content: space-between;
   -webkit-app-region: no-drag;
 }
+.command-help {
+  width: min(840px, 100vw - 72px);
+  max-height: calc(100dvh - 110px);
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 24px;
+  font-size: max(12px, 0.9rem);
+}
+.command-help h2 {
+  margin: 0;
+  color: var(--mint);
+  font-size: inherit;
+}
+.command-help dl {
+  margin: 8px 0 0;
+}
+.command-help dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+.command-help dd {
+  margin: 0;
+  text-align: right;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.command-help kbd + kbd {
+  margin-left: 8px;
+}
 .palettes {
   max-height: calc(100dvh - 110px);
   overflow: auto;
@@ -2009,7 +2042,6 @@ dialog header {
 }
 .setup-location strong,
 .setup-location bdi:last-child,
-.setup-editor p,
 .setup-review p {
   color: var(--dim);
   font-size: 0.875rem;

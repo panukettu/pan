@@ -8,11 +8,10 @@ import type {
 } from "../src/client/client.ts";
 import { errorText } from "../src/shared/errors.ts";
 import { useAction } from "./actions.ts";
-import type { Workspace } from "./desk.ts";
+import { activeSession, type Workspace } from "./desk.ts";
 import { Branch, BranchHeading, type BranchTarget } from "./files-branch.tsx";
 import { hideFiles } from "./focus.ts";
 import { Icon } from "./icons.tsx";
-import { source } from "./workflow-runs.ts";
 
 interface Props {
   desk: Workspace;
@@ -497,7 +496,7 @@ function FileActions({ onRefresh }: FileActionsProps) {
 }
 
 function workingFolder(desk: Workspace) {
-  const session = source(desk);
+  const session = activeSession(desk);
   return { cwd: session?.cwd ?? desk.snapshot().cwd, session: session?.id ?? "" };
 }
 

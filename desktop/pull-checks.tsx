@@ -238,7 +238,7 @@ function Workflow({ run, failed }: WorkflowProps) {
           identity={run}
           confirm={() => send("all")}
         >
-          <p>Rerunning this workflow may deploy again.</p>
+          <p>May deploy again.</p>
           <WorkflowTitle {...run} />
         </PullConfirm>
       )}

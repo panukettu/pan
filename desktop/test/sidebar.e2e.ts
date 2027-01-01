@@ -914,3 +914,16 @@ test("rename reveals a filtered selection in a hidden sidebar and restores the f
     expect(await page.getByRole("searchbox").inputValue()).toBe("codex");
   });
 }, 15000);
+
+test("left arrow returns from a sub-session to its parent without selecting it", async () => {
+  await withDesk(async (page, pan) => {
+    await seed(pan);
+    const parent = row(page, "root work");
+    await parent.press("ArrowRight");
+    await row(page, "sub work").press("ArrowLeft");
+    expect(await parent.evaluate((el) => el.matches(":focus"))).toBe(true);
+    expect(await parent.getAttribute("aria-current")).toBe("false");
+    await page.keyboard.press("ArrowLeft");
+    expect(await parent.getAttribute("aria-expanded")).toBe("false");
+  });
+}, 15000);

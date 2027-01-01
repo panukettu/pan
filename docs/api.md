@@ -179,9 +179,11 @@ Reads return `{kind: "ok", value}`, or one of `signedOut`, `notFound` (missing, 
 
 In the desktop sidebar, **Opened pull requests** opens the finder on first use. Use the search icon beside the tab to return to the finder. The sidebar filter starts empty and keeps its text separately from the session filter. Paste a github.com pull request URL into either search field in the pull request view and press Enter to open it.
 
-Opening a pull request selects its row and leaves a hidden sidebar hidden. New pull requests appear first. If you open the same pull request under two accounts, each row shows its login. Use Opt+J and Opt+K to move through the filtered list. Switching to pull requests clears session marks. Closing the pull request returns to the previous session list, including **Archived**.
+Opening a pull request selects its row and leaves a hidden sidebar hidden. New pull requests appear first. If you open the same pull request under two accounts, each row shows its login. Switching to pull requests clears session marks. Closing the pull request returns to the previous session list, including **Archived**.
 
-On any pull request tab, use the chevron, the right and left arrow keys or `review.tree` to expand or collapse the files. The collapsed row shows the file count. Hover over a filename for its full path. Select a file from any tab to jump to it in **Files**. On a narrow window, selecting a file or the open pull request closes the sidebar.
+Use `Opt+J` and `Opt+K` to move through filtered sidebar rows, including files under the expanded pull request. In the finder, the same shortcuts move focus through results. Press `Enter` to open the focused result. Use `Opt+H` / `Opt+L` or `Cmd+[` / `Cmd+]` to go back and forward across sessions, the finder and pull requests.
+
+On any pull request tab, use `Opt+-`, the chevron, the right and left arrow keys or `review.tree` to expand or collapse the files. The collapsed row shows the file count. Hover over a filename for its full path. Select a file from any tab to jump to it in **Files**. On a narrow window, selecting a file or the open pull request closes the sidebar.
 
 In **Files**, click or drag over line numbers to show the comment actions. With the keyboard, tab to a line number, move with the up and down arrows and press Enter to select a line. Focus moves to **Add local note**. Tab again for **GitHub comment** when available. Comment navigation appears with the first note. **Add to composer** appears when there are saved notes to send.
 

@@ -3,9 +3,11 @@ import { StyledText, type TextChunk, bold } from "@opentui/core";
 import { cells, clipCells } from "../native/cells.ts";
 import { AGENT_OUTPUTS, COMPOSER_STYLES, DELIVERIES, PAN_LOCATIONS } from "../shared/modes.ts";
 import {
+  CLIENT_LABELS,
   counts,
   EXPERIMENTAL_ROWS,
   settingLabel,
+  settingName,
   HOST_ROWS,
   LIST_REFRESHES,
   dependentSettings,
@@ -38,46 +40,33 @@ export interface SettingsPanel {
   host: string | null;
 }
 
-/** One `/settings` row: a config key, the values it cycles through, and what it sets. */
+/** One `/settings` row: a config key and the values it cycles through. */
 interface SettingRow<K extends keyof Settings> {
   key: K;
-  label?: string;
+  label: string;
   choices: (panel: SettingsPanel) => readonly Settings[K][];
-  about: string;
+  about?: string;
 }
 
 type AnyRow = { [K in keyof Settings]: SettingRow<K> }[keyof Settings];
 
 /** The laptop's own: the TUI applies them, this machine's config file keeps them. */
 const LOCAL_ROWS: AnyRow[] = [
-  { key: "composerStyle", choices: () => COMPOSER_STYLES, about: "the composer's layout" },
-  {
-    key: "panLocation",
-    choices: () => PAN_LOCATIONS,
-    about: "the side of the composer the mascot is on",
-  },
+  { key: "composerStyle", label: "composer style", choices: () => COMPOSER_STYLES },
+  { key: "panLocation", label: "mascot side", choices: () => PAN_LOCATIONS },
   {
     key: "listRefreshMs",
+    label: CLIENT_LABELS.listRefreshMs,
     choices: ({ values }) => counts(LIST_REFRESHES, values.listRefreshMs),
-    about: "how often the session list is re-read",
+    about: "ms, 0: off",
   },
   {
     key: "assistantBorder",
+    label: CLIENT_LABELS.assistantBorder,
     choices: () => [true, false],
-    about: "a bar in the provider's color left of each reply",
   },
-  {
-    key: "agentOutput",
-    label: "agent output mode",
-    choices: () => AGENT_OUTPUTS,
-    about: "normal replies, concise replies or a work list",
-  },
-  {
-    key: "midTurn",
-    label: "message during a turn",
-    choices: () => DELIVERIES,
-    about: "enter queues it for the next turn or steers the current one",
-  },
+  { key: "agentOutput", label: CLIENT_LABELS.agentOutput, choices: () => AGENT_OUTPUTS },
+  { key: "midTurn", label: CLIENT_LABELS.midTurn, choices: () => DELIVERIES },
 ];
 
 const ROWS: AnyRow[] = [...LOCAL_ROWS, ...HOST_ROWS];
@@ -93,7 +82,6 @@ function rowsFor(panel: SettingsPanel) {
 const NL = "\n";
 const CURSOR = "› ";
 const INDENT = "  ";
-const KEY_CELLS = Math.max(...ROWS.map((r) => r.key.length)) + INDENT.length;
 const HEADING = "Settings  ";
 const TAB_MARGIN = " ";
 const TAB_CELLS = TABS.reduce((sum, { label }) => sum + cells(label) + 2, cells(TAB_MARGIN));
@@ -175,6 +163,12 @@ function valueCells(panel: SettingsPanel) {
   return Math.max(...widths) + 6;
 }
 
+/** Cells for the widest label, fewer when the values need the room. */
+function labelCells(panel: SettingsPanel, width: number) {
+  const widest = Math.max(...rowsFor(panel).map((r) => cells(settingName(r))));
+  return Math.min(widest + CURSOR.length + INDENT.length, width - valueCells(panel));
+}
+
 /** `text` padded with spaces to `width` cells. */
 function padCells(text: string, width: number) {
   return text + " ".repeat(Math.max(0, width - cells(text)));
@@ -220,8 +214,10 @@ interface RowView {
   width: number;
 }
 
-function keyCell({ row, picked }: RowView) {
-  return `${picked ? CURSOR : INDENT}${row.label ?? row.key}`.padEnd(KEY_CELLS + INDENT.length);
+function labelCell({ row, panel, picked, width }: RowView) {
+  const room = labelCells(panel, width);
+  const label = clipCells(`${picked ? CURSOR : INDENT}${settingName(row)}`, room - INDENT.length);
+  return padCells(label, room);
 }
 
 function rowChunks(view: RowView): TextChunk[] {
@@ -231,23 +227,22 @@ function rowChunks(view: RowView): TextChunk[] {
   const accent = strong(TONE.accent.fg);
   return lineOf(
     [
-      { text: keyCell(view), paint: picked ? accent : TONE.cream.fg },
+      { text: labelCell(view), paint: picked ? accent : TONE.cream.fg },
       { text: shown, paint: picked ? accent : chunk },
-      { text: row.about, paint: TONE.subtle.fg, min: NOTE_MIN },
+      { text: row.about ?? "", paint: TONE.subtle.fg, min: NOTE_MIN },
     ],
     view.width,
   );
 }
 
-function fixedChunks(view: RowView, alias: string): TextChunk[] {
+function fixedChunks(view: RowView): TextChunk[] {
   const { row, panel, picked } = view;
   const value = padCells(`  ${settingLabel(row.key, panel.values[row.key])}`, valueCells(panel));
   return lineOf(
     [
-      { text: keyCell(view), paint: picked ? strong(TONE.subtle.fg) : TONE.subtle.fg },
+      { text: labelCell(view), paint: picked ? strong(TONE.subtle.fg) : TONE.subtle.fg },
       { text: value, paint: TONE.cream.fg },
-      { text: `read-only on ${alias}`, paint: TONE.yellow.fg, min: NOTE_MIN },
-      { text: ` · ${row.about}`, paint: TONE.subtle.fg, min: NOTE_MIN },
+      { text: row.about ?? "", paint: TONE.subtle.fg, min: NOTE_MIN },
     ],
     view.width,
   );
@@ -264,9 +259,8 @@ function hostChunks(panel: SettingsPanel, width: number, offset: number): TextCh
   if (!host) {
     return views.flatMap((view) => rowChunks(view));
   }
-  const head = `${host} · the host's defaults, read-only here`;
-  const fixed = views.flatMap((view) => fixedChunks(view, host));
-  return [chunk(NL), ...lineOf([{ text: head, paint: TONE.subtle.fg }], width), ...fixed];
+  const head = { text: `read-only on ${host}`, paint: TONE.yellow.fg };
+  return [chunk(NL), ...lineOf([head], width), ...views.flatMap((view) => fixedChunks(view))];
 }
 
 const TITLE_LINES = 1;
@@ -284,8 +278,7 @@ export function settingsText(panel: SettingsPanel, width: number) {
   }
   const local = panel.tab === "experimental" ? [] : LOCAL_ROWS;
   const rows = local.flatMap((r, i) => rowChunks(rowView(panel, width, r, i)));
-  const saved = panel.host ? "local changes saved to config.json" : "saved to config.json";
-  const title = { text: `↑↓ pick · ←→ change · ${saved}`, paint: TONE.cream.fg };
+  const title = { text: "↑↓ pick · ←→ change", paint: TONE.cream.fg };
   return new StyledText([
     ...lineOf([title], width),
     ...rows,

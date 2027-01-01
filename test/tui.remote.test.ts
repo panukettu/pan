@@ -605,10 +605,10 @@ describe("remote mode", () => {
     r.t.mockInput.pressKey("/");
     await r.t.mockInput.typeText("settings");
     r.t.mockInput.pressEnter();
-    const panel = await r.until((f) => f.includes("panchestrator.worktree"), "the panel");
+    const panel = await r.until((f) => f.includes("panchestrator worker worktrees"), "the panel");
     expect(panel).toContain(`read-only on ${ALIAS}`);
     expect(panel).toMatch(/permissions +ask/u);
-    expect(panel).toMatch(/panchestrator\.maxAgents +4/u);
+    expect(panel).toMatch(/panchestrator max agents +4/u);
     for (let i = 0; i < 6; i++) r.t.mockInput.pressArrow("down");
     r.t.mockInput.pressArrow("right");
     await r.until((f) => f.includes(`host setting is read-only on ${ALIAS}`), "read-only");
@@ -641,7 +641,7 @@ async function openProviders(r: Rig) {
   keys.pressKey("/");
   await keys.typeText("settings");
   keys.pressEnter();
-  await r.until((f) => f.includes("composerStyle"), "general settings");
+  await r.until((f) => f.includes("composer style"), "general settings");
   keys.pressTab();
   await r.until((f) => f.includes("[MCP]"), "MCP settings");
   expect(r.remote.count("providerStatus")).toBe(reads);
@@ -693,7 +693,7 @@ test("/settings updates only the selected remote CLI and shows the returned cata
   await r.until((f) => f.includes("updating codex"), "update in progress");
   keys.pressTab();
   keys.pressTab();
-  await r.until((f) => f.includes("composerStyle"), "general during update");
+  await r.until((f) => f.includes("composer style"), "general during update");
   keys.pressTab();
   keys.pressTab();
   await r.until((f) => f.includes("updating codex"), "still updating");
@@ -783,7 +783,7 @@ test.each(["success", "failure"])(
       keys.pressTab();
       keys.pressTab();
     }
-    await r.until((f) => f.includes(closed ? "cached answer" : "composerStyle"), "left Providers");
+    await r.until((f) => f.includes(closed ? "cached answer" : "composer style"), "left Providers");
     update.open();
     await r.frame();
     r.remote.overrides.set("providerStatus", async () => [{ ...codexStatus, version: "2.7.0" }]);

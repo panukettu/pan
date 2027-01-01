@@ -11,37 +11,6 @@
   margin-right: auto;
   font-weight: 600;
 }
-.wf-dialog header > button:first-child svg {
-  transform: rotate(90deg);
-}
-.wf-menu {
-  display: grid;
-  gap: 2px;
-}
-.wf-menu button {
-  justify-content: start;
-  gap: 10px;
-  height: 38px;
-  padding: 0 10px;
-}
-.wf-menu button:disabled {
-  opacity: 0.45;
-}
-.wf-menu svg {
-  color: var(--dim);
-}
-.wf-menu button:is(:hover, :focus-visible):enabled svg {
-  color: var(--mint);
-}
-.wf-menu kbd {
-  color: var(--dim);
-  font-size: max(11px, 0.875rem);
-}
-.wf-menu button:is(:hover, :focus-visible):enabled,
-.wf-menu button:is(:hover, :focus-visible) kbd {
-  background: var(--tint);
-  color: var(--mint);
-}
 .wf-dialog button:disabled,
 .wf-results button:disabled {
   opacity: 0.48;

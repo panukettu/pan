@@ -160,6 +160,11 @@ export function title(session: SessionInfo) {
   return session.name || session.title || session.lastMessage || session.profile;
 }
 
+export function activeSession(desk: Workspace) {
+  const { selected, detail, sessions } = desk.snapshot();
+  return detail?.session ?? sessions.find((session) => session.id === selected);
+}
+
 export function promptKey({ sessionId, id }: Pick<PendingPrompt, "sessionId" | "id">) {
   return `${sessionId}:${id}`;
 }
@@ -242,6 +247,30 @@ function initialState(cwd: string, remote: string, refreshMs: number): State {
   };
 }
 
+type Visit =
+  | { kind: "session"; id: string }
+  | { kind: "pulls"; id: string; pulls: NonNullable<State["pulls"]> };
+
+function destination(selected: string, pulls: State["pulls"]): Visit {
+  if (!pulls) {
+    return { kind: "session", id: selected };
+  }
+  const login = pulls.alertLogin?.toLowerCase() ?? "";
+  const address = pulls.address ? addressKey(pulls.address) : "";
+  return { kind: "pulls", id: `pull:${login}/${address}`, pulls };
+}
+
+function pruneVisits(stack: Visit[], ids: Set<string>, current: Visit) {
+  const valid = stack.filter((visit) => visit.kind === "pulls" || ids.has(visit.id));
+  const visits = new Map(valid.map((visit) => [visit.id, visit]));
+  const keys = pruneHistory(
+    valid.map((visit) => visit.id),
+    new Set(visits.keys()),
+    current.id,
+  );
+  return keys.flatMap((key) => visits.get(key) ?? []);
+}
+
 export class Desk {
   private state: State;
   private readonly listeners = new Set<() => void>();
@@ -252,8 +281,8 @@ export class Desk {
 
   private readonly selectionHandlers = new Set<SelectionHandler>();
   private launchHandler?: (id: string) => void;
-  private trail: string[] = [];
-  private forward: string[] = [];
+  private trail: Visit[] = [];
+  private forward: Visit[] = [];
   private changes: PanEvent[] | null = null;
   private initialCategories: CategoryPatch | undefined;
   /** unsent answers by `promptKey`, until their prompt is resolved */
@@ -340,15 +369,22 @@ export class Desk {
 
   openPulls = (address?: PullAddress, alertLogin?: string) => {
     if (this.state.host?.capabilities.includes("github")) {
-      if (!address) {
-        this.lastPull = undefined;
-      }
-      this.patch({ pulls: { address, alertLogin }, review: null });
+      const pulls = { address, alertLogin };
+      this.record(this.state.selected, pulls);
+      this.showPulls(pulls);
     }
   };
 
+  private showPulls(pulls: NonNullable<State["pulls"]>) {
+    if (!pulls.address) {
+      this.lastPull = undefined;
+    }
+    this.patch({ pulls: { ...pulls }, review: null });
+  }
+
   openReview = (source: ReviewSource, focus?: ReviewTarget["focus"]) => {
     if (this.state.host?.capabilities.includes("review")) {
+      this.record(this.state.selected, null);
       this.patch({
         pulls: null,
         review: { id: crypto.randomUUID(), source, files: [], notes: [], focus },
@@ -356,7 +392,10 @@ export class Desk {
     }
   };
 
-  closeReview = () => this.patch({ review: null, pulls: null });
+  closeReview = () => {
+    this.record(this.state.selected, null);
+    this.patch({ review: null, pulls: null });
+  };
 
   private showReview(sessionId: string, review = this.state.pendingReviews.get(sessionId)) {
     const pendingReviews = new Map(this.state.pendingReviews);
@@ -609,8 +648,9 @@ export class Desk {
     }
     this.changes = null;
     const ids = new Set(["", ...snapshot.sessions.map((session) => session.id)]);
-    this.trail = pruneHistory(this.trail, ids, snapshot.selected);
-    this.forward = pruneHistory(this.forward, ids, snapshot.selected);
+    const current = destination(snapshot.selected, snapshot.pulls);
+    this.trail = pruneVisits(this.trail, ids, current);
+    this.forward = pruneVisits(this.forward, ids, current);
     this.transcripts.refresh(snapshot.sessions);
     this.patch(snapshot);
   }
@@ -624,34 +664,58 @@ export class Desk {
     }
   }
 
-  private canVisit(id: string) {
-    return id === "" || this.state.sessions.some((session) => session.id === id);
+  private canVisit(visit: Visit) {
+    if (visit.kind === "pulls") {
+      return this.state.host?.capabilities.includes("github");
+    }
+    return !visit.id || this.state.sessions.some((session) => session.id === visit.id);
   }
 
-  private remember(stack: string[], next: string) {
-    const { selected } = this.state;
-    if (stack.at(-1) !== selected && this.canVisit(selected)) {
-      stack.push(selected);
+  private remember(stack: Visit[], next: Visit) {
+    const current = destination(this.state.selected, this.state.pulls);
+    if (current.id === next.id) {
+      return false;
     }
-    if (stack.at(-1) === next) {
+    if (stack.at(-1)?.id !== current.id && this.canVisit(current)) {
+      stack.push(current);
+    }
+    if (stack.at(-1)?.id === next.id) {
       stack.pop();
+    }
+    return true;
+  }
+
+  private record(selected: string, pulls: State["pulls"]) {
+    if (this.remember(this.trail, destination(selected, pulls))) {
+      this.forward = [];
     }
   }
 
   navigate = (back: boolean) => {
     const stack = back ? this.trail : this.forward;
+    const opposite = back ? this.forward : this.trail;
     let target = stack.pop();
-    while (target !== undefined && !this.canVisit(target)) {
+    while (target && (!this.canVisit(target) || !this.remember(opposite, target))) {
       target = stack.pop();
     }
-    if (target === undefined) {
+    if (!target) {
       return;
     }
-    this.remember(back ? this.forward : this.trail, target);
-    void this.visit(target);
+    if (target.kind === "pulls") {
+      this.showPulls(target.pulls);
+    } else {
+      void this.showSession(target.id);
+    }
   };
 
   select = async (selected: string, options?: SelectionOptions) => {
+    if (selected !== this.state.selected || !options?.automatic) {
+      this.record(selected, null);
+    }
+    await this.showSession(selected, options);
+  };
+
+  private async showSession(selected: string, options?: SelectionOptions) {
     if (
       selected === this.state.selected &&
       (this.state.pulls || this.state.pendingReviews.has(selected)) &&
@@ -659,12 +723,8 @@ export class Desk {
     ) {
       this.patch(this.showReview(selected));
     }
-    if (this.state.selected !== selected) {
-      this.remember(this.trail, selected);
-      this.forward = [];
-    }
     await this.visit(selected, options);
-  };
+  }
 
   /** Opens a search hit's session at its message; true when that session is already shown. */
   openHit = (hit: TranscriptHit, nth: number) => {

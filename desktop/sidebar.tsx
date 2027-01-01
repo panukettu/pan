@@ -24,6 +24,10 @@ import { List, Marks, ReviewDot } from "./sidebar-list.tsx";
 import {
   ancestors,
   filtered,
+  folderKey,
+  isOpen,
+  views,
+  type IsOpen,
   listing,
   sectioned,
   visibleGroups,
@@ -34,7 +38,6 @@ import {
   actions,
   openPull,
   matchesPull,
-  folderKey,
   type Ctx,
   type Derived,
   type Snap,
@@ -57,28 +60,53 @@ function useNow() {
 }
 
 function useOpen() {
-  const [open, setOpen] = useState<Set<string>>(() => new Set());
-  const toggle = useCallback((id: string, force?: boolean) => {
-    setOpen((prev) => {
-      const want = force ?? !prev.has(id);
-      if (want === prev.has(id)) {
-        return prev;
-      }
-      const next = new Set(prev);
-      next[want ? "add" : "delete"](id);
-      return next;
+  const [folds, setFolds] = useState(() => new Map<string, boolean>());
+  const open = useCallback((key: string) => isOpen(folds, key), [folds]);
+  const toggle = useCallback((key: string, force?: boolean) => {
+    setFolds((prev) => {
+      const current = isOpen(prev, key);
+      const next = force ?? !current;
+      return current === next ? prev : new Map(prev).set(key, next);
     });
   }, []);
   const reveal = useCallback((ids: string[]) => {
-    setOpen((prev) => (ids.every((id) => prev.has(id)) ? prev : new Set([...prev, ...ids])));
+    setFolds((prev) => {
+      if (ids.every((id) => isOpen(prev, id))) {
+        return prev;
+      }
+      const next = new Map(prev);
+      for (const id of ids) {
+        next.set(id, true);
+      }
+      return next;
+    });
   }, []);
   return { open, toggle, reveal };
 }
 
-function useUi(saved: string) {
+function useFilters(saved: string) {
   const [view, setView] = useState<ListView>("sessions");
-  const [query, setQuery] = useState(saved);
+  const [sessionQuery, setSessionQuery] = useState(saved);
   const [pullQuery, setPullQuery] = useState("");
+  const spec = views[view];
+  const { query, setFilter, fallback } = {
+    sessions: { query: sessionQuery, setFilter: setSessionQuery, fallback: saved },
+    pulls: { query: pullQuery, setFilter: setPullQuery, fallback: "" },
+  }[spec.source];
+  return {
+    view,
+    spec,
+    setView,
+    query,
+    pullQuery,
+    setPullQuery,
+    filter: query.trim() || fallback,
+    setFilter,
+  };
+}
+
+function useUi(saved: string) {
+  const filters = useFilters(saved);
   const [editing, setEditing] = useState<Ctx["editing"]>(null);
   const [ask, setAsk] = useState<AskSpec | null>(null);
   const [menu, setMenu] = useState<MenuSpec | null>(null);
@@ -87,13 +115,7 @@ function useUi(saved: string) {
   const handleMenuClose = useCallback(() => setMenu(null), []);
   const handleNoticeDone = useCallback(() => setNotice(""), []);
   return {
-    view,
-    setView,
-    query,
-    pullQuery,
-    setPullQuery,
-    filter: query.trim() || saved,
-    setFilter: setQuery,
+    ...filters,
     editing,
     setEditing,
     ask,
@@ -112,7 +134,7 @@ interface DeriveSpec extends Pick<Snap, "sessions" | "groups" | "pending"> {
   shelf: Shelf;
   view: ListView;
   filter: string;
-  open: Set<string>;
+  open: IsOpen;
   now: number;
 }
 
@@ -126,19 +148,20 @@ function editingView(ui: ReturnType<typeof useUi>, sessions: Snap["sessions"], n
 }
 
 function derive(spec: DeriveSpec): Derived {
-  const { sessions, shelf, view, filter, open, now } = spec;
-  const list = listing({ sessions, view, filter, shelf, open, now });
+  const { sessions, view, filter, open, now } = spec;
+  const { layout } = views[view];
+  const list = layout === "tree" ? listing(spec) : { categories: [], rows: [], total: 0, shown: 0 };
   const sections = sectioned(list.rows, now);
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  const groups = view === "groups" ? visibleGroups(spec.groups, sessions, filter, now) : [];
+  const groups = layout === "groups" ? visibleGroups(spec.groups, sessions, filter, now) : [];
   const rows = [
-    ...list.categories.flatMap((c) => (open.has(folderKey(c.name)) ? c.rows : [])),
+    ...list.categories.flatMap((c) => (open(folderKey(c.name)) ? c.rows : [])),
     ...sections.flatMap((s) => s.rows),
   ];
   const grouped = groups.flatMap((g) =>
     g.sessionIds.filter((id) => byId.get(id)?.archived === false),
   );
-  const order = view === "groups" ? [...new Set(grouped)] : rows.map((r) => r.session.id);
+  const order = layout === "groups" ? [...new Set(grouped)] : rows.map((r) => r.session.id);
   const waiting = new Set(spec.pending.map((p) => p.sessionId));
   return { list, sections, groups, rows, order, waiting, byId };
 }
@@ -332,47 +355,43 @@ function DefaultChip({ ctx }: CtxProps) {
   );
 }
 
+function submitFilter(ctx: Ctx, event: React.KeyboardEvent<HTMLInputElement>) {
+  if (event.key !== "Enter" || event.nativeEvent.isComposing || ctx.spec.source !== "pulls") {
+    return;
+  }
+  const address = pullAddress(ctx.query.trim());
+  if (address) {
+    event.preventDefault();
+    ctx.setFilter("");
+    openPull(ctx, address);
+  }
+}
+
 function Filter({ ctx }: CtxProps) {
-  const pulls = ctx.view === "pulls";
-  const submit = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!pulls || event.key !== "Enter" || event.nativeEvent.isComposing) {
-      return;
-    }
-    const address = pullAddress(ctx.pullQuery.trim());
-    if (address) {
-      event.preventDefault();
-      ctx.setPullQuery("");
-      openPull(ctx, address);
-    }
-  };
+  const { search } = ctx.spec;
   return (
-    <label
-      className="search"
-      title={pulls ? "filter or open PR by URL" : 'filter · profile · 2d · "phrase" · 10 newest'}
-    >
+    <label className="search" title={search.title}>
       <Icon name="search" size={16} />
       <input
-        aria-label={pulls ? "search pull requests" : "search sessions"}
+        aria-label={search.label}
         type="search"
-        placeholder={pulls ? "filter PRs" : "filter sessions"}
+        placeholder={search.placeholder}
         spellCheck={false}
-        value={pulls ? ctx.pullQuery : ctx.query}
-        onKeyDown={submit}
-        onChange={(event) => (pulls ? ctx.setPullQuery : ctx.setFilter)(event.target.value)}
+        value={ctx.query}
+        onKeyDown={(event) => submitFilter(ctx, event)}
+        onChange={(event) => ctx.setFilter(event.target.value)}
       />
     </label>
   );
 }
 
-const views: ListView[] = ["sessions", "groups", "archived"];
+const sessionTabs: ListView[] = ["sessions", "groups", "archived"];
 
 function counts({ view, derived }: Ctx, tab: ListView) {
   if (tab === "groups") {
     return view === "groups" ? `${derived.groups.length} groups` : "session groups";
   }
-  return view === tab
-    ? `${derived.list.total} ${tab === "archived" ? "archived" : "sessions"}`
-    : "";
+  return view === tab ? `${derived.list.total} ${tab}` : "";
 }
 
 function Shown({ ctx }: CtxProps) {
@@ -388,17 +407,14 @@ function Shown({ ctx }: CtxProps) {
 
 type ViewProps = CtxProps & Pick<SidebarProps, "run">;
 
-function ViewTools({ ctx, run }: ViewProps) {
-  if (ctx.view === "pulls") {
-    return (
-      <div className="view-tools">
-        <IconButton icon="search" label="find pull requests" onClick={() => openPull(ctx)} />
-      </div>
-    );
-  }
+function PullTools({ ctx }: CtxProps) {
+  return <IconButton icon="search" label="find pull requests" onClick={() => openPull(ctx)} />;
+}
+
+function SessionTools({ ctx, run }: ViewProps) {
   const { categorized } = ctx.shelf;
   return (
-    <div className="view-tools">
+    <>
       <button
         type="button"
         aria-label="categories"
@@ -417,7 +433,7 @@ function ViewTools({ ctx, run }: ViewProps) {
       >
         <Icon name="refresh" size={16} />
       </button>
-    </div>
+    </>
   );
 }
 
@@ -442,10 +458,16 @@ function PullTab({ ctx }: CtxProps) {
   );
 }
 
+const panels = {
+  sessions: { Tools: SessionTools, Footer: SessionFooter },
+  pulls: { Tools: PullTools, Footer: null },
+};
+
 function Views({ ctx, run }: ViewProps) {
+  const { Tools } = panels[ctx.spec.source];
   return (
     <div className="views">
-      {views.map((view) => (
+      {sessionTabs.map((view) => (
         <button
           key={view}
           type="button"
@@ -466,7 +488,9 @@ function Views({ ctx, run }: ViewProps) {
         </button>
       ))}
       <PullTab ctx={ctx} />
-      <ViewTools ctx={ctx} run={run} />
+      <div className="view-tools">
+        <Tools ctx={ctx} run={run} />
+      </div>
     </div>
   );
 }
@@ -505,9 +529,24 @@ function Overlays({ ctx }: CtxProps) {
   );
 }
 
+function SessionFooter({ ctx }: CtxProps) {
+  return (
+    <>
+      <Marks ctx={ctx} />
+      {ctx.filter && (
+        <div className="filter">
+          <Shown ctx={ctx} />
+          <DefaultChip ctx={ctx} />
+        </div>
+      )}
+    </>
+  );
+}
+
 function SidebarPanel(props: SidebarProps) {
   const ctx = useSidebar(props);
-  if (ctx.view === "pulls" && !props.host?.capabilities.includes("github")) {
+  const { Footer } = panels[ctx.spec.source];
+  if (ctx.spec.source === "pulls" && !props.host?.capabilities.includes("github")) {
     ctx.setView("sessions");
   }
   const { run, bindings } = props;
@@ -516,13 +555,7 @@ function SidebarPanel(props: SidebarProps) {
       <Launch run={run} bindings={bindings} />
       <Views ctx={ctx} run={run} />
       <List ctx={ctx} />
-      {ctx.view !== "pulls" && <Marks ctx={ctx} />}
-      {ctx.view !== "pulls" && ctx.filter && (
-        <div className="filter">
-          <Shown ctx={ctx} />
-          <DefaultChip ctx={ctx} />
-        </div>
-      )}
+      {Footer && <Footer ctx={ctx} />}
       <Utilities run={run} ctx={ctx} bindings={bindings} />
       <Overlays ctx={ctx} />
     </aside>

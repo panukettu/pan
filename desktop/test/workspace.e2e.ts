@@ -226,23 +226,27 @@ test("host settings change how the daemon starts worktrees", async () => {
   });
 }, 15000);
 
+async function omitExperimentalSettings(pan: Pan) {
+  const info = await pan.hostInfo();
+  const settings = await pan.settings();
+  Reflect.deleteProperty(info, "experimental");
+  for (const key of Object.keys(settings).filter((key) => key.startsWith("experimental."))) {
+    Reflect.deleteProperty(settings, key);
+  }
+  pan.hostInfo = async () => info;
+  pan.settings = async () => settings;
+}
+
 test("remote settings are read only, usage is available without leaving the draft", async () => {
   await withDesk(async (page, pan) => {
-    const info = await pan.hostInfo();
-    const settings = await pan.settings();
-    Reflect.deleteProperty(info, "experimental");
-    for (const key of Object.keys(settings).filter((key) => key.startsWith("experimental."))) {
-      Reflect.deleteProperty(settings, key);
-    }
-    pan.hostInfo = async () => info;
-    pan.settings = async () => settings;
+    await omitExperimentalSettings(pan);
     await page.goto(page.url() + "&remote=studio-box");
     await page.getByText("⇄ studio-box").waitFor();
     await page.getByText("connected", { exact: true }).waitFor();
     const message = page.getByRole("textbox", { name: "message" });
     await message.fill("across the wire");
     await page.keyboard.press("Meta+,");
-    await page.getByRole("button", { name: "Experimental" }).click();
+    await page.getByRole("button", { name: "experimental" }).click();
     const arena = page.getByRole("checkbox", { name: "Blind Agent Arena" });
     expect(await arena.isDisabled()).toBe(true);
     expect(await arena.isChecked()).toBe(false);
@@ -478,9 +482,9 @@ test("pruning reports the outcome as a status and leaves the draft available", a
   });
 }, 15000);
 
-test("Experimental settings persist a toggle across desktop reloads", async () => {
+test("experimental settings persist a toggle across desktop reloads", async () => {
   await withDesk(async (page, pan) => {
-    const tab = page.getByRole("button", { name: "Experimental" });
+    const tab = page.getByRole("button", { name: "experimental" });
     const dialog = page.getByRole("dialog");
     const swarm = dialog.getByRole("checkbox", { name: "Swarm map" });
     await page.keyboard.press("Meta+,");
@@ -1195,5 +1199,18 @@ test("host settings update local components, remote hosts hide updates", async (
     await page.getByRole("button", { name: "host", exact: true }).click();
     await page.getByLabel("new worktrees").waitFor();
     expect(await page.getByRole("button", { name: "check for updates" }).count()).toBe(0);
+  });
+}, 15000);
+
+test("version opens host settings without changing the default settings tab", async () => {
+  await withDesk(async (page) => {
+    const input = page.getByRole("textbox", { name: "message", exact: true });
+    await input.fill("/version");
+    await input.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "settings" });
+    await dialog.getByRole("button", { name: "host", pressed: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Meta+,");
+    await dialog.getByRole("button", { name: "appearance", pressed: true }).waitFor();
   });
 }, 15000);

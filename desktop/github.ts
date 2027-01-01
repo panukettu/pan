@@ -4,8 +4,6 @@ import { errorText } from "../src/shared/errors.ts";
 import type { GitHubAccounts, GitHubFailure, GitHubResult, PullRequestRef } from "../src/types.ts";
 import type { PullAddress, Workspace } from "./desk.ts";
 
-export const restoreLimit = "A deleted branch can be restored only while its repository exists.";
-
 export function pullAddress(text: string): PullAddress | undefined {
   const match =
     /^https:\/\/github\.com\/(?<owner>[\w.-]+)\/(?<repo>[\w.-]+)\/pull\/(?<id>\d+)(?:[/?#].*)?$/iu.exec(

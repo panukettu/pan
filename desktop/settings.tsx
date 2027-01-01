@@ -3,7 +3,12 @@ import { useState } from "react";
 import { errorText } from "../src/shared/errors.ts";
 import { tildify } from "../src/shared/format.ts";
 import { AGENT_OUTPUTS, DELIVERIES } from "../src/shared/modes.ts";
-import { EXPERIMENTAL_ROWS, LIST_REFRESHES, counts } from "../src/shared/settings.ts";
+import {
+  CLIENT_LABELS,
+  EXPERIMENTAL_ROWS,
+  LIST_REFRESHES,
+  counts,
+} from "../src/shared/settings.ts";
 import { AppIconChoice, Typography, Layout } from "./appearance.tsx";
 import { applyTheme, themes } from "./colors.ts";
 import type { Controls } from "./controls.ts";
@@ -16,9 +21,7 @@ import { usePullActivity } from "./pull-news.ts";
 
 interface SettingsProps {
   desk: Workspace;
-  panel: string;
   controls: Controls;
-  edit: boolean;
   theme: string;
   onTheme: (value: string) => void;
 }
@@ -84,7 +87,7 @@ function Refresh({ desk }: Pick<SettingsProps, "desk">) {
   const value = desk.snapshot().refreshMs;
   return (
     <label>
-      session refresh
+      {CLIENT_LABELS.listRefreshMs}
       <select value={value} onChange={(event) => desk.setRefresh(Number(event.target.value))}>
         {counts(LIST_REFRESHES, value).map((ms) => (
           <option key={ms} value={ms}>
@@ -99,7 +102,7 @@ function Refresh({ desk }: Pick<SettingsProps, "desk">) {
 function OutputMode({ desk }: Pick<SettingsProps, "desk">) {
   return (
     <label>
-      agent output mode
+      {CLIENT_LABELS.agentOutput}
       <select
         value={desk.snapshot().agentOutput}
         onChange={(event) => {
@@ -122,7 +125,7 @@ function OutputMode({ desk }: Pick<SettingsProps, "desk">) {
 function MidTurn({ desk }: Pick<SettingsProps, "desk">) {
   return (
     <label>
-      message during a turn
+      {CLIENT_LABELS.midTurn}
       <select
         value={desk.snapshot().midTurn}
         onChange={(event) => {
@@ -177,7 +180,7 @@ function Appearance({ theme, onTheme, desk }: SettingsProps) {
 const toggles = [
   ["clock", "prompt clock"],
   ["motion", "animations"],
-  ["assistantBorder", "provider border on replies"],
+  ["assistantBorder", CLIENT_LABELS.assistantBorder],
   ["notify", "notify when waiting"],
 ] as const;
 
@@ -298,7 +301,7 @@ export function Settings(props: SettingsProps) {
   return (
     <div className="settings" data-draft={(text !== null && text !== original.text) || undefined}>
       <div className="tabs">
-        {["appearance", "host", "mcp", "providers", "Experimental", "keybindings"].map((name) => (
+        {["appearance", "host", "mcp", "providers", "experimental", "keybindings"].map((name) => (
           <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>
             {name}
           </button>
@@ -322,14 +325,15 @@ export function Settings(props: SettingsProps) {
 }
 
 function initialTab(props: SettingsProps) {
-  if (props.edit) {
+  const { panel } = props.controls;
+  if (panel?.id === "settings.keybindings") {
     return "keybindings";
   }
-  return props.panel === "host.settings" ? "host" : "appearance";
+  return panel?.args === "host" ? "host" : "appearance";
 }
 
 function PreferencesTab(props: SettingsProps & { tab: string }) {
-  if (props.tab === "Experimental") {
+  if (props.tab === "experimental") {
     return <Experimental desk={props.desk} />;
   }
   if (props.tab === "host") {

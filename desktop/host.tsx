@@ -5,6 +5,7 @@ import { errorText } from "../src/shared/errors.ts";
 import {
   HOST_ROWS,
   settingLabel,
+  settingName,
   dependentSettings,
   type HostPanel,
   type HostRow,
@@ -44,30 +45,6 @@ function Awake({ desk, report }: ReportProps) {
     />
   );
 }
-
-const names: Record<HostRow["key"], string> = {
-  worktree: "new worktrees",
-  "worktreeCleanup.release": "delete clean worktrees on release",
-  "worktreeCleanup.archive": "release and delete clean worktrees on archive",
-  permissions: "default permissions",
-  askProfile: "ask profile",
-  handoffChars: "handoff characters",
-  consultChars: "consult characters",
-  compactAt: "auto-compact at",
-  categorizationLevel: "categorization level",
-  "img.provider": "image provider",
-  "img.aspectRatio": "image aspect ratio",
-  "web.provider": "web search provider",
-  "handyman.profile": "profile",
-  "handyman.model": "model",
-  "handyman.effort": "effort",
-  "panchestrator.profile": "profile",
-  "panchestrator.model": "model",
-  "panchestrator.effort": "effort",
-  "panchestrator.permissions": "permissions",
-  "panchestrator.maxAgents": "max agents",
-  "panchestrator.worktree": "worker worktrees",
-};
 
 function modelLabel(
   panel: HostPanel,
@@ -123,19 +100,19 @@ function Switch({ name, checked, disabled, change }: SwitchProps) {
     </label>
   );
 }
-function Count({ panel, disabled, save }: Omit<FieldProps, "row">) {
+function Count({ panel, row, disabled, save }: FieldProps) {
   const id = useId();
   const key = "panchestrator.maxAgents";
   const value = panel.values[key];
   const change = (next: number) => void save({ [key]: next });
   return (
     <label htmlFor={id}>
-      {names[key]}
+      {row.label}
       <span className="stepper">
         <button type="button" disabled={disabled || value <= 1} onClick={() => change(value - 1)}>
           -
         </button>
-        <output id={id} aria-label={labelOf(key)}>
+        <output id={id} aria-label={settingName(row)}>
           {value}
         </output>
         <button type="button" disabled={disabled} onClick={() => change(value + 1)}>
@@ -146,24 +123,19 @@ function Count({ panel, disabled, save }: Omit<FieldProps, "row">) {
   );
 }
 
-function labelOf(key: HostRow["key"]) {
-  const [section] = key.split(".");
-  const name = names[key];
-  return section === "panchestrator" || section === "handyman" ? `${section} ${name}` : name;
-}
-
 interface ChoiceProps extends FieldProps {
   choices: (string | number | null)[];
   select: (index: number) => Promise<void>;
 }
 
-function Choice({ panel, row: { key }, disabled, choices, select }: ChoiceProps) {
+function Choice({ panel, row, disabled, choices, select }: ChoiceProps) {
+  const { key, label } = row;
   const value = panel.values[key];
   return (
     <label>
-      {names[key]}
+      {label}
       <select
-        aria-label={labelOf(key)}
+        aria-label={settingName(row)}
         disabled={disabled || choices.length < 2}
         value={String(value ?? "")}
         onChange={(event) => void select(event.target.selectedIndex)}
@@ -180,15 +152,15 @@ function Choice({ panel, row: { key }, disabled, choices, select }: ChoiceProps)
 
 function Field(props: FieldProps) {
   const { panel, row, disabled, save } = props;
-  const { key } = row;
+  const { key, label } = row;
   if (key === "panchestrator.maxAgents") {
-    return <Count panel={panel} disabled={disabled} save={save} />;
+    return <Count {...props} />;
   }
   const value = panel.values[key];
   if (typeof value === "boolean") {
     return (
       <Switch
-        name={names[key]}
+        name={label}
         checked={value}
         disabled={disabled}
         change={(active) => void save({ [key]: active })}
@@ -202,7 +174,7 @@ function Field(props: FieldProps) {
   if (key === "worktree" || key === "panchestrator.worktree") {
     return (
       <Switch
-        name={names[key]}
+        name={label}
         checked={value === choices[1]}
         disabled={disabled}
         change={(active) => void select(Number(active))}

@@ -30,7 +30,7 @@ import { Sidebar } from "./sidebar.tsx";
 import { LinkHost } from "./thread-links.ts";
 import { Thread } from "./thread.tsx";
 import { Toolbar, ToolPanels } from "./toolbar.tsx";
-import { Workflows } from "./workflows.tsx";
+import { CommandForms } from "./workflows.tsx";
 
 interface AppProps extends Project {
   api: DesktopApi;
@@ -144,7 +144,7 @@ function BarView({ desk, state, onToggle }: BarProps) {
 const Bar = memo(BarView, sameChrome);
 
 function FlowsView({ desk }: ChromeProps) {
-  return <Workflows desk={desk} />;
+  return <CommandForms desk={desk} />;
 }
 const Flows = memo(FlowsView, sameChrome);
 
@@ -268,7 +268,7 @@ function Layout({ desk, controls, project }: LayoutProps) {
             </SessionPane>
           </main>
           <ToolPanels desk={desk} />
-          {controls.panel && <Panels {...panels} panel={controls.panel} />}
+          {controls.panel && <Panels {...panels} panel={controls.panel.id} />}
           <BootstrapReviews desk={desk} />
         </div>
       </PullLayout>

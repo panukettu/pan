@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { ChoicesQuery, GitHubResult, PullRequestAction } from "../src/types.ts";
-import { actionTitle, failureText, readGitHub, restoreLimit } from "./github.ts";
+import { actionTitle, failureText, readGitHub } from "./github.ts";
 import { IconButton } from "./icons.tsx";
 import { PullConfirm } from "./pull-confirm.tsx";
 import { useEdit, usePullField } from "./pull-fields.ts";
@@ -113,7 +113,7 @@ function Save({ field, value, invalid, change, label }: SaveProps) {
           confirm={() => void change()}
         >
           <p>
-            new base · <bdi>{value}</bdi>. Changing the base may dismiss approvals.
+            new base · <bdi>{value}</bdi> · may dismiss approvals
           </p>
         </PullConfirm>
       ) : (
@@ -229,12 +229,7 @@ function Action({ label, action, confirm }: ActionProps) {
   const send = () => void session.write(action);
   if (confirm) {
     return (
-      <PullConfirm
-        plain={action.kind === "headBranch"}
-        label={label}
-        identity={action}
-        confirm={send}
-      >
+      <PullConfirm label={label} identity={action} confirm={send}>
         {confirm}
       </PullConfirm>
     );
@@ -251,7 +246,7 @@ function Action({ label, action, confirm }: ActionProps) {
   );
 }
 function Branch() {
-  const { pull } = usePR();
+  const { pull, session } = usePR();
   if (pull.can.updateBranch) {
     return (
       <>
@@ -261,7 +256,7 @@ function Branch() {
         />
         <Action
           label="update by rebase"
-          confirm="A rebase rewrites the head branch."
+          confirm="Rewrites the head branch."
           action={{ kind: "updateBranch", base: pull.baseBranch, method: "rebase" }}
         />
       </>
@@ -274,10 +269,11 @@ function Branch() {
     return <Action label="restore branch" action={{ kind: "headBranch", exists: true }} />;
   }
   return (
-    <Action
+    <PullConfirm
+      plain
       label="delete branch"
-      confirm={restoreLimit}
-      action={{ kind: "headBranch", exists: false }}
+      identity="delete"
+      confirm={() => void session.write({ kind: "headBranch", exists: false })}
     />
   );
 }

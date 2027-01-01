@@ -64,9 +64,7 @@ function Start({ request, start, disabled, profile }: ReturnType<typeof useWork>
       disabled={disabled}
       confirm={() => void start()}
     >
-      <p>
-        This session can run a stranger’s code and use the fork’s agent instructions and settings.
-      </p>
+      <p>Runs a stranger’s code, including agent instructions and settings.</p>
       <p>
         <bdi>{request.cwd}</bdi> · <bdi>{profile}</bdi> · {request.permissions}
       </p>

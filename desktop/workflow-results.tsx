@@ -5,12 +5,12 @@ import { useAction } from "./actions.ts";
 import { title, type Workspace } from "./desk.ts";
 import { Icon } from "./icons.tsx";
 import { Markdown } from "./thread.tsx";
-import type { Run, WorkflowRuns } from "./workflow-runs.ts";
+import type { Run, CommandRuns } from "./workflow-runs.ts";
 
 interface ResultsProps {
   desk: Workspace;
   runs: Run[];
-  log: WorkflowRuns;
+  log: CommandRuns;
 }
 interface RowProps extends Omit<ResultsProps, "runs"> {
   run: Run;
@@ -280,7 +280,7 @@ function ResultRow(props: RowProps) {
   );
 }
 
-export function WorkflowResults({ desk, runs, log }: ResultsProps) {
+export function CommandResults({ desk, runs, log }: ResultsProps) {
   const ref = useRef<HTMLElement>(null);
   const first = runs[0]?.id;
   useLayoutEffect(() => {
@@ -289,7 +289,7 @@ export function WorkflowResults({ desk, runs, log }: ResultsProps) {
     }
   }, [first]);
   return (
-    <section className="wf-results" aria-label="workflow results" ref={ref}>
+    <section className="wf-results" aria-label="command results" ref={ref}>
       {runs.map((run) => (
         <ResultRow key={run.id} run={run} desk={desk} log={log} />
       ))}

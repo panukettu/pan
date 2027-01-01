@@ -8,6 +8,9 @@ import type { AskSpec, MenuSpec } from "./sidebar-dialogs.tsx";
 import {
   applyCurated,
   ancestors,
+  folderKey,
+  type ViewSpec,
+  type IsOpen,
   skipCategoryIds,
   tint,
   tints,
@@ -56,6 +59,7 @@ export interface Ctx {
   latest: () => Shelf;
   update: (change: (shelf: Shelf) => Shelf) => void;
   view: ListView;
+  spec: ViewSpec;
   setView: (view: ListView | ((view: ListView) => ListView)) => void;
   pullQuery: string;
   currentPull?: string;
@@ -63,7 +67,7 @@ export interface Ctx {
   query: string;
   filter: string;
   setFilter: (filter: string) => void;
-  open: Set<string>;
+  open: IsOpen;
   toggle: (id: string, force?: boolean) => void;
   reveal: (ids: string[]) => void;
   derived: Derived;
@@ -93,25 +97,98 @@ export function matchesPull({ pr, title }: OpenPull, query: string) {
 export function modified(event: Pick<KeyboardEvent, "altKey" | "metaKey" | "ctrlKey">) {
   return event.altKey || event.metaKey || event.ctrlKey;
 }
-export function moveListFocus(event: React.KeyboardEvent) {
-  if (
-    !(event.target instanceof HTMLElement) ||
-    !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
-  ) {
-    return;
+
+const finder = ".pull-list:not([hidden])";
+const sidebar = "aside > nav";
+
+function listRows(list: Element) {
+  const rows = [
+    ...list.querySelectorAll<HTMLElement>(
+      ".row, .folder, .pull-row, .review-tree :is(summary, button)",
+    ),
+  ];
+  return rows.filter((row) => !row.closest(".review-tree") || row.checkVisibility());
+}
+
+function moveListFocus(event: React.KeyboardEvent<HTMLElement>, list: Element) {
+  const rows = listRows(list);
+  const at = rows.indexOf(event.currentTarget);
+  const index = {
+    ArrowDown: nextIndex(at, 1, rows.length),
+    ArrowUp: nextIndex(at, -1, rows.length),
+    Home: 0,
+    End: rows.length - 1,
+  }[event.key];
+  if (index !== undefined) {
+    event.preventDefault();
+    rows[index]?.focus();
   }
-  const list = event.target.closest("aside > nav");
+}
+
+function parentRow(row: HTMLElement) {
+  const { parent } = row.dataset;
+  if (parent) {
+    return document.querySelector<HTMLElement>(`aside .row[data-id="${CSS.escape(parent)}"]`);
+  }
+  const container = row.matches("summary") ? row.closest("details") : row;
+  const folder = container?.parentElement?.closest("details");
+  return (
+    folder?.querySelector("summary") ??
+    row.closest("section")?.querySelector<HTMLElement>(".folder, .opened-pull .row")
+  );
+}
+
+const inactivePull = ".opened-pull .row[aria-current=false]";
+
+function toggleBranch(row: HTMLElement, ctx?: Ctx, force?: boolean) {
+  const { fold } = row.dataset;
+  if (fold && ctx) {
+    if (row.matches(inactivePull)) {
+      ctx.toggle(fold, true);
+      row.click();
+    } else {
+      ctx.toggle(fold, force);
+    }
+  } else if (row.tagName === "SUMMARY") {
+    row.click();
+  }
+}
+
+function branchKey(row: HTMLElement, expand: boolean, ctx?: Ctx) {
+  const folder = row.tagName === "SUMMARY" ? row.closest("details") : null;
+  const open = folder?.open ?? row.ariaExpanded === "true";
+  if (open !== expand) {
+    toggleBranch(row, ctx, expand);
+  } else if (!expand) {
+    parentRow(row)?.focus();
+  }
+}
+
+function keyList(event: React.KeyboardEvent<HTMLElement>) {
+  const { currentTarget: row, key } = event;
+  if (modified(event) || event.nativeEvent.isComposing || event.shiftKey) {
+    return null;
+  }
+  if (row.matches("input") && key !== "ArrowDown") {
+    return null;
+  }
+  return row.closest(`${sidebar}, ${finder}`);
+}
+
+export function listKeys(event: React.KeyboardEvent<HTMLElement>, ctx?: Ctx) {
+  const list = keyList(event);
   if (!list) {
     return;
   }
-  const rows = [
-    ...list.querySelectorAll<HTMLElement>(".row, .folder, .review-tree :is(summary, button)"),
-  ].filter((row) => row.getClientRects().length);
-  const at = rows.indexOf(event.target);
-  const move = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
-  if (move !== undefined && at !== -1) {
+  const { currentTarget: row, key } = event;
+  if (key === " " && ctx && row.dataset["id"]) {
     event.preventDefault();
-    rows[Math.max(0, Math.min(rows.length - 1, move))]?.focus();
+    toggleMarks(ctx, [row.dataset["id"]]);
+  } else if (key === "ArrowRight" || key === "ArrowLeft") {
+    event.preventDefault();
+    branchKey(row, key === "ArrowRight", ctx);
+  } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
+    moveListFocus(event, list);
   }
 }
 
@@ -122,8 +199,6 @@ export function openPull(ctx: Ctx, address?: PullAddress, login?: string) {
   }
   ctx.desk.openPulls(address, login);
 }
-
-export const folderKey = (name: string) => `category:${name}`;
 
 export function members(ctx: Ctx, name: string) {
   return ctx.derived.list.categories.find((c) => c.name === name)?.members.map((s) => s.id) ?? [];
@@ -192,7 +267,7 @@ function renameFolder(ctx: Ctx, from: string, to: string) {
     return;
   }
   ctx.update((shelf) => renameCategory(shelf, from, to));
-  if (ctx.open.has(folderKey(from))) {
+  if (ctx.open(folderKey(from))) {
     ctx.toggle(folderKey(to), true);
   }
   ctx.notify(`category "${to}"`);
@@ -411,12 +486,12 @@ function focusFilter(ctx: Ctx) {
       input.select();
       return;
     }
-    const pulls = ctx.view === "pulls";
+    const { search } = ctx.spec;
     ctx.setAsk({
-      title: pulls ? "filter PRs" : "filter sessions",
-      value: pulls ? ctx.pullQuery : ctx.query,
-      placeholder: pulls ? "" : 'codex 2d "phrase" 10',
-      submit: pulls ? ctx.setPullQuery : ctx.setFilter,
+      title: search.placeholder,
+      value: ctx.query,
+      placeholder: search.example,
+      submit: ctx.setFilter,
     });
   });
 }
@@ -425,6 +500,10 @@ function focusFilter(ctx: Ctx) {
 function filterAction(ctx: Ctx, args?: string) {
   if (args === undefined) {
     focusFilter(ctx);
+    return;
+  }
+  if (ctx.spec.source === "pulls") {
+    ctx.setFilter(args);
     return;
   }
   const next = parseFilterArgs(args, ctx.latest().filter);
@@ -441,7 +520,7 @@ function showCategory(ctx: Ctx, folder: HTMLButtonElement) {
   focusCategory(folder);
 }
 
-function ancestorIndex(rows: HTMLButtonElement[], ids: string[]) {
+function ancestorIndex(rows: HTMLElement[], ids: string[]) {
   for (const id of ids) {
     const index = rows.findIndex((row) => row.dataset["id"] === id);
     if (index !== -1) {
@@ -451,7 +530,7 @@ function ancestorIndex(rows: HTMLButtonElement[], ids: string[]) {
   return -1;
 }
 
-function anchorIndex(ctx: Ctx, rows: HTMLButtonElement[], selected: string) {
+function anchorIndex(ctx: Ctx, rows: HTMLElement[], selected: string) {
   if (!selected) {
     return -1;
   }
@@ -471,54 +550,59 @@ function nextIndex(at: number, delta: number, count: number) {
   return Math.max(0, Math.min(count - 1, at + delta));
 }
 
-function adjacentRow(ctx: Ctx, selected: string, delta: number) {
-  const rows = [
-    ...document.querySelectorAll<HTMLButtonElement>("aside nav :is(.row, [data-category])"),
-  ];
-  const active = document.activeElement;
-  const focus = active instanceof HTMLButtonElement ? rows.indexOf(active) : -1;
-  const at = focus === -1 ? anchorIndex(ctx, rows, selected) : focus;
-  const next = rows[nextIndex(at, delta, rows.length)];
-  const stay = focus !== -1 || rows[at]?.dataset["id"] === selected;
-  return stay && next === rows[at] ? undefined : next;
+function sidebarAnchor(ctx: Ctx, rows: HTMLElement[]) {
+  if (ctx.spec.source === "sessions") {
+    return anchorIndex(ctx, rows, ctx.desk.snapshot().selected);
+  }
+  return rows.findIndex((row) => row.matches(".opened-pull .row[aria-current=true]"));
 }
 
-function stepPull(delta: number) {
-  const rows = [...document.querySelectorAll<HTMLButtonElement>(".opened-pull .row")];
-  const at = rows.findIndex((row) => row.ariaCurrent === "true");
-  const next = rows[nextIndex(at, delta, rows.length)];
-  if (next && next !== rows[at]) {
-    next.click();
+function adjacentRow(ctx: Ctx, list: Element, delta: number) {
+  const rows = listRows(list);
+  const active = document.activeElement;
+  const focus = active instanceof HTMLElement ? rows.indexOf(active) : -1;
+  const at = focus === -1 && list.matches(sidebar) ? sidebarAnchor(ctx, rows) : focus;
+  const index = nextIndex(at, delta, rows.length);
+  if (at === index && (focus !== -1 || rows[at]?.ariaCurrent === "true")) {
+    return undefined;
   }
+  return rows[index];
 }
 
 function step(ctx: Ctx, delta: number, repeat: boolean) {
-  if (ctx.view === "pulls") {
-    return stepPull(delta);
+  const browser = !document.activeElement?.closest("aside") && document.querySelector(finder);
+  const list = browser || document.querySelector(sidebar);
+  const next = list && adjacentRow(ctx, list, delta);
+  if (next) {
+    activateRow(ctx, next, repeat);
   }
-  const { selected } = ctx.desk.snapshot();
-  const next = adjacentRow(ctx, selected, delta);
-  if (!next) {
-    return;
-  }
+}
+
+function activateRow(ctx: Ctx, next: HTMLElement, repeat: boolean) {
   const { id } = next.dataset;
-  if (!id) {
+  if (id) {
+    ctx.onSelect(id, repeat);
+  } else if (next instanceof HTMLButtonElement && next.dataset["category"]) {
     showCategory(ctx, next);
   } else {
-    ctx.onSelect(id, repeat);
+    next.focus();
+    if (next.matches(`${inactivePull}, .review-tree button`)) {
+      next.click();
+    }
   }
 }
 
 function toggleChildren(ctx: Ctx) {
-  if (ctx.view === "groups") {
+  if (ctx.spec.layout === "groups") {
     return;
   }
-  const category = focusedCategory();
-  if (category) {
-    ctx.toggle(folderKey(category));
+  const focused = document.querySelector<HTMLElement>("aside nav :focus");
+  if (focused?.dataset["fold"]) {
+    toggleBranch(focused, ctx);
     return;
   }
-  const row = ctx.derived.rows.find(({ session }) => session.id === ctx.snap.selected);
+  const id = focused?.dataset["id"] ?? ctx.snap.selected;
+  const row = ctx.derived.rows.find(({ session }) => session.id === id);
   if (row) {
     toggleRow(ctx, row);
   }
@@ -570,32 +654,36 @@ async function prune(ctx: Ctx) {
 }
 
 function togglePullTree(ctx: Ctx) {
-  if (!ctx.snap.pulls?.address) {
+  const focused = document.querySelector<HTMLElement>(
+    `aside .review-tree summary:focus, ${inactivePull}:focus`,
+  );
+  if (focused) {
+    toggleBranch(focused, ctx);
     return;
   }
-  const button = document.querySelector<HTMLButtonElement>(
-    ".opened-pull:has([aria-current=true]) .fold",
-  );
-  if (button && button.getClientRects().length) {
-    button.click();
-  } else {
+  if (!ctx.currentPull) {
+    return;
+  }
+  const row = document.querySelector<HTMLElement>(".opened-pull .row[aria-current=true]");
+  if (!row?.checkVisibility()) {
     ctx.setView("pulls");
     ctx.showSidebar();
+  } else if (document.querySelector(".pull-tree:focus-within")) {
+    row.focus();
   }
+  ctx.toggle(`pull:${ctx.currentPull}`);
 }
 
-export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => void>> {
+type Actions = Partial<Record<Command, (args?: string) => void>>;
+
+function rowActions(ctx: Ctx): Actions {
+  if (ctx.spec.source === "pulls" || ctx.desk.snapshot().pulls) {
+    return { "session.toggleChildren": () => togglePullTree(ctx) };
+  }
   return {
-    "host.prune": () => void prune(ctx),
-    "session.next": (args) => step(ctx, 1, args === "repeat"),
-    "session.previous": (args) => step(ctx, -1, args === "repeat"),
-    "session.mark": () => ctx.view !== "pulls" && markFocused(ctx),
     "session.toggleChildren": () => toggleChildren(ctx),
-    "session.waiting": () => {
-      ctx.setMenu(null);
-      ctx.setAsk(null);
-    },
-    "session.archive": () => ctx.view !== "pulls" && void archive(ctx, targetsOf(ctx)),
+    "session.mark": () => markFocused(ctx),
+    "session.archive": () => void archive(ctx, targetsOf(ctx)),
     "session.rename": (args) => renameAction(ctx, args),
     "session.color": (args) => colorAction(ctx, args),
     "session.category": (args) => categoryAction(ctx, args),
@@ -604,6 +692,19 @@ export function actions(ctx: Ctx): Partial<Record<Command, (args?: string) => vo
         ctx,
         args?.trim() ? { filter: args.trim() } : { filter: "", ids: targetsOf(ctx) },
       ),
+  };
+}
+
+export function actions(ctx: Ctx): Actions {
+  return {
+    ...rowActions(ctx),
+    "host.prune": () => void prune(ctx),
+    "session.next": (args) => step(ctx, 1, args === "repeat"),
+    "session.previous": (args) => step(ctx, -1, args === "repeat"),
+    "session.waiting": () => {
+      ctx.setMenu(null);
+      ctx.setAsk(null);
+    },
     "review.tree": () => togglePullTree(ctx),
     "view.filter": (args) => filterAction(ctx, args),
     "view.groups": () => ctx.setView(swap("groups")),

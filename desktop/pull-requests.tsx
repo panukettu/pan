@@ -18,6 +18,7 @@ import { usePullActivity } from "./pull-news.ts";
 import { PullPage } from "./pull-page.tsx";
 import { PullContext, TouchContext, useSession } from "./pull-session.ts";
 import { Plan } from "./push-plan.tsx";
+import { listKeys } from "./sidebar-ops.ts";
 interface PullProps {
   append: (text: string, clear: () => void) => void;
   desk: Workspace;
@@ -104,6 +105,7 @@ function Row({ desk, item }: RowProps) {
       aria-label={item.title}
       className="pull-row"
       data-pull={addressKey(pr)}
+      onKeyDown={listKeys}
       onClick={() => desk.openPulls(pr)}
     >
       <span>
@@ -219,6 +221,7 @@ function Filters(props: ReturnType<typeof useFilters> & PushTool) {
       <input
         aria-label="search or open pull request"
         placeholder="Search or open by URL"
+        onKeyDown={listKeys}
         value={text}
         onChange={(event) => setText(event.target.value)}
       />

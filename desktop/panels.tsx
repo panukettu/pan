@@ -1,10 +1,13 @@
 import { useLayoutEffect, useRef } from "react";
 
 import type { SessionInfo } from "../src/client/client.ts";
+import { shortcutLabel } from "../src/shared/format.ts";
+import { COMMANDS } from "./composer-slash.ts";
 import type { Controls, Panel } from "./controls.ts";
 import type { Workspace } from "./desk.ts";
 import { Usage } from "./host.tsx";
 import { Icon } from "./icons.tsx";
+import { labels } from "./keys.ts";
 import { Palette } from "./palette.tsx";
 import { Settings } from "./settings.tsx";
 import { Palettes } from "./themes.tsx";
@@ -21,19 +24,13 @@ interface PanelProps {
 
 export function Panels(props: PanelProps) {
   const { panel, controls } = props;
-  const capabilities = props.desk.snapshot().host?.capabilities ?? [];
   if (panel === "session.switch" || panel === "palette.commands") {
+    return <QuickOpen {...props} />;
+  }
+  if (panel === "help.open") {
     return (
-      <Modal key={panel} name="quick open" close={controls.close} palette>
-        <Palette
-          github={capabilities.includes("github")}
-          review={capabilities.includes("review")}
-          reviewing={Boolean(document.querySelector(".review-view"))}
-          pull={Boolean(props.desk.snapshot().pulls?.address)}
-          commandsFirst={panel === "palette.commands"}
-          sessions={props.sessions.filter((s) => !s.archived)}
-          controls={controls}
-        />
+      <Modal name="help" close={controls.close}>
+        <Help shortcuts={controls.shortcuts} />
       </Modal>
     );
   }
@@ -53,11 +50,67 @@ export function Panels(props: PanelProps) {
   }
   return <SettingsPanel {...props} />;
 }
+
+function QuickOpen(props: PanelProps) {
+  const { panel, controls } = props;
+  const capabilities = props.desk.snapshot().host?.capabilities ?? [];
+  return (
+    <Modal key={panel} name="quick open" close={controls.close} palette>
+      <Palette
+        github={capabilities.includes("github")}
+        review={capabilities.includes("review")}
+        reviewing={Boolean(document.querySelector(".review-view"))}
+        pull={Boolean(props.desk.snapshot().pulls?.address)}
+        commandsFirst={panel === "palette.commands"}
+        sessions={props.sessions.filter((s) => !s.archived)}
+        controls={controls}
+      />
+    </Modal>
+  );
+}
+
+function Help({ shortcuts }: Pick<Controls, "shortcuts">) {
+  return (
+    <div className="command-help">
+      <section>
+        <h2>keyboard shortcuts</h2>
+        <dl>
+          {[...shortcuts].map(([id, keys]) => (
+            <div key={id}>
+              <dt>{labels[id]}</dt>
+              <dd>
+                {keys.map((key) => (
+                  <kbd key={key}>{shortcutLabel(key)}</kbd>
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <section>
+        <h2>slash commands</h2>
+        <dl>
+          {Object.entries(COMMANDS).map(([name, spec]) => (
+            <div key={name}>
+              <dt>/{name}</dt>
+              <dd>{spec.about}</dd>
+            </div>
+          ))}
+          <div>
+            <dt>!</dt>
+            <dd>{labels["flow.shell"]}</dd>
+          </div>
+        </dl>
+      </section>
+    </div>
+  );
+}
+
 function SettingsPanel(props: PanelProps) {
   const { panel, controls, theme, onTheme } = props;
   if (panel === "settings.theme") {
     return (
-      <Modal name="overload" close={controls.close}>
+      <Modal name="theme" close={controls.close}>
         <Palettes
           name={theme}
           onChange={(value) => {
@@ -70,7 +123,7 @@ function SettingsPanel(props: PanelProps) {
   }
   return (
     <Modal name="settings" close={controls.close}>
-      <Settings {...props} edit={panel === "settings.keybindings"} />
+      <Settings {...props} />
     </Modal>
   );
 }

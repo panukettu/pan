@@ -1,40 +1,26 @@
+import { SHARED_COMMAND_LABELS } from "../src/shared/commands.ts";
 import defaults from "./default-keybindings.json";
 
 export type Command = keyof typeof defaults;
-export type Bindings = typeof defaults;
+export type Bindings = Record<Command, string>;
+
+export interface Keymap {
+  primary: Bindings;
+  shortcuts: Map<Command, string[]>;
+  strokes: Map<string, Command>;
+}
+
 export const labels: Record<Command, string> = {
+  ...SHARED_COMMAND_LABELS,
   "session.new": "new session",
   "session.switch": "switch session",
-  "session.search": "search transcripts",
-  "session.refresh": "refresh sessions",
   "view.toggleSidebar": "toggle sidebar",
-  "view.focusPrompt": "focus prompt",
-  "settings.open": "open settings",
   "settings.theme": "choose theme",
-  "settings.keybindings": "edit keybindings.json",
-  "session.next": "next session or category",
-  "session.previous": "previous session or category",
-  "session.back": "go back",
-  "session.forward": "go forward",
-  "session.mark": "mark session",
-  "session.toggleChildren": "toggle category or sub-sessions",
-  "session.archive": "archive or restore",
-  "session.rename": "rename session",
   "session.color": "cycle session category color",
   "session.category": "move to category",
-  "session.curate": "curate sessions",
-  "session.waiting": "next waiting request",
-  "session.release": "release session",
-  "session.stop": "interrupt session",
   "session.stopAll": "interrupt session and workers",
-  "session.terminal": "open in native cli",
-  "session.rex": "open in rex",
   "session.editor": "open folder in editor",
-  "view.filter": "filter sessions",
-  "view.groups": "session groups",
   "view.archive": "archived sessions",
-  "view.categories": "categories",
-  "view.usage": "usage",
   "view.pulls": "pull requests",
   "view.review": "toggle review",
   "review.split": "toggle split review",
@@ -50,23 +36,7 @@ export const labels: Record<Command, string> = {
   "review.comment": "comment on review selection",
   "review.compose": "add review comments to composer",
   "review.reload": "reload review",
-  "view.files": "files and git changes",
-  "prompt.history": "prompt history",
-  "prompt.enhance": "enhance prompt",
-  "prompt.attach": "attach image",
   "prompt.model": "change model and effort",
-  "prompt.permissions": "change permissions",
-  "thread.find": "find in transcript",
-  "thread.timeline": "timeline",
-  "thread.expand": "expand or collapse steps",
-  "thread.copy": "copy last reply",
-  "thread.pageUp": "scroll transcript up",
-  "thread.pageDown": "scroll transcript down",
-  "thread.first": "scroll to start of transcript",
-  "thread.latest": "scroll to latest output",
-  "prompt.accept": "accept request",
-  "prompt.deny": "deny request",
-  "flow.open": "workflows",
   "flow.ask": "ask agents",
   "flow.consult": "consult peers",
   "flow.handoff": "handoff",
@@ -75,7 +45,6 @@ export const labels: Record<Command, string> = {
   "flow.shell": "run shell command",
   "host.awake": "toggle keep awake",
   "host.prune": "prune merged worktrees",
-  "host.settings": "host settings and version",
   "palette.commands": "command palette",
 };
 
@@ -136,38 +105,61 @@ function validateKey(ordered: string[], key: string) {
   }
 }
 
-export function parseBindings(text: string): Bindings {
+function shortcutsFor(value: unknown, id: Command) {
+  if (typeof value === "string" && !value.trim()) {
+    return [];
+  }
+  const values: unknown[] = Array.isArray(value) ? value : [value];
+  const keys = new Set<string>();
+  for (const raw of values) {
+    if (typeof raw !== "string") {
+      throw new Error(`${id} needs a shortcut string or array of strings`);
+    }
+    const key = normalize(raw);
+    if (reserved.has(key)) {
+      throw new Error(`${raw} is reserved`);
+    }
+    keys.add(key);
+  }
+  return [...keys];
+}
+
+function bindingConfig(text: string) {
   const data: unknown = JSON.parse(text);
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("expected a JSON object");
   }
-  const map = { ...defaults };
-  for (const [id, value] of Object.entries(data)) {
+  for (const id of Object.keys(data)) {
     if (!isCommand(id)) {
       throw new Error(`unknown command · ${id}`);
     }
-    if (typeof value !== "string") {
-      throw new Error(`${id} needs a shortcut string`);
-    }
-    map[id] = value.trim();
   }
-  normalizeMap(map);
-  return map;
+  return { ...defaults, ...data };
 }
 
-function normalizeMap(map: Bindings) {
-  const used = new Map<string, Command>();
-  for (const id of commands.filter((command) => map[command])) {
-    const key = normalize(map[id]);
-    if (reserved.has(key)) {
-      throw new Error(`${map[id]} is reserved`);
+function bind(strokes: Map<string, Command>, id: Command, keys: string[]) {
+  for (const key of keys) {
+    if (strokes.has(key)) {
+      throw new Error(`${key} conflicts with ${strokes.get(key)}`);
     }
-    if (used.has(key)) {
-      throw new Error(`${map[id]} conflicts with ${used.get(key)}`);
-    }
-    used.set(key, id);
-    map[id] = key;
+    strokes.set(key, id);
   }
+}
+
+export function parseBindings(text: string): Keymap {
+  const config = bindingConfig(text);
+  const primary: Bindings = Object.create(null);
+  const shortcuts = new Map<Command, string[]>();
+  const strokes = new Map<string, Command>();
+  for (const id of commands) {
+    const keys = shortcutsFor(config[id], id);
+    bind(strokes, id, keys);
+    primary[id] = keys[0] ?? "";
+    if (keys.length) {
+      shortcuts.set(id, keys);
+    }
+  }
+  return { primary, shortcuts, strokes };
 }
 
 const CODE_KEYS: Record<string, string> = {
@@ -198,23 +190,23 @@ function shortcutKey(event: KeyboardEvent) {
   return CODE_KEYS[code] ?? key.toLowerCase();
 }
 
-function matchStroke(event: KeyboardEvent, bindings: Bindings, key: string) {
+function matchStroke(event: KeyboardEvent, keymap: Keymap, key: string) {
   const { ctrlKey, altKey, metaKey, shiftKey } = event;
   const stroke = [ctrlKey && "ctrl", altKey && "opt", metaKey && "cmd", shiftKey && "shift", key]
     .filter(Boolean)
     .join("+");
-  return commands.find((id) => bindings[id] === stroke);
+  return keymap.strokes.get(stroke);
 }
 
-export function shortcut(event: KeyboardEvent, bindings: Bindings) {
-  const command = matchStroke(event, bindings, shortcutKey(event));
+export function shortcut(event: KeyboardEvent, keymap: Keymap) {
+  const command = matchStroke(event, keymap, shortcutKey(event));
   if (command) {
     return command;
   }
   if (event.altKey && event.key === "–") {
-    return matchStroke(event, bindings, "-");
+    return matchStroke(event, keymap, "-");
   }
-  return bracketShortcut(event, bindings) ?? hyperShortcut(event);
+  return bracketShortcut(event, keymap) ?? hyperShortcut(event);
 }
 
 export const mouseCommands: Record<number, Command> = { 3: "session.back", 4: "session.forward" };
@@ -228,10 +220,10 @@ function hyperShortcut(event: KeyboardEvent) {
   return undefined;
 }
 
-function bracketShortcut(event: KeyboardEvent, bindings: Bindings) {
+function bracketShortcut(event: KeyboardEvent, keymap: Keymap) {
   const { key, altKey, metaKey, shiftKey, ctrlKey } = event;
   if (altKey && metaKey && !ctrlKey && !shiftKey && ["[", "]"].includes(key)) {
-    return commands.find((id) => bindings[id] === `cmd+${key}`);
+    return keymap.strokes.get(`cmd+${key}`);
   }
   return undefined;
 }

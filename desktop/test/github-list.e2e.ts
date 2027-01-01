@@ -110,3 +110,36 @@ test("open by URL keeps an inaccessible PR separate from an empty list", async (
     await button(page, "Improve the editor").waitFor();
   });
 }, 15000);
+
+test("keyboard navigation enters PR results from search and opens the focused row", async () => {
+  await withGitHub(async (page, github) => {
+    await github.change(({ pulls }) => {
+      pulls.push(pull(3, { requested: ["ada"] }), pull(4, { requested: ["ada"] }));
+    });
+    await list(page);
+    const search = page.getByLabel("search or open pull request");
+    await search.fill("editor");
+    await search.press("Home");
+    await page.keyboard.type("the ");
+    expect(await search.inputValue()).toBe("the editor");
+    const focused = page.locator(".pull-row:focus");
+    for (const [key, title] of [
+      ["ArrowDown", "Improve the editor"],
+      ["ArrowDown", "Pull 3"],
+      ["End", "Pull 4"],
+      ["Alt+k", "Pull 3"],
+      ["ArrowUp", "Improve the editor"],
+      ["Alt+j", "Pull 3"],
+      ["Home", "Improve the editor"],
+    ] as const) {
+      await page.keyboard.press(key);
+      expect(await focused.getAttribute("aria-label"), key).toBe(title);
+    }
+    await search.press("Alt+k");
+    expect(await focused.getAttribute("aria-label")).toBe("Pull 4");
+    await search.press("Alt+j");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "Pull 3" }).waitFor();
+  });
+}, 15000);

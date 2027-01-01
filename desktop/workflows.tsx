@@ -8,24 +8,20 @@ import {
   isPermissionMode,
 } from "../src/shared/modes.ts";
 import { useAction } from "./actions.ts";
-import { title, type Workspace } from "./desk.ts";
+import { activeSession, title, type Workspace } from "./desk.ts";
 import { Icon, Mark } from "./icons.tsx";
 import { labels } from "./keys.ts";
-import { WorkflowResults } from "./workflow-results.tsx";
+import { CommandResults } from "./workflow-results.tsx";
 import {
   flows,
   folder,
   install,
   needsSource,
-  source,
-  WorkflowRuns,
+  CommandRuns,
   type Flow,
   type Launch,
   type Run,
 } from "./workflow-runs.ts";
-
-// oxlint-disable-next-line react/only-export-components -- shared entry point for the composer and workspace
-export { runWorkflow } from "./workflow-runs.ts";
 
 interface Props {
   desk: Workspace;
@@ -35,11 +31,9 @@ interface FormProps extends Props {
   flow: Flow;
 }
 
-type Panel = "open" | Flow;
-interface DialogProps extends Props {
-  panel: Panel;
-  choose: (panel: Panel | null) => void;
-  log: WorkflowRuns;
+interface DialogProps extends FormProps {
+  close: () => void;
+  log: CommandRuns;
 }
 
 const fields: Record<Flow, string> = {
@@ -106,37 +100,9 @@ function readForm({ desk, flow }: FormProps, form: HTMLFormElement): Launch {
   };
 }
 
-const flowIcons = {
-  ask: "ask",
-  consult: "consult",
-  handoff: "handoff",
-  chestrator: "flows",
-  img: "image",
-  shell: "commands",
-} as const;
-
-function Chooser({ desk, choose }: DialogProps) {
-  return (
-    <div className="wf-menu">
-      {flows.map((flow) => (
-        <button
-          type="button"
-          key={flow}
-          disabled={needsSource(flow) && !source(desk)}
-          onClick={() => choose(flow)}
-        >
-          <Icon name={flowIcons[flow]} size={17} />
-          <span>{labels[`flow.${flow}`]}</span>
-          <kbd aria-hidden="true">{flow === "shell" ? "!" : `/${flow}`}</kbd>
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function initialProfile({ desk, flow }: FormProps) {
   const { profiles, host } = desk.snapshot();
-  const first = profiles.find((p) => p.id !== source(desk)?.profile) ?? profiles[0];
+  const first = profiles.find((p) => p.id !== activeSession(desk)?.profile) ?? profiles[0];
   return (flow === "chestrator" && host?.panchestrator.profile) || first?.id;
 }
 
@@ -248,14 +214,14 @@ function WorkerTransfer() {
 function defaultPermissions(desk: Workspace, flow: Flow) {
   const { host } = desk.snapshot();
   const specific =
-    flow === "chestrator" ? host?.panchestrator.permissions : source(desk)?.permissions;
+    flow === "chestrator" ? host?.panchestrator.permissions : activeSession(desk)?.permissions;
   return specific ?? host?.permissions;
 }
 
 function LaunchOptions({ desk, flow }: FormProps) {
   const { host } = desk.snapshot();
   const coordinator = flow === "chestrator";
-  const showWorkers = flow === "handoff" && Boolean(source(desk)?.orchestrator);
+  const showWorkers = flow === "handoff" && Boolean(activeSession(desk)?.orchestrator);
   return (
     <div className="wf-options">
       <label>
@@ -298,7 +264,7 @@ function ImageOptions() {
 
 function Location({ desk, flow }: FormProps) {
   const { remote } = desk.snapshot();
-  const session = source(desk);
+  const session = activeSession(desk);
   const context = session && needsSource(flow) ? title(session) : "";
   const cwd = flow === "img" ? "" : folder(desk, flow);
   const path = [remote, cwd, context].filter(Boolean).join(" · ");
@@ -340,7 +306,7 @@ function Editor({ desk, flow }: FormProps) {
   );
 }
 
-function LaunchForm({ desk, flow, choose, log }: FormProps & DialogProps) {
+function LaunchForm({ desk, flow, close, log }: DialogProps) {
   const [error, setError] = useState("");
   const { connection } = desk.snapshot();
   const ready = connection === "connected";
@@ -354,7 +320,7 @@ function LaunchForm({ desk, flow, choose, log }: FormProps & DialogProps) {
         event.preventDefault();
         try {
           log.start(readForm({ desk, flow }, event.currentTarget));
-          choose(null);
+          close();
         } catch (error_) {
           setError(errorText(error_));
         }
@@ -374,65 +340,54 @@ function LaunchForm({ desk, flow, choose, log }: FormProps & DialogProps) {
 }
 
 function Dialog(props: DialogProps) {
-  const { panel, choose } = props;
-  const name = labels[`flow.${panel}`];
+  const { flow, close } = props;
+  const name = labels[`flow.${flow}`];
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
-    dialog?.querySelector<HTMLElement>("textarea, .wf-menu button")?.focus();
+    dialog?.querySelector("textarea")?.focus();
     return () => dialog?.close();
   }, []);
   return (
-    <dialog
-      className="wf-dialog"
-      ref={ref}
-      aria-label={name}
-      onCancel={() => choose(null)}
-      closedby="any"
-    >
+    <dialog className="wf-dialog" ref={ref} aria-label={name} onCancel={close} closedby="any">
       <header>
-        {panel !== "open" && (
-          <button type="button" aria-label="back to workflows" onClick={() => choose("open")}>
-            <Icon name="down" />
-          </button>
-        )}
         <strong>{name}</strong>
-        <button type="button" aria-label="close" onClick={() => choose(null)}>
+        <button type="button" aria-label="close" onClick={close}>
           <Icon name="close" />
         </button>
       </header>
-      {panel === "open" ? <Chooser {...props} /> : <LaunchForm {...props} flow={panel} />}
+      <LaunchForm {...props} />
     </dialog>
   );
 }
 
-export function Workflows({ desk }: Props) {
-  const [panel, setPanel] = useState<Panel | null>(null);
+export function CommandForms({ desk }: Props) {
+  const [panel, setPanel] = useState<Flow | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
-  const log = useMemo(() => new WorkflowRuns(desk, setRuns), [desk]);
+  const log = useMemo(() => new CommandRuns(desk, setRuns), [desk]);
   useLayoutEffect(() => install(desk, log), [desk, log]);
   useAction((id) => {
     if (id === "session.waiting") {
       setPanel(null);
-    } else if (id === "flow.open") {
-      setPanel("open");
-    } else {
-      const flow = flows.find((name) => id === `flow.${name}`);
-      if (!flow) {
-        return;
-      }
-      if (needsSource(flow) && !source(desk)) {
-        desk.report("select a session first");
-        return;
-      }
-      setPanel(flow);
+      return;
     }
+    const flow = flows.find((name) => id === `flow.${name}`);
+    if (!flow) {
+      return;
+    }
+    if (needsSource(flow) && !activeSession(desk)) {
+      desk.report("select a session first");
+      return;
+    }
+    setPanel(flow);
   });
   return (
     <>
-      {panel && <Dialog key={panel} desk={desk} log={log} panel={panel} choose={setPanel} />}
-      {runs.length > 0 && <WorkflowResults desk={desk} runs={runs} log={log} />}
+      {panel && (
+        <Dialog key={panel} desk={desk} log={log} flow={panel} close={() => setPanel(null)} />
+      )}
+      {runs.length > 0 && <CommandResults desk={desk} runs={runs} log={log} />}
     </>
   );
 }
