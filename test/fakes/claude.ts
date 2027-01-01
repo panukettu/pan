@@ -40,7 +40,7 @@ interface HeldTurn {
 const argv = processArgv.slice(2);
 const replies = new Map<string, (response: Json) => void>();
 let seq = 0;
-let model = "fake-sonnet";
+let model = argv.includes("--model") ? argv[argv.indexOf("--model") + 1]! : "fake-sonnet";
 let effort = "high";
 let mode = startMode();
 let studio: Json | undefined;

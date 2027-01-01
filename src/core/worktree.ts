@@ -51,7 +51,12 @@ interface GitRun {
 const FETCH_TIMEOUT_MS = 4000;
 const FETCH_TTL_MS = 30_000;
 const SIBLING_CONCURRENCY = 8;
-const fetchTimes = new Map<string, number>();
+interface BaseFetch {
+  at: number;
+  done: Promise<GitRun>;
+}
+
+const fetches = new Map<string, BaseFetch>();
 
 interface SiblingRef {
   ref: string;
@@ -147,18 +152,30 @@ async function upstreamTarget(cwd: string) {
 
 /** Best-effort narrow fetch of the checked-out branch's upstream; safe to run outside the worktree lock. */
 export async function fetchBase(cwd: string, fork: Worktree["fork"]) {
-  const target = await upstreamTarget(cwd);
-  if (!target) {
+  try {
+    const target = await upstreamTarget(cwd);
+    if (!target) {
+      return;
+    }
+    await fetchUpstream(target, fork);
+  } catch {
     return;
   }
+}
+
+type Upstream = NonNullable<Awaited<ReturnType<typeof upstreamTarget>>>;
+
+async function fetchUpstream(target: Upstream, fork: Worktree["fork"]) {
   const key = `${target.repo}\0${target.upstream}`;
-  const now = Date.now();
-  if (now - (fetchTimes.get(key) ?? 0) < FETCH_TTL_MS) {
-    return;
+  const at = Date.now();
+  const previous = fetches.get(key);
+  if (previous && at - previous.at < FETCH_TTL_MS) {
+    return previous.done;
   }
-  fetchTimes.set(key, now);
   const args = [...hooksWith(fork), "fetch", "--quiet", ...target.parts];
-  await git(target.repo, args, FETCH_TIMEOUT_MS);
+  const done = git(target.repo, args, FETCH_TIMEOUT_MS);
+  fetches.set(key, { at, done });
+  return done;
 }
 
 type CheckoutBranch = "new" | "existing";
@@ -172,6 +189,7 @@ interface CheckoutAttempt {
 
 /** A checkout made under the worktree lock; `setup`, when there is one, still has to run. */
 export interface Checkout {
+  baseFetch?: Promise<void>;
   tree: Worktree;
   setup: BootstrapSetup | null;
   attempt: CheckoutAttempt;

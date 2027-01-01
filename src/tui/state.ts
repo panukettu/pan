@@ -36,6 +36,8 @@ import type {
   SessionCommand,
   SessionModel,
   SessionInfo,
+  StartAgent,
+  StartRequest,
   ShellResult,
   UsageReport,
 } from "../types.ts";
@@ -47,7 +49,7 @@ import {
   enhance,
   initialComposer,
   NOBODY,
-  ORCHESTRATE,
+  isLaunch,
   QUEUED,
   remember,
   renameSlot,
@@ -79,8 +81,8 @@ export interface Timeline {
 
 export type ListView = "sessions" | "groups" | "archived";
 
-/** Where keys go: the list (and groups view), the composer, or panchestrator launch mode. */
-export type Focus = "list" | "composer" | "orchestrate";
+/** Where keys go: the list (and groups view), the composer, or a launch mode. */
+export type Focus = "list" | "composer" | "orchestrate" | "new";
 /** the usage panel, its summary in the list's bottom border, or no usage */
 export type UsageView = "panel" | "border" | "off";
 /** what opt+u steps each view to */
@@ -232,7 +234,9 @@ export interface TuiState extends ComposerState {
   panchestrator: PanchestratorConfig;
   orchestrateProfile: string | null;
   orchestrateAllowedProfiles: string[] | null;
-  orchestratePick: number | null;
+  profilePick: number | null;
+  newAgents: StartAgent[];
+  starting: SessionInfo[];
   /** per-run permission override in opt+p mode; null inherits panchestrator.permissions / permissions */
   orchestratePermissions: PermissionMode | null;
   /** per-run maxAgents override in opt+p mode; null inherits panchestrator.maxAgents */
@@ -275,11 +279,13 @@ export type TuiInit = TuiStart &
     refreshDrafts?: (drafts: Record<string, SavedDraft>) => DraftNews;
   };
 
-function initialOrchestration() {
+function initialLaunches() {
   return {
     orchestrateProfile: null,
     orchestrateAllowedProfiles: null,
-    orchestratePick: null,
+    profilePick: null,
+    newAgents: [],
+    starting: [],
     orchestratePermissions: null,
     orchestrateMaxAgents: null,
   };
@@ -310,7 +316,7 @@ function initialCollections() {
     filesEnabled: false,
     latencyMs: null,
     unconfirmed: new Set<string>(),
-    ...initialOrchestration(),
+    ...initialLaunches(),
     handymanBusy: 0,
     sessionGit: null,
     shell: null,
@@ -451,10 +457,7 @@ function matchedSessions(state: TuiState) {
   const matched = state.sessions.filter(
     (s) => !s.ephemeral && inViewArchive(state, s) && sessionMatches(filter, s, now),
   );
-  return categorizedView(
-    state,
-    filter.limit === null ? matched : newestTrees(matched, filter.limit),
-  );
+  return listRows(state, filter.limit === null ? matched : newestTrees(matched, filter.limit));
 }
 
 const CATEGORY_PREFIX = "category:";
@@ -486,37 +489,46 @@ function isRoot(state: TuiState, id: string) {
   return !parentId || !state.sessions.some((s) => s.id === parentId);
 }
 
+const LOCAL_ROW = {
+  lastMessage: "",
+  busyElsewhere: false,
+  groupId: null,
+  parentId: null,
+  context: null,
+  ephemeral: false,
+  transcriptOnly: false,
+  orchestrator: false,
+  archived: false,
+  status: "",
+};
+
 /** A row for the category, as recent as its newest session. */
 function categoryRow(name: string, members: SessionInfo[]): SessionInfo {
   return {
+    ...LOCAL_ROW,
     id: categoryId(name),
     provider: members[0]?.provider ?? "claude",
     profile: "",
     nativeId: name,
     title: name,
     name,
-    lastMessage: "",
     cwd: "",
     updatedAt: Math.max(...members.map((m) => m.updatedAt)),
     state: "idle",
     attached: false,
-    busyElsewhere: false,
-    groupId: null,
-    parentId: null,
     model: null,
     effort: null,
-    context: null,
     permissions: null,
-    ephemeral: false,
-    transcriptOnly: false,
-    orchestrator: false,
-    archived: false,
-    status: "",
   };
 }
 
-/** In the categorized sessions view: category rows first, each the parent of its sessions' trees. */
-function categorizedView(state: TuiState, sessions: SessionInfo[]) {
+function listRows(state: TuiState, sessions: SessionInfo[]) {
+  const rows = categoryRows(state, sessions);
+  return state.view === "sessions" && state.starting.length ? [...state.starting, ...rows] : rows;
+}
+
+/** A category heads its sessions' trees in the categorized view. */
+function categoryRows(state: TuiState, sessions: SessionInfo[]) {
   if (!state.categorized || state.view !== "sessions") {
     return sessions;
   }
@@ -706,7 +718,7 @@ export function visibleSessions(state: TuiState) {
 /** Total non-ephemeral sessions in the active view without the filter (respecting collapsed sub-agents). */
 export function totalSessions(state: TuiState) {
   return treeRows(
-    categorizedView(
+    listRows(
       state,
       state.sessions.filter((s) => !s.ephemeral && inViewArchive(state, s)),
     ),
@@ -863,7 +875,7 @@ function isDetached(state: TuiState, id: string) {
 }
 
 function pinnedTimeline(state: TuiState, id: string, keepId: string) {
-  return id === keepId || id === state.selected || state.turns.has(id);
+  return id === keepId || id === state.selected || state.turns.has(id) || isPending(id);
 }
 
 /** Store a timeline as most recent, drop unpinned detached ones, and evict oldest idle timelines past `max`. */
@@ -1015,15 +1027,15 @@ export function finishShell(state: TuiState, id: string, result: ShellResult) {
   }
 }
 
-/** The selected session the composer writes to; none while orchestrating or on a category. */
+/** The selected session the composer writes to; none during launch or on a category. */
 export function composerSession(state: TuiState) {
-  if (state.focus === "orchestrate") {
+  if (isLaunch(state.focus)) {
     return undefined;
   }
   return state.sessions.find((s) => s.id === state.selected);
 }
 
-/** The composer's folder: the selected session's, else (and while orchestrating) where new sessions start. */
+/** The composer's folder: the selected session's, else where new sessions start. */
 export function composerCwd(state: TuiState) {
   return composerSession(state)?.cwd || state.cwd;
 }
@@ -1249,6 +1261,9 @@ export function setSessions(state: TuiState, sessions: SessionInfo[]) {
 
 /** Sessions a plain message goes to: the marked ones, else the selected one. */
 export function targets(state: TuiState) {
+  if (isPending(state.selected)) {
+    return [];
+  }
   if (state.marked.size > 0) {
     return [...state.marked];
   }
@@ -1261,6 +1276,9 @@ export function targets(state: TuiState) {
 
 /** The prompt answers apply to: only ever the selected session's oldest one. */
 export function selectedPrompt(state: TuiState) {
+  if (state.focus === "new") {
+    return undefined;
+  }
   return state.selected ? state.prompts.find((p) => p.sessionId === state.selected) : undefined;
 }
 
@@ -1292,7 +1310,7 @@ export interface Waiting {
 /** Sessions other than the selected one that wait for an answer. */
 export function waitingElsewhere(state: TuiState): Waiting[] {
   return waitingIds(state)
-    .filter((id) => id !== state.selected)
+    .filter((id) => state.focus === "new" || id !== state.selected)
     .map((sessionId) => ({
       sessionId,
       count: state.prompts.filter((p) => p.sessionId === sessionId).length,
@@ -1375,8 +1393,8 @@ export function selectDraft(state: TuiState, id: string | null) {
 export function settleDraft(state: TuiState) {
   if (state.queuePanel?.edit) {
     settle(state, QUEUED);
-  } else if (state.focus === "orchestrate") {
-    settle(state, ORCHESTRATE);
+  } else if (isLaunch(state.focus)) {
+    settle(state, state.focus);
   } else {
     settle(state, state.marked.size > 0 ? null : (draftOwner(state) ?? NOBODY));
   }
@@ -1469,11 +1487,92 @@ export function sessionOffer(state: TuiState): Offer {
 
 /** The permission mode shown in the status bar: launch mode while orchestrating, else the selected session's. */
 export function shownPermissions(state: TuiState) {
+  if (state.focus === "new") {
+    return state.permissions;
+  }
   if (state.focus === "orchestrate") {
     return state.orchestratePermissions ?? state.panchestrator.permissions ?? state.permissions;
   }
   const session = state.sessions.find((s) => s.id === state.selected);
   return session?.permissions ?? state.permissions;
+}
+
+const PENDING_PREFIX = "starting:";
+
+export function isPending(id: string | null) {
+  return id?.startsWith(PENDING_PREFIX) ?? false;
+}
+
+export function isHostSession(id: string | null): id is string {
+  return id !== null && !isPending(id) && categoryOf(id) === null;
+}
+
+export function selectedSession(state: TuiState) {
+  const rows = isPending(state.selected) ? state.starting : state.sessions;
+  return rows.find((s) => s.id === state.selected);
+}
+
+function startingRow(state: TuiState, agent: StartAgent, text: string): SessionInfo {
+  const { profile, model, effort } = agent;
+  const provider = state.profileProviders.get(profile);
+  if (!provider) {
+    throw new Error(`unknown profile ${profile}`);
+  }
+  return {
+    ...LOCAL_ROW,
+    id: PENDING_PREFIX + profile,
+    provider,
+    profile,
+    nativeId: "",
+    title: text.split("\n", 1)[0] ?? "",
+    name: null,
+    cwd: state.cwd,
+    updatedAt: Date.now(),
+    state: "starting",
+    attached: true,
+    model: model ?? null,
+    effort: effort ?? null,
+    permissions: state.permissions,
+  };
+}
+
+export function showStarting(state: TuiState, { agents, text }: StartRequest) {
+  const prompt = text || state.draft.text;
+  state.starting = agents.map((agent) => startingRow(state, agent, prompt));
+  for (const { id, updatedAt: at } of state.starting) {
+    state.timelines.set(id, {
+      loaded: true,
+      items: [{ id, at, kind: "user", text: prompt }],
+    });
+  }
+  state.notice = `starting ${agents.map((a) => a.profile).join(", ")}…`;
+  const [first] = state.starting;
+  if (!first) {
+    throw new Error("no profiles available");
+  }
+  return first.id;
+}
+
+export function clearStarting(state: TuiState) {
+  for (const { id } of state.starting) {
+    state.timelines.delete(id);
+    state.expanded.delete(id);
+  }
+  state.starting = [];
+}
+
+export function agentSpec({ profile, model, effort }: StartAgent) {
+  return profile + (model ? `/${model}` : "") + (effort ? `@${effort}` : "");
+}
+
+export function toggleNewProfile(state: TuiState, profile: string) {
+  const next = state.newAgents.filter((a) => a.profile !== profile);
+  if (next.length === state.newAgents.length) {
+    next.push({ profile });
+  }
+  if (next.length) {
+    state.newAgents = next;
+  }
 }
 
 export function launchProfile(state: TuiState) {
@@ -1488,14 +1587,20 @@ export function launchAllowedProfiles(state: TuiState) {
   );
 }
 
-export function stepOrchestrateProfile(state: TuiState, delta: number) {
+export function stepLaunchProfile(state: TuiState, delta: number) {
   const { profiles } = state;
-  if (profiles.length === 0) {
+  const current = state.focus === "new" ? state.newAgents[0]?.profile : launchProfile(state);
+  const at = profiles.indexOf(current ?? "");
+  const next = (at + delta + profiles.length) % profiles.length;
+  const profile = profiles[next];
+  if (!profile) {
     return;
   }
-  const at = profiles.indexOf(launchProfile(state));
-  const next = (at + delta + profiles.length) % profiles.length;
-  state.orchestrateProfile = profiles[next] ?? null;
+  if (state.focus === "new") {
+    state.newAgents = [state.newAgents.find((a) => a.profile === profile) ?? { profile }];
+  } else {
+    state.orchestrateProfile = profile;
+  }
 }
 
 export function toggleAllowedProfile(state: TuiState, index: number) {

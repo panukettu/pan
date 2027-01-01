@@ -1,4 +1,5 @@
 import type { QueuedMessage } from "../types.ts";
+import { isLaunch } from "./composer.ts";
 import type { TuiState } from "./state.ts";
 
 /** The selected session's queue under the arrow keys; `edit`: the message whose text the composer holds. */
@@ -47,7 +48,7 @@ function covered({ timelinePanel, files, search, settings }: TuiState) {
 
 /** The queue the prompt bar shows. */
 export function shownQueue(state: TuiState) {
-  if (covered(state) || state.marked.size || state.focus === "orchestrate") {
+  if (covered(state) || state.marked.size || isLaunch(state.focus)) {
     return null;
   }
   const queue = state.timelines.get(state.selected ?? "")?.followups;

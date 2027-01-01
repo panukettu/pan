@@ -352,6 +352,212 @@ function call(id: string, name: string, action: ToolAction, target: string): Too
   };
 }
 
+async function submitCommand(r: Rig, text = "/new") {
+  r.t.mockInput.pressTab();
+  await r.t.mockInput.typeText(text);
+  r.t.mockInput.pressEnter();
+}
+
+test("a partial /new reveals the successful session even before its session event", async () => {
+  const r = await rig(130, {
+    wrap: (client) => {
+      const subscribe = client.subscribe.bind(client);
+      client.subscribe = (listener) =>
+        subscribe((event) => {
+          if (event.type !== "session") listener(event);
+        });
+      return client;
+    },
+  });
+  const start = r.pan.start.bind(r.pan);
+  r.pan.start = async (request) => {
+    const result = await start({ ...request, agents: request.agents.slice(0, 1) });
+    return { ...result, errors: ["agy: no login"] };
+  };
+  await submitCommand(r, "/new claude@max,agy hello");
+  const frame = await r.until(
+    (f) => f.includes("started claude · failed: agy: no login"),
+    "partial start",
+  );
+  expect(frame).toMatch(/▌.*claude/u);
+  expect(frame).toContain("sessions (2)");
+  expect(infoRow(frame)).not.toContain("marked");
+  expect(await r.pan.sessions()).toContainEqual(
+    expect.objectContaining({ profile: "claude", effort: "max" }),
+  );
+});
+
+test("/handoff shows progress before the host responds", async () => {
+  const r = await rig(120);
+  const reply = gate();
+  r.pan.handoff = async () => {
+    await reply.opened;
+    throw new Error("handoff refused");
+  };
+  await submitCommand(r, "/handoff claude review");
+  await r.until((f) => f.includes("handing off to claude…"), "handoff progress", 700);
+  reply.open();
+  await r.until((f) => f.includes("handoff refused"), "handoff result");
+});
+
+test("/new shows the selected prompt and starting row before the host responds", async () => {
+  const r = await rig(130, { filter: "codex", ready: (f) => f.includes(WIDE) });
+  const reply = gate();
+  const start = r.pan.start.bind(r.pan);
+  r.pan.start = async (req) => {
+    await reply.opened;
+    return start(req);
+  };
+  const detail = spyOn(r.pan, "detail");
+  const archive = spyOn(r.pan, "archive");
+  await submitCommand(r, "/new claude inspect files");
+  const pending = await r.until((f) => f.includes("starting claude…"), "launch feedback", 700);
+  expect(pending).toMatch(/▌.*claude.*inspect files/u);
+  expect(infoRow(pending)).toContain("starting");
+  expect(composerRow(pending)).not.toContain("inspect files");
+  expect(pending).toMatch(/^ ▌ inspect files +/mu);
+  r.t.mockInput.pressKey("d", { meta: true });
+  await r.frame();
+  expect(archive).not.toHaveBeenCalled();
+  expect(detail).not.toHaveBeenCalled();
+  reply.open();
+  const done = await r.until((f) => f.includes("claude heard: inspect files"), "reply");
+  expect(done).toContain("sessions (2)");
+  expect(done).not.toContain("starting");
+  expect(done).toMatch(/▌.*claude/u);
+});
+
+test("/new removes a rejected launch and restores the original selection and draft", async () => {
+  const r = await rig(120);
+  const reply = gate();
+  r.pan.start = async () => {
+    await reply.opened;
+    throw new Error("launch refused");
+  };
+  const draft = "/new claude,agy review";
+  await submitCommand(r, draft);
+  const pending = await r.until((f) => f.includes("starting claude, agy…"), "pending", 700);
+  expect(pending).toContain("sessions (3)");
+  reply.open();
+  const failed = await r.until((f) => f.includes("launch refused"), "failure");
+  expect(failed).toContain("sessions (1)");
+  expect(failed).toMatch(/▌.*codex/u);
+  expect(composerRow(failed)).toContain(draft);
+});
+
+test("/new keeps a deliberate selection when the launch completes", async () => {
+  const r = await rig(120);
+  const reply = gate();
+  const start = r.pan.start.bind(r.pan);
+  r.pan.start = async (req) => {
+    await reply.opened;
+    return start(req);
+  };
+  await submitCommand(r, "/new claude review");
+  await r.until((f) => f.includes("starting claude…"), "pending", 700);
+  r.t.mockInput.pressKey("j", { meta: true });
+  await r.until((f) => /▌.*codex/u.test(f), "previous session");
+  reply.open();
+  const done = await r.until((f) => f.includes("started claude"), "launch");
+  expect(done).toMatch(/▌.*codex/u);
+  expect(done).toContain("sessions (2)");
+});
+
+test("/new can pick profiles while the previous session waits for approval", async () => {
+  const r = await rig(130);
+  const input = r.t.mockInput;
+  await startPermit(r);
+  input.pressKey("k");
+  await r.until((f) => f.includes("/1  Allow"), "selected prompt");
+  await submitCommand(r, "/new agy");
+  await r.until((f) => infoRow(f).includes("new session · agy"), "agy selected");
+  input.pressTab();
+  await r.until((f) => f.includes("space toggle"), "profile picker", 700);
+  input.pressEscape();
+  await r.until((f) => statusRow(f).includes("enter launch"), "draft");
+  input.pressEscape();
+  await r.until((f) => f.includes("/1  Allow"), "original prompt");
+  expect(await r.pan.pending()).toHaveLength(1);
+});
+
+test("bare /new remembers the picker, isolates the draft and launches the chosen agents", async () => {
+  const r = await rig(150);
+  const input = r.t.mockInput;
+  await submitCommand(r);
+  const first = await r.until((f) => infoRow(f).includes("new session · codex"), "new mode", 700);
+  expect(first).toMatch(/codex .*⌥←→.*perm ask.*⇧tab/u);
+  input.pressArrow("left", { meta: true });
+  input.pressTab({ shift: true });
+  input.pressTab();
+  input.pressKey(" ");
+  await r.until((f) => f.includes("[✓] claude") && infoRow(f).includes("auto"), "one stays");
+  input.pressKey("l");
+  input.pressKey(" ");
+  input.pressEnter();
+  await input.typeText("review");
+  input.pressEnter({ meta: true });
+  await input.typeText("changes");
+  input.pressEscape();
+  const back = await r.until((f) => !infoRow(f).includes("new session"), "cancel");
+  expect(back).toMatch(/▌.*codex/u);
+  expect(composerRow(back)).not.toContain("review");
+  await submitCommand(r);
+  const next = await r.until(
+    (f) => f.includes("changes") && composerRow(f).includes("review"),
+    "launch draft",
+  );
+  expect(infoRow(next)).toContain("new session · claude, codex");
+  input.pressEnter();
+  const done = await r.until((f) => f.includes("started claude, codex"), "launch");
+  expect(infoRow(done)).toContain("2 marked");
+  expect(r.world.opened.map((o) => o.permissions)).toEqual(["auto", "auto"]);
+  expect(r.world.sent.map((s) => s.text)).toEqual(["review\nchanges", "review\nchanges"]);
+});
+
+test("/new validates profiles, retains model and effort, and restores a failed launch with attachments", async () => {
+  const r = await rig(150);
+  const input = r.t.mockInput;
+  await submitCommand(r, "/new missing");
+  await r.until((f) => f.includes("unknown profile") && f.includes("missing"), "bad profile", 700);
+  await clearComposer(r);
+  await input.typeText("/new claude@max,codex/gpt-6.2-astra@high");
+  input.pressEnter();
+  await r.until(
+    (f) => infoRow(f).includes("new session · claude@max, codex/gpt-6.2-astra@high"),
+    "specs",
+  );
+  Bun.spawnSync(["git", "init", "-q"], { cwd: r.home });
+  const shot = nodePath.join(r.home, "shot.png");
+  await Bun.write(shot, "png");
+  await Bun.write(nodePath.join(r.home, "alpha.ts"), "");
+  await input.typeText("review @alp");
+  await r.until((f) => f.includes("@alpha.ts"), "mention");
+  input.pressTab();
+  await r.until((f) => composerRow(f).includes("@alpha.ts"), "completed");
+  await input.pasteBracketedText(shot);
+  const start = spyOn(r.pan, "start").mockResolvedValueOnce({
+    group: null,
+    sessions: [],
+    errors: ["claude: not installed", "codex: no login"],
+  });
+  input.pressEnter();
+  const failed = await r.until(
+    (f) => f.includes("failed to start: claude: not installed; codex: no login"),
+    "failed",
+  );
+  expect(composerRow(failed)).toContain("[Image #1: shot.png]");
+  expect(infoRow(failed)).toContain("new session");
+  expect(start.mock.calls[0]?.[0]).toMatchObject({
+    agents: [
+      { profile: "claude", effort: "max" },
+      { profile: "codex", model: "gpt-6.2-astra", effort: "high" },
+    ],
+    cwd: r.home,
+    text: "review @alpha.ts",
+    images: [shot],
+  });
+});
+
 describe("keyboard transcript and history tools", () => {
   test("help shows the keys available on the keyboard for transcript navigation", async () => {
     const r = await rig(115, { height: 100 });
@@ -3007,12 +3213,12 @@ describe("composer and list pane", () => {
       (f) => f.includes("/handoff [--workers MODE] PROFILE [TEXT]"),
       "the command list",
     );
-    expect(all).toContain("/new P1,P2/MODEL@EFFORT TEXT");
+    expect(all).toContain("/new [P1,P2/MODEL@EFFORT [TEXT]]");
     await r.t.mockInput.typeText("ha");
     r.t.mockInput.pressTab();
     const done = await r.until((f) => composerRow(f).includes("/handoff "), "the completion");
     expect(done).toContain("continue the selected session's task in another agent");
-    expect(done).not.toContain("/new P1,P2/MODEL@EFFORT TEXT");
+    expect(done).not.toContain("/new [P1,P2/MODEL@EFFORT [TEXT]]");
     r.t.mockInput.pressEscape();
     await r.until((f) => !f.includes("continue the selected session's task"), "hints gone");
   });

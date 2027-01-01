@@ -183,7 +183,7 @@ function modelChip(session: SessionInfo, look: Look): TextChunk[] {
 
 /** The selected session's profile and model, then the permission mode new messages go with. */
 function chipSegments(state: TuiState, look: Look): Segment[] {
-  const session = state.focus === "orchestrate" ? undefined : targetSession(state);
+  const session = targetSession(state);
   const mode = shownPermissions(state);
   const color = session ? RGBA.fromHex(PROVIDER_COLOR[session.provider]) : null;
   return [
@@ -210,7 +210,7 @@ function keySegments(state: TuiState, width: number): Segment[] {
 
 function modelSegments(state: TuiState): Segment[] {
   const mode = shownPermissions(state);
-  const session = state.focus === "orchestrate" ? undefined : targetSession(state);
+  const session = targetSession(state);
   return [
     { chunks: session ? modelChip(session, "solid") : [], rank: MODEL_RANK },
     { chunks: [PERM_TONE[mode].fg(mode)], rank: 0, glue: GAP },

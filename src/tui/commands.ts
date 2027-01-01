@@ -7,7 +7,7 @@ import { DeliveryUnknownError, NotSentError } from "../shared/errors.ts";
 import { filterChange } from "../shared/filter.ts";
 import { deliveryOptions, queueChange } from "../shared/followups.ts";
 import { amphetamineSetup } from "../shared/format.ts";
-import { isPermissionMode, parseAgent } from "../shared/modes.ts";
+import { expandAgents, isPermissionMode, parseAgent } from "../shared/modes.ts";
 import { outputCommand, parseHandoffArgs } from "../shared/slash.ts";
 import { VERSION } from "../shared/version.ts";
 import type {
@@ -23,6 +23,8 @@ import type {
   PermissionMode,
   SessionInfo,
   SessionSettings,
+  StartAgent,
+  StartRequest,
   StartResult,
 } from "../types.ts";
 import { arenaCommand } from "./arena.ts";
@@ -39,6 +41,7 @@ import {
   categoryNames,
   categoryOf,
   composerCwd,
+  isPending,
   renameCategory,
   samePrompt,
   setCategory,
@@ -61,6 +64,8 @@ export interface SettingsOpen {
 
 export interface CommandResult {
   notice?: string;
+  launch?: StartRequest;
+  newAgents?: StartAgent[];
   output?: Output;
   editorDir?: string;
   keybindings?: true;
@@ -173,7 +178,7 @@ function help({ bindings, experimental }: TuiState) {
 
 function splitFirst(text: string) {
   const trimmed = text.trim();
-  const space = trimmed.indexOf(" ");
+  const space = trimmed.search(/\s/u);
   if (space === -1) {
     return { head: trimmed, rest: "" };
   }
@@ -184,37 +189,61 @@ function selectedOrThrow(state: TuiState) {
   if (!state.selected) {
     throw new Error("select a session first");
   }
+  if (isPending(state.selected)) {
+    throw new Error("session is starting");
+  }
   if (categoryOf(state.selected) !== null) {
     throw new Error("select a session, not a category");
   }
   return state.selected;
 }
 
-const startCmd: Handler = async (client, state, arg) => {
-  const { head, rest } = splitFirst(arg);
-  if (!rest) {
-    throw new Error(usage("new"));
-  }
-  const images = attached(state);
-  const result = await client.start({
-    agentOutput: state.agentOutput,
-    agents: head.split(",").map(parseAgent),
-    cwd: state.cwd,
-    text: rest,
-    permissions: state.permissions,
-    ...images,
-  });
-  state.marked = new Set(result.sessions.length > 1 ? result.sessions.map((s) => s.id) : []);
+export function launchRequest(state: TuiState, agents: StartAgent[], text: string): StartRequest {
   return {
-    notice: startNotice(result),
-    ...(result.sessions[0] ? { select: result.sessions[0].id } : {}),
+    agentOutput: state.agentOutput,
+    agents,
+    cwd: state.cwd,
+    text,
+    permissions: state.permissions,
+    ...attached(state),
   };
+}
+
+function defaultAgents({ profiles, newAgents }: TuiState) {
+  if (newAgents.length && newAgents.every((a) => profiles.includes(a.profile))) {
+    return newAgents;
+  }
+  const profile = profiles.includes("codex") ? "codex" : profiles[0];
+  if (!profile) {
+    throw new Error("no profiles available");
+  }
+  return [{ profile }];
+}
+
+function namedAgents(state: TuiState, head: string) {
+  const agents = expandAgents(head.split(",").map(parseAgent));
+  for (const agent of agents) {
+    if (!state.profiles.includes(agent.profile)) {
+      throw new Error(`unknown profile ${agent.profile}`);
+    }
+    if (agent.model === "" || agent.effort === "") {
+      throw new Error(usage("new"));
+    }
+  }
+  return agents;
+}
+
+const startCmd: Handler = async (_, state, arg) => {
+  const { head, rest } = splitFirst(arg);
+  const agents = head ? namedAgents(state, head) : defaultAgents(state);
+  const launch = launchRequest(state, agents, rest);
+  return rest || launch.images?.length ? { launch } : { newAgents: agents };
 };
 
-function startNotice({ sessions, errors }: StartResult) {
+export function startNotice({ sessions, errors }: StartResult) {
   const failed = errors.join("; ");
   if (sessions.length === 0) {
-    return `failed to start: ${failed}`;
+    return failed ? `failed to start: ${failed}` : "failed to start";
   }
   const started = `started ${sessions.map((s) => s.profile).join(", ")}`;
   return errors.length > 0 ? `${started} · failed: ${failed}` : started;
@@ -235,6 +264,7 @@ const chestratorCmd: Handler = async (client, state, arg) => {
   if (!prompt) {
     throw new Error(usage("chestrator"));
   }
+  state.notice = "starting panchestrator…";
   const session = await client.orchestrate({
     agentOutput: state.agentOutput,
     cwd: state.cwd,
@@ -248,6 +278,7 @@ const chestratorCmd: Handler = async (client, state, arg) => {
 
 const handoffCmd: Handler = async (client, state, arg) => {
   const { profile, instruction, workers } = parseHandoffArgs(arg);
+  state.notice = `handing off to ${profile}…`;
   const session = await client.handoff({
     agentOutput: state.agentOutput,
     from: selectedOrThrow(state),
@@ -752,7 +783,7 @@ const LOCAL_COMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 export function isLocalCommand(state: TuiState, text: string) {
-  if (!text.startsWith("/")) {
+  if (state.focus === "new" || !text.startsWith("/")) {
     return false;
   }
   const { head } = splitFirst(text.slice(1));

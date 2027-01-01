@@ -78,7 +78,6 @@ import type {
   PanClient,
   PendingPrompt,
   SessionInfo,
-  StartResult,
   UsageReport,
 } from "../src/types.ts";
 
@@ -1066,42 +1065,6 @@ describe("keys and groups", () => {
   });
 });
 
-describe("/new", () => {
-  function starting(result: Pick<StartResult, "sessions" | "errors">) {
-    const start = mock(async () => ({ group: null, ...result }));
-    return { start } as unknown as PanClient;
-  }
-
-  test("names what started and what failed; only failures read as a failure", async () => {
-    const state = stateWith("a", []);
-    const failed = await runComposer(
-      starting({ sessions: [], errors: ["claude: not installed", "agy: no login"] }),
-      state,
-      "/new claude,agy hi",
-    );
-    expect(failed.notice).toBe("failed to start: claude: not installed; agy: no login");
-    const mixed = await runComposer(
-      starting({ sessions: [session("x", "hi")], errors: ["agy: no login"] }),
-      state,
-      "/new claude,agy hi",
-    );
-    expect(mixed.notice).toBe("started claude · failed: agy: no login");
-  });
-
-  test("an agent written profile/model@effort starts on that model and effort", async () => {
-    const client = starting({ sessions: [], errors: [] });
-    await runComposer(client, stateWith("a", []), "/new claude@max,codex/gpt-6.2-astra@high hi");
-    expect(client.start).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agents: [
-          { profile: "claude", effort: "max" },
-          { profile: "codex", model: "gpt-6.2-astra", effort: "high" },
-        ],
-      }),
-    );
-  });
-});
-
 describe("transcript", () => {
   function withItems(items: Item[]) {
     const state = stateWith("a", []);
@@ -1642,7 +1605,7 @@ describe("panchestrator TUI and live session status", () => {
     const state = stateWith(null, []);
     state.focus = "orchestrate";
     state.profiles = ["claude", "codex", "agy"];
-    state.orchestratePick = 2;
+    state.profilePick = 2;
     const width = 28;
     const { content } = promptBar(state, { ...TALL, width });
     const selected = content.chunks.find((c) => c.text === "[✓] agy");

@@ -863,17 +863,6 @@ function settledEntry(live: LiveSession, event: PanEvent): WaitEntry | null {
   return null;
 }
 
-async function emitWorktreeNotices(live: LiveSession, tree: Worktree) {
-  try {
-    const notices = await worktreeNotices(tree);
-    for (const text of notices) {
-      live.apply({ type: "item", item: notice(text) });
-    }
-  } catch {
-    return;
-  }
-}
-
 /** The folder `path` leads to now; a missing one stays as given for the caller's own error. */
 function realFolder(path: string) {
   try {
@@ -1200,7 +1189,6 @@ export class Pan implements PanClient, PeerParents {
         slots,
         blind: true,
         resume: null,
-        model: null,
         ephemeral: false,
         readOnly: false,
         groupId: null,
@@ -1213,7 +1201,10 @@ export class Pan implements PanClient, PeerParents {
           checkouts,
           open: async (checkout, agent) => {
             const profile = this.profile(agent.profile);
-            const live = await this.openReserved({ ...spec, profile }, checkout);
+            const live = await this.openReserved(
+              { ...spec, profile, model: agent.model ?? null },
+              checkout,
+            );
             const sent = await this.sendFirst([live], { ...start, agents: [agent] });
             return sent.started.length === 1;
           },
@@ -1249,7 +1240,7 @@ export class Pan implements PanClient, PeerParents {
         profile,
         cwd: req.cwd,
         resume: null,
-        model: null,
+        model: req.agents[0]?.model ?? null,
         permissions: "ask",
         ephemeral: true,
         readOnly: true,
@@ -3034,23 +3025,22 @@ export class Pan implements PanClient, PeerParents {
       onOpening,
       cwd: req.cwd,
       resume: null,
-      model: null,
+      ephemeral: false,
+      readOnly: Boolean(req.readOnly),
+      groupId,
       ...this.lineage(req),
     };
-    const readOnly = Boolean(req.readOnly);
     const trees = await this.openWorktrees(
-      { cwd: source, permissions: readOnly ? "ask" : spec.permissions, pull: req.pr },
+      { cwd: source, permissions: spec.readOnly ? "ask" : spec.permissions, pull: req.pr },
       profiles,
       worktreeMode,
       slots,
     );
     const opened = await Promise.allSettled(
-      profiles.map(async (profile, i) =>
-        this.openReserved(
-          { ...spec, profile, ephemeral: false, readOnly, groupId },
-          trees[i] ?? null,
-        ),
-      ),
+      profiles.map(async (profile, i) => {
+        const model = req.agents[i]?.model ?? null;
+        return this.openReserved({ ...spec, profile, model }, trees[i] ?? null);
+      }),
     );
     const lives = opened.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
     const errors = opened.flatMap((r, i) =>
@@ -3108,10 +3098,8 @@ export class Pan implements PanClient, PeerParents {
     const { pull: on, ...from } = source;
     const fork = this.forkAt(source.cwd);
     const pull = on && (await startOn(on, { cwd: source.cwd, fork }));
-    if (!pull) {
-      await fetchBase(source.cwd, fork);
-    }
-    return this.checkOut(async () =>
+    const baseFetch = pull ? undefined : fetchBase(source.cwd, fork);
+    const checkouts = await this.checkOut(async () =>
       createWorktrees(
         {
           ...from,
@@ -3124,6 +3112,12 @@ export class Pan implements PanClient, PeerParents {
         profiles,
       ),
     );
+    for (const checkout of checkouts) {
+      if (checkout && baseFetch) {
+        checkout.baseFetch = baseFetch;
+      }
+    }
+    return checkouts;
   }
 
   /** Adds checkouts under the lock so parallel calls don't race git, and runs their setup outside it. */
@@ -3169,8 +3163,26 @@ export class Pan implements PanClient, PeerParents {
     } catch (error) {
       throw await this.discardOpened(checkout, error);
     }
-    await emitWorktreeNotices(live, checkout.tree);
+    void this.emitWorktreeNotices(live, checkout);
     return live;
+  }
+
+  private async emitWorktreeNotices(live: LiveSession, { tree, baseFetch }: Checkout) {
+    try {
+      await baseFetch;
+      if (this.disposed || !live.handle) {
+        return;
+      }
+      const notices = await worktreeNotices(tree);
+      if (this.disposed || !live.handle) {
+        return;
+      }
+      for (const text of notices) {
+        live.apply({ type: "item", item: notice(text) });
+      }
+    } catch {
+      return;
+    }
   }
 
   private async discardOpened(checkout: Checkout, cause: unknown) {
@@ -3547,9 +3559,9 @@ export class Pan implements PanClient, PeerParents {
   }
 
   private async firstTurn(live: LiveSession, req: StartRequest) {
-    const { model, effort } = req.agents.find((a) => a.profile === live.info.profile) ?? {};
-    if (model || effort) {
-      await live.handle?.configure({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    const effort = req.agents.find((a) => a.profile === live.info.profile)?.effort;
+    if (effort) {
+      await live.handle?.configure({ effort });
     }
     this.checkRoot(orchestratorRoot(live.info.parentId, this.live, this.store));
     live.owesParent = live.info.parentId !== null;

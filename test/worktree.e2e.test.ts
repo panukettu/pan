@@ -21,6 +21,7 @@ import {
   worktreeNotices,
 } from "../src/core/worktree.ts";
 import { fakeDrivers, tempHome, testConfig } from "./fake-driver.ts";
+import { until } from "./fakes/harness.ts";
 
 const home = tempHome();
 const repo = path.join(home, "repo");
@@ -81,6 +82,66 @@ function commitIn(cwd: string) {
     "-m",
     "work",
   );
+}
+
+function datedCommit(cwd: string, day: string, message: string) {
+  const date = `2026-01-${day}T00:00:00Z`;
+  gitEnv(
+    cwd,
+    { GIT_COMMITTER_DATE: date },
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    message,
+    `--date=${date}`,
+  );
+}
+
+function aheadRepo(localHome: string) {
+  const origin = path.join(localHome, "origin.git");
+  const localRepo = path.join(localHome, "repo");
+  const other = path.join(localHome, "other");
+  git(localHome, "init", "--bare", "-q", "-b", "main", origin);
+  git(localHome, "init", "-q", "-b", "main", localRepo);
+  git(localRepo, "config", "commit.gpgsign", "false");
+  git(localRepo, "remote", "add", "origin", origin);
+  datedCommit(localRepo, "02", "init");
+  git(localRepo, "push", "-q", "-u", "origin", "main");
+  git(localRepo, "checkout", "-q", "-b", "pan/main/codex/old-stale");
+  datedCommit(localRepo, "01", "old");
+  git(localRepo, "checkout", "-q", "-b", "pan/main/codex/fresh-work", "main");
+  datedCommit(localRepo, "03", "fresh");
+  git(localRepo, "checkout", "-q", "main");
+  git(localHome, "clone", "-q", origin, other);
+  git(other, "config", "commit.gpgsign", "false");
+  commitIn(other);
+  git(other, "push", "-q", "origin", "main");
+  return { localHeadBefore: git(localRepo, "rev-parse", "HEAD"), localRepo };
+}
+
+async function holdFetch(home: string, repo: string) {
+  const release = path.join(home, "release");
+  const fetched = path.join(home, "fetched");
+  const upload = path.join(home, "upload");
+  await Bun.write(
+    upload,
+    `#!/bin/sh
+for i in $(seq 1 100); do
+  test -f "${release}" && break
+  sleep 0.02
+done
+touch "${fetched}"
+exec git-upload-pack "$@"
+`,
+  );
+  chmodSync(upload, 0o755);
+  git(repo, "config", "remote.origin.uploadpack", upload);
+  return { release, fetched };
 }
 
 describe("worktree mode", () => {
@@ -258,87 +319,10 @@ describe("worktree mode", () => {
     }
   });
 
-  test("new worktree emits UI-only notices when origin or newer sibling worktrees are ahead of main", async () => {
+  test("start returns before a slow fetch and streams upstream and recent sibling notices", async () => {
     const localHome = tempHome();
-    const origin = path.join(localHome, "origin.git");
-    const localRepo = path.join(localHome, "repo");
-    const other = path.join(localHome, "other");
-    mkdirSync(origin, { recursive: true });
-    mkdirSync(localRepo, { recursive: true });
-    git(origin, "init", "--bare", "-q", "-b", "main");
-    git(localRepo, "init", "-q", "-b", "main");
-    git(localRepo, "config", "commit.gpgsign", "false");
-    git(localRepo, "remote", "add", "origin", origin);
-    gitEnv(
-      localRepo,
-      { GIT_COMMITTER_DATE: "2026-01-02T00:00:00Z" },
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@t",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "init",
-      "--date=2026-01-02T00:00:00Z",
-    );
-    git(localRepo, "push", "-q", "-u", "origin", "main");
-
-    // Older abandoned sibling branch should NOT trigger noise.
-    git(localRepo, "checkout", "-q", "-b", "pan/main/codex/old-stale");
-    gitEnv(
-      localRepo,
-      { GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" },
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@t",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "old",
-      "--date=2026-01-01T00:00:00Z",
-    );
-    git(localRepo, "checkout", "-q", "main");
-
-    // Newer sibling branch SHOULD trigger notice.
-    git(localRepo, "checkout", "-q", "-b", "pan/main/codex/fresh-work");
-    gitEnv(
-      localRepo,
-      { GIT_COMMITTER_DATE: "2026-01-03T00:00:00Z" },
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@t",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "fresh",
-      "--date=2026-01-03T00:00:00Z",
-    );
-    git(localRepo, "checkout", "-q", "main");
-
-    // Advance origin/main without pulling into localRepo.
-    git(localHome, "clone", "-q", origin, other);
-    git(other, "config", "commit.gpgsign", "false");
-    git(
-      other,
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@t",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "remote ahead",
-    );
-    git(other, "push", "-q", "origin", "main");
-    const localHeadBefore = git(localRepo, "rev-parse", "HEAD");
-
+    const { localHeadBefore, localRepo } = aheadRepo(localHome);
+    const { release, fetched } = await holdFetch(localHome, localRepo);
     const { drivers: localDrivers } = fakeDrivers();
     const localPan = new Pan({
       config: testConfig(localHome, {
@@ -348,6 +332,10 @@ describe("worktree mode", () => {
       drivers: localDrivers,
     });
     try {
+      const notices: string[] = [];
+      localPan.subscribe((event) => {
+        if (event.type === "item" && event.item.kind === "notice") notices.push(event.item.text);
+      });
       const started = await localPan.start({
         agents: [{ profile: "agy" }],
         cwd: localRepo,
@@ -358,9 +346,9 @@ describe("worktree mode", () => {
       expect(git(session.cwd, "rev-parse", "HEAD")).toBe(localHeadBefore);
       expect(git(localRepo, "rev-parse", "HEAD")).toBe(localHeadBefore);
 
-      const detail = await localPan.detail(session.id);
-      const notices = detail.items.flatMap((i) => (i.kind === "notice" ? [i.text] : []));
-      expect(notices.some((n) => n.includes("origin/main is 1 commit(s) ahead"))).toBe(true);
+      expect(existsSync(fetched)).toBe(false);
+      await Bun.write(release, "");
+      await until(() => notices.some((n) => n.includes("origin/main is 1 commit(s) ahead")), 2000);
       expect(notices.some((n) => n.includes("pan/main/codex/fresh-work"))).toBe(true);
       expect(notices.some((n) => n.includes("pan/main/codex/old-stale"))).toBe(false);
     } finally {

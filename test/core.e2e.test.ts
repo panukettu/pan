@@ -568,6 +568,22 @@ describe("pan core over the websocket API", () => {
     expect(texts).toContain("claude heard: what did I say?");
   });
 
+  test("each provider opens on its requested model and uses the requested effort on turn one", async () => {
+    const agents = ["claude", "codex", "agy"].map((profile) => ({
+      profile,
+      model: profile + "-model",
+      effort: "high",
+    }));
+    const before = world.opened.length;
+    const { sessions, errors } = await client.start({ agents, cwd: "/work", text: "FAST models" });
+    expect(errors).toEqual([]);
+    for (const agent of agents) {
+      expect(sessions.find((s) => s.profile === agent.profile)).toMatchObject(agent);
+      const open = world.opened.slice(before).find((o) => o.profile.id === agent.profile);
+      expect(open?.model).toBe(agent.model);
+    }
+  });
+
   test("a released session whose listing omits model and effort keeps the last seen ones", async () => {
     const id = await startOne("hello agy", "agy");
     await client.configure({ id, model: "gemini-pro", effort: "high" });

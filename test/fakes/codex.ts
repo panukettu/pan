@@ -261,7 +261,10 @@ function activeServers(config: Json) {
 
 async function startThread(message: Json) {
   thread = message["params"];
-  const { approvalPolicy, sandbox, config } = thread;
+  const { approvalPolicy, sandbox, config, model } = thread;
+  settings.model = model ?? "gpt-fake";
+  RESULTS["thread/start"].model = settings.model;
+  RESULTS["thread/start"].thread.model = settings.model;
   Object.assign(settings, { approval: approvalPolicy, sandbox });
   if (!configHome) {
     return;

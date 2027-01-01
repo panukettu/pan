@@ -52,6 +52,8 @@ import {
   cursorGroup,
   groupMarked,
   isStartingOrRunning,
+  isPending,
+  selectedSession,
   isWaiting,
   sessionChildrenInfo,
   visibleGroups,
@@ -90,7 +92,7 @@ function stateChunk(state: TuiState, session: SessionInfo, waiting: boolean): Te
   if (waiting) {
     return WAITING;
   }
-  const running = session.attached && session.state === "running";
+  const running = isStartingOrRunning(session);
   return running ? TONE.cyan.fg(spinner(state.spin)) : segmentChunk(sessionMark(session));
 }
 
@@ -158,7 +160,10 @@ function cachedShortId(state: TuiState, session: SessionInfo) {
 
 /** The id `pan` commands take: its shortest unique prefix. */
 function idCell(state: TuiState, session: SessionInfo, width: number) {
-  return width > 0 ? cell(cachedShortId(state, session), width) : "";
+  if (width <= 0) {
+    return "";
+  }
+  return cell(isPending(session.id) ? "" : cachedShortId(state, session), width);
 }
 
 /** Listed sessions that wait for an answer, tree connectors, and parent descendant summaries. */
@@ -945,10 +950,6 @@ function trimEnd(chunks: TextChunk[]) {
     chunks.push({ ...last, text: last.text.replace(/\n+$/u, "") });
   }
   return chunks;
-}
-
-function selectedSession(state: TuiState) {
-  return state.sessions.find((s) => s.id === state.selected);
 }
 
 const sessionIdKeys = new WeakMap<readonly SessionInfo[], string>();

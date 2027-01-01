@@ -21,7 +21,7 @@ export interface ModelOffer {
 
 /** pan's composer commands both the desktop and the TUI run. */
 export const SLASH_COMMANDS = {
-  new: { usage: "P1,P2/MODEL@EFFORT TEXT", about: "start sessions in the cwd" },
+  new: { usage: "[P1,P2/MODEL@EFFORT [TEXT]]", about: "start sessions in the cwd" },
   chestrator: { usage: "PROMPT", about: "launch a panchestrator in the cwd" },
   handoff: {
     usage: "[--workers MODE] PROFILE [TEXT]",

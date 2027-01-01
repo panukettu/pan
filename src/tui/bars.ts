@@ -12,12 +12,14 @@ import type {
   PendingPrompt,
   QueuedMessage,
 } from "../types.ts";
+import { isLaunch } from "./composer.ts";
 import type { Command } from "./keybindings.ts";
 import { wrappedMarkdownRows } from "./md.ts";
 import { canSteer, inTurn, pickedMessage, shownQueue } from "./queue.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
 import {
   activeReview,
+  agentSpec,
   launchAllowedProfiles,
   launchMaxAgents,
   launchProfile,
@@ -579,17 +581,42 @@ function launchRow(state: TuiState, width: number): Row {
   return widthOf(row) <= width ? row : clipRow([label, profile, max, perm], width);
 }
 
-function workerRow(state: TuiState, width: number): Row {
-  const allowed = launchAllowedProfiles(state);
-  const pick = state.orchestratePick;
+function newRow(state: TuiState, width: number): Row {
+  const profiles = state.newAgents.flatMap((agent, index) => [
+    ...(index ? [chunk(", ")] : []),
+    profileChunk(state, agent.profile, agentSpec(agent)),
+  ]);
+  const keys = state.bindings.hint("prompt.permissions", true);
+  return clipRow(
+    [
+      ...profiles,
+      TONE.subtle.fg(" ⌥←→"),
+      chunk(`  perm ${state.permissions}`),
+      TONE.subtle.fg(` ${keys}`),
+    ],
+    width,
+  );
+}
+
+function profileHint(state: TuiState) {
+  if (state.focus === "new") {
+    return state.profilePick === null ? "tab profiles" : "←→ move · space toggle · tab done";
+  }
+  return state.profilePick === null ? "tab allow" : "←→ move · space toggle · a all · tab done";
+}
+
+function profileRow(state: TuiState, width: number): Row {
+  const choosing = state.focus === "new";
+  const allowed = choosing ? state.newAgents.map((a) => a.profile) : launchAllowedProfiles(state);
+  const pick = state.profilePick;
   const chips = state.profiles.map((profile, i) => {
     const chip = allowed.includes(profile)
       ? profileChunk(state, profile, `[✓] ${profile}`)
       : TONE.subtle.fg(`[ ] ${profile}`);
     return i === pick ? TONE.select.bg(bold(chip)) : chip;
   });
-  const label = "allow  ";
-  const hint = pick === null ? "tab allow" : "←→ move · space toggle · a all · tab done";
+  const label = choosing ? "profiles  " : "allow  ";
+  const hint = profileHint(state);
   const room = width - cells(label);
   const pages = wrap(
     chips.map((chip) => [chip]),
@@ -602,13 +629,17 @@ function workerRow(state: TuiState, width: number): Row {
 }
 
 function composerHints(state: TuiState, width: number, spare: number, active: number) {
-  if (state.focus === "orchestrate" && !active) {
-    return [launchRow(state, width), workerRow(state, width)];
+  if (isLaunch(state.focus) && !active && !state.mentions.length) {
+    const row = state.focus === "new" ? newRow(state, width) : launchRow(state, width);
+    return [row, profileRow(state, width)];
   }
-  if (state.focus !== "composer") {
+  if (state.focus === "list" || state.focus === "orchestrate") {
     return [];
   }
-  const limit = Math.max(0, spare - active);
+  return draftHints(state, width, Math.max(0, spare - active));
+}
+
+function draftHints(state: TuiState, width: number, limit: number) {
   if (state.mentions.length) {
     const paths = state.mentions.map((name, i): Row => {
       const text = clipCells(`@${name}`, width);
@@ -616,7 +647,7 @@ function composerHints(state: TuiState, width: number, spare: number, active: nu
     });
     return wrap([...paths, [TONE.subtle.fg("tab completes")]], width).slice(0, limit);
   }
-  return slashRows(state, width).slice(0, limit);
+  return state.focus === "new" ? [] : slashRows(state, width).slice(0, limit);
 }
 
 /** The picked message in whole up to PICKED_LINES rows, any other on one. */
@@ -720,7 +751,7 @@ export function composerPlaceholder(state: TuiState, width: number) {
   ) {
     return clipCells(followupHint(state, state.selected), width);
   }
-  if (state.focus === "orchestrate" || state.selected || state.marked.size > 0) {
+  if (isLaunch(state.focus) || state.selected || state.marked.size > 0) {
     return "";
   }
   return clipCells("/new claude,codex,agy PROMPT · /help", width);

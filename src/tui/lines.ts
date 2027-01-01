@@ -13,6 +13,7 @@ import {
 } from "../shared/format.ts";
 import type { GitInfo, PermissionMode, RemoteHost, SessionInfo } from "../types.ts";
 import { coordinatorLabel, type Row, widthOf } from "./bars.ts";
+import { isLaunch } from "./composer.ts";
 import { checkedOut } from "./files.ts";
 import type { Command } from "./keybindings.ts";
 import { pageKeys } from "./keys.ts";
@@ -21,6 +22,9 @@ import { canSteer, inTurn, pickedMessage, queueHints } from "./queue.ts";
 import { signInKeys } from "./settings-mcp.ts";
 import { selectedMcpServer } from "./settings.ts";
 import {
+  agentSpec,
+  selectedSession,
+  isStartingOrRunning,
   composerCwd,
   composerGit,
   type ListView,
@@ -154,7 +158,7 @@ function stateText(state: TuiState, session: SessionInfo, now: number) {
   }
   const started = state.turns.get(session.id);
   const live = session.state === "running" || session.state === "waiting";
-  const mark = session.state === "running" ? spinner(state.spin) : STATE_MARK[session.state].text;
+  const mark = isStartingOrRunning(session) ? spinner(state.spin) : STATE_MARK[session.state].text;
   const label = `${mark} ${session.state}`;
   return started !== undefined && live ? `${label} ${elapsed(now - started)}` : label;
 }
@@ -164,7 +168,7 @@ const TARGET_MIN = 20;
 
 /** The selected session, unless sessions are marked. */
 export function targetSession(state: TuiState) {
-  return state.marked.size > 0 ? undefined : state.sessions.find((s) => s.id === state.selected);
+  return state.marked.size > 0 || isLaunch(state.focus) ? undefined : selectedSession(state);
 }
 
 function orchestrateSummary(state: TuiState) {
@@ -175,16 +179,24 @@ function orchestrateSummary(state: TuiState) {
 
 /** The selected session's profile in its provider's color, leading the line. */
 function profileChunks(state: TuiState): TextChunk[] {
-  const session = state.focus === "orchestrate" ? undefined : targetSession(state);
+  const session = targetSession(state);
   return session ? [painted(session.profile, PROVIDER_COLOR[session.provider])] : [];
 }
 
 /** The selected session's name or latest message, the marked count, or the launch summary; never the full id. */
 function targetChunks(state: TuiState, width: number): TextChunk[] {
+  if (state.focus === "new") {
+    const label = `new session · ${state.newAgents.map(agentSpec).join(", ")}`;
+    return [TONE.cyan.fg(clipCells(label, width))];
+  }
   if (state.focus === "orchestrate") {
     const label = clipCells(orchestrateSummary(state), Math.max(TARGET_MIN, width));
     return [TONE.orange.fg(bold("◈ ")), TONE.orange.fg(label)];
   }
+  return sessionTarget(state, width);
+}
+
+function sessionTarget(state: TuiState, width: number) {
   if (state.marked.size > 0) {
     return [TONE.yellow.fg(`${state.marked.size} marked`)];
   }
@@ -259,8 +271,11 @@ export function targetSegment(state: TuiState, width: number): Segment {
 }
 
 function infoStatus(state: TuiState, now: number) {
+  if (state.focus === "new") {
+    return state.permissions;
+  }
   if (state.focus === "orchestrate") {
-    return state.orchestratePick === null ? cancelHint(state) : "tab / enter / esc done";
+    return state.profilePick === null ? cancelHint(state) : "tab / enter / esc done";
   }
   const session = targetSession(state);
   return session ? stateText(state, session, now) : "";
@@ -382,6 +397,8 @@ export function listHeadBorder(state: TuiState, width: number, active: Tone | nu
 type Mode =
   | ListView
   | "composer"
+  | "new"
+  | "profiles"
   | "orchestrate"
   | "workers"
   | "history"
@@ -448,6 +465,14 @@ const KEYS: Record<Mode, Hint[]> = {
   history: ["enter edit", "esc cancel", "↑↓ matches", ["prompt.history", "older"]],
   find: ["enter older", "esc cancel", "↑↓ matches"],
   search: ["enter open", "esc cancel", "↑↓ matches"],
+  new: [
+    "enter launch",
+    "tab profiles",
+    "⌥←→ profile",
+    ["prompt.permissions", "perm"],
+    "esc cancel",
+  ],
+  profiles: ["space toggle", "tab done", "←→ move"],
   orchestrate: [
     "enter launch",
     "tab allow",
@@ -558,8 +583,8 @@ function modelChunks(session: SessionInfo): TextChunk[] {
 
 /** `[model@effort]` of the selected session; nothing while marks or orchestrate mode active. */
 function sessionChunks(state: TuiState): TextChunk[] {
-  const session = state.sessions.find((s) => s.id === state.selected);
-  if (!session || state.marked.size > 0 || state.focus === "orchestrate") {
+  const session = targetSession(state);
+  if (!session) {
     return [];
   }
   const model = modelChunks(session);
@@ -576,13 +601,16 @@ function modeOf(state: TuiState): Mode {
   if (state.timelinePanel) {
     return "timeline";
   }
-  if (state.focus === "orchestrate") {
-    return state.orchestratePick === null ? "orchestrate" : "workers";
-  }
-  return state.focus === "composer" ? composerMode(state) : state.view;
+  return state.focus === "list" ? state.view : composerMode(state);
 }
 
-function composerMode({ queuePanel }: TuiState) {
+function composerMode({ focus, profilePick, queuePanel }: TuiState) {
+  if (focus === "new") {
+    return profilePick === null ? "new" : "profiles";
+  }
+  if (focus === "orchestrate") {
+    return profilePick === null ? "orchestrate" : "workers";
+  }
   return queuePanel?.edit ? "rename" : "composer";
 }
 
@@ -618,7 +646,7 @@ export function alertSegments(state: TuiState): Segment[] {
 const STAT_RANK = { context: 4, cache: 7, cost: 8, latency: 6 };
 
 export function telemetrySegments(state: TuiState): Segment[] {
-  const session = state.focus === "orchestrate" ? undefined : targetSession(state);
+  const session = targetSession(state);
   return footerStats(session?.context ?? null, state.latencyMs).map(({ text, kind }) => ({
     chunks: [TONE.subtle.fg(text)],
     rank: STAT_RANK[kind],

@@ -2,6 +2,7 @@ import { afterSend, EMPTY_DRAFT, prepareSend, type SavedDraft } from "../shared/
 
 /** Slots besides the sessions', whose ids start with a provider or `category:`. */
 export const NOBODY = "nobody";
+export const NEW = "new";
 export const ORCHESTRATE = "orchestrate";
 /** a queued message under edit */
 export const QUEUED = "queued";
@@ -24,7 +25,7 @@ export interface Outgoing {
   parked: boolean;
 }
 
-/** Every text is in one slot: a session's, orchestrate mode's, or nobody's (written for marked sessions or none). */
+/** Every text is in one slot: a session's, a launch mode's, or nobody's (written for marked sessions or none). */
 export interface ComposerState {
   /** what the composer shows: its slot's text or a recalled line */
   draft: SavedDraft;
@@ -32,7 +33,7 @@ export interface ComposerState {
   composing: string;
   /** the other slots' texts */
   drafts: Map<string, SavedDraft>;
-  /** the slot to go back to from orchestrate mode */
+  /** the slot to go back to from a launch mode */
   resume: string;
   outgoing: Set<Outgoing>;
   history: History;
@@ -156,14 +157,16 @@ function closeSlot(c: ComposerState) {
   }
 }
 
-/** In and out of orchestrate mode the composer's text waits in its own slot, nobody's too. */
-function switchMode(c: ComposerState, orchestrate: boolean) {
-  const back = c.resume;
-  if (orchestrate) {
+export function isLaunch(slot: string | null) {
+  return slot === NEW || slot === ORCHESTRATE;
+}
+
+function switchMode(c: ComposerState, slot: string | null) {
+  if (!isLaunch(c.composing)) {
     c.resume = c.composing;
   }
   store(c, c.composing, slotText(c));
-  openSlot(c, orchestrate ? ORCHESTRATE : back);
+  openSlot(c, isLaunch(slot) ? slot : c.resume);
 }
 
 /** Nobody's text becomes the slot's when that has none, unless it is on its way to the host. */
@@ -179,9 +182,8 @@ function moveTo(c: ComposerState, slot: string) {
 
 /** Points the composer at `slot`; null keeps the text it has, whosever it is. */
 export function settle(c: ComposerState, slot: string | null) {
-  const orchestrate = slot === ORCHESTRATE;
-  if (orchestrate !== (c.composing === ORCHESTRATE)) {
-    switchMode(c, orchestrate);
+  if (slot !== c.composing && (isLaunch(slot) || isLaunch(c.composing))) {
+    switchMode(c, slot);
   }
   const next = slot ?? (slotText(c).text ? c.composing : NOBODY);
   if (next !== c.composing) {
@@ -198,7 +200,7 @@ export function edit(c: ComposerState, next: SavedDraft, marked: boolean) {
   } else {
     follow(c, c.draft, next);
   }
-  if (marked && c.composing !== ORCHESTRATE) {
+  if (marked && !isLaunch(c.composing)) {
     c.composing = NOBODY;
   }
   c.draft = next;
@@ -295,6 +297,24 @@ export function startSend(c: ComposerState): Outgoing {
   return out;
 }
 
+/** A launch leaves its slot immediately. Its draft stays in flight until the host replies. */
+export function takeSend(c: ComposerState, out: Outgoing) {
+  if (isRecalled(c)) {
+    endRecall(c);
+  } else {
+    replaceText(c, out.sent, EMPTY_DRAFT);
+  }
+}
+
+export function restoreSend(c: ComposerState, out: Outgoing) {
+  failSend(c, out);
+  if (c.draft.text) {
+    park(c, out.sent);
+  } else {
+    edit(c, out.sent, false);
+  }
+}
+
 /** Without an answer the text stays where it is. */
 export function failSend(c: ComposerState, out: Outgoing) {
   c.outgoing.delete(out);
@@ -345,6 +365,7 @@ export function sessionDrafts(c: ComposerState) {
   const drafts = new Map([...c.drafts, [c.composing, slotText(c)]]);
   drafts.delete(NOBODY);
   drafts.delete(ORCHESTRATE);
+  drafts.delete(NEW);
   drafts.delete(QUEUED);
   return drafts;
 }

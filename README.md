@@ -88,7 +88,7 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 | `?`                                        | show keys                                                           |
 | `F2`                                       | rename session or category in place                                 |
 | `/keybindings`                             | edit local shortcuts and reload on editor exit                      |
-| `/new P1,P2 TEXT`                          | start group (`profile/model@effort` per agent)                      |
+| `/new [P1,P2 [TEXT]]`                      | choose profiles or start immediately with a prompt                  |
 | `⌥p` / `/chestrator PROMPT`                | panchestrator mode / launch                                         |
 | `/handoff [--workers MODE] PROFILE [TEXT]` | continue selected session on another profile                        |
 | `/consult P1,P2 [Q]`                       | peers review, answers sent back                                     |
@@ -116,6 +116,10 @@ Interrupting a turn or encountering an error pauses pending messages. Choose **R
 | `⌥u`                                       | cycle usage views                                                   |
 | `o` / `O`                                  | native CLI / Rex pane                                               |
 | `q`                                        | quit                                                                |
+
+Type `/new` and press Enter to draft a new session in the launch folder. Pan remembers the profiles you picked in this window. It starts with `codex` when available, otherwise the first profile. Use `⌥←→` to step through profiles and `⇧tab` to cycle launch permissions. Press `tab` to pick several profiles, move with `←→` or `h/l`, and toggle with `space`. Press `tab`, `enter` or `esc` to return to the draft. In the draft, `⌥enter` adds a line, `esc` keeps the draft for later and `enter` launches.
+
+Use `/new claude@max,codex` to preselect agents, or `/new claude@max,codex review the patch` to launch immediately. Each agent accepts `profile[/model][@effort]`. The prompt and a spinning row for each agent appear as soon as you launch. You can switch sessions while they start. A failed launch restores your draft or keeps it in history.
 
 On a MacBook, press `esc` to leave the composer, then `fn+←` to see the first prompt or `fn+→` to follow the latest output. The `fn` key may have a globe on it.
 
