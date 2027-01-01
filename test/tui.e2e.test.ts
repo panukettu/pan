@@ -66,16 +66,16 @@ test("user messages keep their side borders in the transcript and collapsed and 
   await host.start("codex", "FAST plan\ncheck 東京");
   using tui = await openTui(host);
   const transcript = await tui.sees("codex heard: FAST plan");
-  expect(transcript).toMatch(/│ FAST plan .*│/u);
-  expect(transcript).toMatch(/│ check 東京 +│/u);
+  expect(transcript).toMatch(/▎ FAST plan .*│/u);
+  expect(transcript).toMatch(/▎ check 東京 +│/u);
   tui.keys.pressKey("t");
   const timeline = await tui.sees("Timeline", "you");
-  expect(timeline).toMatch(/│[^│\n]*you +FAST plan +│/u);
+  expect(timeline).toMatch(/▎[^│\n]*you +FAST plan +│/u);
   tui.keys.pressKey("k");
   tui.keys.pressEnter();
   const open = await tui.sees("check 東京");
-  expect(open).toMatch(/│▾ .*you +FAST plan +│/u);
-  expect(open).toMatch(/│ +check 東京 +│/u);
+  expect(open).toMatch(/▎▾ .*you +FAST plan +│/u);
+  expect(open).toMatch(/▎ +check 東京 +│/u);
 }, 15_000);
 
 test("send, approve, switch sessions and quit: output streams in, drafts stay with their session", async () => {

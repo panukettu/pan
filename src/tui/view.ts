@@ -78,7 +78,7 @@ import { type Work, foldWork, toolChunks, workChunks } from "./work.ts";
 
 const NL = "\n";
 const CURSOR = "▌";
-const REPLY_BAR = "▎ ";
+const MESSAGE_BAR = "▎";
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /** The glyph of a turn in progress at animation frame `frame`. */
@@ -545,8 +545,9 @@ function replyChunks(text: string, view: TranscriptView) {
 const USER_CHROME = BORDER + 2;
 
 export function userLine(row: Row, selected = false): Row {
-  const edge = chrome(TONE.faint.fg("│"));
-  return over([edge, ...row, edge], selected ? TONE.select : TONE.night);
+  const left = chrome(TONE.accent.fg(MESSAGE_BAR));
+  const right = chrome(TONE.faint.fg("│"));
+  return over([left, ...row, right], selected ? TONE.select : TONE.night);
 }
 
 function userRow(row: WrappedRow, width: number, tail: string): TextChunk[] {
@@ -1060,7 +1061,7 @@ function transcriptView(state: TuiState, id: string, width: number): TranscriptV
   const session = selectedSession(state);
   const provider = session?.provider;
   const leadColor = provider ? PROVIDER_COLOR[provider] : "";
-  const bar = state.assistantBorder ? chrome(providerPainted(REPLY_BAR, provider)) : null;
+  const bar = state.assistantBorder ? chrome(providerPainted(`${MESSAGE_BAR} `, provider)) : null;
   return {
     width,
     sessions: state.sessions,
