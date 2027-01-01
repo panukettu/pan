@@ -1189,6 +1189,7 @@ export class Pan implements PanClient, PeerParents {
         slots,
         blind: true,
         resume: null,
+        model: null,
         ephemeral: false,
         readOnly: false,
         groupId: null,
@@ -1201,10 +1202,7 @@ export class Pan implements PanClient, PeerParents {
           checkouts,
           open: async (checkout, agent) => {
             const profile = this.profile(agent.profile);
-            const live = await this.openReserved(
-              { ...spec, profile, model: agent.model ?? null },
-              checkout,
-            );
+            const live = await this.openReserved({ ...spec, profile }, checkout);
             const sent = await this.sendFirst([live], { ...start, agents: [agent] });
             return sent.started.length === 1;
           },
@@ -1240,7 +1238,7 @@ export class Pan implements PanClient, PeerParents {
         profile,
         cwd: req.cwd,
         resume: null,
-        model: req.agents[0]?.model ?? null,
+        model: null,
         permissions: "ask",
         ephemeral: true,
         readOnly: true,
@@ -3025,22 +3023,23 @@ export class Pan implements PanClient, PeerParents {
       onOpening,
       cwd: req.cwd,
       resume: null,
-      ephemeral: false,
-      readOnly: Boolean(req.readOnly),
-      groupId,
+      model: null,
       ...this.lineage(req),
     };
+    const readOnly = Boolean(req.readOnly);
     const trees = await this.openWorktrees(
-      { cwd: source, permissions: spec.readOnly ? "ask" : spec.permissions, pull: req.pr },
+      { cwd: source, permissions: readOnly ? "ask" : spec.permissions, pull: req.pr },
       profiles,
       worktreeMode,
       slots,
     );
     const opened = await Promise.allSettled(
-      profiles.map(async (profile, i) => {
-        const model = req.agents[i]?.model ?? null;
-        return this.openReserved({ ...spec, profile, model }, trees[i] ?? null);
-      }),
+      profiles.map(async (profile, i) =>
+        this.openReserved(
+          { ...spec, profile, ephemeral: false, readOnly, groupId },
+          trees[i] ?? null,
+        ),
+      ),
     );
     const lives = opened.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
     const errors = opened.flatMap((r, i) =>
@@ -3559,9 +3558,9 @@ export class Pan implements PanClient, PeerParents {
   }
 
   private async firstTurn(live: LiveSession, req: StartRequest) {
-    const effort = req.agents.find((a) => a.profile === live.info.profile)?.effort;
-    if (effort) {
-      await live.handle?.configure({ effort });
+    const { model, effort } = req.agents.find((a) => a.profile === live.info.profile) ?? {};
+    if (model || effort) {
+      await live.handle?.configure({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
     }
     this.checkRoot(orchestratorRoot(live.info.parentId, this.live, this.store));
     live.owesParent = live.info.parentId !== null;
