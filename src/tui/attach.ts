@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 
@@ -58,10 +59,55 @@ const SAVE_CLIPBOARD = [
   "end run",
 ];
 
+async function saveMacClipboard(path: string) {
+  const script = SAVE_CLIPBOARD.flatMap((line) => ["-e", line]);
+  const child = Bun.spawn(["osascript", ...script, path], { stdout: "ignore", stderr: "ignore" });
+  return (await child.exited) === 0;
+}
+
+const LINUX_READERS = [
+  {
+    display: "WAYLAND_DISPLAY",
+    package: "wl-clipboard",
+    command: ["wl-paste", "--no-newline", "--type", "image/png"],
+  },
+  {
+    display: "DISPLAY",
+    package: "xclip",
+    command: ["xclip", "-selection", "clipboard", "-target", "image/png", "-out"],
+  },
+];
+
+/** The first installed reader for a display this terminal runs on. */
+function linuxReader() {
+  const readers = LINUX_READERS.filter(({ display }) => process.env[display]);
+  const [wanted] = readers;
+  if (!wanted) {
+    throw new Error("clipboard images need a Wayland or X11 session");
+  }
+  const reader = readers.find(({ command: [bin = ""] }) => Bun.which(bin));
+  if (!reader) {
+    throw new Error(`clipboard images need ${wanted.package} installed`);
+  }
+  return reader.command;
+}
+
+/** xclip can hand over copied text when asked for a PNG. */
+const PNG_MAGIC = Buffer.from("\x89PNG\r\n\x1A\n", "latin1");
+
+async function saveLinuxClipboard(path: string) {
+  const child = Bun.spawn(linuxReader(), { stdout: "pipe", stderr: "ignore" });
+  const png = await new Response(child.stdout).bytes();
+  if ((await child.exited) !== 0 || !PNG_MAGIC.equals(png.subarray(0, PNG_MAGIC.length))) {
+    return false;
+  }
+  await writeFile(path, png, { mode: 0o600 });
+  return true;
+}
+
 /** The clipboard's image saved as a PNG file (a screenshot taken to the clipboard); null without one. */
 export async function clipboardImage() {
   const path = nodePath.join(tmpdir(), `pan-paste-${randomUUID()}.png`);
-  const script = SAVE_CLIPBOARD.flatMap((line) => ["-e", line]);
-  const child = Bun.spawn(["osascript", ...script, path], { stdout: "ignore", stderr: "ignore" });
-  return (await child.exited) === 0 ? path : null;
+  const save = process.platform === "linux" ? saveLinuxClipboard : saveMacClipboard;
+  return (await save(path)) ? path : null;
 }

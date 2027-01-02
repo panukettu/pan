@@ -14,6 +14,8 @@ pan update agents                                          # update agent CLIs o
 
 Pan runs on Apple Silicon Macs and x64 Linux. The desktop app needs a Mac.
 
+On Linux, pasting a clipboard image with `⌃v` needs `wl-clipboard` (Wayland) or `xclip` (X11).
+
 `pan update agents` runs `codex update`, `agy update` and `claude update` locally. It skips missing CLIs and shows before and after versions when available. If an update fails, Pan finishes the others and exits with status 1.
 
 Needs [Bun](https://bun.sh) and signed-in `claude`, `codex`, `agy`. pan drives ToS-compliant vendor interfaces:
