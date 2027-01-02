@@ -417,6 +417,11 @@
           "default": "Respond in plain language per ISO 24495-1:2023. Lead with what the reader needs. Keep it short and concrete. Omit filler.",
           "description": "Reply style for compact agent output. An empty string disables the instruction."
         },
+        "taskList": {
+          "type": "string",
+          "default": "Track multi-step work (3+ distinct steps) with the `update_steps` tool so the user sees a live checklist. Skip it for quick questions or 1-2 step tasks. Send the full ordered list on each call, keep step titles short and imperative (2-6 words), call it alongside other tool calls (mark active work `in_progress`, finished steps `done`), and mark all steps `done` before your final reply.",
+          "description": "Checklist guidance for task-list agent output. An empty string disables the instruction."
+        },
         "curator": {
           "type": "string",
           "minLength": 1,

@@ -132,6 +132,10 @@ function continuesRequest(item: TextItem) {
   return item.steer || automaticInput(item);
 }
 
+function isCountedTool(item: Item | undefined): item is ToolItem {
+  return item?.kind === "tool" && !item.plan && !item.task;
+}
+
 function countTools(items: Item[]) {
   let calls = 0;
   let failed = 0;
@@ -140,7 +144,7 @@ function countTools(items: Item[]) {
     if (item?.kind === "user" && !continuesRequest(item)) {
       break;
     }
-    if (item?.kind === "tool") {
+    if (isCountedTool(item)) {
       calls += 1;
       failed += item.status === "failed" ? 1 : 0;
     }

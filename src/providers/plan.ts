@@ -6,6 +6,8 @@ const STATUS = new Map<string, PlanStep["status"]>([
   ["in_progress", "running"],
   ["inProgress", "running"],
   ["completed", "done"],
+  ["done", "done"],
+  ["skipped", "done"],
   ["failed", "failed"],
 ]);
 
@@ -15,12 +17,16 @@ export function planSteps(entries: unknown): PlanStep[] {
   }
   const steps: PlanStep[] = [];
   for (const entry of entries.filter(isJson)) {
-    const title = entry["content"] ?? entry["step"];
+    const title = entry["content"] ?? entry["step"] ?? entry["title"];
     if (typeof title === "string" && title.trim()) {
       steps.push({ title, status: STATUS.get(String(entry["status"])) ?? "pending" });
     }
   }
   return steps;
+}
+
+function isStepsTool(name: string) {
+  return name === "update_steps" || name === "Run update_steps" || name.endsWith("__update_steps");
 }
 
 function taskChange(input: Record<string, unknown>): TaskChange {
@@ -45,6 +51,9 @@ export function planFields(name: string, input: unknown): Pick<ToolItem, "task" 
   }
   if (name === "update_plan") {
     return { plan: planSteps(input["plan"]) };
+  }
+  if (isStepsTool(name)) {
+    return { plan: planSteps(input["steps"]) };
   }
   if (name === "TaskCreate" || name === "TaskUpdate") {
     return { task: taskChange(input) };

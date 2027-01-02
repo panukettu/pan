@@ -1922,6 +1922,7 @@ export interface HandymanConfig {
 /** Prompt text pan's own model runs follow; the context it adds stays out of it. */
 export interface InstructionsConfig {
   compact: string;
+  taskList: string;
   /** how `curate` names a session: its reply's first line (bar a `category:` line) is the name */
   curator: string;
   /** system instructions for the initial `ask` or `consult` answer, empty to omit */

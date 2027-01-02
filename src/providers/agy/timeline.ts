@@ -10,7 +10,7 @@ import type {
 import { clipOutput, commandExit, notice, textItem, toolItem } from "../../core/items.ts";
 import { shownMessage } from "../../shared/images.ts";
 import type { DriverEvent, DriverSink, ToolAction, ToolItem, ToolStatus } from "../../types.ts";
-import { planSteps } from "../plan.ts";
+import { planFields, planSteps } from "../plan.ts";
 
 type TextKind = "assistant" | "reasoning" | "user";
 
@@ -35,13 +35,17 @@ interface ToolCallShape {
 
 function agyTool(update: ToolCallShape) {
   const paths = (update.locations ?? []).map((l) => l.path);
-  return toolItem({
-    id: update.toolCallId,
-    name: update.title ?? "tool",
-    action: ACTIONS[update.kind ?? "other"] ?? "other",
-    input: update.rawInput ?? update.title,
-    ...(paths.length > 0 ? { targets: paths } : {}),
-  });
+  const name = update.title ?? "tool";
+  return {
+    ...toolItem({
+      id: update.toolCallId,
+      name,
+      action: ACTIONS[update.kind ?? "other"] ?? "other",
+      input: update.rawInput ?? update.title,
+      ...(paths.length > 0 ? { targets: paths } : {}),
+    }),
+    ...planFields(name, update.rawInput),
+  };
 }
 
 type ChunkKind = "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk";
@@ -255,6 +259,7 @@ export class AcpTimeline {
     const output = contentText(update.content) || rawOutputText(update.rawOutput);
     this.setTool({
       ...base,
+      ...planFields(update.title ?? base.name, update.rawInput),
       ...(base.action === "run" && commandExit(update.rawOutput)),
       status: STATUS[update.status ?? ""] ?? base.status,
       output: output ? clipOutput(output) : base.output,

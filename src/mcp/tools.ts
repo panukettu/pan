@@ -37,6 +37,7 @@ export interface ToolContext {
   sessionToken: string;
   clientTools?: ClientToolBridge;
   peers?: Peers;
+  session?: (token: string) => SessionInfo | null;
   /** `bridge:<token>`: the session that called the tool */
   self: string;
   /** aborted when the MCP stream disconnects */
@@ -89,6 +90,16 @@ const IMAGES_PROP = {
 
 function strings(value: unknown) {
   return Array.isArray(value) ? value.map(String) : [];
+}
+
+const STEP_STATUSES = ["pending", "in_progress", "done", "skipped", "failed"] as const;
+
+async function updateSteps(_ctx: ToolContext, args: Record<string, unknown>) {
+  const raw = args["steps"];
+  if (!Array.isArray(raw)) {
+    throw new Error("steps must be an array");
+  }
+  return Promise.resolve("OK");
 }
 
 function formatAnswers(results: AskResult[]) {
@@ -974,5 +985,37 @@ export const TOOLS: ToolDef[] = [
       anyOf: [{ required: ["url"] }, { required: ["urls"] }],
     },
     run: webReader,
+  },
+  {
+    name: "update_steps",
+    description:
+      "Update the live task checklist shown to the user. Use once you commit to 3-12 distinct steps for a request; skip for 1-2 step tasks or pure questions. Always send the full ordered list (each call replaces the previous one). Mark active work 'in_progress', finished steps 'done', and the rest 'pending', 'skipped', or 'failed'. Call alongside other tool calls to avoid extra turns, and mark all steps 'done' before your final reply.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        steps: {
+          type: "array",
+          description: "Full ordered list of steps (replaces any previous list).",
+          items: {
+            type: "object",
+            properties: {
+              title: {
+                type: "string",
+                minLength: 1,
+                description: "Short imperative step title (2-6 words).",
+              },
+              status: {
+                type: "string",
+                enum: [...STEP_STATUSES],
+                description: "Current status of the step.",
+              },
+            },
+            required: ["title", "status"],
+          },
+        },
+      },
+      required: ["steps"],
+    },
+    run: updateSteps,
   },
 ];

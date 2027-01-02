@@ -1,6 +1,6 @@
 import { VERSION } from "../shared/version.ts";
 import { wire } from "../shared/wire.ts";
-import type { ClientToolBridge, McpHandler, PanApi, Peers } from "../types.ts";
+import type { ClientToolBridge, McpHandler, PanApi, Peers, SessionInfo } from "../types.ts";
 import { ARENA_TOOLS } from "./arena.ts";
 import { TOOLS, type ToolContext, type ToolDef } from "./tools.ts";
 
@@ -9,6 +9,7 @@ type Id = number | string;
 export interface McpHttpOptions {
   clientTools?: ClientToolBridge;
   peers?: Peers;
+  session?: (token: string) => SessionInfo | null;
   /** SSE keepalive / progress notification interval in ms (default 15_000) */
   keepaliveMs?: number;
 }
@@ -71,9 +72,15 @@ function listing({ name, description, inputSchema, remote }: ToolDef, hosts: rea
   };
 }
 
+function builtinTools(arena: boolean, ctx: ToolContext) {
+  const base = arena ? BUILTINS : TOOLS;
+  const provider = ctx.session?.(ctx.sessionToken)?.provider;
+  return provider === "agy" ? base.filter((t) => t.name !== "update_steps") : base;
+}
+
 async function toolList(_params: Params, ctx: ToolContext) {
   const host = await ctx.api.hostInfo();
-  const available = host.experimental.arena ? BUILTINS : TOOLS;
+  const available = builtinTools(host.experimental.arena, ctx);
   const hosts = ctx.peers?.hosts ?? [];
   const builtin = available.map((tool) => listing(tool, hosts));
   const upstream = await ctx.api.mcpTools(ctx.signal);

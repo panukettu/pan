@@ -3204,7 +3204,7 @@ export class Pan implements PanClient, PeerParents {
       placeholder(spec),
       (event) => this.fromLive(live, event),
       () => this.config.compactAt,
-      new ReplyStyle(this.store, () => this.config.instructions.compact),
+      new ReplyStyle(this.store, () => this.config.instructions),
       spec.app,
     );
     return live;

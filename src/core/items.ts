@@ -185,9 +185,10 @@ function turnItems(items: Item[]) {
 }
 
 function activeItemStatus(active: Item[]) {
-  const runningTool = active.findLast(
-    (i): i is ToolItem => i.kind === "tool" && i.status === "running",
-  );
+  const runningTool =
+    active.findLast(
+      (i): i is ToolItem => i.kind === "tool" && i.status === "running" && !i.plan && !i.task,
+    ) ?? active.findLast((i): i is ToolItem => i.kind === "tool" && i.status === "running");
   if (runningTool) {
     return toolStatus(runningTool);
   }

@@ -31,6 +31,12 @@ export interface SessionMeta {
 
 const OUTPUT_STATES = ["off", "active", "stale"] as const;
 type OutputState = (typeof OUTPUT_STATES)[number];
+export type OutputMode = "compact" | "task-list";
+
+const OUTPUT_COLUMN: Record<OutputMode, "compact_output" | "task_list_output"> = {
+  compact: "compact_output",
+  "task-list": "task_list_output",
+};
 
 interface PlanRow {
   data: string;
@@ -49,6 +55,7 @@ interface MetaRow {
   read_only: number;
   app_bound: number;
   compact_output: number;
+  task_list_output: number;
   policy: string | null;
 }
 
@@ -289,6 +296,7 @@ export class Store {
       ["policy", "text"],
       ["app_bound", "integer not null default 0"],
       ["compact_output", "integer not null default 0"],
+      ["task_list_output", "integer not null default 0"],
       ["read_only", "integer not null default 0"],
     ]);
     this.addColumns("seen", [
@@ -374,18 +382,18 @@ export class Store {
     this.db.query("delete from sessions where id = ?1").run(id);
   }
 
-  compactOutput(id: string) {
+  outputState(id: string, mode: OutputMode) {
+    const col = OUTPUT_COLUMN[mode];
     const row = this.db
-      .query<Pick<MetaRow, "compact_output">, [string]>(
-        "select compact_output from sessions where id = ?1",
-      )
+      .query<{ state: number }, [string]>(`select ${col} as state from sessions where id = ?1`)
       .get(id);
-    return OUTPUT_STATES[row?.compact_output ?? 0] ?? "off";
+    return OUTPUT_STATES[row?.state ?? 0] ?? "off";
   }
 
-  setCompactOutput(id: string, state: OutputState) {
+  setOutputState(id: string, mode: OutputMode, state: OutputState) {
+    const col = OUTPUT_COLUMN[mode];
     this.db
-      .query("update sessions set compact_output = ?2 where id = ?1")
+      .query(`update sessions set ${col} = ?2 where id = ?1`)
       .run(id, OUTPUT_STATES.indexOf(state));
   }
 

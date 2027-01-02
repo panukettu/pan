@@ -30,7 +30,11 @@ export function startHost(config: Config) {
     token,
     ahpToken,
     mcpToken,
-    mcp: mcpHttpHandler(pan, { clientTools: ahp.clientTools, peers }),
+    mcp: mcpHttpHandler(pan, {
+      clientTools: ahp.clientTools,
+      peers,
+      session: (sessionToken) => pan.tokenInfo(sessionToken),
+    }),
     ahp,
   });
   port = server.port ?? config.port;

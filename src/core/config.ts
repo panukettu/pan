@@ -222,6 +222,8 @@ const HANDYMAN_DEFAULTS: HandymanConfig = {
 export const INSTRUCTIONS_DEFAULTS: InstructionsConfig = {
   compact:
     "Respond in plain language per ISO 24495-1:2023. Lead with what the reader needs. Keep it short and concrete. Omit filler.",
+  taskList:
+    "Track multi-step work (3+ distinct steps) with the `update_steps` tool so the user sees a live checklist. Skip it for quick questions or 1-2 step tasks. Send the full ordered list on each call, keep step titles short and imperative (2-6 words), call it alongside other tool calls (mark active work `in_progress`, finished steps `done`), and mark all steps `done` before your final reply.",
   curator:
     "Name the session using at most 5 lowercase, dash-separated words. Output the name on the first line without quotes or preamble.",
   ask: "Answer only. Use read-only tools and commands. Temporary files under /tmp are the only permitted state changes.",
