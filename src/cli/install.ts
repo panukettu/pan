@@ -11,7 +11,8 @@ const bin = path.dirname(process.execPath);
 type Mode = `--${Component}-only` | "--update" | "--ensure-desktop";
 
 export async function install(mode: Mode) {
-  const lock = lockLaunch(path.join(homedir(), "Library/Caches/dev.pk.pan"), INSTALL_WAIT_MS);
+  const caches = process.platform === "darwin" ? "Library/Caches" : ".cache";
+  const lock = lockLaunch(path.join(homedir(), caches, "dev.pk.pan"), INSTALL_WAIT_MS);
   try {
     const env: NodeJS.ProcessEnv = {
       ...process.env,

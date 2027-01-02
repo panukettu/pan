@@ -18,14 +18,18 @@ rm -f "dist/$manifest" "dist/$archive"
 cp versions.json install.sh dist/publish/
 
 stage() {
-  local component="$1" asset="$2" source="$3"
-  shift 3
+  local component="$1" source="$2" asset patterns=()
+  shift 2
   if [[ "$source" == "$tag" ]]; then
     bun run build:release "$component"
-    ln "dist/$asset" "dist/$asset.sha256" dist/publish/
+    for asset in "$@"; do ln "dist/$asset" "dist/$asset.sha256" dist/publish/; done
   else
-    gh release download "$source" --dir dist --pattern "$asset" --pattern "$asset.sha256" "$@" --clobber
-    (cd dist && [[ "$(shasum -a 256 "$asset")" == "$(cat "$asset.sha256")" ]])
+    for asset in "$@"; do patterns+=(--pattern "$asset" --pattern "$asset.sha256"); done
+    if [[ "$component" == desktop ]]; then
+      patterns+=(--pattern "$manifest" --pattern "$archive")
+    fi
+    gh release download "$source" --dir dist "${patterns[@]}" --clobber
+    for asset in "$@"; do (cd dist && shasum -a 256 -c "$asset.sha256"); done
     if [[ "$component" == desktop && ! -e "dist/$manifest" && ! -e "dist/$archive" ]]; then
       echo "Warning: desktop release $source has no Electrobun updater assets" >&2
       return
@@ -36,9 +40,9 @@ stage() {
   fi
 }
 
-stage core pan-darwin-arm64.gz "$core_source" &
+stage core "$core_source" pan-darwin-arm64.gz pan-linux-x64.gz &
 core_pid=$!
-stage desktop pan-desktop-darwin-arm64.zip "$desktop_source" --pattern "$manifest" --pattern "$archive" &
+stage desktop "$desktop_source" pan-desktop-darwin-arm64.zip &
 desktop_pid=$!
 fail=0
 wait "$core_pid" || fail=1

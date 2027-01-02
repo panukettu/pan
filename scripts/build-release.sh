@@ -13,10 +13,28 @@ checksum() {
 }
 
 compile() {
-  bun build --compile --aot --trim --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
-    --minify --target=bun-darwin-arm64 "src/cli/$1.ts" --outfile "dist/$2"
-  gzip -n -6 -c "dist/$2" > "dist/$2.gz"
-  checksum "$2.gz"
+  local target="$1"
+  shift
+  bun build --compile "$@" --trim --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+    --minify --target="bun-$target" src/cli/cli.ts --outfile "dist/pan-$target"
+  gzip -n -6 -c "dist/pan-$target" > "dist/pan-$target.gz"
+  checksum "pan-$target.gz"
+}
+
+linux_opentui() {
+  local deps
+  deps="$(mktemp -d)"
+  cp package.json bun.lock "$deps"
+  bun install --cwd "$deps" --frozen-lockfile --production --os=linux --cpu=x64 --libc=glibc
+  cp -R "$deps/node_modules/@opentui/core-linux-x64" node_modules/@opentui/
+  rm -rf "$deps"
+}
+
+core() {
+  compile darwin-arm64 --aot
+  linux_opentui
+  # Bun's --aot cannot cross-compile.
+  compile linux-x64 --external @opentui/core-linux-x64-musl
 }
 
 desktop() {
@@ -50,10 +68,10 @@ desktop() {
 }
 
 case "${1:-all}" in
-  core) compile cli pan-darwin-arm64 ;;
+  core) core ;;
   desktop) desktop ;;
   all)
-    compile cli pan-darwin-arm64
+    core
     desktop
     ;;
   *) echo "expected core, desktop or all" >&2; exit 1 ;;

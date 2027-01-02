@@ -12,6 +12,8 @@ pan update [core|desktop]                                  # refresh installed P
 pan update agents                                          # update agent CLIs on PATH
 ```
 
+Pan runs on Apple Silicon Macs and x64 Linux. The desktop app needs a Mac.
+
 `pan update agents` runs `codex update`, `agy update` and `claude update` locally. It skips missing CLIs and shows before and after versions when available. If an update fails, Pan finishes the others and exits with status 1.
 
 Needs [Bun](https://bun.sh) and signed-in `claude`, `codex`, `agy`. pan drives ToS-compliant vendor interfaces:

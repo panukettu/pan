@@ -3,14 +3,21 @@ set -euo pipefail
 
 fail() { echo "$*" >&2; exit 1; }
 
-[[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || fail "pan requires an Apple Silicon Mac."
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64)
+    CLI=pan-darwin-arm64
+    sha256() { shasum -a 256 "$1"; } ;;
+  Linux-x86_64)
+    CLI=pan-linux-x64
+    sha256() { sha256sum "$1"; } ;;
+  *) fail "pan requires an Apple Silicon Mac or x64 Linux." ;;
+esac
 
 REPO="${PAN_REPO:-panukettu/pan}"
 VERSION="${PAN_VERSION:-latest}"
 DEST="${PAN_INSTALL_DIR:-${PAN_HOME:-$HOME/.pan}/bin}"
 APP="$HOME/Applications/pan.app"
 BASE="https://github.com/$REPO/releases"
-CLI=pan-darwin-arm64
 CLI_ARCHIVE="$CLI.gz"
 ZIP=pan-desktop-darwin-arm64.zip
 core=false
@@ -49,6 +56,7 @@ case "$*" in
 esac
 
 if "$desktop"; then
+  [[ "$CLI" == pan-darwin-arm64 ]] || fail "pan desktop requires an Apple Silicon Mac."
   if [[ -L "$APP" || ( -e "$APP" && "$(bundle_id "$APP")" != dev.pk.pan ) ]]; then
     fail "Refusing to replace unrelated $APP."
   fi
@@ -93,7 +101,11 @@ if [[ "$VERSION" != latest ]]; then
 fi
 curl -fsSL "${PAN_MANIFEST_URL:-$manifest}" -o "$TMP/versions.json" ||
   fail "Cannot read the $VERSION component manifest. Choose a published release from after the split."
-if plutil -extract tui raw -o - "$TMP/versions.json" >/dev/null 2>&1; then
+release_tag() {
+  sed -nE 's/.*"'"$1"'": *"([^"]+)".*/\1/p' "$TMP/versions.json"
+}
+
+if [[ -n "$(release_tag tui)" ]]; then
   fail "Release $VERSION uses the split pan-tui layout; use its own install.sh."
 fi
 
@@ -109,7 +121,7 @@ clean_legacy_tui() {
 
 load_release() {
   local component="$1" value
-  tag="$(plutil -extract "$component" raw -o - "$TMP/versions.json")"
+  tag="$(release_tag "$component")"
   value="${tag%-"$component"}"
   if [[ "$component" != core && "$tag" == "$component"-v* ]]; then
     value="${tag#"$component"-}"
@@ -139,7 +151,7 @@ download() {
   echo "Downloading pan $component ($tag)..."
   curl -fsSL "$url" -o "$stage/$asset"
   curl -fsSL "$url.sha256" -o "$TMP/$asset.sha256" || fail "Missing checksum for $asset."
-  [[ "$(cd "$stage" && shasum -a 256 "$asset")" == "$(cat "$TMP/$asset.sha256")" ]] ||
+  [[ "$(cd "$stage" && sha256 "$asset")" == "$(cat "$TMP/$asset.sha256")" ]] ||
     fail "Checksum mismatch for $asset."
 }
 
