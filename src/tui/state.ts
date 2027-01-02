@@ -769,7 +769,7 @@ export function sessionChildrenInfo(
       result.set(session.id, {
         count: descendants.length,
         waiting: descendants.some((d) => isWaiting(d, pending)),
-        running: descendants.some(isStartingOrRunning),
+        running: descendants.some((d) => isStartingOrRunning(d) || d.busyElsewhere),
       });
     }
   }

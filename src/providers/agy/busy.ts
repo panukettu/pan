@@ -56,7 +56,18 @@ function parseTimestamp(raw: string | null) {
     return 0;
   }
   const ms = Date.parse(raw.includes("T") ? raw : raw.replace(" ", "T"));
-  return Number.isNaN(ms) ? 0 : ms;
+  return Number.isNaN(ms) || ms <= 0 ? 0 : ms;
+}
+
+function transcriptMtime(baseDir: string, id: string) {
+  const file = nodePath.join(baseDir, "brain", id, ".system_generated", "logs", "transcript.jsonl");
+  return statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+}
+
+function summaryUpdatedAt(row: SummaryRow, baseDir: string, busy: boolean, now: number) {
+  const dbTime = parseTimestamp(row.last_modified_time);
+  const fileTime = dbTime === 0 || busy ? transcriptMtime(baseDir, row.conversation_id) : 0;
+  return Math.max(dbTime, fileTime) || (busy ? now : 0);
 }
 
 function summaryTitle(row: SummaryRow, parent: string | undefined) {
@@ -64,19 +75,20 @@ function summaryTitle(row: SummaryRow, parent: string | undefined) {
   return stripBridgePreview(row.title || row.preview || "") || fallback;
 }
 
-function summarySession(row: SummaryRow): NativeSession {
+function summarySession(row: SummaryRow, baseDir: string, now: number): NativeSession {
   const parent = row.parent_conversation_id || undefined;
+  const busyElsewhere = (row.status ?? "").includes("RUNNING") || Boolean(row.not_fully_idle);
   return {
     ...(parent ? { parent } : {}),
     nativeId: row.conversation_id,
     title: summaryTitle(row, parent),
     lastMessage: "",
     cwd: firstWorkspace(row.workspace_uris),
-    updatedAt: parseTimestamp(row.last_modified_time),
+    updatedAt: summaryUpdatedAt(row, baseDir, busyElsewhere, now),
     model: null,
     effort: null,
     context: null,
-    busyElsewhere: (row.status ?? "").includes("RUNNING") || Boolean(row.not_fully_idle),
+    busyElsewhere,
   };
 }
 
@@ -85,10 +97,15 @@ export function listSummaries(path: string = AGY_SUMMARIES): NativeSession[] | n
   if (!existsSync(path)) {
     return null;
   }
+  const baseDir = nodePath.dirname(path);
+  const now = Date.now();
   let db: Database | null = null;
   try {
     db = openReadOnly(path);
-    return db.query<SummaryRow, []>(LIST_SQL).all().map(summarySession);
+    return db
+      .query<SummaryRow, []>(LIST_SQL)
+      .all()
+      .map((row) => summarySession(row, baseDir, now));
   } catch {
     return null;
   } finally {
