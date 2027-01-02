@@ -1613,7 +1613,7 @@ export interface NativeSession {
   busyElsewhere: boolean;
   /** Claude only: the config dir holding the session, so it maps back to the profile using that dir. */
   configDir?: string;
-  /** Claude only: the session a sub-agent ran in; a sub-agent's transcript takes no messages. */
+  /** Sub-agents (Claude, Agy): the session a sub-agent ran in; its transcript takes no messages. */
   parent?: string;
 }
 

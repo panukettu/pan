@@ -117,7 +117,7 @@ function mapTool(item: ThreadItem): Item | null {
       const output = mcpOutput(item.result, item.error);
       const name = `${item.server}.${item.tool}`;
       const call = tool(item, name, item.arguments, output, { action: "other", targets: [name] });
-      return { ...call, ...planFields(item.tool, item.arguments) };
+      return item.server === "pan" ? { ...call, ...planFields(item.tool, item.arguments) } : call;
     }
     case "dynamicToolCall": {
       const call = tool(item, item.tool, item.arguments, "", {

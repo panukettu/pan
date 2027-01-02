@@ -419,7 +419,7 @@
         },
         "taskList": {
           "type": "string",
-          "default": "Track multi-step work (3+ distinct steps) with the `update_steps` tool so the user sees a live checklist. Skip it for quick questions or 1-2 step tasks. Send the full ordered list on each call, keep step titles short and imperative (2-6 words), call it alongside other tool calls (mark active work `in_progress`, finished steps `done`), and mark all steps `done` before your final reply.",
+          "default": "Track multi-step work (3+ distinct steps) with the `update_steps` tool so the user sees a live checklist. Skip it for quick questions or 1-2 step tasks. Send the full list of steps on each call, keep step titles short and imperative (2-6 words), call it alongside other tool calls (mark active work `in_progress`, finished steps `done`), and leave every step in a terminal status (`done`, `skipped`, or `failed`) before your final reply.",
           "description": "Checklist guidance for task-list agent output. An empty string disables the instruction."
         },
         "curator": {

@@ -112,7 +112,7 @@ async function initialize(params: Params) {
 }
 
 async function runTool(name: string, args: Record<string, unknown>, ctx: ToolContext) {
-  const tool = BUILTINS.find((t) => t.name === name);
+  const tool = builtinTools(true, ctx).find((t) => t.name === name);
   if (tool) {
     return { content: [{ type: "text", text: await tool.run(ctx, args) }] };
   }

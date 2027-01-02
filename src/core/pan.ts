@@ -3199,12 +3199,22 @@ export class Pan implements PanClient, PeerParents {
     }
   }
 
+  private hasStepsTool(spec: OpenSpec) {
+    return (
+      spec.profile.provider === "agy" ||
+      (Boolean(this.bridge) && !spec.app && !spec.blind && !spec.ephemeral && !spec.readOnly)
+    );
+  }
+
   private newLive(spec: OpenSpec) {
     const live = new LiveSession(
       placeholder(spec),
       (event) => this.fromLive(live, event),
       () => this.config.compactAt,
-      new ReplyStyle(this.store, () => this.config.instructions),
+      new ReplyStyle(this.store, () => ({
+        compact: this.config.instructions.compact,
+        taskList: this.hasStepsTool(spec) ? this.config.instructions.taskList : "",
+      })),
       spec.app,
     );
     return live;

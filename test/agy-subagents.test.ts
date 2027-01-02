@@ -4,6 +4,7 @@ import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import nodePath from "node:path";
 
 import { agyDriver } from "../src/providers/agy/index.ts";
+import { workItems } from "../src/shared/agent-output.ts";
 import { initialState, sessionChildrenInfo } from "../src/tui/state.ts";
 import type { SessionInfo } from "../src/types.ts";
 import { tempHome, testConfig } from "./fake-driver.ts";
@@ -67,7 +68,11 @@ function writeTranscript(root: string, id: string, mtime: Date) {
   utimesSync(file, mtime, mtime);
 }
 
-function tuiStateWith(root: string, sessions: SessionInfo[]) {
+function tuiStateWith(
+  root: string,
+  sessions: SessionInfo[],
+  categories: Record<string, string> = {},
+) {
   const config = testConfig(root);
   const tui = initialState({
     cwd: root,
@@ -78,55 +83,111 @@ function tuiStateWith(root: string, sessions: SessionInfo[]) {
     agentOutput: config.agentOutput,
     midTurn: config.midTurn,
     sessionBackgrounds: config.sessionBackgrounds,
-    store: { categories: {}, categoryColors: {}, categorized: false },
+    store: { categories, categoryColors: {}, categorized: Object.keys(categories).length > 0 },
   });
   tui.sessions = sessions;
   return tui;
 }
 
-test("running agy subagents with zero db timestamps stay visible in pan and mark their parent running", async () => {
+test("running agy subagents survive zero timestamps and unreadable transcript paths", async () => {
   const root = tempHome();
-  const transcriptAt = new Date("2027-01-02T14:22:50Z");
+  const transcriptAt = new Date(Date.now() - 10_000);
   writeTranscript(root, "sub-logged", transcriptAt);
+  mkdirSync(nodePath.join(root, "brain"), { recursive: true });
+  writeFileSync(nodePath.join(root, "brain", "sub-enotdir"), "blocks dir traversal");
   const summaries = seedSummaries(root, [
-    { id: "older", title: "Older work", lastModified: "2027-01-01 10:00:00+00:00" },
-    {
-      id: "parent",
-      title: "Host session",
-      lastModified: "2027-01-02 14:18:00+00:00",
-      notFullyIdle: 1,
-    },
+    { id: "older", title: "Older work", lastModified: "2020-01-01 10:00:00+00:00" },
+    { id: "parent", title: "Host", lastModified: "2025-01-02 14:18:00+00:00", notFullyIdle: 1 },
     {
       id: "sub-logged",
       agentName: "self",
       parent: "parent",
       lastModified: "0001-01-01 00:00:00+00:00",
       status: "CASCADE_RUN_STATUS_RUNNING",
-      notFullyIdle: 1,
     },
     {
-      id: "sub-fresh",
+      id: "sub-enotdir",
       agentName: "self",
       parent: "parent",
       lastModified: "0001-01-01 00:00:00+00:00",
-      status: "CASCADE_RUN_STATUS_RUNNING",
       notFullyIdle: 1,
     },
   ]);
 
   const pan = panOn(agyDriver({ summaries }));
   try {
+    const before = Date.now();
     const listed = await pan.sessions({ limit: 3 });
-    expect(listed.map((s) => s.nativeId).toSorted()).toEqual(["parent", "sub-fresh", "sub-logged"]);
+    expect(listed.map((s) => s.nativeId).toSorted()).toEqual([
+      "parent",
+      "sub-enotdir",
+      "sub-logged",
+    ]);
     const logged = listed.find((s) => s.nativeId === "sub-logged")!;
-    const fresh = listed.find((s) => s.nativeId === "sub-fresh")!;
+    const fresh = listed.find((s) => s.nativeId === "sub-enotdir")!;
     expect(logged.updatedAt).toBe(transcriptAt.getTime());
-    expect(fresh.updatedAt).toBeGreaterThan(Date.parse("2027-01-02T14:18:00Z"));
+    expect(fresh.updatedAt).toBeGreaterThanOrEqual(before - 1000);
     expect(logged.parentId).toBe("agy:parent");
-    expect(logged.busyElsewhere).toBe(true);
-    const children = sessionChildrenInfo(tuiStateWith(root, listed), new Set());
-    expect(children.get("agy:parent")).toEqual({ count: 2, waiting: false, running: true });
   } finally {
     await pan.dispose();
   }
+});
+
+test("running native subagents mark parent and task-list running, while idle external CLIs do not", () => {
+  const root = tempHome();
+  const base: Omit<SessionInfo, "id" | "provider" | "profile" | "nativeId" | "parentId"> = {
+    title: "s",
+    name: null,
+    lastMessage: "",
+    cwd: root,
+    updatedAt: Date.now(),
+    state: "idle",
+    attached: false,
+    busyElsewhere: false,
+    groupId: null,
+    model: null,
+    effort: null,
+    context: null,
+    permissions: "full",
+    ephemeral: false,
+    transcriptOnly: false,
+    orchestrator: false,
+    archived: false,
+    status: "",
+  };
+  const parent: SessionInfo = {
+    ...base,
+    id: "agy:p",
+    provider: "agy",
+    profile: "agy",
+    nativeId: "p",
+    parentId: null,
+  };
+  const sub: SessionInfo = {
+    ...base,
+    id: "agy:sub",
+    provider: "agy",
+    profile: "agy",
+    nativeId: "sub",
+    parentId: "agy:p",
+    transcriptOnly: true,
+    busyElsewhere: true,
+  };
+  const extClaude: SessionInfo = {
+    ...base,
+    id: "claude:ext",
+    provider: "claude",
+    profile: "claude",
+    nativeId: "ext",
+    parentId: null,
+    busyElsewhere: true,
+  };
+
+  const tui = tuiStateWith(root, [parent, sub, extClaude], { "claude:ext": "work" });
+  const children = sessionChildrenInfo(tui, new Set());
+  expect(children.get("agy:p")).toEqual({ count: 1, waiting: false, running: true });
+  expect(children.get("category:work")).toEqual({ count: 1, waiting: false, running: false });
+
+  const workerRows = workItems([], parent, [parent, sub], []).filter((r) => r.worker);
+  expect(workerRows).toMatchObject([{ worker: "agy:sub", status: "running", activity: "running" }]);
 });

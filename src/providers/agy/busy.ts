@@ -61,7 +61,11 @@ function parseTimestamp(raw: string | null) {
 
 function transcriptMtime(baseDir: string, id: string) {
   const file = nodePath.join(baseDir, "brain", id, ".system_generated", "logs", "transcript.jsonl");
-  return statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  try {
+    return statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  } catch {
+    return 0;
+  }
 }
 
 function summaryUpdatedAt(row: SummaryRow, baseDir: string, busy: boolean, now: number) {

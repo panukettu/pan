@@ -27,15 +27,20 @@ const ACTIONS: Partial<Record<ToolKind, ToolAction>> = {
 /** What a call does by its ACP kind; the files it reports touching say what it is about. */
 interface ToolCallShape {
   toolCallId: string;
+  name?: string | null;
   title?: string | null;
   kind?: ToolKind | null;
   rawInput?: unknown;
   locations?: ToolCallLocation[] | null;
 }
 
-function agyTool(update: ToolCallShape) {
+function planName(update: ToolCallShape, remembered?: string) {
+  return update.name || remembered || update.title || "";
+}
+
+function agyTool(update: ToolCallShape, remembered?: string) {
   const paths = (update.locations ?? []).map((l) => l.path);
-  const name = update.title ?? "tool";
+  const name = update.title ?? update.name ?? "tool";
   return {
     ...toolItem({
       id: update.toolCallId,
@@ -44,7 +49,7 @@ function agyTool(update: ToolCallShape) {
       input: update.rawInput ?? update.title,
       ...(paths.length > 0 ? { targets: paths } : {}),
     }),
-    ...planFields(name, update.rawInput),
+    ...planFields(planName(update, remembered), update.rawInput),
   };
 }
 
@@ -125,6 +130,7 @@ export class AcpTimeline {
   private current: Current | null = null;
   private lastError: string | null = null;
   private readonly tools = new Map<string, ToolItem>();
+  private readonly toolNames = new Map<string, string>();
   private readonly sink: DriverSink;
   private readonly includeUser: boolean;
 
@@ -212,10 +218,17 @@ export class AcpTimeline {
     this.sink({ type: "item", item: notice(message, "error") });
   }
 
+  private rememberName(update: ToolCallShape) {
+    if (update.name) {
+      this.toolNames.set(update.toolCallId, update.name);
+    }
+    return this.toolNames.get(update.toolCallId);
+  }
+
   private onToolCall(update: Extract<SessionUpdate, { sessionUpdate: "tool_call" }>) {
     this.current = null;
     this.lastError = null;
-    const item = agyTool(update);
+    const item = agyTool(update, this.rememberName(update));
     this.setTool({ ...item, status: STATUS[update.status ?? "pending"] ?? "running" });
   }
 
@@ -254,12 +267,13 @@ export class AcpTimeline {
 
   private updateTool(update: Extract<SessionUpdate, { sessionUpdate: "tool_call_update" }>) {
     this.lastError = null;
+    const remembered = this.rememberName(update);
     const existing = this.tools.get(update.toolCallId);
-    const base = existing ?? agyTool(update);
+    const base = existing ?? agyTool(update, remembered);
     const output = contentText(update.content) || rawOutputText(update.rawOutput);
     this.setTool({
       ...base,
-      ...planFields(update.title ?? base.name, update.rawInput),
+      ...planFields(planName(update, remembered) || base.name, update.rawInput),
       ...(base.action === "run" && commandExit(update.rawOutput)),
       status: STATUS[update.status ?? ""] ?? base.status,
       output: output ? clipOutput(output) : base.output,

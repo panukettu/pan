@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { isJson } from "../shared/config.ts";
 import {
   expandAll,
   HANDOFF_WORKERS,
@@ -93,11 +94,31 @@ function strings(value: unknown) {
 }
 
 const STEP_STATUSES = ["pending", "in_progress", "done", "skipped", "failed"] as const;
+const MAX_STEPS = 12;
+
+function validateStep(entry: unknown, index: number) {
+  if (!isJson(entry)) {
+    throw new Error(`steps[${index}] must be an object`);
+  }
+  if (!requiredString(entry["title"], `steps[${index}].title`).trim()) {
+    throw new Error(`steps[${index}].title must not be empty`);
+  }
+  const status = enumOf(entry["status"], STEP_STATUSES, `steps[${index}].status`);
+  if (!status) {
+    throw new Error(`steps[${index}].status is required (${STEP_STATUSES.join(", ")})`);
+  }
+}
 
 async function updateSteps(_ctx: ToolContext, args: Record<string, unknown>) {
   const raw = args["steps"];
   if (!Array.isArray(raw)) {
     throw new Error("steps must be an array");
+  }
+  if (raw.length === 0 || raw.length > MAX_STEPS) {
+    throw new Error(`steps must contain 1 to ${MAX_STEPS} items`);
+  }
+  for (const [index, entry] of raw.entries()) {
+    validateStep(entry, index);
   }
   return Promise.resolve("OK");
 }
@@ -989,13 +1010,15 @@ export const TOOLS: ToolDef[] = [
   {
     name: "update_steps",
     description:
-      "Update the live task checklist shown to the user. Use once you commit to 3-12 distinct steps for a request; skip for 1-2 step tasks or pure questions. Always send the full ordered list (each call replaces the previous one). Mark active work 'in_progress', finished steps 'done', and the rest 'pending', 'skipped', or 'failed'. Call alongside other tool calls to avoid extra turns, and mark all steps 'done' before your final reply.",
+      "Update the live task checklist shown to the user. Use once you commit to 3-12 distinct steps for a request; skip for 1-2 step tasks or pure questions. Send the full list of steps on each call (existing step titles keep their row positions while statuses update and added/removed steps sync). Mark active work 'in_progress', finished steps 'done', and the rest 'pending', 'skipped', or 'failed'. Call alongside other tool calls to avoid extra turns, and leave every step in a terminal status ('done', 'skipped', or 'failed') before your final reply.",
     inputSchema: {
       type: "object",
       properties: {
         steps: {
           type: "array",
-          description: "Full ordered list of steps (replaces any previous list).",
+          minItems: 1,
+          maxItems: MAX_STEPS,
+          description: "Full list of steps (replaces statuses and syncs added/removed steps).",
           items: {
             type: "object",
             properties: {

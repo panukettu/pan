@@ -1,4 +1,4 @@
-import { applyPlan, hiddenTaskDelta } from "../shared/agent-output.ts";
+import { applyPlan, hiddenTaskDelta, isRunningSubagent } from "../shared/agent-output.ts";
 import type { Categories } from "../shared/categories.ts";
 import { EMPTY_DRAFT, filledDrafts, type SavedDraft } from "../shared/drafts.ts";
 import {
@@ -769,7 +769,7 @@ export function sessionChildrenInfo(
       result.set(session.id, {
         count: descendants.length,
         waiting: descendants.some((d) => isWaiting(d, pending)),
-        running: descendants.some((d) => isStartingOrRunning(d) || d.busyElsewhere),
+        running: descendants.some((d) => isStartingOrRunning(d) || isRunningSubagent(d)),
       });
     }
   }

@@ -26,7 +26,9 @@ export function planSteps(entries: unknown): PlanStep[] {
 }
 
 function isStepsTool(name: string) {
-  return name === "update_steps" || name === "Run update_steps" || name.endsWith("__update_steps");
+  return (
+    name === "update_steps" || name === "Run update_steps" || name === "mcp__pan__update_steps"
+  );
 }
 
 function taskChange(input: Record<string, unknown>): TaskChange {
@@ -41,19 +43,24 @@ function taskChange(input: Record<string, unknown>): TaskChange {
   };
 }
 
+function planKey(name: string) {
+  if (name === "TodoWrite") {
+    return "todos";
+  }
+  if (name === "update_plan") {
+    return "plan";
+  }
+  return isStepsTool(name) ? "steps" : null;
+}
+
 /** Keep the plan before the ordinary tool summary clips the input. */
 export function planFields(name: string, input: unknown): Pick<ToolItem, "task" | "plan"> {
   if (!isJson(input)) {
     return {};
   }
-  if (name === "TodoWrite") {
-    return { plan: planSteps(input["todos"]) };
-  }
-  if (name === "update_plan") {
-    return { plan: planSteps(input["plan"]) };
-  }
-  if (isStepsTool(name)) {
-    return { plan: planSteps(input["steps"]) };
+  const key = planKey(name);
+  if (key && Array.isArray(input[key])) {
+    return { plan: planSteps(input[key]) };
   }
   if (name === "TaskCreate" || name === "TaskUpdate") {
     return { task: taskChange(input) };

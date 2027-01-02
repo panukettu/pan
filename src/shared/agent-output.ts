@@ -89,13 +89,20 @@ function changeTask(tasks: Map<string, Task>, tool: ToolItem) {
   }
 }
 
+/** A detached native sub-agent currently running under its host session. */
+export function isRunningSubagent(session: SessionInfo) {
+  return session.transcriptOnly && session.busyElsewhere;
+}
+
 function sessionRow(session: SessionInfo, title: string): WorkItem {
-  const status = STATES[session.state];
+  const subagentRunning = isRunningSubagent(session);
+  const status = subagentRunning ? "running" : STATES[session.state];
+  const activity = subagentRunning ? "running" : line(session.status || session.state);
   return {
     key: session.id,
     status,
     title: line(title),
-    activity: status === "running" ? line(session.status || session.state) : "",
+    activity: status === "running" ? activity : "",
   };
 }
 
@@ -133,7 +140,7 @@ function continuesRequest(item: TextItem) {
 }
 
 function isCountedTool(item: Item | undefined): item is ToolItem {
-  return item?.kind === "tool" && !item.plan && !item.task;
+  return item?.kind === "tool" && (item.status === "failed" || (!item.plan && !item.task));
 }
 
 function countTools(items: Item[]) {
@@ -196,10 +203,23 @@ function planRows(items: Item[], session: SessionInfo) {
 
 /** Only session fields used by the task list or its conversation. */
 export function workKey(session: SessionInfo, sessions: readonly SessionInfo[]) {
-  const values = [session.id, session.profile, session.state, session.status];
+  const values = [
+    session.id,
+    session.profile,
+    session.state,
+    session.status,
+    session.busyElsewhere ? "1" : "",
+  ];
   for (const child of sessions) {
     if (child.parentId === session.id) {
-      values.push(child.id, child.profile, child.name || child.title, child.state, child.status);
+      values.push(
+        child.id,
+        child.profile,
+        child.name || child.title,
+        child.state,
+        child.status,
+        child.busyElsewhere ? "1" : "",
+      );
     }
   }
   return values;

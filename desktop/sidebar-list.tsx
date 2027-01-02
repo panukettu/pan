@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import type { Group, SessionInfo } from "../src/client/client.ts";
+import { isRunningSubagent } from "../src/shared/agent-output.ts";
 import { ago, shortcutLabel, tildify } from "../src/shared/format.ts";
 import { pullKey, type OpenPull, title } from "./desk.ts";
 import { focusCategory } from "./focus.ts";
@@ -248,7 +249,7 @@ function More({ live, label, items }: MoreProps) {
 }
 
 function foldTone(descendants: SessionInfo[], waiting: Set<string>) {
-  const busy = descendants.map((d) => indicator(d, waiting));
+  const busy = descendants.map((d) => (isRunningSubagent(d) ? "running" : indicator(d, waiting)));
   return (["waiting", "running"] as const).find((kind) => busy.includes(kind)) ?? "";
 }
 
