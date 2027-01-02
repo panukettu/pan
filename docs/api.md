@@ -305,7 +305,7 @@ const result = await client.start({
 ## Wire format
 
 - Daemon:
-  - `pan serve` writes `<home>/daemon.json` = `{port, pid, token, home}` (mode 0600, atomic rename) with a per-start random token and removes it on shutdown.
+  - `pan serve` runs the host in the foreground (`pan serve -d` / `--daemon` starts it detached in the background if not already running; `pan serve --restart` stops any running host and starts a fresh background one). It writes `<home>/daemon.json` = `{port, pid, token, home}` (mode 0600, atomic rename) with a per-start random token and removes it on shutdown.
   - `ensureHost` reads it and checks `/health` for the same PID; otherwise it starts the daemon under a SQLite `BEGIN IMMEDIATE` lock on `<home>/launch.db`, and checks the host protocol. `pan version` can still report both release versions when protocols differ. Concurrent launchers start one daemon; a daemon that exits during startup fails the launcher immediately with the tail of `<home>/daemon.log`.
   - `pan discover` (internal, run over SSH by `pan --host`) prints `{port, version, token}` for its home's live daemon (`daemon.json` plus `/health` for the same PID), with `version` read from the daemon over `POST /rpc/version`; without one it fails with `no pan host is running…`.
   - `pan serve` also reads `<home>/ahp-token` (creating it with a random token, mode 0600, by exclusive create (`O_EXCL`/`wx`) if missing, so concurrent callers share the created token; an existing file with group/other bits is tightened to 0600 on POSIX); unlike `daemon.json`'s token it persists across restarts, so VS Code settings stay valid.

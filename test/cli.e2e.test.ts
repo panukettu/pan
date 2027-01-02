@@ -92,3 +92,39 @@ test("update agents goes on after one fails, and says which", async () => {
   expect(run.out).toContain("claude: 1.0.0 → 1.0.0");
   expect(await Bun.file(path.join(home, "ran")).text()).toBe("codex\nclaude\n");
 });
+
+test("serve -d starts a background host idempotently and --restart replaces it", async () => {
+  const home = tempHome();
+  const daemon = path.join(home, "daemon.json");
+  let activePid = 0;
+  try {
+    const first = await pan(home, ["serve", "-d"]);
+    expect(first.code).toBe(0);
+    const { pid: pid1, port: port1 } = await Bun.file(daemon).json();
+    activePid = pid1;
+    expect(first.out).toContain(`pan host started (pid ${pid1}, port ${port1})`);
+
+    const second = await pan(home, ["serve", "--daemon"]);
+    expect(second.code).toBe(0);
+    expect(second.out).toContain(`pan host already running (pid ${pid1}, port ${port1})`);
+    expect((await Bun.file(daemon).json()).pid).toBe(pid1);
+
+    const bounced = await pan(home, ["serve", "--restart"]);
+    expect(bounced.code).toBe(0);
+    const { pid: pid2, port: port2 } = await Bun.file(daemon).json();
+    activePid = pid2;
+    expect(pid2).not.toBe(pid1);
+    expect(bounced.out).toContain(`pan host restarted (pid ${pid2}, port ${port2})`);
+    expect(() => process.kill(pid1, 0)).toThrow();
+
+    expect((await pan(home, ["serve", "extra"])).code).toBe(1);
+    expect((await pan(home, ["kill"])).code).toBe(0);
+    activePid = 0;
+  } finally {
+    if (activePid) {
+      try {
+        process.kill(activePid, "SIGKILL");
+      } catch {}
+    }
+  }
+}, 30_000);

@@ -46,7 +46,7 @@ pan usage                                             # check usages
 | command                                          | does                                                                        |
 | ------------------------------------------------ | --------------------------------------------------------------------------- |
 | `pan` / `pan --desktop`                          | TUI / desktop app (installs on first use)                                   |
-| `pan serve`                                      | foreground daemon (port 7433)                                               |
+| `pan serve [-d] [--restart]`                     | host daemon (port 7433; `-d` background, `--restart` to bounce)             |
 | `pan --host ALIAS`                               | TUI here, host + agents on SSH alias                                        |
 | `pan ls`                                         | list sessions, latest first, short id; `--archived` for archived ones       |
 | `pan search "TEXT"`                              | messages containing TEXT (`-p`, `-C`, `-n`)                                 |

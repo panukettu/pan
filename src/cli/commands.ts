@@ -32,7 +32,16 @@ import type {
   WorktreeMode,
 } from "../types.ts";
 import { reviewBootstrap } from "./bootstrap.ts";
-import { daemonVersion, ensureHost, healthy, killHost, liveDaemon, NO_HOST } from "./daemon.ts";
+import {
+  daemonVersion,
+  ensureHost,
+  healthy,
+  killHost,
+  liveDaemon,
+  NO_HOST,
+  restartDaemon,
+  startDaemon,
+} from "./daemon.ts";
 import { launchDesktop } from "./desktop.ts";
 import type { Host } from "./host.ts";
 import { update } from "./install.ts";
@@ -587,23 +596,49 @@ async function shutdown(host: Host, stop: (h: Host) => Promise<void>, signal: No
   }
 }
 
+async function serveForeground(config: Config) {
+  const { startHost, stopHost } = await import("./host.ts");
+  const host = startHost(config);
+  out(`pan listening on ${host.server.url.href} (ws: ${wsUrl(host.info.port)})`);
+  /** the first signal's shutdown: a repeated one while it drains changes nothing */
+  let stopping: Promise<void> | null = null;
+  const onSignal = (signal: NodeJS.Signals) => {
+    stopping ??= shutdown(host, stopHost, signal);
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  process.on("SIGHUP", onSignal);
+  await new Promise(() => undefined);
+}
+
+async function serveBackground(config: Config, restart: boolean) {
+  if (restart) {
+    const info = await restartDaemon(config);
+    out(`pan host restarted (pid ${info.pid}, port ${info.port})`);
+    return;
+  }
+  const { info, started } = await startDaemon(config);
+  const label = started ? "started" : "already running";
+  out(`pan host ${label} (pid ${info.pid}, port ${info.port})`);
+}
+
 const serveCmd: Command = {
   group: "internal",
-  args: "",
-  about: "run the host in the foreground",
-  run: async (_argv, config) => {
-    const { startHost, stopHost } = await import("./host.ts");
-    const host = startHost(config);
-    out(`pan listening on ${host.server.url.href} (ws: ${wsUrl(host.info.port)})`);
-    /** the first signal's shutdown: a repeated one while it drains changes nothing */
-    let stopping: Promise<void> | null = null;
-    const onSignal = (signal: NodeJS.Signals) => {
-      stopping ??= shutdown(host, stopHost, signal);
-    };
-    process.on("SIGINT", onSignal);
-    process.on("SIGTERM", onSignal);
-    process.on("SIGHUP", onSignal);
-    await new Promise(() => undefined);
+  args: "[-d|--daemon] [--restart]",
+  about: "run the host (foreground by default, -d for background, --restart to bounce)",
+  run: async (argv, config) => {
+    const { values, positionals } = parse(argv, {
+      daemon: { type: "boolean", short: "d" },
+      restart: { type: "boolean" },
+    });
+    if (positionals.length) {
+      throw new UsageError(`unexpected argument "${positionals[0]}"`);
+    }
+    if (values.restart || values.daemon) {
+      await serveBackground(config, Boolean(values.restart));
+      return;
+    }
+    await serveForeground(config);
   },
 };
 

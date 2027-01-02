@@ -159,9 +159,13 @@ async function logTail(home: string) {
 }
 
 /** Poll until the daemon answers; one that exits first (e.g. its port is taken) fails now, not at the deadline. */
-async function waitLive(home: string, proc: Subprocess) {
+async function waitLive(home: string, proc: Subprocess): Promise<DaemonInfo> {
   const deadline = Date.now() + BOOT_WAIT_MS;
-  while (!(await liveDaemon(home))) {
+  for (;;) {
+    const info = await liveDaemon(home);
+    if (info) {
+      return info;
+    }
     if (proc.exitCode !== null) {
       throw new Error(
         `pan host exited (code ${proc.exitCode}) while starting:\n${await logTail(home)}`,
@@ -183,17 +187,29 @@ export function lockLaunch(home: string, waitMs = LOCK_WAIT_MS) {
   return lock;
 }
 
-/** One launcher at a time: the others wait on the lock, then find the daemon it started. */
-async function launch(config: Config) {
+async function launchUnderLock(config: Config): Promise<{ info: DaemonInfo; started: boolean }> {
   const lock = lockLaunch(config.home);
   try {
-    if (!(await liveDaemon(config.home))) {
-      await waitLive(config.home, spawnDaemon(config));
-    }
+    const current = await liveDaemon(config.home);
+    const info = current ?? (await waitLive(config.home, spawnDaemon(config)));
     lock.run("COMMIT");
+    return { info, started: !current };
   } finally {
     lock.close();
   }
+}
+
+/** Start this home's daemon in the background when none runs; returns its info and whether it was started. */
+export async function startDaemon(config: Config): Promise<{ info: DaemonInfo; started: boolean }> {
+  const existing = await liveDaemon(config.home);
+  return existing ? { info: existing, started: false } : launchUnderLock(config);
+}
+
+/** Stop any running daemon for this home, then start a fresh detached one. */
+export async function restartDaemon(config: Config): Promise<DaemonInfo> {
+  await killHost(config);
+  const { info } = await startDaemon(config);
+  return info;
 }
 
 export const NO_HOST = "no pan host is running; session commands start one, or run `pan serve`";
@@ -211,8 +227,6 @@ async function currentEndpoint(home: string) {
  * the port and token from `daemon.json`, so the client reconnects to a restarted host.
  */
 export async function ensureHost(config: Config): Promise<PanClient> {
-  if (!(await liveDaemon(config.home))) {
-    await launch(config);
-  }
+  await startDaemon(config);
   return connect(async () => currentEndpoint(config.home), { verify: verifyHost });
 }
