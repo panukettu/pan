@@ -118,6 +118,11 @@ export function effortsOf(models: SessionModel[], model: string | null) {
   return running ? running.efforts : [...new Set(models.flatMap((m) => m.efforts))];
 }
 
+/** Whether the model takes the effort; true while the profile's models are unknown. */
+export function takesEffort(models: SessionModel[], model: string | null, effort: string) {
+  return models.length === 0 || effortsOf(models, model).includes(effort);
+}
+
 /** The values the argument of `/name` can take. */
 export function argumentChoices(name: string, { models, model }: ModelOffer): Choice[] {
   const fixed = STATIC_CHOICES[name];

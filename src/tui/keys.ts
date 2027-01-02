@@ -51,6 +51,13 @@ const OPTION_TYPED: Record<string, string> = {
   "\u00a0": "space",
 };
 
+/** ⌥← and ⌥→ as Ghostty and Terminal.app send them: the shell's word-left and word-right. */
+const WORD_ARROWS: Record<string, string> = { "\u001Bb": "left", "\u001Bf": "right" };
+
+export function arrowName(key: Pick<KeyEvent, "name" | "sequence">) {
+  return WORD_ARROWS[key.sequence] ?? key.name;
+}
+
 /** The key of an option+key chord, upper-cased with shift: sent as meta (ESC key), or as the layout types it. */
 export function optionLetter(key: Pick<KeyEvent, "name" | "sequence" | "ctrl" | "meta" | "shift">) {
   if (key.meta && !key.ctrl) {

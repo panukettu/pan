@@ -9,6 +9,7 @@ import { CLI, startHost, until } from "./host.ts";
 
 const META = { meta: true };
 const CTRL = { ctrl: true };
+const TUNE = { meta: true, shift: true };
 
 const terminal = {
   bell() {},
@@ -129,6 +130,67 @@ test("send, approve, switch sessions and quit: output streams in, drafts stay wi
   await again.sees("sessions (2)", "claude heard: for claude");
   again.keys.pressKey("j");
   await again.sees("codex heard: FAST first", "› for codex later");
+}, 20_000);
+
+test("the launch composers switch profile, model and effort", async () => {
+  await using host = startHost();
+  await host.start("codex", "FAST first");
+  await host.start("claude", "FAST second");
+  using tui = await openTui(host);
+  const { keys, sees } = tui;
+  await sees("sessions (2)", "claude heard: FAST second");
+  keys.pressTab();
+  await keys.typeText("/new claude");
+  keys.pressEnter();
+  await sees("new session · claude");
+  // Ghostty and Terminal.app send ⌥← and ⌥→ as ESC b and ESC f.
+  keys.pressKey("f", META);
+  await sees("new session · codex");
+  keys.pressKey("b", META);
+  await sees("new session · claude");
+  keys.pressArrow("right", TUNE);
+  await sees("new session · claude/fake-opus");
+  keys.pressArrow("up", TUNE);
+  await sees("new session · claude/fake-opus@low");
+  await keys.typeText("/effort h");
+  await sees("high");
+  keys.pressTab();
+  keys.pressEnter();
+  await sees("new session · claude/fake-opus@high");
+  await keys.typeText("FAST tuned");
+  keys.pressEnter();
+  await sees("claude heard: FAST tuned");
+  expect(host.sent()).toEqual(["FAST first", "FAST second", "FAST tuned"]);
+  expect(await host.pan.sessions()).toContainEqual(
+    expect.objectContaining({
+      lastMessage: "claude heard: FAST tuned",
+      model: "fake-opus",
+      effort: "high",
+    }),
+  );
+
+  keys.pressKey("p", META);
+  await sees("panchestrator · claude · max 4");
+  await keys.typeText("/model ");
+  keys.pressTab();
+  await sees("◈ /model fake-");
+  keys.pressTab();
+  await keys.typeText("o");
+  keys.pressTab();
+  await sees("◈ /model fake-opus ");
+  keys.pressTab();
+  await sees("space toggle");
+  keys.pressTab();
+  keys.pressEnter();
+  await sees("panchestrator · claude/fake-opus");
+  keys.pressArrow("down", TUNE);
+  await sees("panchestrator · claude/fake-opus@max");
+  await keys.typeText("FAST lead");
+  keys.pressEnter();
+  await sees("panchestrator started (claude)");
+  expect(await host.pan.sessions()).toContainEqual(
+    expect.objectContaining({ orchestrator: true, model: "fake-opus", effort: "max" }),
+  );
 }, 20_000);
 
 test("a prompt whose delivery is unknown stays in the composer and is never sent again", async () => {

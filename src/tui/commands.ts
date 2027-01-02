@@ -139,6 +139,18 @@ function shortcutHelp(bindings: Keybindings, timeline: boolean) {
   return rows.join("\n");
 }
 
+const LAUNCH_HELP = [
+  "New session and panchestrator",
+  helpRow("enter  esc", "launch or cancel"),
+  helpRow("⌥←→  hyper+←→", "profile"),
+  helpRow("⌥⇧←→  /model", "model"),
+  helpRow("⌥⇧↑↓  /effort", "effort"),
+  helpRow("⌥↑↓  hyper+↑↓", "panchestrator: max agents"),
+  helpRow("⌥1…9", "panchestrator: toggle worker profile (if sent as meta)"),
+  helpRow("tab", "profiles or workers: ←→ or h/l move, space toggle, a all workers"),
+  helpRow("tab  enter  esc", "profiles or workers: back to draft"),
+];
+
 function help({ bindings, experimental }: TuiState) {
   const toggle = bindings.hint("help.open");
   return [
@@ -164,13 +176,7 @@ function help({ bindings, experimental }: TuiState) {
     helpRow("/  //  tab", "commands, session commands only, complete"),
     helpRow("!command", "run on host (esc cancels)"),
     helpRow("/1 /2 …", "pick prompt option"),
-    "Panchestrator",
-    helpRow("enter  esc", "launch or cancel"),
-    helpRow("⌥←→  hyper+←→", "coordinator profile"),
-    helpRow("⌥↑↓  hyper+↑↓", "max agents"),
-    helpRow("⌥1…9", "toggle worker profile (if sent as meta)"),
-    helpRow("tab", "workers: ←→ or h/l move, space toggle, a all"),
-    helpRow("tab  enter  esc", "workers: back to draft"),
+    ...LAUNCH_HELP,
     "Commands",
     commandHelp(experimental),
   ].join("\n");
@@ -566,7 +572,7 @@ const settingsCmd: Handler = async (client, _state, arg) => {
 };
 
 /** The host's model catalog; an older host without one offers no models. */
-async function catalogOf(client: PanClient) {
+export async function catalogOf(client: PanClient) {
   try {
     return await client.catalog();
   } catch {

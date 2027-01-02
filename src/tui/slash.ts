@@ -40,6 +40,8 @@ export interface SlashMatch {
 
 /** What the selected session offers the composer: its commands, its models, the model it runs. */
 export interface Offer extends ModelOffer {
+  /** a launch composer: only the commands that tune the launch */
+  launch?: boolean;
   arena?: boolean;
   swarmMap?: boolean;
   commands: SessionCommand[];
@@ -69,9 +71,33 @@ export function usage(name: CommandName) {
   return `usage: ${syntax(name)}`;
 }
 
-type Shown = Pick<Offer, "arena" | "swarmMap">;
+type Shown = Pick<Offer, "arena" | "swarmMap" | "launch">;
 
-function visibleNames({ arena, swarmMap }: Shown) {
+const TUNINGS = ["model", "effort"] as const;
+export type Tuning = (typeof TUNINGS)[number];
+
+export interface LaunchTuning {
+  name: Tuning;
+  value: string;
+}
+
+/** `/model NAME` or `/effort LEVEL` typed in a launch composer; null for any other text, which is the prompt. */
+export function launchTuning(text: string): LaunchTuning | null {
+  const [head, value, ...rest] = text.split(/\s+/u);
+  const name = TUNINGS.find((tuning) => head === `/${tuning}`);
+  if (!name) {
+    return null;
+  }
+  if (!value || rest.length > 0) {
+    throw new Error(usage(name));
+  }
+  return { name, value };
+}
+
+function visibleNames({ arena, swarmMap, launch }: Shown): readonly CommandName[] {
+  if (launch) {
+    return TUNINGS;
+  }
   return NAMES.filter((name) => (name !== "swarm" || swarmMap) && (name !== "arena" || arena));
 }
 
@@ -114,35 +140,36 @@ function ownMatch(name: CommandName): SlashMatch {
 /** The values the `/model` or `/effort` argument being typed can take. */
 export function choiceMatches(draft: string, offer: Offer): Choice[] {
   const parts = ARGUMENT.exec(draft)?.groups;
-  if (!parts) {
+  const name = visibleNames(offer).find((command) => command === parts?.["name"]);
+  if (!parts || !name) {
     return [];
   }
   const typed = parts["arg"] ?? "";
-  return argumentChoices(parts["name"] ?? "", offer).filter((c) => c.value.startsWith(typed));
+  return argumentChoices(name, offer).filter((c) => c.value.startsWith(typed));
 }
 
-/** `prefix` and a unique name with a space after it, else their common prefix; the draft when none match. */
-function completed(draft: string, prefix: string, names: string[]) {
+/** `prefix` and a unique name with a space after it, else their common prefix; null when none match. */
+function completed(prefix: string, names: string[]) {
   if (names.length === 1) {
     return `${prefix}${names[0]} `;
   }
-  return names.length > 1 ? `${prefix}${commonPrefix(names)}` : draft;
+  return names.length > 1 ? `${prefix}${commonPrefix(names)}` : null;
 }
 
 /**
  * The composer text after Tab: a command name, or the `/model` or `/effort` argument, completed when unique, else
- * to the common prefix; null when neither is being typed.
+ * to the common prefix; null when neither is being typed or nothing matches.
  */
 export function completeSlash(draft: string, offer: Offer) {
   const argument = ARGUMENT.exec(draft)?.groups;
   if (argument) {
     const values = choiceMatches(draft, offer).map((c) => c.value);
-    return completed(draft, `/${argument["name"] ?? ""} `, values);
+    return completed(`/${argument["name"] ?? ""} `, values);
   }
   const typing = TYPING.exec(draft)?.groups;
   if (!typing) {
     return null;
   }
   const names = slashMatches(draft, offer).map((m) => m.name);
-  return completed(draft, `/${typing["own"] ?? ""}`, names);
+  return completed(`/${typing["own"] ?? ""}`, names);
 }

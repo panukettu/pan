@@ -76,6 +76,7 @@ import {
   terminalTitle,
 } from "./bars.ts";
 import {
+  catalogOf,
   answerPrompt,
   type CommandResult,
   type SettingsOpen,
@@ -134,7 +135,14 @@ import {
   seedKeyFile,
   stroke,
 } from "./keybindings.ts";
-import { keyName } from "./keys.ts";
+import { arrowName, keyName } from "./keys.ts";
+import {
+  composerOffer,
+  launchCoordinator,
+  stepLaunchProfile,
+  stepTuning,
+  tuneLaunch,
+} from "./launch.ts";
 import {
   barRows,
   BORDER,
@@ -176,7 +184,7 @@ import {
   steppedSetting,
   switchedTab,
 } from "./settings.ts";
-import { completeSlash } from "./slash.ts";
+import { completeSlash, type LaunchTuning, launchTuning } from "./slash.ts";
 import {
   closeQueue,
   editQueued,
@@ -211,16 +219,13 @@ import {
   type QuickKey,
   quickOption,
   samePrompt,
-  sessionOffer,
   setSessions,
   setTimeline,
   launchAllowedProfiles,
   launchMaxAgents,
-  launchProfile,
   shownPermissions,
   NEXT_USAGE_VIEW,
   stepMaxAgents,
-  stepLaunchProfile,
   takeDraft,
   targets,
   expandAncestors,
@@ -1196,6 +1201,9 @@ export class TuiApp {
     this.reviewing = false;
     this.state.syncing = true;
     this.guard(this.reload());
+    if (isLaunch(this.state.focus)) {
+      this.guard(this.loadCatalog());
+    }
   }
 
   /** Reload the snapshots and the open transcript unless it is loaded. */
@@ -2129,16 +2137,24 @@ export class TuiApp {
   }
 
   private launchAction(key: KeyEvent) {
-    if (!(key.meta || key.hyper)) {
+    if (!(key.meta || key.hyper) || !isLaunch(this.state.focus)) {
       return undefined;
     }
-    if (this.state.focus !== "orchestrate") {
-      return this.state.focus === "new" ? this.profileSteps[key.name] : undefined;
-    }
-    if (key.meta && !key.ctrl && /^[1-9]$/u.test(key.name)) {
-      return () => this.toggleWorker(Number(key.name) - 1);
-    }
-    return this.launchSteps[key.name];
+    const steps = this.state.focus === "new" ? this.profileSteps : this.launchSteps;
+    return this.workerAction(key) ?? this.tuneAction(key) ?? steps[arrowName(key)];
+  }
+
+  private workerAction(key: KeyEvent) {
+    const worker = key.meta && !key.ctrl && /^[1-9]$/u.test(key.name);
+    return worker && this.state.focus === "orchestrate"
+      ? () => this.toggleWorker(Number(key.name) - 1)
+      : undefined;
+  }
+
+  /** ⌥⇧ and an arrow; a hyper key sent as all four modifiers steps the profile. */
+  private tuneAction(key: KeyEvent) {
+    const tunes = key.meta && key.shift && !key.ctrl && !key.hyper;
+    return tunes ? this.tuneSteps[key.name] : undefined;
   }
 
   private toggleWorker(index: number) {
@@ -2205,6 +2221,13 @@ export class TuiApp {
   private readonly profileSteps: Actions = {
     left: () => stepLaunchProfile(this.state, -1),
     right: () => stepLaunchProfile(this.state, 1),
+  };
+
+  private readonly tuneSteps: Actions = {
+    left: () => stepTuning(this.state, "model", -1),
+    right: () => stepTuning(this.state, "model", 1),
+    up: () => stepTuning(this.state, "effort", 1),
+    down: () => stepTuning(this.state, "effort", -1),
   };
 
   private readonly launchSteps: Actions = {
@@ -2348,10 +2371,10 @@ export class TuiApp {
       return this.onSettingsKey(key, this.state.settings);
     }
     if (this.state.profilePick !== null) {
-      if (this.state.bindings.action(stroke(key), false) === "prompt.permissions") {
-        return this.runKeyAction(key, this.promptActions["prompt.permissions"]);
-      }
-      return this.onProfileKey(key, this.state.profilePick);
+      const action = this.pickerAction(key);
+      return action
+        ? this.runKeyAction(key, action)
+        : this.onProfileKey(key, this.state.profilePick);
     }
     if (key.name === "escape" && this.escape()) {
       key.preventDefault();
@@ -2368,6 +2391,13 @@ export class TuiApp {
       this.setView("sessions");
       this.scheduleRedraw();
     }
+  }
+
+  /** The launch keys that stay on while profiles are picked. */
+  private pickerAction(key: KeyEvent) {
+    return this.state.bindings.action(stroke(key), false) === "prompt.permissions"
+      ? this.promptActions["prompt.permissions"]
+      : this.tuneAction(key);
   }
 
   private onProfileKey(key: KeyEvent, index: number) {
@@ -2432,22 +2462,18 @@ export class TuiApp {
   }
 
   private complete() {
-    if (this.state.focus === "orchestrate") {
-      return this.pickProfiles();
-    }
+    const { focus } = this.state;
     const draft = this.w.composer.plainText;
-    if (this.cycle || mentionAt(draft, this.caret())) {
+    if (focus !== "orchestrate" && (this.cycle || mentionAt(draft, this.caret()))) {
       return this.guard(this.completeMention());
     }
-    if (this.state.focus === "new") {
-      return this.pickProfiles();
-    }
-    if (!draft) {
-      return this.setFocus("list");
-    }
-    const completed = completeSlash(draft, sessionOffer(this.state));
+    const completed = completeSlash(draft, composerOffer(this.state));
     if (completed !== null) {
       this.setDraft(completed);
+    } else if (isLaunch(focus)) {
+      this.pickProfiles();
+    } else if (!draft) {
+      this.setFocus("list");
     }
   }
 
@@ -3196,15 +3222,33 @@ export class TuiApp {
     if (!text) {
       return;
     }
-    if (this.state.focus === "orchestrate") {
-      await this.submitOrchestrate(text);
+    if (isLaunch(this.state.focus)) {
+      await this.submitLaunch(text);
       return;
     }
-    if (this.state.focus !== "new" && text.startsWith("!")) {
+    if (text.startsWith("!")) {
       this.startShell(shellCommand(this.state.draft));
       return;
     }
     await this.submitComposer(text);
+  }
+
+  private async submitLaunch(text: string) {
+    const tuning = launchTuning(text);
+    if (tuning) {
+      this.applyTuning(tuning);
+    } else if (this.state.focus === "orchestrate") {
+      await this.submitOrchestrate(text);
+    } else {
+      await this.submitComposer(text);
+    }
+  }
+
+  private applyTuning({ name, value }: LaunchTuning) {
+    tuneLaunch(this.state, name, value);
+    this.state.notice = "";
+    this.setDraft("");
+    this.scheduleRedraw();
   }
 
   /** `!command` runs on the host in the composer's folder; the composer stays free while it runs. */
@@ -3438,11 +3482,14 @@ export class TuiApp {
 
   private async launchOrchestrate() {
     const { text, images } = prepareSend(this.state.draft);
+    const { profile, model, effort } = launchCoordinator(this.state);
     return this.client.orchestrate({
       agentOutput: this.state.agentOutput,
       cwd: this.state.cwd,
       text,
-      profile: launchProfile(this.state),
+      profile,
+      model: model ?? null,
+      effort: effort ?? null,
       ...(this.state.profiles.length ? { allowedProfiles: launchAllowedProfiles(this.state) } : {}),
       permissions: shownPermissions(this.state),
       maxAgents: launchMaxAgents(this.state),
@@ -3453,7 +3500,7 @@ export class TuiApp {
   private recordOrchestrateLaunch(session: SessionInfo) {
     this.state.profilePick = null;
     this.state.orchestrateAllowedProfiles = null;
-    this.state.orchestrateProfile = null;
+    this.state.orchestrateAgent = null;
     this.state.orchestrateMaxAgents = null;
     this.state.orchestratePermissions = null;
     this.state.marked.clear();
@@ -4040,7 +4087,16 @@ export class TuiApp {
       if (isLaunch(prev)) {
         this.syncSessionGit();
       }
+      if (isLaunch(focus)) {
+        this.guard(this.loadCatalog());
+      }
     }
+  }
+
+  private async loadCatalog() {
+    const catalog = await catalogOf(this.client);
+    this.state.catalog = { ...this.state.catalog, ...catalog };
+    this.scheduleRedraw();
   }
 
   private scheduleRedraw() {

@@ -24,6 +24,7 @@ import type {
   GitInfo,
   Group,
   Item,
+  ModelCatalogMap,
   PanchestratorConfig,
   PanEvent,
   PlanEvent,
@@ -232,10 +233,13 @@ export interface TuiState extends ComposerState {
   amphetamine: AmphetamineState;
   experimental: Config["experimental"];
   panchestrator: PanchestratorConfig;
-  orchestrateProfile: string | null;
+  /** the coordinator picked in opt+p mode; null inherits panchestrator's profile, model and effort */
+  orchestrateAgent: StartAgent | null;
   orchestrateAllowedProfiles: string[] | null;
   profilePick: number | null;
   newAgents: StartAgent[];
+  /** the models each profile last offered, loaded as a launch composer opens */
+  catalog: ModelCatalogMap;
   starting: SessionInfo[];
   /** per-run permission override in opt+p mode; null inherits panchestrator.permissions / permissions */
   orchestratePermissions: PermissionMode | null;
@@ -281,10 +285,11 @@ export type TuiInit = TuiStart &
 
 function initialLaunches() {
   return {
-    orchestrateProfile: null,
+    orchestrateAgent: null,
     orchestrateAllowedProfiles: null,
     profilePick: null,
     newAgents: [],
+    catalog: {},
     starting: [],
     orchestratePermissions: null,
     orchestrateMaxAgents: null,
@@ -1575,32 +1580,12 @@ export function toggleNewProfile(state: TuiState, profile: string) {
   }
 }
 
-export function launchProfile(state: TuiState) {
-  return state.orchestrateProfile ?? state.panchestrator.profile;
-}
-
 export function launchAllowedProfiles(state: TuiState) {
   const { allowedProfiles } = state.panchestrator;
   return (
     state.orchestrateAllowedProfiles ??
     (allowedProfiles ? expandAll(allowedProfiles) : state.profiles)
   );
-}
-
-export function stepLaunchProfile(state: TuiState, delta: number) {
-  const { profiles } = state;
-  const current = state.focus === "new" ? state.newAgents[0]?.profile : launchProfile(state);
-  const at = profiles.indexOf(current ?? "");
-  const next = (at + delta + profiles.length) % profiles.length;
-  const profile = profiles[next];
-  if (!profile) {
-    return;
-  }
-  if (state.focus === "new") {
-    state.newAgents = [state.newAgents.find((a) => a.profile === profile) ?? { profile }];
-  } else {
-    state.orchestrateProfile = profile;
-  }
 }
 
 export function toggleAllowedProfile(state: TuiState, index: number) {

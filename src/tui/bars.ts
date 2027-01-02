@@ -14,6 +14,7 @@ import type {
 } from "../types.ts";
 import { isLaunch } from "./composer.ts";
 import type { Command } from "./keybindings.ts";
+import { composerOffer, launchCoordinator } from "./launch.ts";
 import { wrappedMarkdownRows } from "./md.ts";
 import { canSteer, inTurn, pickedMessage, shownQueue } from "./queue.ts";
 import { choiceMatches, completeSlash, slashMatches } from "./slash.ts";
@@ -22,12 +23,10 @@ import {
   agentSpec,
   launchAllowedProfiles,
   launchMaxAgents,
-  launchProfile,
   shownPermissions,
   selectedPrompt,
   sessionLabel,
   type Answer,
-  sessionOffer,
   type ShellRun,
   type TuiState,
   QUICK_KEYS,
@@ -483,7 +482,7 @@ function heldBlock(state: TuiState, width: number, rows: number): Row[] {
  * typed one also says what it does. While `/model` or `/effort` takes its argument: the values it can take.
  */
 function slashRows(state: TuiState, width: number): Row[] {
-  const offer = sessionOffer(state);
+  const offer = composerOffer(state);
   const choices = choiceMatches(state.draft.text, offer).map((c): Row => [
     TONE.accent.fg(bold(c.value)),
     TONE.subtle.fg(c.about && ` ${c.about}`),
@@ -545,14 +544,8 @@ function enhanceBlock(state: TuiState, width: number): Row[] {
 }
 
 export function coordinatorLabel(state: TuiState) {
-  const profile = launchProfile(state);
-  const config = state.panchestrator;
-  if (profile !== config.profile) {
-    return profile;
-  }
-  const model = config.model ? `/${modelName(config.model)}` : "";
-  const effort = config.effort ? `@${config.effort}` : "";
-  return profile + model + effort;
+  const { model, ...agent } = launchCoordinator(state);
+  return agentSpec({ ...agent, ...(model ? { model: modelName(model) } : {}) });
 }
 
 function profileChunk(state: TuiState, profile: string, text: string) {
@@ -560,25 +553,35 @@ function profileChunk(state: TuiState, profile: string, text: string) {
   return color ? painted(text, color) : TONE.cream.fg(text);
 }
 
+const TUNE_KEYS = [
+  chunk("  model"),
+  TONE.subtle.fg(" ⌥⇧←→"),
+  chunk("  effort"),
+  TONE.subtle.fg(" ⌥⇧↑↓"),
+];
+
+/** The first row that fits, else the last one clipped. */
+function fitting(rows: Row[], width: number): Row {
+  return rows.find((row) => widthOf(row) <= width) ?? clipRow(rows.at(-1) ?? [], width);
+}
+
+function permKeys(state: TuiState) {
+  return TONE.subtle.fg(` ${state.bindings.hint("prompt.permissions", true)}`);
+}
+
 function launchRow(state: TuiState, width: number): Row {
   const max = chunk(`  max ${launchMaxAgents(state)}`);
   const perm = chunk(`  perm ${shownPermissions(state)}`);
   const room = width - widthOf([max, perm]);
-  const coordinator = launchProfile(state);
+  const coordinator = launchCoordinator(state).profile;
   const title = room >= cells(`panchestrator ${coordinator}`) ? "panchestrator " : "◈ ";
   const label = TONE.orange.fg(bold(title));
   const name = clipCells(coordinatorLabel(state), room - cells(title));
   const profile = profileChunk(state, coordinator, name);
-  const row = [
-    label,
-    profile,
-    TONE.subtle.fg(" ⌥←→"),
-    max,
-    TONE.subtle.fg(" ⌥↑↓"),
-    perm,
-    TONE.subtle.fg(` ${state.bindings.hint("prompt.permissions", true)}`),
-  ];
-  return widthOf(row) <= width ? row : clipRow([label, profile, max, perm], width);
+  const head = [label, profile, TONE.subtle.fg(" ⌥←→")];
+  const tail = [max, TONE.subtle.fg(" ⌥↑↓"), perm, permKeys(state)];
+  const bare = [label, profile, max, perm];
+  return fitting([[...head, ...TUNE_KEYS, ...tail], [...head, ...tail], bare], width);
 }
 
 function newRow(state: TuiState, width: number): Row {
@@ -586,13 +589,12 @@ function newRow(state: TuiState, width: number): Row {
     ...(index ? [chunk(", ")] : []),
     profileChunk(state, agent.profile, agentSpec(agent)),
   ]);
-  const keys = state.bindings.hint("prompt.permissions", true);
-  return clipRow(
+  const head = [...profiles, TONE.subtle.fg(" ⌥←→")];
+  const tail = [chunk(`  perm ${state.permissions}`), permKeys(state)];
+  return fitting(
     [
-      ...profiles,
-      TONE.subtle.fg(" ⌥←→"),
-      chunk(`  perm ${state.permissions}`),
-      TONE.subtle.fg(` ${keys}`),
+      [...head, ...TUNE_KEYS, ...tail],
+      [...head, ...tail],
     ],
     width,
   );
@@ -628,10 +630,16 @@ function profileRow(state: TuiState, width: number): Row {
   return clipRow([TONE.orange.fg(label), ...page, TONE.subtle.fg(keys)], width);
 }
 
+/** The launch, then the slash command being typed or the profiles. */
+function launchHints(state: TuiState, width: number, limit: number) {
+  const row = state.focus === "new" ? newRow(state, width) : launchRow(state, width);
+  const typed = state.profilePick === null ? slashRows(state, width).slice(0, limit) : [];
+  return [row, ...(typed.length > 0 ? typed : [profileRow(state, width)])];
+}
+
 function composerHints(state: TuiState, width: number, spare: number, active: number) {
   if (isLaunch(state.focus) && !active && !state.mentions.length) {
-    const row = state.focus === "new" ? newRow(state, width) : launchRow(state, width);
-    return [row, profileRow(state, width)];
+    return launchHints(state, width, Math.max(1, spare - 1));
   }
   if (state.focus === "list" || state.focus === "orchestrate") {
     return [];

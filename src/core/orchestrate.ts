@@ -76,7 +76,7 @@ export function defaultOrchestratorPolicy(config: Config): OrchestratorPolicy {
 }
 
 function inheritedSetting(
-  explicit: string | undefined,
+  explicit: string | null | undefined,
   fallback: string | undefined,
   sameProfile: boolean,
 ) {

@@ -22,7 +22,8 @@ export async function until(check: () => unknown, what: string | (() => string))
 export function startHost(token = "host-secret") {
   const home = tempHome();
   const { world, drivers } = fakeDrivers();
-  const pan = new Pan({ config: testConfig(home), drivers });
+  const bridge = (key: string) => ({ url: "", headers: { token: key }, instructions: "" });
+  const pan = new Pan({ config: testConfig(home), drivers, bridge });
   const ahp = ahpHandler(pan, { vscodeStoragePath: path.join(home, "storage.json") });
   const options = { token, ahp, ahpToken: "vscode" };
   let server = serve(pan, 0, options);

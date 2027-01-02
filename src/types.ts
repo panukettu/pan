@@ -603,8 +603,9 @@ export interface OrchestrateRequest extends Input {
   agentOutput?: AgentOutput;
   cwd: string;
   profile?: string;
-  model?: string;
-  effort?: string;
+  /** null: the profile's own default; left out: the configured one */
+  model?: string | null;
+  effort?: string | null;
   permissions?: PermissionMode;
   maxAgents?: number;
   allowedProfiles?: string[];

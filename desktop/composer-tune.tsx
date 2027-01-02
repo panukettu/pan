@@ -19,7 +19,7 @@ import type {
   StartAgent,
 } from "../src/client/client.ts";
 import { modelName } from "../src/shared/format.ts";
-import { effortsOf } from "../src/shared/slash.ts";
+import { effortsOf, takesEffort } from "../src/shared/slash.ts";
 import { agentLabel, MODES } from "./composer-draft.ts";
 import { title, type Workspace } from "./desk.ts";
 import { Icon, Mark } from "./icons.tsx";
@@ -231,8 +231,7 @@ function launchAgent(
   if (model) {
     agent.model = model;
   }
-  const efforts = effortsOf(models, agent.model ?? profile.model ?? null);
-  if (effort && (!models.length || efforts.includes(effort))) {
+  if (effort && takesEffort(models, agent.model ?? profile.model ?? null, effort)) {
     agent.effort = effort;
   }
   return agent;
